@@ -65,6 +65,38 @@ def fetch_skill_artifact(
     return artifact_path
 
 
+def fetch_batch_artifacts(
+    records: list[dict[str, Any]],
+    skills_dir: Path,
+    client: httpx.Client,
+    verbose: bool = False,
+) -> int:
+    """Download SKILL.md artifacts for a batch of skills using an existing client.
+
+    Same as fetch_all_artifacts but accepts an externally managed httpx.Client,
+    making it suitable for use inside the incremental batch processing loop.
+
+    Args:
+        records: Enriched skill records for this batch.
+        skills_dir: Base directory for artifacts (e.g. Path("output/skills")).
+        client: httpx.Client to reuse (caller manages lifecycle).
+        verbose: If True, print per-skill progress to stderr.
+
+    Returns:
+        Number of SKILL.md files successfully saved.
+    """
+    saved = 0
+    for record in records:
+        skill_id = record.get("skill_id", "")
+        if not skill_id or "/" not in skill_id:
+            continue
+        slug = skill_id.split("/", 1)[1]
+        path = fetch_skill_artifact(skill_id, slug, skills_dir, client, verbose=verbose)
+        if path is not None:
+            saved += 1
+    return saved
+
+
 def fetch_all_artifacts(
     records: list[dict[str, Any]],
     skills_dir: Path,
@@ -72,8 +104,8 @@ def fetch_all_artifacts(
 ) -> int:
     """Download SKILL.md artifacts for all enriched skills.
 
-    Reuses a single httpx.Client for all requests. Skills whose SKILL.md
-    is not found (404) or that return an HTTP error are skipped with a warning.
+    Creates its own httpx.Client. For batch-level processing with an existing
+    client, use fetch_batch_artifacts() instead.
 
     Args:
         records: Enriched skill records as returned by enrich_skills().
@@ -84,18 +116,5 @@ def fetch_all_artifacts(
     Returns:
         Number of SKILL.md files successfully saved.
     """
-    saved = 0
-    total = len(records)
     with httpx.Client(timeout=30, headers=DEFAULT_HEADERS) as client:
-        for i, record in enumerate(records, start=1):
-            skill_id = record.get("skill_id", "")
-            if not skill_id or "/" not in skill_id:
-                continue
-            # slug is the portion after the first "/"
-            slug = skill_id.split("/", 1)[1]
-            if verbose:
-                print(f"  [{i}/{total}] fetching artifact: {skill_id}", file=sys.stderr)
-            path = fetch_skill_artifact(skill_id, slug, skills_dir, client, verbose=verbose)
-            if path is not None:
-                saved += 1
-    return saved
+        return fetch_batch_artifacts(records, skills_dir, client, verbose=verbose)

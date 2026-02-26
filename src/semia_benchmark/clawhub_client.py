@@ -150,6 +150,36 @@ def get_skill_detail(slug: str, client: httpx.Client | None = None) -> dict[str,
             client.close()
 
 
+def fetch_skills_page(
+    client: httpx.Client,
+    cursor: str | None = None,
+    sort: str = "updated",
+    page_limit: int = DEFAULT_PAGE_LIMIT,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Fetch one page of skills from the ClawHub list endpoint.
+
+    Args:
+        client: httpx.Client to use for the request.
+        cursor: Pagination cursor from a previous page, or None for the first page.
+        sort: Sort order (default "updated").
+        page_limit: Maximum skills per page (default 100).
+
+    Returns:
+        (items, next_cursor) where next_cursor is None when no more pages remain.
+    """
+    params: dict[str, Any] = {"sort": sort, "limit": page_limit}
+    if cursor:
+        params["cursor"] = cursor
+
+    resp = _get_with_retry(client, SKILLS_LIST_URL, params=params)
+    resp.raise_for_status()
+    data = resp.json()
+
+    items: list[dict[str, Any]] = data.get("items", [])
+    next_cursor = data.get("nextCursor") or None
+    return items, next_cursor
+
+
 def build_skill_source_url(owner_handle: str, slug: str) -> str:
     """Return the canonical ClawHub page URL for a skill.
 
