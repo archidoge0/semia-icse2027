@@ -8,20 +8,23 @@ Semia-Audit is a research toolkit for auditing AI agent skills (e.g., from OpenC
 
 | Component | Module | Description |
 |-----------|--------|-------------|
-| Benchmark Collector | `semia_benchmark` | Enumerates all OpenClaw SkillHub skills and produces `output/benchmark.csv` |
+| Benchmark Collector | `semia_benchmark` | Enumerates all OpenClaw SkillHub skills, produces `output/benchmark.csv`, and saves SKILL.md artifacts under `output/skills/` |
 | Labeler | *(planned)* | Assigns mismatch labels to collected skills |
 | Analyzer | `semia_audit` | Static analysis engine for semantic-code mismatch detection |
 
-## Benchmark CSV
+## Benchmark Outputs
 
-The Collector produces a canonical CSV at **`output/benchmark.csv`**.
+The Collector produces two types of output under `output/`:
 
-- One row per skill; columns defined in [`docs/benchmark-schema.md`](docs/benchmark-schema.md).
+**`output/benchmark.csv`** — canonical benchmark CSV (one row per skill)
 - Required columns: `skill_id`, `name`, `description`, `source_url`, `source_type`, `collected_at`.
 - Optional downstream columns (populated by Labeler): `binary_label`, `multi_label`, `label_source_url`.
 - UTF-8 encoded, comma-delimited, with header row.
+- See [`docs/benchmark-schema.md`](docs/benchmark-schema.md) for the full column reference.
 
-See [`docs/benchmark-schema.md`](docs/benchmark-schema.md) for the full column reference and validation rules.
+**`output/skills/{owner}/{slug}/SKILL.md`** — raw SKILL.md artifact per skill
+- One file per skill, fetched verbatim from the ClawHub API.
+- Skills without a SKILL.md are skipped; they still appear in the CSV.
 
 ## Quick Start
 
@@ -49,7 +52,9 @@ docs/
   benchmark-schema.md       # CSV column definitions
   benchmark-collector.md    # How to run the Collector
 output/
-  benchmark.csv      # Canonical output (git-ignored)
+  benchmark.csv      # Canonical benchmark CSV (git-ignored)
+  skills/            # SKILL.md artifacts per skill (git-ignored)
+    {owner}/{slug}/SKILL.md
 tasks/               # Task definitions
 scripts/             # Development scripts
 ```
