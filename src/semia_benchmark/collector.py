@@ -1,4 +1,5 @@
-"""Benchmark Collector: enumerate all OpenClaw SkillHub skills.
+"""Benchmark Collector: enumerate all OpenClaw SkillHub skills and produce
+the canonical benchmark CSV at output/benchmark.csv.
 
 Entry point: python -m semia_benchmark.collector [options]
 
@@ -7,23 +8,26 @@ Data source:
   No authentication required for read-only enumeration.
   Rate limits apply per-IP; the collector pages at ≤100 skills/request.
 
-Output (--format json, default):
-  A JSON file with a top-level object:
-    {
-      "collected_at": "<ISO 8601 UTC>",
-      "source": "clawhub_api",
-      "source_url": "https://clawhub.ai/api/v1/skills",
-      "skill_count": <int>,
-      "skills": [ { "slug": "...", "name": "...", "summary": "..." }, ... ]
-    }
+Pipeline (default --format csv):
+  1. Enumerate  — page through /api/v1/skills to obtain full skill list.
+  2. Enrich     — call /api/v1/skills/{slug} per skill to get owner handle.
+  3. Write CSV  — write UTF-8 comma-delimited output/benchmark.csv.
+  4. Validate   — (optional, --validate) check schema conformance.
 
-  Each skill entry uses the ClawHub slug as its stable primary key.
-  Slugs are globally unique within the ClawHub registry.
+Output contract:
+  Default path: output/benchmark.csv  (override with --output)
+  This path is the stable contract for downstream components (Labeler, Analyzer).
+
+Alternative --format json:
+  Writes a machine-readable JSON enumeration (no enrichment step) to the
+  specified --output path.  Used mainly for debugging/intermediary inspection.
 
 Usage:
   uv run python -m semia_benchmark.collector
-  uv run python -m semia_benchmark.collector --output output/skills.json
-  uv run python -m semia_benchmark.collector --output output/skills.json --verbose
+  uv run python -m semia_benchmark.collector --output output/benchmark.csv
+  uv run python -m semia_benchmark.collector --output output/benchmark.csv --validate
+  uv run python -m semia_benchmark.collector --format json --output output/skills.json
+  uv run python -m semia_benchmark.collector --snapshot-tag 2026-02-26 --verbose
 """
 
 from __future__ import annotations
@@ -38,6 +42,9 @@ from typing import Any
 import httpx
 
 from .clawhub_client import CLAWHUB_BASE, DEFAULT_HEADERS, SKILLS_LIST_URL, iter_all_skills
+from .enricher import enrich_skills
+from .validator import report_validation, validate_benchmark_csv
+from .writer import write_benchmark_csv
 
 COLLECTOR_VERSION = "0.1.0"
 
@@ -68,28 +75,91 @@ def enumerate_skills(verbose: bool = False) -> list[dict[str, Any]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Enumerate all OpenClaw SkillHub skills and write to a machine-readable list.",
+        description=(
+            "Enumerate all OpenClaw SkillHub skills and produce the canonical"
+            " benchmark CSV (default) or a JSON enumeration list."
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
     parser.add_argument(
         "--output",
-        default="output/skills.json",
-        help="Output file path (default: output/skills.json)",
+        default="output/benchmark.csv",
+        help="Output file path (default: output/benchmark.csv)",
+    )
+    parser.add_argument(
+        "--format",
+        choices=["csv", "json"],
+        default="csv",
+        help=(
+            "Output format. 'csv' runs the full enumerate→enrich→write pipeline"
+            " (default). 'json' writes an enumeration-only JSON file."
+        ),
+    )
+    parser.add_argument(
+        "--snapshot-tag",
+        default="",
+        metavar="TAG",
+        help=(
+            "Optional snapshot/run identifier written to the snapshot_tag column"
+            " (e.g. '2026-02-26'). Defaults to empty string."
+        ),
+    )
+    parser.add_argument(
+        "--validate",
+        action="store_true",
+        help=(
+            "After writing the CSV, validate it against the schema and report"
+            " any failures. Exits with code 1 if validation fails."
+            " Only meaningful with --format csv."
+        ),
     )
     parser.add_argument(
         "--verbose",
         action="store_true",
-        help="Print each discovered skill slug to stderr",
+        help="Print per-skill progress to stderr.",
     )
     args = parser.parse_args()
 
     output_path = Path(args.output)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
 
+    # -----------------------------------------------------------------------
+    # Step 1: Enumerate
+    # -----------------------------------------------------------------------
     print(f"Enumerating skills from {SKILLS_LIST_URL} ...", file=sys.stderr)
-    skills = enumerate_skills(verbose=args.verbose)
+    list_items = enumerate_skills(verbose=args.verbose)
+    print(f"  found {len(list_items)} skills.", file=sys.stderr)
 
+    # -----------------------------------------------------------------------
+    # Step 2a: CSV pipeline (enumerate → enrich → write → optional validate)
+    # -----------------------------------------------------------------------
+    if args.format == "csv":
+        collected_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        print("Enriching skills (fetching owner handles) ...", file=sys.stderr)
+        records = enrich_skills(
+            list_items,
+            collected_at=collected_at,
+            snapshot_tag=args.snapshot_tag,
+            verbose=args.verbose,
+        )
+        print(f"  enriched {len(records)} skills.", file=sys.stderr)
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        row_count = write_benchmark_csv(records, output_path)
+        print(f"Wrote {row_count} rows → {output_path}", file=sys.stderr)
+
+        if args.validate:
+            is_valid, errors = validate_benchmark_csv(output_path)
+            report_validation(output_path, errors)
+            if not is_valid:
+                sys.exit(1)
+
+        return
+
+    # -----------------------------------------------------------------------
+    # Step 2b: JSON enumeration only
+    # -----------------------------------------------------------------------
     collected_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     result: dict[str, Any] = {
         "collected_at": collected_at,
@@ -97,15 +167,16 @@ def main() -> None:
         "source": "clawhub_api",
         "source_url": SKILLS_LIST_URL,
         "clawhub_base": CLAWHUB_BASE,
-        "skill_count": len(skills),
-        "skills": skills,
+        "skill_count": len(list_items),
+        "skills": list_items,
     }
 
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as fh:
         json.dump(result, fh, indent=2, ensure_ascii=False)
 
     print(
-        f"Enumerated {len(skills)} skills → {output_path}",
+        f"Enumerated {len(list_items)} skills → {output_path}",
         file=sys.stderr,
     )
 
