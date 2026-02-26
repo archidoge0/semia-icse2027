@@ -122,13 +122,20 @@ def _run_csv_mode(args: argparse.Namespace, output_path: Path) -> None:
                         f"  [{idx}/{page_total}] enriching: {slug}",
                         file=sys.stderr,
                     )
-                record = enrich_skill(
-                    item,
-                    collected_at=collected_at,
-                    snapshot_tag=args.snapshot_tag,
-                    client=client,
-                    verbose=args.verbose,
-                )
+                try:
+                    record = enrich_skill(
+                        item,
+                        collected_at=collected_at,
+                        snapshot_tag=args.snapshot_tag,
+                        client=client,
+                        verbose=args.verbose,
+                    )
+                except httpx.HTTPError as exc:
+                    print(
+                        f"  [warn] enrichment failed for {slug}: {exc}",
+                        file=sys.stderr,
+                    )
+                    continue
                 if record is None:
                     continue
                 if record["skill_id"] in seen_ids:

@@ -43,6 +43,16 @@ _MAX_RETRIES = 5
 _RETRY_BASE_DELAY = 1.0  # seconds; doubles on each retry (exponential backoff)
 
 
+_TRANSIENT_ERRORS = (
+    httpx.RemoteProtocolError,
+    httpx.ConnectError,
+    httpx.ReadTimeout,
+    httpx.ConnectTimeout,
+    httpx.WriteTimeout,
+    httpx.PoolTimeout,
+)
+
+
 def _get_with_retry(
     client: httpx.Client,
     url: str,
@@ -50,25 +60,32 @@ def _get_with_retry(
     max_retries: int = _MAX_RETRIES,
     base_delay: float = _RETRY_BASE_DELAY,
 ) -> httpx.Response:
-    """GET ``url`` with exponential backoff on transient 5xx responses.
+    """GET ``url`` with exponential backoff on transient errors.
 
-    Retries up to ``max_retries`` times when the server responds with a 5xx
-    status code (e.g. the transient 500 ClawHub returns on cursor pagination).
-    Raises ``httpx.HTTPStatusError`` if all retries are exhausted or a non-5xx
-    error is returned.
+    Retries on:
+      - HTTP 5xx responses (e.g. transient 500 on cursor pagination)
+      - Connection-level errors (disconnect, timeout, pool exhaustion)
+
+    Raises the underlying exception if all retries are exhausted.
     """
     delay = base_delay
+    last_exc: Exception | None = None
     for attempt in range(max_retries + 1):
-        resp = client.get(url, params=params)
-        if resp.status_code < 500:
-            # 2xx, 3xx, 4xx — don't retry
-            return resp
-        if attempt == max_retries:
-            # Final attempt failed; raise so callers see the error
-            resp.raise_for_status()
+        try:
+            resp = client.get(url, params=params)
+            if resp.status_code < 500:
+                return resp
+            if attempt == max_retries:
+                resp.raise_for_status()
+            last_exc = None
+        except _TRANSIENT_ERRORS as exc:
+            last_exc = exc
+            if attempt == max_retries:
+                raise
         time.sleep(delay)
         delay *= 2
-    # Unreachable, but satisfies type checkers
+    if last_exc is not None:
+        raise last_exc
     return resp  # type: ignore[return-value]
 
 
