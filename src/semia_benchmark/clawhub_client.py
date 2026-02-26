@@ -8,10 +8,17 @@ API base: https://clawhub.ai
 Key endpoints used:
   GET /api/v1/skills          — paginated list of all public skills
   GET /api/v1/skills/{slug}   — full detail for one skill (includes owner handle)
+
+Known API quirks:
+  - Requires User-Agent header: Convex backend returns 500 without it.
+  - Cursor pagination may transiently return 500 on subsequent pages. This is a
+    server-side bug; retry with exponential backoff resolves it in practice.
+  - sort=trending ignores cursor; use sort=updated (default) for stable pagination.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -31,6 +38,39 @@ DEFAULT_HEADERS = {
     "Accept": "application/json",
 }
 
+# Retry configuration for transient 5xx errors.
+_MAX_RETRIES = 5
+_RETRY_BASE_DELAY = 1.0  # seconds; doubles on each retry (exponential backoff)
+
+
+def _get_with_retry(
+    client: httpx.Client,
+    url: str,
+    params: dict[str, Any] | None = None,
+    max_retries: int = _MAX_RETRIES,
+    base_delay: float = _RETRY_BASE_DELAY,
+) -> httpx.Response:
+    """GET ``url`` with exponential backoff on transient 5xx responses.
+
+    Retries up to ``max_retries`` times when the server responds with a 5xx
+    status code (e.g. the transient 500 ClawHub returns on cursor pagination).
+    Raises ``httpx.HTTPStatusError`` if all retries are exhausted or a non-5xx
+    error is returned.
+    """
+    delay = base_delay
+    for attempt in range(max_retries + 1):
+        resp = client.get(url, params=params)
+        if resp.status_code < 500:
+            # 2xx, 3xx, 4xx — don't retry
+            return resp
+        if attempt == max_retries:
+            # Final attempt failed; raise so callers see the error
+            resp.raise_for_status()
+        time.sleep(delay)
+        delay *= 2
+    # Unreachable, but satisfies type checkers
+    return resp  # type: ignore[return-value]
+
 
 def iter_all_skills(
     sort: str = "updated",
@@ -38,6 +78,9 @@ def iter_all_skills(
     client: httpx.Client | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield every public skill from ClawHub by paginating the list endpoint.
+
+    Handles transient 5xx errors (e.g. 500 on cursor pagination) with
+    exponential backoff (up to 5 retries, starting at 1 s, doubling each time).
 
     Args:
         sort: Sort order for skills. One of: updated, downloads, stars,
@@ -60,7 +103,7 @@ def iter_all_skills(
             if cursor:
                 params["cursor"] = cursor
 
-            resp = client.get(SKILLS_LIST_URL, params=params)
+            resp = _get_with_retry(client, SKILLS_LIST_URL, params=params)
             resp.raise_for_status()
             data = resp.json()
 
@@ -79,7 +122,8 @@ def iter_all_skills(
 def get_skill_detail(slug: str, client: httpx.Client | None = None) -> dict[str, Any] | None:
     """Fetch full detail for a single skill by slug, including owner handle.
 
-    Returns None if the skill is not found (404).
+    Returns None if the skill is not found (404). Retries transient 5xx errors
+    with exponential backoff.
 
     Args:
         slug: The globally unique skill slug (e.g. "english-tutor").
@@ -96,7 +140,7 @@ def get_skill_detail(slug: str, client: httpx.Client | None = None) -> dict[str,
 
     try:
         url = SKILL_DETAIL_URL.format(slug=slug)
-        resp = client.get(url)
+        resp = _get_with_retry(client, url)
         if resp.status_code == 404:
             return None
         resp.raise_for_status()
