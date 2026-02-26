@@ -29,11 +29,11 @@ See [`docs/benchmark-schema.md`](docs/benchmark-schema.md) for the full column r
 # Install dependencies
 uv sync
 
-# Run the Benchmark Collector
+# Run the Benchmark Collector (produces output/benchmark.csv)
 uv run python -m semia_benchmark.collector --output output/benchmark.csv
 
-# Validate the produced CSV
-uv run python -m semia_benchmark.validator output/benchmark.csv
+# Run and validate in one step
+uv run python -m semia_benchmark.collector --output output/benchmark.csv --validate
 ```
 
 See [`docs/benchmark-collector.md`](docs/benchmark-collector.md) for detailed usage instructions.
