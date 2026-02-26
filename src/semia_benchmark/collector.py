@@ -1,5 +1,6 @@
 """Benchmark Collector: enumerate all OpenClaw SkillHub skills and produce
-the canonical benchmark CSV at output/benchmark.csv.
+the canonical benchmark CSV at output/benchmark.csv plus SKILL.md artifacts
+under output/skills/.
 
 Entry point: python -m semia_benchmark.collector [options]
 
@@ -12,11 +13,14 @@ Pipeline (default --format csv):
   1. Enumerate  — page through /api/v1/skills to obtain full skill list.
   2. Enrich     — call /api/v1/skills/{slug} per skill to get owner handle.
   3. Write CSV  — write UTF-8 comma-delimited output/benchmark.csv.
-  4. Validate   — (optional, --validate) check schema conformance.
+  4. Artifacts  — download SKILL.md per skill to output/skills/{owner}/{slug}/SKILL.md.
+  5. Validate   — (optional, --validate) check schema conformance.
 
 Output contract:
-  Default path: output/benchmark.csv  (override with --output)
-  This path is the stable contract for downstream components (Labeler, Analyzer).
+  Default CSV path: output/benchmark.csv  (override with --output)
+  Default SKILL artifact dir: output/skills  (override with --skills-dir)
+  Use --no-artifacts to skip SKILL.md downloading.
+  These paths are the stable contract for downstream components (Labeler, Analyzer).
 
 Alternative --format json:
   Writes a machine-readable JSON enumeration (no enrichment step) to the
@@ -26,6 +30,7 @@ Usage:
   uv run python -m semia_benchmark.collector
   uv run python -m semia_benchmark.collector --output output/benchmark.csv
   uv run python -m semia_benchmark.collector --output output/benchmark.csv --validate
+  uv run python -m semia_benchmark.collector --no-artifacts
   uv run python -m semia_benchmark.collector --format json --output output/skills.json
   uv run python -m semia_benchmark.collector --snapshot-tag 2026-02-26 --verbose
 """
@@ -41,6 +46,7 @@ from typing import Any
 
 import httpx
 
+from .artifacts import fetch_all_artifacts
 from .clawhub_client import CLAWHUB_BASE, DEFAULT_HEADERS, SKILLS_LIST_URL, iter_all_skills
 from .enricher import enrich_skills
 from .validator import report_validation, validate_benchmark_csv
@@ -106,6 +112,24 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--skills-dir",
+        default="output/skills",
+        metavar="DIR",
+        help=(
+            "Directory under which SKILL.md artifacts are saved."
+            " Layout: DIR/{owner}/{slug}/SKILL.md"
+            " (default: output/skills)"
+        ),
+    )
+    parser.add_argument(
+        "--no-artifacts",
+        action="store_true",
+        help=(
+            "Skip downloading SKILL.md artifacts. By default the collector"
+            " saves one SKILL.md per skill under --skills-dir."
+        ),
+    )
+    parser.add_argument(
         "--validate",
         action="store_true",
         help=(
@@ -148,6 +172,12 @@ def main() -> None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         row_count = write_benchmark_csv(records, output_path)
         print(f"Wrote {row_count} rows → {output_path}", file=sys.stderr)
+
+        if not args.no_artifacts:
+            skills_dir = Path(args.skills_dir)
+            print(f"Downloading SKILL.md artifacts → {skills_dir} ...", file=sys.stderr)
+            artifact_count = fetch_all_artifacts(records, skills_dir, verbose=args.verbose)
+            print(f"  saved {artifact_count} SKILL.md artifacts.", file=sys.stderr)
 
         if args.validate:
             is_valid, errors = validate_benchmark_csv(output_path)

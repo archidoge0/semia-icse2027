@@ -29,3 +29,11 @@ DEFAULT_HEADERS = {
 - Canonical web page: `https://clawhub.ai/{owner_handle}/{slug}`
 - Slugs are globally unique; `owner/slug` is the full canonical identifier.
 - The list API does NOT return owner info — use `GET /api/v1/skills/{slug}` for it.
+
+## SKILL Artifact Download
+
+- `artifacts.py` downloads SKILL.md per skill via `GET /api/v1/skills/{slug}/file?path=SKILL.md`
+- Saved to `output/skills/{owner}/{slug}/SKILL.md` (mirrors `skill_id = owner/slug`)
+- `fetch_all_artifacts(records, skills_dir, verbose)` is called by `collector.py` after writing CSV
+- Skippable via `--no-artifacts` flag on the collector CLI
+- 404 for SKILL.md is treated as a warning (not an error); skill is skipped
