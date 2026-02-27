@@ -11,7 +11,7 @@ The **Benchmark Labeler** is the second agent in the Semia-Audit benchmark pipel
 - Read the Collector’s benchmark CSV and, for each skill, search for **human-sourced** evidence of security risk (GitHub Issues, OpenClaw official messages, public reports).
 - Assign a **binary label**: has_risk (true/false) based on whether such evidence exists; record **source URLs** for every label (e.g., issue link, report link).
 - Assign **multi-labels** (risk categories) when evidence describes the kind of risk; derive categories from natural language in issues/reports (e.g., “privilege escalation”, “data leak”). All multi-labels in this agent come from human-written text, not from AI execution.
-- Output labeled artifacts under **`output/skill_labels/<skill_id>/`** (one folder per skill, mirroring `output/skills`): **label.json** (binary_label, multi_label, annotation_source) and **context.json** (source, github_issue_link, keyword, reason), so that Checker and the paper can consume them.
+- Output labeled artifacts under **`output/skill_labels/<skill_id>/`** (one folder per skill, mirroring `output/skills`): **label.json** (binary_label, multi_labels, annotation_source) and **context.json** (source, github_issue_link, keyword, reason), so that Checker and the paper can consume them.
 - Ensure every label has **traceable provenance** (which URL or document supports the label) for citation in the paper.
 
 ## Repository layout and pipeline file locations
@@ -30,7 +30,7 @@ Layout mirrors **output/skills**: one directory per skill, path = `output/skill_
 ### label.json
 
 - **binary_label** — boolean or string: `true` / `"1"` (has_risk) or `false` / `"0"` (no_known_risk).
-- **multi_label** — array of strings: risk categories (e.g. `["privilege_escalation", "data_leak"]`); empty array when no_known_risk.
+- **multi_labels** — array of strings: risk categories (e.g. `["privilege_escalation", "data_leak"]`); empty array when no_known_risk.
 - **annotation_source** — string: `"human"` (human-sourced evidence: GitHub Issues, official messages, reports) or `"ai"` (from Benchmark Tester / agent execution). The Labeler agent only writes `"human"`.
 
 ### context.json
@@ -74,7 +74,7 @@ Additional context fields (e.g. issue title snippet, report URL) may be added as
 **Description:** As a downstream consumer, I need each skill to have a binary label (has_risk / no_known_risk) and, when has_risk is true, one or more multi-labels (risk categories), each tied to at least one source URL.
 
 **Acceptance Criteria:**
-- [ ] For each skill, output is written under **`output/skill_labels/<skill_id>/`** with **label.json** (binary_label, multi_label, annotation_source) and **context.json** (source, github_issue_link, keyword, reason).
+- [ ] For each skill, output is written under **`output/skill_labels/<skill_id>/`** with **label.json** (binary_label, multi_labels, annotation_source) and **context.json** (source, github_issue_link, keyword, reason).
 - [ ] binary_label is true only when at least one human source (issue, official message, or report) indicates risk; otherwise false (or no_known_risk).
 - [ ] multi_labels are derived from the natural language of those sources (e.g., “privilege escalation”, “arbitrary file write”); categories need not be normalized yet (Checker will later map them to ≤10 taxonomy categories).
 - [ ] Every has_risk skill has at least one source URL recorded in context.json (e.g., github_issue_link); reason field provides short rationale.
@@ -91,7 +91,7 @@ Additional context fields (e.g. issue title snippet, report URL) may be added as
 
 ## Functional Requirements
 
-- FR-1: The Labeler MUST read the Collector’s benchmark CSV and produce per-skill output under **`output/skill_labels/<skill_id>/`** with label.json (binary_label, multi_label, annotation_source) and context.json (source, github_issue_link, keyword, reason) for every skill.
+- FR-1: The Labeler MUST read the Collector’s benchmark CSV and produce per-skill output under **`output/skill_labels/<skill_id>/`** with label.json (binary_label, multi_labels, annotation_source) and context.json (source, github_issue_link, keyword, reason) for every skill.
 - FR-2: Binary labels MUST be based only on human-sourced evidence (GitHub Issues, OpenClaw official messages, or public reports); no AI execution in this agent.
 - FR-3: Every “has_risk” label MUST have at least one associated source URL stored in context.json (e.g., github_issue_link) for citation.
 - FR-4: Multi-labels MUST be derived from the natural language of the same human sources (issues, reports, official messages).

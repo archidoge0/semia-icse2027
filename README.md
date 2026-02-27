@@ -18,7 +18,7 @@ The Collector produces two types of output under `output/`:
 
 **`output/benchmark.csv`** — canonical benchmark CSV (one row per skill)
 - Required columns: `skill_id`, `name`, `description`, `source_url`, `source_type`, `collected_at`.
-- Optional downstream columns (populated by Labeler): `binary_label`, `multi_label`, `label_source_url`.
+- Optional downstream columns (populated by Labeler): `binary_label`, `multi_labels`, `label_source_url`.
 - UTF-8 encoded, comma-delimited, with header row.
 - See [`docs/benchmark-schema.md`](docs/benchmark-schema.md) for the full column reference.
 

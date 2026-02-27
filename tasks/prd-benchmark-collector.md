@@ -32,7 +32,7 @@ The **Benchmark Collector** is the first agent in the Semia-Audit benchmark pipe
 **Acceptance Criteria:**
 - [ ] Schema document (e.g., `docs/benchmark-schema.md` or inline in this repo) lists every column name, type, and meaning.
 - [ ] At minimum, columns include: skill_id, name, description, source_url, source_type, collected_at (ISO date), and any fields needed for provenance (e.g., registry_version or snapshot_ref).
-- [ ] Schema allows optional columns for downstream use (e.g., placeholder columns for binary_label, multi_label, label_source_url) without requiring the Collector to fill them.
+- [ ] Schema allows optional columns for downstream use (e.g., placeholder columns for binary_label, multi_labels, label_source_url) without requiring the Collector to fill them.
 - [ ] README or doc explains how to interpret the CSV and where it is produced (e.g., `output/benchmark.csv`).
 
 ### US-002: Implement SkillHub enumeration (list all skills)
