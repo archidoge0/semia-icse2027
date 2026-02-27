@@ -8,15 +8,17 @@ resources/clawhub_htmls/clawhub_steipete_gog.html.
 
 URL https://clawhub.ai/steipete/gog → resources/clawhub_htmls/clawhub_steipete_gog.html
 断点续传: 已存在的 HTML 文件会跳过。
+并发: 默认 6 个 worker 并行抓取 (--workers).
 
 Usage:
-    uv run python scripts/crawl_clawhub_htmls.py [--html-dir DIR] [--limit N] [--delay SEC]
+    uv run python scripts/crawl_clawhub_htmls.py [--html-dir DIR] [--limit N] [--workers W]
     First run: uv run playwright install chromium
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import csv
 import sys
 import time
@@ -26,6 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SKILLS_CSV = REPO_ROOT / "output" / "benchmark_root.csv"
 DEFAULT_HTML_DIR = REPO_ROOT / "resources" / "clawhub_htmls"
 CLAWHUB_BASE = "https://clawhub.ai"
+DEFAULT_WORKERS = 6
 
 # Selector that appears when the skill page is fully rendered (SSR-like content)
 CONTENT_READY_SELECTOR = ".skill-detail-stack, .scan-results-panel, .skill-hero"
@@ -73,6 +76,90 @@ def get_skill_ids_from_fs(skills_dir: Path) -> list[str]:
     return sorted(ids)
 
 
+async def fetch_one(
+    page: object,
+    skill_id: str,
+    html_dir: Path,
+    headless: bool,
+) -> tuple[str, bool, str | None]:
+    """Fetch one skill page; return (skill_id, ok, error_message)."""
+    url = skill_url(skill_id)
+    path = html_dir / skill_id_to_filename(skill_id)
+    try:
+        await page.goto(url, wait_until="domcontentloaded")
+        await page.wait_for_selector(CONTENT_READY_SELECTOR, timeout=CONTENT_WAIT_TIMEOUT_MS)
+        await asyncio.sleep(2)
+        deadline = time.monotonic() + POLL_MAX_SEC
+        while time.monotonic() < deadline:
+            try:
+                loc = page.locator(POLL_SIGNATURE_SELECTOR).first
+                if await loc.is_visible():
+                    break
+            except Exception:
+                pass
+            await asyncio.sleep(POLL_INTERVAL_SEC)
+        else:
+            pass  # still save below
+        html = await page.content()
+        path.write_text(html, encoding="utf-8")
+        return (skill_id, True, None)
+    except Exception as e:
+        return (skill_id, False, str(e))
+
+
+async def worker(
+    worker_id: int,
+    queue: asyncio.Queue[str | None],
+    html_dir: Path,
+    headless: bool,
+    browser: object,
+    done_count: list[int],
+    total: int,
+) -> None:
+    """Consume skill_ids from queue and fetch each with a dedicated page."""
+    page = await browser.new_page()
+    page.set_default_timeout(CONTENT_WAIT_TIMEOUT_MS + 5_000)
+    try:
+        while True:
+            skill_id = await queue.get()
+            if skill_id is None:
+                queue.task_done()
+                break
+            try:
+                _, ok, err = await fetch_one(page, skill_id, html_dir, headless)
+                if not ok and err:
+                    print(f"Error {skill_id}: {err}", file=sys.stderr)
+            finally:
+                done_count[0] += 1
+                if done_count[0] % 50 == 0:
+                    print(f"Fetched {done_count[0]}/{total} ...", file=sys.stderr)
+                queue.task_done()
+    finally:
+        await page.close()
+
+
+async def run_async(to_fetch: list[str], html_dir: Path, workers: int, headless: bool) -> None:
+    from playwright.async_api import async_playwright
+
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+    for sid in to_fetch:
+        await queue.put(sid)
+    for _ in range(workers):
+        await queue.put(None)
+
+    done_count: list[int] = [0]
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=headless)
+        try:
+            tasks = [
+                asyncio.create_task(worker(i, queue, html_dir, headless, browser, done_count, len(to_fetch)))
+                for i in range(workers)
+            ]
+            await asyncio.gather(*tasks)
+        finally:
+            await browser.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Fetch ClawHub skill pages with Playwright and save rendered HTML (resume by skipping existing)"
@@ -96,7 +183,13 @@ def main() -> None:
         help="Fallback: scan this dir for skill_ids if --skills-csv is empty",
     )
     parser.add_argument("--limit", type=int, default=0, metavar="N", help="Fetch at most N skills (0 = no limit)")
-    parser.add_argument("--delay", type=float, default=1.0, metavar="SEC", help="Delay between requests (default: 1.0)")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        metavar="W",
+        help=f"Number of concurrent workers (default: {DEFAULT_WORKERS})",
+    )
     parser.add_argument("--no-resume", action="store_true", help="Re-fetch all (overwrite existing HTML)")
     parser.add_argument("--headless", action="store_true", default=True, help="Run browser headless (default: True)")
     args = parser.parse_args()
@@ -123,48 +216,11 @@ def main() -> None:
         sys.exit(0)
     if len(to_fetch) < len(all_skill_ids):
         print(f"Resume: {len(all_skill_ids) - len(to_fetch)} existing, {len(to_fetch)} to fetch.", file=sys.stderr)
+    print(f"Workers: {args.workers}, to fetch: {len(to_fetch)}", file=sys.stderr)
 
-    from playwright.sync_api import sync_playwright
+    asyncio.run(run_async(to_fetch, args.html_dir, args.workers, args.headless))
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=args.headless)
-        try:
-            page = browser.new_page()
-            page.set_default_timeout(CONTENT_WAIT_TIMEOUT_MS + 5_000)
-            for i, skill_id in enumerate(to_fetch):
-                if i > 0 and args.delay > 0:
-                    time.sleep(args.delay)
-                path = args.html_dir / skill_id_to_filename(skill_id)
-                url = skill_url(skill_id)
-                try:
-                    page.goto(url, wait_until="domcontentloaded")
-                    page.wait_for_selector(CONTENT_READY_SELECTOR, timeout=CONTENT_WAIT_TIMEOUT_MS)
-                    # Brief wait for any late-rendered bits (e.g. scan panel text)
-                    time.sleep(2)
-                    # Poll every 0.5s for signature content to ensure HTML is fully loaded
-                    deadline = time.monotonic() + POLL_MAX_SEC
-                    while time.monotonic() < deadline:
-                        try:
-                            if page.locator(POLL_SIGNATURE_SELECTOR).first.is_visible():
-                                break
-                        except Exception:
-                            pass
-                        time.sleep(POLL_INTERVAL_SEC)
-                    else:
-                        print(f"Warning: signature not found within {POLL_MAX_SEC}s for {skill_id}", file=sys.stderr)
-                except Exception as e:
-                    print(f"Wait error {skill_id}: {e}", file=sys.stderr)
-                try:
-                    html = page.content()
-                    path.write_text(html, encoding="utf-8")
-                except Exception as e:
-                    print(f"Write error {skill_id}: {e}", file=sys.stderr)
-                if (i + 1) % 100 == 0:
-                    print(f"Fetched {i + 1}/{len(to_fetch)} ...", file=sys.stderr)
-        finally:
-            browser.close()
-
-    print(f"Saved {len(to_fetch)} HTML files to {args.html_dir}.")
+    print(f"Saved up to {len(to_fetch)} HTML files to {args.html_dir}.")
 
 
 if __name__ == "__main__":
