@@ -52,7 +52,8 @@ def parse_vt_from_html(html: str) -> dict[str, str]:
 
     conf_span = soup.find("span", class_="scan-result-confidence")
     if conf_span:
-        out["vt_confidence"] = (conf_span.get_text() or "").strip()
+        raw = (conf_span.get_text() or "").strip()
+        out["vt_confidence"] = re.sub(r"\s*confidence$", "", raw, flags=re.IGNORECASE)
 
     detail_btn = soup.find("button", class_="analysis-detail-header")
     if detail_btn:

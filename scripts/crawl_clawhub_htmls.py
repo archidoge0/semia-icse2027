@@ -7,8 +7,9 @@ then save document HTML so output matches browser-saved pages like
 resources/clawhub_htmls/clawhub_steipete_gog.html.
 
 URL https://clawhub.ai/steipete/gog → resources/clawhub_htmls/clawhub_steipete_gog.html
-断点续传: 已存在的 HTML 文件会跳过。
-并发: 默认 6 个 worker 并行抓取 (--workers).
+Resume: existing HTML files are skipped automatically.
+Concurrency: default 6 parallel workers (--workers).
+Auto-retry: restarts on browser crash up to --max-retries times (default 50).
 
 Usage:
     uv run python scripts/crawl_clawhub_htmls.py [--html-dir DIR] [--limit N] [--workers W]
@@ -192,6 +193,13 @@ def main() -> None:
     )
     parser.add_argument("--no-resume", action="store_true", help="Re-fetch all (overwrite existing HTML)")
     parser.add_argument("--headless", action="store_true", default=True, help="Run browser headless (default: True)")
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=50,
+        metavar="R",
+        help="Auto-restart on browser crash up to R times (default: 50, 0 = no retry)",
+    )
     args = parser.parse_args()
 
     all_skill_ids = get_skill_ids_from_csv(args.skills_csv)
@@ -205,22 +213,37 @@ def main() -> None:
         all_skill_ids = all_skill_ids[: args.limit]
 
     args.html_dir.mkdir(parents=True, exist_ok=True)
-    to_fetch = []
-    for sid in all_skill_ids:
-        path = args.html_dir / skill_id_to_filename(sid)
-        if args.no_resume or not path.exists():
-            to_fetch.append(sid)
 
-    if not to_fetch:
-        print(f"All {len(all_skill_ids)} HTML files already exist in {args.html_dir}.", file=sys.stderr)
-        sys.exit(0)
-    if len(to_fetch) < len(all_skill_ids):
-        print(f"Resume: {len(all_skill_ids) - len(to_fetch)} existing, {len(to_fetch)} to fetch.", file=sys.stderr)
-    print(f"Workers: {args.workers}, to fetch: {len(to_fetch)}", file=sys.stderr)
+    for attempt in range(1, args.max_retries + 2):  # +2: first run + max_retries
+        to_fetch = []
+        for sid in all_skill_ids:
+            path = args.html_dir / skill_id_to_filename(sid)
+            if args.no_resume or not path.exists():
+                to_fetch.append(sid)
 
-    asyncio.run(run_async(to_fetch, args.html_dir, args.workers, args.headless))
+        if not to_fetch:
+            print(f"All {len(all_skill_ids)} HTML files already exist in {args.html_dir}.", file=sys.stderr)
+            break
 
-    print(f"Saved up to {len(to_fetch)} HTML files to {args.html_dir}.")
+        if len(to_fetch) < len(all_skill_ids):
+            print(f"Resume: {len(all_skill_ids) - len(to_fetch)} existing, {len(to_fetch)} to fetch.", file=sys.stderr)
+        if attempt > 1:
+            print(f"=== Retry {attempt - 1}/{args.max_retries} ===", file=sys.stderr)
+        print(f"Workers: {args.workers}, to fetch: {len(to_fetch)}", file=sys.stderr)
+
+        try:
+            asyncio.run(run_async(to_fetch, args.html_dir, args.workers, args.headless))
+            print(f"Saved up to {len(to_fetch)} HTML files to {args.html_dir}.")
+            break
+        except Exception as exc:
+            file_count = len(list(args.html_dir.glob("clawhub_*.html")))
+            print(f"Crashed ({exc.__class__.__name__}): {exc}", file=sys.stderr)
+            print(f"HTML files so far: {file_count}", file=sys.stderr)
+            if attempt - 1 >= args.max_retries:
+                print(f"Exhausted {args.max_retries} retries.", file=sys.stderr)
+                sys.exit(1)
+            print("Sleeping 10s before restart...", file=sys.stderr)
+            time.sleep(10)
 
 
 if __name__ == "__main__":
