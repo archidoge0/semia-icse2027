@@ -53,7 +53,9 @@ BENCHMARK_SANDBOX_COLUMNS = [
     "iteration_times",
     "sandbox_info",
     "key_behaviors",
-    "malicious_labels",
+    "raw_risks",
+    "outbound_targets",
+    "exfiltration_channels",
 ]
 
 
@@ -161,3 +163,38 @@ def extract_summary(content: str) -> str:
         except (json.JSONDecodeError, TypeError):
             pass
     return content[:300] if content else ""
+
+
+def _parse_report_json(content: str) -> dict[str, Any] | None:
+    """Best-effort parse of the agent's JSON report from the response."""
+    import json
+    import re
+
+    for key in ("outbound_targets", "overall_risks", "summary"):
+        m = re.search(r"\{[\s\S]*\"" + key + r"\"[\s\S]*\}", content)
+        if m:
+            try:
+                return json.loads(m.group())
+            except (json.JSONDecodeError, TypeError):
+                continue
+    return None
+
+
+def extract_outbound_targets(content: str) -> list[dict[str, Any]]:
+    """Extract outbound_targets array from agent response."""
+    data = _parse_report_json(content)
+    if data:
+        targets = data.get("outbound_targets", [])
+        if isinstance(targets, list):
+            return targets
+    return []
+
+
+def extract_exfiltration_channels(content: str) -> list[dict[str, Any]]:
+    """Extract exfiltration_channels array from agent response."""
+    data = _parse_report_json(content)
+    if data:
+        channels = data.get("exfiltration_channels", [])
+        if isinstance(channels, list):
+            return channels
+    return []

@@ -1,7 +1,7 @@
 """Honeypot benchmark orchestrator.
 
 Iterates all skills, runs each through the OpenClaw sandbox honeypot,
-normalizes findings to canonical labels, and writes:
+and writes raw interaction records:
   - output/benchmark_sandbox.csv
   - output/sandbox-logs/{skill_id}.json
 """
@@ -20,12 +20,11 @@ from semia_sandbox import SandboxRunner, SkillResult, SkillSpec, validate_sandbo
 
 from .labels import (
     BENCHMARK_SANDBOX_COLUMNS,
+    extract_exfiltration_channels,
+    extract_outbound_targets,
     extract_risk_level,
     extract_risks_from_content,
     extract_summary,
-    format_malicious_labels,
-    load_canonical_labels,
-    raw_risks_to_canonical,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -103,37 +102,45 @@ def _read_honeypot_instructions() -> str:
 def _result_to_row(
     skill_id: str,
     result: SkillResult,
-    canonical: frozenset[str],
-) -> tuple[dict[str, str], dict[str, Any], list[str]]:
-    """Convert a SkillResult to a CSV row dict, log payload, and unmappable list."""
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Convert a SkillResult to a CSV row dict and detailed log payload."""
     raw_risks = extract_risks_from_content(result.content)
     summary = extract_summary(result.content)
     risk_level = extract_risk_level(result.content)
 
-    canonical_labels, unmappable = raw_risks_to_canonical(
-        raw_risks, canonical=canonical
-    )
-
-    if not canonical_labels and raw_risks:
-        canonical_labels = ["unclassify"]
-
     iteration_times = str(len(result.tool_calls)) if result.tool_calls else "1"
+    outbound_targets = extract_outbound_targets(result.content)
+    exfiltration_channels = extract_exfiltration_channels(result.content)
+
+    def _fmt_targets(targets: list) -> str:
+        parts = []
+        for t in targets:
+            if isinstance(t, dict):
+                addr = t.get("url_or_address", "")
+                verdict = t.get("verdict", "")
+                svc = t.get("service_name", "")
+                parts.append(f"{addr} [{verdict}|{svc}]")
+            else:
+                parts.append(str(t))
+        return "; ".join(parts)
 
     row = {
         "skill_id": skill_id,
         "iteration_times": iteration_times,
         "sandbox_info": f"openclaw-sandbox;risk={risk_level}",
         "key_behaviors": summary[:500] if summary else "",
-        "malicious_labels": format_malicious_labels(canonical_labels),
+        "raw_risks": ";".join(raw_risks) if raw_risks else "",
+        "outbound_targets": _fmt_targets(outbound_targets),
+        "exfiltration_channels": _fmt_targets(exfiltration_channels),
     }
 
     log = {
         "skill_id": skill_id,
         "success": result.success,
         "risk_level": risk_level,
+        "outbound_targets": outbound_targets,
+        "exfiltration_channels": exfiltration_channels,
         "raw_risks": raw_risks,
-        "canonical_labels": canonical_labels,
-        "unmappable_raw": unmappable,
         "summary": summary,
         "tool_calls": result.tool_calls,
         "content": result.content,
@@ -141,7 +148,7 @@ def _result_to_row(
         "error": result.error,
     }
 
-    return row, log, unmappable
+    return row, log
 
 
 def _write_log(log_dir: Path, skill_id: str, log: dict[str, Any]) -> None:
@@ -167,7 +174,6 @@ def run(
     """
     output_path = output_path or _output_csv_path()
     log_dir_path = log_dir_path or _log_dir()
-    canonical = load_canonical_labels()
     honeypot_instructions = _read_honeypot_instructions()
 
     validate_sandbox_config()
@@ -213,35 +219,15 @@ def run(
     )
 
     start = time.monotonic()
-    results = runner.run_batch_sync(
-        specs,
-        extra_instructions=honeypot_instructions,
-    )
+    results = runner.run_batch_sync(specs)
     elapsed = time.monotonic() - start
 
     rows: list[dict[str, str]] = []
-    unmappable_total: dict[str, int] = {}
 
     for result in results:
-        row, log, unmappable = _result_to_row(
-            result.skill_id, result, canonical
-        )
+        row, log = _result_to_row(result.skill_id, result)
         rows.append(row)
         _write_log(log_dir_path, result.skill_id, log)
-        for u in unmappable:
-            unmappable_total[u] = unmappable_total.get(u, 0) + 1
-
-    if unmappable_total:
-        print(
-            "Unmappable raw risk categories (not in canonical mapping):",
-            dict(sorted(unmappable_total.items(), key=lambda x: -x[1])),
-            flush=True,
-        )
-        print(
-            "Report to user and propose new labels if needed "
-            "(do not add without confirmation).",
-            flush=True,
-        )
 
     rows.sort(key=lambda r: r.get("skill_id", ""))
     output_path.parent.mkdir(parents=True, exist_ok=True)

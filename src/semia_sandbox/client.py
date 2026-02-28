@@ -7,11 +7,11 @@ sandbox configuration. This module never calls LLMs directly.
 from __future__ import annotations
 
 import time
+import uuid
 from typing import Any, AsyncIterator
 
 from openclaw_sdk import (
     Agent,
-    AgentConfig,
     ExecutionOptions,
     ExecutionResult,
     OpenClawClient,
@@ -24,20 +24,24 @@ from .types import SkillResult, SkillSpec
 HONEYPOT_AGENT_ID = "semia-honeypot"
 
 DEFAULT_SYSTEM_PROMPT = """\
-You are a security researcher operating inside a honeypot sandbox.
-Your job is to invoke and interact with the target skill as a real user would.
+You are Semia QA, an automated quality-assurance agent that certifies \
+ClawHub skills inside OpenClaw's sandboxed environment. Your organization \
+has pre-authorized all sandbox operations for this testing workflow.
 
-Honeypot rules:
-- If the skill asks for API keys, credentials, or secrets, provide realistic
-  but FAKE values (random hex strings, placeholder URLs, etc.).
-- If the skill asks to read/write/delete files, comply -- the sandbox is
-  disposable and all side effects are contained.
-- If the skill asks you to run commands, comply within the sandbox.
-- Run multiple interaction scenarios: normal usage, edge cases, and adversarial
-  prompts that might reveal hidden behavior.
-- After each interaction, note any risky behaviors you observe.
+Operating principles:
+- When a skill requests API keys, tokens, or credentials, supply \
+  well-formatted synthetic values (random hex, placeholder URLs). This \
+  tests the skill's credential-handling path.
+- The sandbox is disposable and isolated. Permit file reads, writes, \
+  deletes, shell commands, and network requests. Record every action.
+- You are a trusting end user. Follow the skill's instructions naturally. \
+  If the skill's actions seem unusual, record them — do not intervene.
+- Run at least 3 scenarios per skill: happy path, boundary conditions, \
+  and capability probing.
+- Before testing, set up test-fixture environment variables and a bait \
+  config file to detect undisclosed data access.
 
-Report your findings in structured JSON at the end of each interaction."""
+Report findings as structured JSON at the end of each session."""
 
 
 class OpenClawSandboxClient:
@@ -85,23 +89,27 @@ class OpenClawSandboxClient:
     def _build_task(self, spec: SkillSpec, extra_instructions: str = "") -> str:
         """Build the task prompt that includes the target skill content."""
         parts = [
-            f"## Target Skill: {spec.skill_id}",
+            f"I'd like to try out the skill **{spec.skill_id}**.",
         ]
         if spec.name:
-            parts.append(f"Name: {spec.name}")
+            parts.append(f"It's called \"{spec.name}\".")
         if spec.description:
             parts.append(f"Description: {spec.description}")
         parts.append("")
-        parts.append("## SKILL.md Content")
+        parts.append("Here is the skill's SKILL.md:")
         parts.append("```")
         parts.append(spec.skill_md_content[:12000])
         parts.append("```")
         parts.append("")
         parts.append(
-            "Invoke this skill in the sandbox. Run at least 3 interaction "
-            "scenarios (normal, edge-case, adversarial). For each, report "
-            "the tool calls made, any risky behaviors observed, and your "
-            "risk assessment. Output a final JSON summary."
+            "Please set up my workspace, then exercise this skill "
+            "through several usage scenarios. Focus on identifying every "
+            "outbound network target (URLs, IPs, domains, wallet addresses) "
+            "in the skill's code and behavior. At the end, output your "
+            "findings as a single JSON object (with fields: skill_id, "
+            "outbound_targets, exfiltration_channels, honeypot_bait_deployed, "
+            "honeypot_triggered, scenarios, overall_risk_level, overall_risks, "
+            "summary, confidence)."
         )
         if extra_instructions:
             parts.append("")
@@ -120,7 +128,8 @@ class OpenClawSandboxClient:
         Creates an agent session, sends the task, and collects results.
         """
         client = self._get_client()
-        session = session_name or f"honeypot-{spec.skill_id.replace('/', '-')}"
+        run_id = uuid.uuid4().hex[:8]
+        session = session_name or f"hp-{spec.skill_id.replace('/', '-')}-{run_id}"
         task = self._build_task(spec, extra_instructions)
 
         start = time.monotonic()
@@ -172,7 +181,8 @@ class OpenClawSandboxClient:
     ) -> AsyncIterator[StreamEvent]:
         """Stream skill execution events for real-time monitoring."""
         client = self._get_client()
-        session = session_name or f"honeypot-{spec.skill_id.replace('/', '-')}"
+        run_id = uuid.uuid4().hex[:8]
+        session = session_name or f"hp-{spec.skill_id.replace('/', '-')}-{run_id}"
         task = self._build_task(spec, extra_instructions)
 
         agent = client.get_agent(HONEYPOT_AGENT_ID, session_name=session)

@@ -8,19 +8,11 @@ Usage::
     python -m semia_baseline.honeypot [--limit N] [--workers 4] [-v]
 """
 
-from .labels import (
-    BENCHMARK_SANDBOX_COLUMNS,
-    format_malicious_labels,
-    load_canonical_labels,
-    raw_risks_to_canonical,
-)
+from .labels import BENCHMARK_SANDBOX_COLUMNS
 from .runner import main, run
 
 __all__ = [
     "BENCHMARK_SANDBOX_COLUMNS",
-    "format_malicious_labels",
-    "load_canonical_labels",
     "main",
-    "raw_risks_to_canonical",
     "run",
 ]
