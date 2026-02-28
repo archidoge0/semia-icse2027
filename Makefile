@@ -1,5 +1,6 @@
 .PHONY: bmk-sync-skills bmk-aggregate bmk-pipeline \
-       sandbox-setup sandbox-validate sandbox-honeypot help
+       crawl-htmls parse-vt \
+       sandbox-start sandbox-stop sandbox-validate sandbox-honeypot sandbox-export-csv help
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -14,20 +15,34 @@ bmk-aggregate: ## Merge sub-agent CSVs and human labels into the master benchmar
 
 bmk-pipeline: bmk-sync-skills bmk-aggregate ## Run the full Root Agent pipeline (sync → aggregate)
 
+# ── ClawHub Crawl & Parse ──────────────────────────────────────────
+
+crawl-htmls: ## Fetch ClawHub skill pages (resume-safe, use WORKERS=6 LIMIT=N)
+	uv run python scripts/crawl_clawhub_htmls.py \
+		$(if $(WORKERS),--workers $(WORKERS)) \
+		$(if $(LIMIT),--limit $(LIMIT)) \
+		--headless
+
+parse-vt: ## Parse ClawHub HTMLs into resources/clawhub-virustotal CSV
+	uv run python scripts/parse_clawhub_virustotal.py
+
 # ── Sandbox Baseline Agent ──────────────────────────────────────────
 
-sandbox-setup: ## Configure OpenClaw sandbox (mode=all, scope=session, workspaceAccess=rw) and build Docker image
-	openclaw config set agents.defaults.sandbox.mode "all"
-	openclaw config set agents.defaults.sandbox.scope "session"
-	openclaw config set agents.defaults.sandbox.workspaceAccess "rw"
-	@echo "Sandbox config applied. Build Docker image if needed:"
-	@echo "  scripts/sandbox-setup.sh   (from OpenClaw install)"
+sandbox-start: ## Build images and start OpenClaw gateway (docker-compose in src/semia_sandbox/)
+	scripts/sandbox-start.sh
+
+sandbox-stop: ## Stop the OpenClaw gateway
+	scripts/sandbox-stop.sh
 
 sandbox-validate: ## Validate that OpenClaw sandbox is correctly configured
 	uv run python -c "from semia_sandbox import validate_sandbox_config; validate_sandbox_config(); print('Sandbox config OK')"
 
-sandbox-honeypot: ## Run honeypot benchmark against all skills (use LIMIT=N WORKERS=4 VERBOSE=1 to customise)
+sandbox-honeypot: ## Run honeypot benchmark (JSON logs only; use OFFSET=0 LIMIT=N WORKERS=4 VERBOSE=1)
 	uv run python -m semia_baseline.honeypot \
+		$(if $(OFFSET),--offset $(OFFSET)) \
 		$(if $(LIMIT),--limit $(LIMIT)) \
 		$(if $(WORKERS),--workers $(WORKERS)) \
 		$(if $(VERBOSE),--verbose)
+
+sandbox-export-csv: ## Extract output/benchmark_sandbox.csv from sandbox-logs/*.json
+	uv run python scripts/sandbox-export-csv.py

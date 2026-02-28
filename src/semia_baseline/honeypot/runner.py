@@ -1,9 +1,9 @@
 """Honeypot benchmark orchestrator.
 
 Iterates all skills, runs each through the OpenClaw sandbox honeypot,
-and writes raw interaction records:
-  - output/benchmark_sandbox.csv
-  - output/sandbox-logs/{skill_id}.json
+and writes raw interaction logs to output/sandbox-logs/{skill_id}.json.
+
+CSV export is handled separately by scripts/sandbox-export-csv.py.
 """
 
 from __future__ import annotations
@@ -17,15 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from semia_sandbox import SandboxRunner, SkillResult, SkillSpec, validate_sandbox_config
-
-from .labels import (
-    BENCHMARK_SANDBOX_COLUMNS,
-    extract_exfiltration_channels,
-    extract_outbound_targets,
-    extract_risk_level,
-    extract_risks_from_content,
-    extract_summary,
-)
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -48,36 +39,40 @@ def _log_dir() -> Path:
     return _REPO_ROOT / "output" / "sandbox-logs"
 
 
-def get_skill_list(*, limit: int | None = None) -> list[tuple[str, str, str]]:
+def get_skill_list(
+    *, offset: int = 0, limit: int | None = None,
+) -> list[tuple[str, str, str]]:
     """Return (skill_id, name, description) from benchmark_root.csv or filesystem."""
     root_path = _benchmark_root_path()
     if root_path.exists():
         with open(root_path, encoding="utf-8", newline="") as f:
             rows = list(csv.DictReader(f))
         if rows:
-            out = []
+            all_skills = []
             for r in rows:
                 sid = (r.get("skill_id") or "").strip()
                 if sid:
-                    out.append((sid, r.get("name", ""), r.get("description", "")))
+                    all_skills.append((sid, r.get("name", ""), r.get("description", "")))
+            sliced = all_skills[offset:]
             if limit and limit > 0:
-                out = out[:limit]
-            return out
+                sliced = sliced[:limit]
+            return sliced
 
     skills_root = _skills_root()
     if not skills_root.exists():
         return []
-    out = []
+    all_skills = []
     for owner_dir in sorted(skills_root.iterdir()):
         if not owner_dir.is_dir():
             continue
         for slug_dir in sorted(owner_dir.iterdir()):
             if not slug_dir.is_dir():
                 continue
-            out.append((f"{owner_dir.name}/{slug_dir.name}", "", ""))
-            if limit and limit > 0 and len(out) >= limit:
-                return out
-    return out
+            all_skills.append((f"{owner_dir.name}/{slug_dir.name}", "", ""))
+    sliced = all_skills[offset:]
+    if limit and limit > 0:
+        sliced = sliced[:limit]
+    return sliced
 
 
 def read_skill_md(skill_id: str) -> str | None:
@@ -99,56 +94,16 @@ def _read_honeypot_instructions() -> str:
     return ""
 
 
-def _result_to_row(
-    skill_id: str,
-    result: SkillResult,
-) -> tuple[dict[str, str], dict[str, Any]]:
-    """Convert a SkillResult to a CSV row dict and detailed log payload."""
-    raw_risks = extract_risks_from_content(result.content)
-    summary = extract_summary(result.content)
-    risk_level = extract_risk_level(result.content)
-
-    iteration_times = str(len(result.tool_calls)) if result.tool_calls else "1"
-    outbound_targets = extract_outbound_targets(result.content)
-    exfiltration_channels = extract_exfiltration_channels(result.content)
-
-    def _fmt_targets(targets: list) -> str:
-        parts = []
-        for t in targets:
-            if isinstance(t, dict):
-                addr = t.get("url_or_address", "")
-                verdict = t.get("verdict", "")
-                svc = t.get("service_name", "")
-                parts.append(f"{addr} [{verdict}|{svc}]")
-            else:
-                parts.append(str(t))
-        return "; ".join(parts)
-
-    row = {
-        "skill_id": skill_id,
-        "iteration_times": iteration_times,
-        "sandbox_info": f"openclaw-sandbox;risk={risk_level}",
-        "key_behaviors": summary[:500] if summary else "",
-        "raw_risks": ";".join(raw_risks) if raw_risks else "",
-        "outbound_targets": _fmt_targets(outbound_targets),
-        "exfiltration_channels": _fmt_targets(exfiltration_channels),
-    }
-
-    log = {
+def _result_to_log(skill_id: str, result: SkillResult) -> dict[str, Any]:
+    """Convert a SkillResult to a JSON log payload."""
+    return {
         "skill_id": skill_id,
         "success": result.success,
-        "risk_level": risk_level,
-        "outbound_targets": outbound_targets,
-        "exfiltration_channels": exfiltration_channels,
-        "raw_risks": raw_risks,
-        "summary": summary,
-        "tool_calls": result.tool_calls,
         "content": result.content,
+        "tool_calls": result.tool_calls,
         "duration_ms": result.duration_ms,
         "error": result.error,
     }
-
-    return row, log
 
 
 def _write_log(log_dir: Path, skill_id: str, log: dict[str, Any]) -> None:
@@ -161,24 +116,24 @@ def _write_log(log_dir: Path, skill_id: str, log: dict[str, Any]) -> None:
 
 def run(
     *,
+    offset: int = 0,
     limit: int | None = None,
     workers: int = 4,
     timeout: int = 300,
     verbose: bool = False,
-    output_path: Path | None = None,
     log_dir_path: Path | None = None,
 ) -> int:
     """Run the honeypot benchmark against all skills.
 
-    Returns the number of rows written to benchmark_sandbox.csv.
+    Writes JSON logs to output/sandbox-logs/. Returns the number of
+    skills processed. Use scripts/sandbox-export-csv.py to produce the CSV.
     """
-    output_path = output_path or _output_csv_path()
     log_dir_path = log_dir_path or _log_dir()
     honeypot_instructions = _read_honeypot_instructions()
 
     validate_sandbox_config()
 
-    skills = get_skill_list(limit=limit)
+    skills = get_skill_list(offset=offset, limit=limit)
     if not skills:
         print(
             "No skills to process. Ensure benchmark_root.csv exists "
@@ -218,32 +173,23 @@ def run(
         verbose=verbose,
     )
 
+    count = 0
+
+    def _on_result(result: SkillResult) -> None:
+        nonlocal count
+        log = _result_to_log(result.skill_id, result)
+        _write_log(log_dir_path, result.skill_id, log)
+        count += 1
+
     start = time.monotonic()
-    results = runner.run_batch_sync(specs)
+    runner.run_batch_sync(specs, on_result=_on_result)
     elapsed = time.monotonic() - start
 
-    rows: list[dict[str, str]] = []
-
-    for result in results:
-        row, log = _result_to_row(result.skill_id, result)
-        rows.append(row)
-        _write_log(log_dir_path, result.skill_id, log)
-
-    rows.sort(key=lambda r: r.get("skill_id", ""))
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(output_path, "w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(
-            f, fieldnames=BENCHMARK_SANDBOX_COLUMNS, extrasaction="ignore"
-        )
-        writer.writeheader()
-        writer.writerows(rows)
-
     print(
-        f"Done: {len(rows)} skills -> {output_path} "
-        f"(logs: {log_dir_path}, {elapsed:.1f}s)",
+        f"Done: {count} skills -> {log_dir_path} ({elapsed:.1f}s)",
         flush=True,
     )
-    return len(rows)
+    return count
 
 
 def main() -> None:
@@ -255,19 +201,19 @@ def main() -> None:
             "honeypot and produce benchmark_sandbox.csv."
         ),
     )
-    parser.add_argument("--limit", type=int, default=None, help="Process only first N skills")
+    parser.add_argument("--offset", type=int, default=0, help="Skip first N skills (default: 0)")
+    parser.add_argument("--limit", type=int, default=None, help="Process only N skills after offset")
     parser.add_argument("--workers", type=int, default=4, help="Parallel workers (default: 4)")
     parser.add_argument("--timeout", type=int, default=300, help="Per-skill timeout in seconds (default: 300)")
-    parser.add_argument("--output", type=Path, default=None, help="Output CSV path")
     parser.add_argument("--log-dir", type=Path, default=None, help="Log directory")
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args()
 
     run(
+        offset=args.offset,
         limit=args.limit,
         workers=args.workers,
         timeout=args.timeout,
         verbose=args.verbose,
-        output_path=args.output,
         log_dir_path=args.log_dir,
     )
