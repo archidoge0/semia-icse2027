@@ -1,5 +1,5 @@
 .PHONY: bmk-sync-skills bmk-aggregate bmk-pipeline \
-       crawl-htmls parse-vt \
+       crawl-htmls parse-vt label-vt \
        sandbox-start sandbox-stop sandbox-validate sandbox-honeypot sandbox-export-csv help
 
 help: ## Show this help
@@ -25,6 +25,11 @@ crawl-htmls: ## Fetch ClawHub skill pages (resume-safe, use WORKERS=6 LIMIT=N)
 
 parse-vt: ## Parse ClawHub HTMLs into resources/clawhub-virustotal CSV
 	uv run python scripts/parse_clawhub_virustotal.py
+
+# ── Label (VT normalization) ──────────────────────────────────────────
+
+label-vt: ## Normalize VT verdicts to canonical labels → output/benchmark_vts.csv
+	uv run python scripts/normalize_vt_to_labels.py
 
 # ── Sandbox Baseline Agent ──────────────────────────────────────────
 

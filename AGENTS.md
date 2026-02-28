@@ -10,7 +10,7 @@ Full roles, handoffs, and paths: **`docs/AGENTS-CAPABILITY.md`**.
 
 | Agent | Rule file | When to use | Code / Primary outputs |
 |-------|-----------|-------------|------------------------|
-| **Root (Main + Checker)** | `root-agent.mdc` | Sync skills/issues to benchmark, aggregate sub-agent CSVs, enforce consistency | `scripts/`, `output/benchmark_root.csv`, `output/benchmark_github_issues.csv` |
+| **Root (Main + Checker)** | `root-agent.mdc` | Sync skills/issues to benchmark, aggregate sub-agent CSVs, enforce consistency | `scripts/`, `output/benchmark_root.csv`, `resources/benchmark_github_issues.csv` |
 | **VirusTotal Baseline** | `virustotal-baseline-agent.mdc` | Compute skill bundle SHA-256, call VT API, normalize verdicts to labels | `src/semia_baseline/virus_total.py`, `output/benchmark_vts.csv` |
 | **Sandbox Baseline** | `sandbox-baseline-agent.mdc` | Run OpenClaw sandbox, honeypot, log interactions, label to canonical | `src/semia_sandbox/` (runtime), `src/semia_baseline/sandbox/` (collector), `output/benchmark_sandbox.csv` |
 | **Detector Designer** | `detector-designer-agent.mdc` | Design detectors per label, AST/CFG, matching tool; beat VT & Sandbox baselines | `src/semia_audit/detectors/`, `src/semia_audit/extractor.py`, `src/semia_audit/matcher.py` |
@@ -29,7 +29,7 @@ Full roles, handoffs, and paths: **`docs/AGENTS-CAPABILITY.md`**.
 
 ```
 resources/skills/ + issues CSV + malicious_labels.txt
- → Root (scripts/) → benchmark_root.csv, benchmark_github_issues.csv
+ → Root (scripts/) → output/benchmark_root.csv, resources/benchmark_github_issues.csv
 VT Agent (src/semia_baseline/virus_total.py) → benchmark_vts.csv ──┐
 Sandbox Agent (src/semia_sandbox/ + src/semia_baseline/sandbox/) → benchmark_sandbox.csv ──┤
    └→ Root merges; on new labels/Sandbox data → notify Detector Designer

@@ -42,9 +42,13 @@ def parse_vt_from_html(html: str) -> dict[str, str]:
     out = {"is_suspicious": "false", "vt_url": "", "vt_confidence": "", "vt_info": ""}
     soup = BeautifulSoup(html, "html.parser")
 
-    suspicious_div = soup.find("div", class_=lambda c: c and "scan-status-suspicious" in c)
-    if suspicious_div and (suspicious_div.get_text() or "").strip():
-        out["is_suspicious"] = "true"
+    for row_div in soup.find_all("div", class_="scan-result-row"):
+        scanner_name = row_div.find("span", class_="scan-result-scanner-name")
+        if scanner_name and scanner_name.get_text(strip=True) == "VirusTotal":
+            status_div = row_div.find("div", class_="scan-result-status")
+            if status_div and "scan-status-suspicious" in (status_div.get("class") or []):
+                out["is_suspicious"] = "true"
+            break
 
     vt_link = soup.find("a", class_="scan-result-link", href=re.compile(r"virustotal\.com"))
     if vt_link and vt_link.get("href"):

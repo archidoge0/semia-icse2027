@@ -2,7 +2,7 @@
 """Aggregate sub-agent CSVs and human labels into the master benchmark_root.csv.
 
 Reads resources/benchmark_github_issues.csv (human-curated labels),
-resources/benchmark_vts.csv, and output/benchmark_sandbox.csv, then merges
+output/benchmark_vts.csv, and output/benchmark_sandbox.csv, then merges
 their label columns into benchmark_root.csv by skill_id.  Validates that
 all labels used are present in resources/malicious_labels.txt.
 
@@ -20,7 +20,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ROOT_CSV = REPO_ROOT / "output" / "benchmark_root.csv"
 DEFAULT_ISSUES_CSV = REPO_ROOT / "resources" / "benchmark_github_issues.csv"
-DEFAULT_VTS_CSV = REPO_ROOT / "resources" / "benchmark_vts.csv"
+DEFAULT_VTS_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
 DEFAULT_SANDBOX_CSV = REPO_ROOT / "output" / "benchmark_sandbox.csv"
 DEFAULT_LABELS_FILE = REPO_ROOT / "resources" / "malicious_labels.txt"
 

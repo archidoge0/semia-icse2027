@@ -12,7 +12,7 @@
 - **Goals:** Dual-path static analysis (semantic specs vs. code sinks), constraint conflict detection (e.g. Z3), optional auto-remediation; benchmarks and taxonomy of SCM vulnerabilities.
 - **Baselines:** VirusTotal (hash + Code Insight), Sandbox (OpenClaw honeypot), and Semia Detector (static/graph-based). Detector should outperform the other two baselines on the benchmark.
 
-Agents collaborate to build and maintain: (1) a single source of truth for skills and labels (`output/benchmark_root.csv`), (2) VirusTotal baseline data (`output/benchmark_vts.csv`), (3) Sandbox baseline data (`output/benchmark_sandbox.csv`), (4) GitHub-issues–derived labels (`output/benchmark_github_issues.csv`), and (5) detector design and tooling that aligns with `resources/malicious_labels.txt`.
+Agents collaborate to build and maintain: (1) a single source of truth for skills and labels (`output/benchmark_root.csv`), (2) VirusTotal baseline data (`output/benchmark_vts.csv`), (3) Sandbox baseline data (`output/benchmark_sandbox.csv`), (4) GitHub-issues–derived labels (`resources/benchmark_github_issues.csv`), and (5) detector design and tooling that aligns with `resources/malicious_labels.txt`.
 
 ---
 
@@ -28,7 +28,7 @@ All agents **must** respect the following.
 | `resources/clawhub-issues-classified-2026_02_26.csv` | Read-only for agents | Human-classified ClawHub GitHub issues (columns: `issue_number`, `title`, `state`, `user`, `created_at`, `category`, `malicious_entities`, `url`). |
 | `resources/skills/` | Read-only for agents | Known OpenClaw skills (e.g. `resources/skills/skills/{owner}/{slug}/`). Source of skill set for benchmarks. |
 | `output/benchmark_root.csv` | Root Agent | Master benchmark: skill inventory and consolidated labels (e.g. `skill_id`, `github_url`, `human_malicious_labels`, `vt_malicious_labels`, `semia_malicious_labels`). |
-| `output/benchmark_github_issues.csv` | Root Agent | Per-issue mapping: `skill_id`, `github_issue_url`, `malicious_labels` (aligned to `malicious_labels.txt`). |
+| `resources/benchmark_github_issues.csv` | Root Agent | Per-issue mapping: `skill_id`, `github_issue_url`, `malicious_labels` (aligned to `malicious_labels.txt`). |
 | `output/benchmark_vts.csv` | VirusTotal Agent | VirusTotal baseline: `skill_id`, `sha256`, `vt_url`, `vt_info`, `malicious_labels` (normalized to canonical labels). |
 | `output/benchmark_sandbox.csv` | Sandbox Agent | Sandbox baseline: `skill_id`, `iteration_times`, `sandbox_info`, `key_behaviors`, `malicious_labels`. |
 | `src/semia_sandbox/` | Sandbox Agent | OpenClaw sandbox and honeypot implementation; Skill files and runner code live here. |
@@ -50,7 +50,7 @@ All agents **must** respect the following.
 **Responsibilities:**
 
 1. **Skill inventory:** Maintain scripts that sync all skills from `resources/skills/` (e.g. `resources/skills/skills/{owner}/{slug}`) into `output/benchmark_root.csv` (skill_id, github_url, and placeholder or consolidated label columns).
-2. **GitHub issues:** Read `resources/clawhub-issues-classified-2026_02_26.csv`, analyze and tag issues (e.g. by category, malicious_entities), map to canonical `malicious_labels`, and write results to `output/benchmark_github_issues.csv`; then merge/reflect this into `output/benchmark_root.csv`.
+2. **GitHub issues:** Read `resources/clawhub-issues-classified-2026_02_26.csv`, analyze and tag issues (e.g. by category, malicious_entities), map to canonical `malicious_labels`, and write results to `resources/benchmark_github_issues.csv`; then merge/reflect this into `output/benchmark_root.csv`.
 3. **Consistency:** Check that implementation and outputs stay aligned with this capability document and the PRD (e.g. CSV schemas, label usage, handoff contracts).
 4. **Checker duties:**  
    - Collect and aggregate outputs from the VirusTotal and Sandbox agents (`output/benchmark_vts.csv`, `output/benchmark_sandbox.csv`).  
@@ -59,7 +59,7 @@ All agents **must** respect the following.
 
 **Inputs:** PRD and this capability doc; `resources/skills/`, `resources/clawhub-issues-classified-2026_02_26.csv`, `resources/malicious_labels.txt`; sub-agent CSVs when present.
 
-**Outputs:** `output/benchmark_root.csv`, `output/benchmark_github_issues.csv`; scripts and any docs that define how skills are enumerated and how issues are mapped to labels.
+**Outputs:** `output/benchmark_root.csv`, `resources/benchmark_github_issues.csv`; scripts and any docs that define how skills are enumerated and how issues are mapped to labels.
 
 **Handoffs:** Receives `benchmark_vts.csv` and `benchmark_sandbox.csv` from respective agents; triggers Detector Designer when new labels or new Sandbox Baseline exist.
 
@@ -143,7 +143,7 @@ resources/skills/  +  resources/clawhub-issues-classified-*.csv  +  malicious_la
                               v
                     +------------------+
                     |   Root Agent     |  --> output/benchmark_root.csv
-                    |   (Checker)      |  --> output/benchmark_github_issues.csv
+                    |   (Checker)      |  --> resources/benchmark_github_issues.csv
                     +--------+---------+
                              |
          +-------------------+-------------------+
@@ -181,7 +181,7 @@ This capability is implemented as **Cursor multi-agent mode**:
 - **`AGENTS.md`** (project root) — Roster of agents, when to use which, and data-flow reminder. Entry point for switching or invoking agents.
 - **`.cursor/rules/`** — One rule per agent; shared invariants always applied.
   - `semia-shared-invariants.mdc` — **Always apply.** Paths, label rules, user-gated actions.
-  - `root-agent.mdc` — Root (Main + Checker). Globs: `output/benchmark_root.csv`, `output/benchmark_github_issues.csv`, `docs/AGENTS-CAPABILITY.md`.
+  - `root-agent.mdc` — Root (Main + Checker). Globs: `output/benchmark_root.csv`, `resources/benchmark_github_issues.csv`, `docs/AGENTS-CAPABILITY.md`.
   - `virustotal-baseline-agent.mdc` — VirusTotal baseline. Globs: `output/benchmark_vts.csv`, `**/virus_total*`.
   - `sandbox-baseline-agent.mdc` — Sandbox baseline. Globs: `output/benchmark_sandbox.csv`, `src/semia_sandbox/**`.
   - `detector-designer-agent.mdc` — Detector Designer. Globs: `src/semia_baseline/**`, `output/benchmark_*.csv`.
