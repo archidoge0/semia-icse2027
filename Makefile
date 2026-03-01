@@ -42,12 +42,16 @@ sandbox-stop: ## Stop the OpenClaw gateway
 sandbox-validate: ## Validate that OpenClaw sandbox is correctly configured
 	uv run python -c "from semia_sandbox import validate_sandbox_config; validate_sandbox_config(); print('Sandbox config OK')"
 
-sandbox-honeypot: ## Run honeypot benchmark (JSON logs only; use OFFSET=0 LIMIT=N WORKERS=4 VERBOSE=1)
+sandbox-honeypot: ## Run honeypot benchmark (JSON logs only; OFFSET=0 LIMIT=N WORKERS=4 VERBOSE=1 SKIP_EXISTING=1)
 	uv run python -m semia_baseline.honeypot \
 		$(if $(OFFSET),--offset $(OFFSET)) \
 		$(if $(LIMIT),--limit $(LIMIT)) \
+		$(if $(SKIP_EXISTING),--skip-existing) \
 		$(if $(WORKERS),--workers $(WORKERS)) \
 		$(if $(VERBOSE),--verbose)
+
+sandbox-clean-errors: ## Delete sandbox-logs/*.json where error != null (failed/timeout runs)
+	uv run python scripts/sandbox-clean-errors.py
 
 sandbox-export-csv: ## Extract output/benchmark_sandbox.csv from sandbox-logs/*.json
 	uv run python scripts/sandbox-export-csv.py

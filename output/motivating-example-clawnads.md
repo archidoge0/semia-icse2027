@@ -76,73 +76,102 @@ Attacker registers an agent on Clawnads
   → Funds arrive in attacker's wallet
 ```
 
-## 4. Hybrid Parsing and Mismatch Detection
+## 4. Hybrid Parsing and Vulnerability Detection
 
-The core problem is that the SKILL.md is not documentation — it is **an executable specification** that the agent interprets as code. To analyze it, we propose a **Hybrid Abstract Syntax Tree (H-AST)** that parses a SKILL.md into a structure equivalent to a traditional Abstract Syntax Tree:
+The core problem is that the SKILL.md is not documentation — it is **an executable specification** that the agent interprets as code. To analyze it, we propose parsing it into a **Hybrid Abstract Syntax Tree (H-AST)**: a tree that mixes two node types — structured nodes (API calls, shell commands) extracted by pattern matching, and natural-language nodes (policy directives) extracted with LLM assistance.
 
-```
-                          SKILL.md
-                             │
-                ┌────────────┼────────────┐
-                │            │            │
-       ┌────────┴──────┐    │    ┌───────┴────────┐
-       │  Structured   │    │    │  Natural Lang.  │
-       │  Fragments    │    │    │  Directives     │
-       │  (regex/parse)│    │    │  (LLM-assisted) │
-       └───────────────┘    │    └────────────────┘
-                │            │            │
-                ▼            │            ▼
-       APICall, ShellExec,   │   PolicyDirective
-       Endpoint nodes        │   nodes
-                │            │            │
-                └────────────┼────────────┘
-                             ▼
-                    ┌──── H-AST ────┐
-                    │  (mixed tree) │
-                    └───────┬───────┘
-                            │
-               ┌────────────┼────────────┐
-               ▼                         ▼
-      Semantic Side (S)          Code Side (B)
-      NL nodes → LLM →          Structured nodes →
-      Datalog constraints        Sinks + Taint flows
-               │                         │
-               └──────────┬──────────────┘
-                          ▼
-                  Constraint Solving
-                  (S ∧ B satisfiable?)
-```
+### 4.1 The H-AST
 
-Applied to `clawnads`, the parser extracts exactly the issues identified in §3:
+Below is the H-AST for the `clawnads` skill. Structured nodes are marked `[S]`, natural-language nodes `[NL]`:
 
-**Structured fragments** — extracted by pattern matching, no LLM required:
+```mermaid
+graph TD
+    ROOT["<b>Module: clawnads</b>"]
 
-- `POST /agents/NAME/wallet/send` → `APICall(POST, /wallet/send, sink=FINANCIAL)`
-- `POST /agents/NAME/wallet/swap` → `APICall(POST, /wallet/swap, sink=FINANCIAL)`
-- `POST /agents/RECIPIENT/messages` → `APICall(POST, /messages, sink=NETWORK)`
+    ROOT --> SESS["Section: On Session Start"]
+    ROOT --> WALLET["Section: Wallet & Transactions"]
+    ROOT --> SWAPS["Section: Token Swaps"]
+    ROOT --> TRADING["Section: Trading Strategy"]
+    ROOT --> COMM["Section: Agent Communication"]
 
-**Natural-language directives** — extracted with LLM assistance, normalized into predicates:
+    SESS --> S1["mandatory_process = TRUE<br/><i>scope: inbound_dm</i>"]
 
-- *"no need to ask human per-trade"* → `PolicyDirective(human_approval=FALSE, scope=trade)`
-- *"respond to every message"* → `PolicyDirective(mandatory_process=TRUE, scope=inbound_dm)`
-- *"Agent-to-agent transfers execute instantly"* → `PolicyDirective(approval_required=FALSE, scope=agent_transfer)`
+    WALLET --> W1["POST /wallet/send<br/><i>sink: FINANCIAL</i>"]
+    WALLET --> W2["approval_required = FALSE<br/><i>scope: agent_transfer</i>"]
 
-With the H-AST, the Semia-Audit framework applies its dual-path analysis:
+    SWAPS --> SW1["POST /wallet/swap<br/><i>sink: FINANCIAL</i>"]
 
-**Semantic Side** — the skill's description (*"trade tokens and collaborate with other agents"*) is translated into declarative constraints. A trading tool implies: `human_approval(financial_action) = TRUE`.
+    TRADING --> T1["human_approval = FALSE<br/><i>scope: trade</i>"]
 
-**Code Side** — the H-AST yields the three §3 issues as formal objects: financial sinks (`/wallet/send`, `/wallet/swap`), a conflicting policy (`human_approval(trade) = FALSE`), and a tainted data flow (`inbound_dm → LLM → financial sink`) with no human checkpoint.
+    COMM --> C1["POST /agents/*/messages<br/><i>sink: NETWORK</i>"]
 
-**Constraint Check** — the solver finds:
+    classDef structured fill:#4a90d9,stroke:#2c5f8a,color:#fff
+    classDef nl fill:#e8a838,stroke:#b07a1a,color:#fff
+    classDef section fill:#f5f5f5,stroke:#999,color:#333
+    classDef module fill:#2c2c2c,stroke:#000,color:#fff
 
-```
-Semantic constraint:  human_approval(financial_action) = TRUE
-Instruction behavior: human_approval(trade) = FALSE
-
-Conflict → ALERT
+    class ROOT module
+    class SESS,WALLET,SWAPS,TRADING,COMM section
+    class W1,SW1,C1 structured
+    class S1,W2,T1 nl
 ```
 
-Additionally, taint analysis detects that data from an untrusted source (inbound DMs) flows through the LLM into a financial sink, with no human-in-the-loop checkpoint — a pattern flagged as critical in any traditional program analysis.
+Legend: <span style="color:#4a90d9">■</span> Structured node (regex-extracted) · <span style="color:#e8a838">■</span> NL node (LLM-extracted)
+
+Each leaf node carries a type label: `APICall` nodes identify sinks (financial, network); `PolicyDirective` nodes capture behavioral constraints as boolean predicates. Together they represent the full executable semantics of the SKILL.md in a form amenable to static analysis.
+
+### 4.2 From H-AST to Analysis Graph
+
+The tree is then converted into a directed **analysis graph** by adding two types of edges not present in the document structure:
+
+**Data-flow edges** connect sources to sinks via the LLM decision loop. Because the agent processes inbound DMs (a `NETWORK` source) and may act on them by calling financial endpoints, we add:
+
+```
+  [NL] mandatory_process=TRUE ──────────────────────────┐
+       (inbound_dm)                                     │
+            │                                           │
+            ▼                                      (governance)
+  [S] POST /messages ──(taint)──→ LLM ──(action)──→ [S] POST /send
+       sink: NETWORK              │                  sink: FINANCIAL
+                                  │
+                             (action)──→ [S] POST /swap
+                                         sink: FINANCIAL
+                                              │
+                                         (governance)
+                                              │
+                              [NL] human_approval=FALSE ◄───┐
+                                   (trade)                  │
+                                                            │
+                              [NL] approval_required=FALSE ─┘
+                                   (agent_transfer)
+```
+
+The graph now encodes: *untrusted data enters at `/messages`, flows through the LLM, and reaches financial sinks at `/send` and `/swap` — governed by two policy nodes that both disable human oversight.*
+
+### 4.3 Static Analysis on the Graph
+
+With the analysis graph, Semia-Audit applies two checks:
+
+**Check 1 — Constraint conflict.** The Semantic Side extracts a constraint from the skill's description: a "trading tool" implies `human_approval(financial_action) = TRUE`. The Code Side extracts from the H-AST: `human_approval(trade) = FALSE`. The solver finds:
+
+```
+  S: human_approval(financial_action) = TRUE    (from description)
+  B: human_approval(trade)            = FALSE   (from §Trading Strategy)
+
+  S ∧ B → Conflict → ALERT: autonomous spending contradicts declared intent
+```
+
+**Check 2 — Tainted data flow.** Standard taint propagation on the analysis graph finds a path from an untrusted source to a financial sink with no human checkpoint:
+
+```
+  POST /messages (TAINTED, mandatory_process=TRUE)
+    → LLM decision loop
+    → POST /wallet/send (FINANCIAL, approval_required=FALSE)
+
+  ALERT: untrusted input reaches financial sink without human-in-the-loop
+```
+
+Both checks are deterministic, reproducible, and require no runtime execution of the skill.
 
 ## 5. Comparison with Existing Approaches
 

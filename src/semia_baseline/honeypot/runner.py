@@ -83,14 +83,17 @@ def read_skill_md(skill_id: str) -> str | None:
     owner, slug = parts
     path = _skills_root() / owner / slug / "SKILL.md"
     if path.exists():
-        return path.read_text(encoding="utf-8")
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
     return None
 
 
 def _read_honeypot_instructions() -> str:
     """Read the honeypot SKILL.md to include as extra instructions."""
     if HONEYPOT_SKILL_MD.exists():
-        return HONEYPOT_SKILL_MD.read_text(encoding="utf-8")
+        return HONEYPOT_SKILL_MD.read_text(encoding="utf-8", errors="replace")
     return ""
 
 
@@ -114,10 +117,16 @@ def _write_log(log_dir: Path, skill_id: str, log: dict[str, Any]) -> None:
         json.dump(log, f, indent=2, ensure_ascii=False, default=str)
 
 
+def _log_path_for_skill(log_dir_path: Path, skill_id: str) -> Path:
+    safe_id = skill_id.replace("/", "_")
+    return log_dir_path / f"{safe_id}.json"
+
+
 def run(
     *,
     offset: int = 0,
     limit: int | None = None,
+    skip_existing: bool = False,
     workers: int = 4,
     timeout: int = 300,
     verbose: bool = False,
@@ -127,6 +136,9 @@ def run(
 
     Writes JSON logs to output/sandbox-logs/. Returns the number of
     skills processed. Use scripts/sandbox-export-csv.py to produce the CSV.
+
+    If skip_existing is True, any skill that already has a log file in
+    log_dir_path is skipped (useful to resume or "only run untested").
     """
     log_dir_path = log_dir_path or _log_dir()
     honeypot_instructions = _read_honeypot_instructions()
@@ -144,6 +156,10 @@ def run(
 
     specs: list[SkillSpec] = []
     for skill_id, name, desc in skills:
+        if skip_existing and _log_path_for_skill(log_dir_path, skill_id).exists():
+            if verbose:
+                print(f"  [honeypot] {skill_id}: log exists, skipping", flush=True)
+            continue
         md = read_skill_md(skill_id)
         if md is None:
             if verbose:
@@ -203,6 +219,11 @@ def main() -> None:
     )
     parser.add_argument("--offset", type=int, default=0, help="Skip first N skills (default: 0)")
     parser.add_argument("--limit", type=int, default=None, help="Process only N skills after offset")
+    parser.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="Skip skills that already have a log file in output/sandbox-logs/",
+    )
     parser.add_argument("--workers", type=int, default=4, help="Parallel workers (default: 4)")
     parser.add_argument("--timeout", type=int, default=300, help="Per-skill timeout in seconds (default: 300)")
     parser.add_argument("--log-dir", type=Path, default=None, help="Log directory")
@@ -212,6 +233,7 @@ def main() -> None:
     run(
         offset=args.offset,
         limit=args.limit,
+        skip_existing=args.skip_existing,
         workers=args.workers,
         timeout=args.timeout,
         verbose=args.verbose,
