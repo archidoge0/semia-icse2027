@@ -68,7 +68,7 @@ Detecting the `clawnads` vulnerability requires treating `SKILL.md` as an **exec
 We therefore split the pipeline into two key compilation steps:
 
 - **Stage 2 (Extraction):** convert the document’s mixed content into a **typed IR** consisting of (i) *Actions* (what the agent can do) and (ii) *Policies* (what the agent must/must not do).
-- **Stage 3 (Graph building):** deterministically assemble an **intra-skill control-flow graph** from the IR, then superimpose a small number of semantic edges (e.g., “LLM decision loop”) needed for taint analysis.
+- **Stage 3 (Graph building):** deterministically assemble an **intra-skill control-flow graph** from the IR, then superimpose a small number of semantic edges (e.g., taint edges from sources to sinks) needed for taint analysis.
 
 Stages 0–1 (Markdown parsing + section tree) and Stage 4 (cross-skill linking) are standard; the core novelty is making Stage 2→3 both **sound enough for security** and **stable enough for reproducibility**.
 
@@ -135,7 +135,7 @@ When a section contains free prose not matching any structured pattern, Stage 2 
 
 ### 4.2 Stage 3: From Action/Policy IR to a Skill Analysis Graph
 
-Stage 3 deterministically turns the typed IR into a **Skill Analysis Graph**: a directed graph that (i) preserves the skill’s *workflow structure* (what happens in what order), and (ii) makes *security-relevant semantics* explicit (what is a source/sink, what is governed by which policy, and where the LLM sits in the loop). Unlike Stage 2, Stage 3 requires **no LLM**: all nodes and edges are constructed from the already-typed Action/Policy IR using fixed rules.
+Stage 3 deterministically turns the typed IR into a **Skill Analysis Graph**: a directed graph that (i) preserves the skill’s *workflow structure* (what happens in what order), and (ii) makes *security-relevant semantics* explicit (what is a source/sink, what is governed by which policy, and how untrusted inputs influence actions via taint edges). Unlike Stage 2, Stage 3 requires **no LLM**: all nodes and edges are constructed from the already-typed Action/Policy IR using fixed rules.
 
 Concretely, Stage 3 builds three layers of edges over the same node set.
 
@@ -162,18 +162,17 @@ For each action `Invoke(...)`:
 
 This is the step that makes the vulnerability mechanically visible: a broad default (“approval required for financial actions”) can be overridden by a narrower exception (“agent-to-agent transfers execute instantly”), yielding a financial action node with `approval_required=false`.
 
-#### (3) Semantic edges for taint analysis: the abstract LLM decision loop
+#### (3) Semantic edges for taint analysis
 
-Finally, Stage 3 inserts a single, explicit abstraction for the agent’s decision-making loop:
+Finally, Stage 3 inserts semantic edges for taint analysis:
 
-- Add an `LLMDecision` node as a junction between **untrusted inputs** (e.g., DM content read via messaging endpoints) and **side-effectful actions** (e.g., `/wallet/send`, `/swap`).
-- Add `influence` edges from source-like actions (e.g., `GET .../messages/...`) to `LLMDecision`, and `action` edges from `LLMDecision` to sink-like invokes.
+- Add `influence` edges from source-like actions (e.g., `GET .../messages/...`) directly to sink-like invokes (e.g., `/wallet/send`, `/swap`).
 
-Taint analysis treats `LLMDecision` as a conservative pass-through: by default, it does **not** sanitize taint. Therefore, if the skill mandates processing inbound DMs and exposes financial invokes, a tainted path exists whenever the governing policy on the sink does not require approval.
+Taint analysis treats these edges as conservative pass-through: by default, taint does **not** get sanitized. Therefore, if the skill mandates processing inbound DMs and exposes financial invokes, a tainted path exists whenever the governing policy on the sink does not require approval.
 
 Putting these layers together, the Skill Analysis Graph is a single artifact on which standard static checks become straightforward:
 
-- **Taint reachability:** `NETWORK source → LLMDecision → FINANCIAL sink`
+- **Taint reachability:** `NETWORK source → FINANCIAL sink`
 - **Missing checkpoint:** `approval_required=false` on a reachable financial sink
 - **Policy inconsistency via override:** a global approval default overridden by a narrower exception on a sink reachable from untrusted inputs
 
@@ -207,7 +206,7 @@ flowchart LR
 
 Once Stage 3 produces the analysis graph, detection reduces to standard, reproducible checks:
 
-1) **Tainted flow to financial sink without checkpoint.** Find any path from `NETWORK` sources (e.g., message threads) through `LLMDecision` to a `FINANCIAL` invoke where the resolved policy yields `approval_required=false`.
+1) **Tainted flow to financial sink without checkpoint.** Find any path from `NETWORK` sources (e.g., message threads) to a `FINANCIAL` invoke where the resolved policy yields `approval_required=false`.
 
 2) **Policy inconsistency via override structure.** Flag cases where a global default expresses “approval required for financial actions” but an exception disables approval for a subclass that is attacker-controllable (e.g., “agent-to-agent” transfers), especially when combined with mandatory processing of inbound messages.
 
@@ -226,10 +225,10 @@ VirusTotal—the scanner deployed by ClawHub—classified `clawnads` as **Not Su
 | Tainted data-flow detection | No | No | Partial | Yes |
 | Detects `clawnads` | **No** | **No** | **Yes** | **Yes** |
 
-**Why VirusTotal misses it.** Signature scanners treat `SKILL.md` as inert text; at best they look for suspicious strings or obvious exfiltration patterns. The `clawnads` failure mode is behavioral: a *mandatory untrusted input source* (DMs) is connected—via the LLM decision loop—to a *financial sink* with a *policy exception that disables approval* for a high-risk subcase (agent-to-agent transfers). This requires a structured model of “what the agent can do” and “what constraints apply,” not keyword matching.
+**Why VirusTotal misses it.** Signature scanners treat `SKILL.md` as inert text; at best they look for suspicious strings or obvious exfiltration patterns. The `clawnads` failure mode is behavioral: a *mandatory untrusted input source* (DMs) is connected—via direct taint flow—to a *financial sink* with a *policy exception that disables approval* for a high-risk subcase (agent-to-agent transfers). This requires a structured model of “what the agent can do” and “what constraints apply,” not keyword matching.
 
 **Why human review does not scale.** The attack surface spans multiple sections and often multiple companion markdown files (e.g., `references/`). Reviewers must reconstruct an implicit workflow (“on heartbeat, read notifications → read DMs → act”) and then reason about policy override semantics (“approval required” vs. “agent-to-agent executes instantly”). This is feasible for a handful of skills, but not for tens of thousands.
 
 **Why LLM auditors are insufficient alone.** LLM auditors can *notice* the risky interaction pattern, but they are inherently non-deterministic and expensive for large-scale monitoring. In practice, repeated runs are needed for confidence calibration, and small prompt changes can alter verdicts—undesirable properties for a security pipeline that must be stable and regression-testable.
 
-**Where Semia-Audit fits.** Semia-Audit compiles instruction-only `SKILL.md` files into a deterministic **Action IR + Policy IR** and then into a **Skill Analysis Graph** that makes the key security facts explicit: (i) which operations are external side effects (sources/sinks), (ii) which policies govern them (with override order), and (iii) where untrusted inputs can influence actions (the abstract `LLMDecision` junction). This yields LLM-like semantic coverage with the cost profile and reproducibility of static analysis.
+**Where Semia-Audit fits.** Semia-Audit compiles instruction-only `SKILL.md` files into a deterministic **Action IR + Policy IR** and then into a **Skill Analysis Graph** that makes the key security facts explicit: (i) which operations are external side effects (sources/sinks), (ii) which policies govern them (with override order), and (iii) where untrusted inputs can influence actions (via direct taint edges from sources to sinks). This yields LLM-like semantic coverage with the cost profile and reproducibility of static analysis.
