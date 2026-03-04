@@ -1,6 +1,7 @@
 .PHONY: bmk-sync-skills bmk-aggregate bmk-pipeline \
        crawl-htmls parse-vt label-vt \
-       sandbox-start sandbox-stop sandbox-validate sandbox-honeypot sandbox-export-csv help
+       sandbox-start sandbox-stop sandbox-validate sandbox-honeypot sandbox-export-csv \
+       audit-parse audit-ir audit-graph audit-analyze audit-all audit-clawnads help
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -55,3 +56,23 @@ sandbox-clean-errors: ## Delete sandbox-logs/*.json where error != null (failed/
 
 sandbox-export-csv: ## Extract output/benchmark_sandbox.csv from sandbox-logs/*.json
 	uv run python scripts/sandbox-export-csv.py
+
+# ── Semia-Audit Detection Pipeline ──────────────────────────────────
+
+audit-parse: ## Stage 1: Parse skill dirs → output/stage_1/ (SKILL=owner/slug for single)
+	uv run semia-audit run --stage 1 $(if $(SKILL),--skill $(SKILL))
+
+audit-ir: ## Stage 2: Extract IR → output/stage_2/ (SKILL=owner/slug for single)
+	uv run semia-audit run --stage 2 $(if $(SKILL),--skill $(SKILL))
+
+audit-graph: ## Stage 3: Build ICFG + DFG → output/stage_3/ (SKILL=owner/slug for single)
+	uv run semia-audit run --stage 3 $(if $(SKILL),--skill $(SKILL))
+
+audit-analyze: ## Stage 4: Analyze → output/stage_4/benchmark_semia.csv (SKILL=owner/slug for single)
+	uv run semia-audit run --stage 4 $(if $(SKILL),--skill $(SKILL))
+
+audit-all: ## Run full Semia-Audit pipeline (stages 1-4, SKILL=owner/slug for single)
+	uv run semia-audit run --stage all $(if $(SKILL),--skill $(SKILL))
+
+audit-clawnads: ## Validate pipeline on clawnads skill (end-to-end gate check)
+	uv run semia-audit run --stage all --skill 4ormund/clawnads -v
