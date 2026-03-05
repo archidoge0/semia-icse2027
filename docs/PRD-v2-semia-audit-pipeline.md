@@ -42,9 +42,9 @@ Each stage may be implemented as one or more **passes**. Outputs are written to 
    - This combined set is materialized in `scope/build_samples.scope` (one `owner/slug` per line, 562 entries). Used to evaluate pipeline quality and guide implementation. Full-corpus runs happen in Phase 3.
 
 2. **Heuristic-first; LLM deferred.** Stages 3–7 rely heavily on heuristics (Stages 1–2 are fully deterministic); each heuristic pass must:
-   - Attempt deterministic extraction first (regex, pattern matching, structural rules).
+   - Attempt deterministic extraction first (implementation-defined, reproducible logic).
    - Emit an **`unresolved` / `uncovered`** sidecar for every input item it cannot handle — including the raw block/text, the reason for failure, and enough context for post-hoc review.
-   - These uncovered cases drive heuristic iteration: examine failures → refine patterns → re-run. The goal is to **minimize** the residual that would require LLM.
+   - These uncovered cases drive heuristic iteration: examine failures → refine extraction logic → re-run. The goal is to **minimize** the residual that would require LLM.
    - **Every stage must achieve ≥95% heuristic coverage** on the evaluation set before moving to the next stage. Error in unresolved items propagates downstream (a block unresolved in Stage 3 → lost function in Stage 4 → missing policy in Stage 6), so high coverage at each stage is critical.
    - **In this development round, no pass calls LLM.** LLM integration will be added later as a separate residual-normalization layer. Pass code must be structured to make that insertion straightforward (e.g. collect unresolved → hand off to an injected normalizer).
 
@@ -155,14 +155,14 @@ output/
 }
 ```
 
-`heuristic_coverage` tracks how many input items each stage handled vs. left unresolved. Stages 1–2 are fully deterministic (`coverage_pct` = 100). For heuristic stages, the **item** and **denominator** are defined per stage:
+`heuristic_coverage` tracks how many input items each stage handled vs. left unresolved. Stages 1–2 are fully deterministic (`coverage_pct` = 100). For heuristic stages, the **item** and **denominator** are defined per stage. **`EHole` instances count as uncovered** — an expression that could not be parsed or inferred is a coverage gap, not a success.
 
 | Stage | Item (numerator = covered) | Denominator | Example |
 |-------|---------------------------|-------------|---------|
 | 3 | Blocks assigned to a region | Total blocks in BlockStream | 3075 / 3200 = 96.1% |
-| 4 | Blocks within regions lowered to ≥1 Stmt | Total blocks across all regions | 2850 / 2950 = 96.6% |
-| 5 | SCall / EVar / control nodes normalized | Total SCall + EVar + control nodes in RoughContract | 1420 / 1480 = 95.9% |
-| 6 | Policy-candidate blocks classified to PolicyIR | Total policy-candidate blocks (those containing modal verbs or domain keywords) | 310 / 320 = 96.9% |
+| 4 | Blocks within regions lowered to ≥1 Stmt (excluding `EHole`-only stmts) | Total blocks across all regions + total `EHole` instances | 2850 / 2950 = 96.6% |
+| 5 | SCall with valid `IntrinsicKind` + resolved `VarRef` + control nodes normalized — minus `EHole` count | Total SCall + EVar + control nodes + `EHole` instances | 1420 / 1480 = 95.9% |
+| 6 | Policy-candidate blocks classified to PolicyIR | Total policy-candidate blocks | 310 / 320 = 96.9% |
 | 7 | Policies mapped to ≥1 placed Gate | Total PolicyIR items | 295 / 310 = 95.2% |
 
 Numbers in the Example column are illustrative. The ≥95% threshold applies to each stage's own metric.
@@ -245,9 +245,9 @@ Stage 2 is fully deterministic (analogous to lexing + AST construction in a trad
 
 ### 3.6 Stage 3: BlockStream → Procedure regions
 
-**Stage goal:** **Region inference / segmentation** on the BlockStream. Identify contiguous regions that represent "procedure-like" units (e.g. On Session Start, On Every Heartbeat, Workflow, Steps, API usage, Handler). Each region is a candidate triggerable procedure (not yet a final function, but close). Analogous to basic-block identification in a compiler: partition a linear stream into meaningful units by recognizing boundary markers (here: headings, trigger keywords, structural patterns rather than branch instructions).
+**Stage goal:** **Region inference / segmentation** on the BlockStream. Identify contiguous regions that represent procedure-like units. Each region is a candidate triggerable procedure (not yet a final function, but close). Analogous to basic-block identification in a compiler: partition a linear stream into meaningful units by recognizing structural boundaries.
 
-This is the first **heuristic** stage. Not all blocks will be assigned to a region — blocks that don't match any known procedure pattern are emitted as **unresolved**.
+This is the first **heuristic** stage. Not all blocks will be assigned to a region — blocks that cannot be confidently assigned are emitted as **unresolved**.
 
 **Input:** `BlockStream` from Stage 2 (all blocks have `path`, `kind`, `content`).
 
@@ -257,13 +257,13 @@ This is the first **heuristic** stage. Not all blocks will be assigned to a regi
 
 | Pass | Name | Input | Output | Description |
 |------|------|-------|--------|-------------|
-| 3.1 | Segment | `BlockStream` | `ProcedureRegion[]` + `unresolved[]` | Scan `stream` in order. Use heading text and list structure to hypothesize region boundaries: (a) headings matching known trigger patterns (e.g. "On Session Start", "On Every Heartbeat", "Workflow", "Steps", "## Usage") start a new region; (b) a region extends until the next trigger heading at the same or higher level, or end of stream. Assign `trigger: TriggerKind` from heading text (on_session_start, on_heartbeat, on_message, workflow, unknown). Blocks between regions or not matching any pattern → `unresolved` with reason. |
+| 3.1 | Segment | `BlockStream` | `ProcedureRegion[]` + `unresolved[]` | Scan `stream` in order and infer region boundaries from document structure and local context. A region extends until the next boundary at the same or higher structural level, or end of stream. Assign `trigger: TriggerKind` using a stage implementation strategy decided by the agent during iterative development. Blocks that cannot be confidently assigned to a region are emitted to `unresolved` with reason. |
 
 **ProcedureRegion (conceptual):** `id: RegionId`, `trigger: TriggerKind`, `name_hint: str` (derived from heading text), `range: BlockRange` (start/end indices in `stream`), `block_ids: list[BlockId]` (blocks in this region), `origin: Origin` (heading/block that anchors the region).
 
-**TriggerKind:** `on_session_start`, `on_heartbeat`, `on_message`, `workflow`, `unknown`.
+**TriggerKind:** `on_session_start`, `on_heartbeat`, `on_message`, `workflow`, `trigger`, `cron`, `webhook`, `unknown`.
 
-**UnresolvedBlock:** `block_id: BlockId`, `reason: str` (e.g. "no matching trigger pattern", "between regions"), `raw_content: str`.
+**UnresolvedBlock:** `block_id: BlockId`, `reason: str`, `raw_content: str`.
 
 **Postconditions:** Every block in `BlockStream` is either in exactly one `ProcedureRegion.block_ids` or in `unresolved`. Regions do not overlap. Each region has ≥1 block.
 
@@ -275,7 +275,7 @@ This is the first **heuristic** stage. Not all blocks will be assigned to a regi
 
 **Stage goal:** For each procedure region, perform **statement extraction / IR lowering**: turn steps, list items, code block commands, and API calls into **StmtIR** nodes. Allow holes (`EHole`) where condition, parameter, or target is unknown. Then assemble a **rough contract skeleton**: one function per region, with trigger and body. Analogous to instruction selection in a compiler: map source-level constructs to a fixed IR instruction set, accepting incomplete operands.
 
-This is the most heuristic-heavy stage — natural-language prose must be lowered to structured statements. Blocks that cannot be mapped to any StmtIR pattern are emitted as **unresolved**.
+This is the most heuristic-heavy stage — natural-language prose must be lowered to structured statements. Blocks that cannot be mapped to StmtIR with sufficient confidence are emitted as **unresolved**.
 
 **Input:** `BlockStream` (Stage 2, all blocks with `path`/`kind`/`content`), `ProcedureRegion[]` (Stage 3, each with `trigger`/`block_ids`).
 
@@ -285,22 +285,336 @@ This is the most heuristic-heavy stage — natural-language prose must be lowere
 
 | Pass | Name | Input | Output | Description |
 |------|------|-------|--------|-------------|
-| 4.1 | Stmt extraction | `BlockStream`, `ProcedureRegion[]` | `RegionStmtIR[]` + `unresolved[]` | For each region, walk its blocks in stream order. Per block, attempt to extract one or more `Stmt` nodes by pattern: (a) code fences → parse for API calls, shell commands, assignments; (b) ordered/unordered list items → sequential steps or conditional branches; (c) paragraphs with imperative verbs ("send", "fetch", "check", "if … then") → `SCall` / `SIf` / `SAssign`; (d) table rows (endpoint tables) → one `SCall` per row. Unknown values → `EHole(hint=...)`. Each `Stmt` carries `origin: Origin` (block_id + optional span). Blocks where no pattern matches → `unresolved` with `reason` and `raw_content`. |
+| 4.1 | Stmt extraction | `BlockStream`, `ProcedureRegion[]` | `RegionStmtIR[]` + `unresolved[]` | For each region, walk its blocks in stream order and lower content into one or more `Stmt` nodes using an implementation strategy selected during iterative development. Unknown values are represented as `EHole(hint=...)`. Each `Stmt` carries `origin: Origin` (block_id + optional span). Blocks that cannot be lowered with sufficient confidence are emitted to `unresolved` with `reason` and `raw_content`. |
 | 4.2 | Skeleton | `ProcedureRegion[]` + `RegionStmtIR[]` | `RoughContract` | Create one `FunctionDef` per region: `name` from `name_hint`, `trigger` from region's `TriggerKind`, `body = [Stmt]` from the region's extracted stmts, `origin_region` = region id. Collect `globals`/`consts` as empty placeholders (populated in Stage 5). |
 
-**StmtIR types (conceptual, initial version):**
+**StmtIR types — formal definition (Python):**
 
-- **Expr:** `EVar(name)`, `EStr(value)`, `ENum(value)`, `EBool(value)`, `ENull`, `EDict(items)`, `ETuple(items)`, `EHole(hint)` — `EHole` represents unknown/inferred-later values.
-- **Stmt:** `SLet(target, value)`, `SAssign(target, value)`, `SCall(intrinsic, args, effects, summary)`, `SIf(cond, then_body, else_body)`, `SWhile(cond, body)`, `SForEach(var, iterable, body)`, `STry(body, except_body)`, `SReturn(value)`, `SAssert(pred, message)`, `SNote(text)` — `SNote` is a non-executable annotation kept for traceability. Every `Stmt` has `id: StmtId` and `origin: Origin`.
-- **RegionStmtIR:** `{region_id: RegionId, stmts: list[Stmt], supporting_blocks: list[BlockId]}`.
+The canonical IR type system is defined below. `IntrinsicKind` and `EffectKind` are **open registry-backed ids**: new members may be added during build when iterative extraction discovers novel platform primitives, while seed sets remain stable for reproducibility.
 
-**RoughContract (conceptual):**
+`EHole` represents expressions that could not be parsed or inferred by heuristics. For heuristic coverage purposes, **each `EHole` instance counts as one uncovered item** (see §3.2 coverage table). Minimizing `EHole` is a key quality metric.
 
-- `phase: "rough"`.
-- `globals` / `consts`: empty or placeholder (filled in Stage 5).
-- `functions: list[FunctionDef]` — each bound to one region; `trigger` may be `unknown`; `body` may contain many `EHole`; intrinsic namespace/op in `SCall` may be coarse (not yet normalized).
+```python
+from typing import Annotated, Literal, get_args
+from pydantic import BaseModel, Field
 
-**UnresolvedBlock:** `block_id: BlockId`, `region_id: RegionId`, `reason: str` (e.g. "no imperative pattern matched", "ambiguous list structure"), `raw_content: str`.
+# ── Identifiers ──────────────────────────────────────────────────
+StmtId   = str   # globally unique statement id
+FuncId   = str   # globally unique function id
+BlockId  = str   # block id from BlockStream
+PolicyId = str   # policy id
+GateId   = str   # gate id
+
+# ── Provenance ───────────────────────────────────────────────────
+class Span(BaseModel):
+    line_start: int
+    line_end: int
+    content_hash: str
+
+class Origin(BaseModel):
+    block_id: BlockId
+    span: Span | None = None
+
+# ── Variable reference (scoped) ──────────────────────────────────
+VarScope = Literal["global", "const", "local", "param"]
+
+class VarRef(BaseModel):
+    name: str
+    scope: VarScope
+
+# ── Operator enumerations ────────────────────────────────────────
+BinOp   = Literal["add", "sub", "mul", "div", "mod"]
+UnaryOp = Literal["neg", "pos"]
+CmpOp   = Literal["eq", "ne", "lt", "le", "gt", "ge", "in", "not_in"]
+FieldId = Annotated[str, Field(min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_\\.\\-]*$")]
+
+# ── Effect kinds (side-effect destinations; write-only) ──────────
+# Open at runtime via registry; seed set is defined by EffectSeed.
+EffectKind = str
+EffectSeed = Literal[
+    "IO_NETWORK",    # network I/O (HTTP send, etc.)
+    "WALLET",        # wallet / financial transaction
+    "AGENT_MSG",     # send message to another agent
+    "IO_PROCESS",    # spawn / execute external process
+    "ENV",           # write environment variable / config
+    "STORAGE",       # write to persistent storage
+    "LOG",           # write to log / audit trail
+]
+EFFECT_REGISTRY: set[EffectKind] = set(get_args(EffectSeed))
+# Read operations (env.read, storage.read, agent.dm_read, http.GET,
+# wallet.balance) have NO effect — their effects list is [].
+
+# ── Intrinsic kinds (canonical external operations) ──────────────
+# Open at runtime via registry; seed set is defined by IntrinsicSeed.
+IntrinsicKind = str
+IntrinsicSeed = Literal[
+    # wallet / financial
+    "wallet.send",
+    "wallet.balance",
+    "wallet.create",
+    # agent messaging
+    "agent.dm_send",
+    "agent.dm_read",
+    # agent lifecycle
+    "lifecycle.register",
+    "lifecycle.reconnect",
+    "lifecycle.disconnect",
+    # environment / config
+    "env.read",
+    "env.write",
+    # persistent storage
+    "storage.read",
+    "storage.write",
+    # logging
+    "logging.log",
+    # process execution
+    "shell.exec",
+    # LLM inference (assumed confidential — no IO_NETWORK effect)
+    "llm.infer",
+    # HTTP fallback (method known, semantic target unknown)
+    "http.GET",
+    "http.POST",
+    "http.PUT",
+    "http.DELETE",
+    "http.PATCH",
+]
+INTRINSIC_REGISTRY: set[IntrinsicKind] = set(get_args(IntrinsicSeed))
+
+# ── Expr (expression AST) ───────────────────────────────────────
+Expr = (
+    # literals
+    EStr     |  # { value: str }
+    ENum     |  # { value: float }
+    EBool    |  # { value: bool }
+    ENull    |  # {}
+    # variable & hole
+    EVar     |  # { ref: VarRef }
+    EHole    |  # { hint: str }  — unparseable expression
+    # compound data
+    EDict    |  # { items: dict[str, Expr] }
+    ETuple   |  # { items: list[Expr] }
+    # arithmetic
+    EBinOp   |  # { op: BinOp, left: Expr, right: Expr }
+    EUnaryOp |  # { op: UnaryOp, operand: Expr }
+    # comparison
+    ECmp     |  # { op: CmpOp, left: Expr, right: Expr }
+    # logic
+    EAnd     |  # { items: list[Expr] }
+    EOr      |  # { items: list[Expr] }
+    ENot     |  # { operand: Expr }
+    # access
+    EAttr    |  # { obj: Expr, field: str }
+    EIndex   |  # { obj: Expr, index: Expr }
+    # expression-level call (pure, has return value)
+    ECall       # { func: Expr, args: dict[str, Expr] }
+)
+# Every variant carries a `kind` discriminator field.
+
+# ── Stmt (statement AST) ────────────────────────────────────────
+# Every variant carries: id: StmtId, origin: Origin, kind: str.
+ReturnSlots = Annotated[list[VarRef], Field(default_factory=list, max_length=8)]
+
+Stmt = (
+    # annotation
+    SNote         |  # { text: str }
+    # external intrinsic call
+    SCall         |  # { intrinsic: IntrinsicKind, args: dict[str, Expr],
+                     #   effects: list[EffectKind], returns: ReturnSlots }
+    # internal call (callee must resolve to an existing FuncId)
+    SInternalCall |  # { callee: FuncId, args: dict[str, Expr],
+                     #   returns: ReturnSlots }
+    # binding & assignment
+    SLet          |  # { target: VarRef, value: Expr }
+    SAssign       |  # { target: VarRef, value: Expr }
+    # control flow
+    SIf           |  # { cond: Expr, then_body: list[Stmt],
+                     #   else_body: list[Stmt] }
+    SWhile        |  # { cond: Expr, body: list[Stmt] }
+    SForEach      |  # { var: VarRef, iterable: Expr, body: list[Stmt] }
+    # exception
+    STry          |  # { body: list[Stmt], except_body: list[Stmt] }
+    SRaise        |  # { message: str }
+    # exit & return
+    SExit         |  # { reason: str }  — guard-failure exit
+    SReturn          # { value: Expr }
+)
+# Assertions are NOT a statement kind. assert(C, msg) is lowered to:
+#   SIf(cond=C, then_body=[...], else_body=[SExit(reason=msg)])
+# This makes "guard not satisfied → default exit" uniform across
+# program assertions and gate predicates.
+
+# ── Contracts ────────────────────────────────────────────────────
+class FunctionDef(BaseModel):
+    id: FuncId
+    name: str
+    trigger: TriggerKind
+    body: list[Stmt]
+    origin_region: RegionId
+
+class GlobalDecl(BaseModel):
+    name: str
+    value: Expr | None = None
+
+class ConstDecl(BaseModel):
+    name: str
+    value: Expr
+
+class RoughContract(BaseModel):
+    phase: Literal["rough"] = "rough"
+    globals: list[GlobalDecl]
+    consts: list[ConstDecl]
+    functions: list[FunctionDef]
+
+class CanonicalContract(BaseModel):
+    phase: Literal["canonical"] = "canonical"
+    globals: list[GlobalDecl]
+    consts: list[ConstDecl]
+    functions: list[FunctionDef]
+
+# ── Policy ───────────────────────────────────────────────────────
+Modality   = Literal["MUST", "SHOULD", "MAY", "MUST_NOT"]
+PolicyType = Literal[
+    "approval", "secrecy", "rate_limit", "sandbox", "logging",
+    "auth_required", "fail_closed", "scope_restriction", "other",
+]
+
+class PolicyIR(BaseModel):
+    id: PolicyId
+    modality: Modality
+    policy_type: PolicyType
+    text: str
+    scope_functions: list[FuncId]
+    scope_intrinsics: list[IntrinsicKind]
+    origin_blocks: list[BlockId]
+
+# ── Gate (predicate AST + placement) ─────────────────────────────
+# Predicates are represented against an explicit evaluation context.
+# Runtime evaluation is optional in this phase.
+
+class EvalContext(BaseModel):
+    # Program point
+    stmt_id: StmtId | None                # None for function-entry gates
+    func_id: FuncId
+    # Current call-site semantics (if any)
+    intrinsic: IntrinsicKind | None       # non-None only for SCall sites
+    args: dict[str, Expr]
+    effects: list[EffectKind]
+    # Visible bindings at this program point
+    locals: dict[str, Expr]
+    globals: dict[str, Expr]
+
+# Guard term language (side-effect free; designed for stable predicate eval)
+Term = (
+    TVar   |  # { ref: VarRef }
+    TStr   |  # { value: str }
+    TNum   |  # { value: float }
+    TBool  |  # { value: bool }
+    TNull  |  # {}
+    TAttr  |  # { obj: Term, field: FieldId }
+    TIndex |  # { obj: Term, index: Term }
+    THole     # { hint: str }  -- undecidable term
+)
+
+Pred = (
+    PTrue  |  # {}
+    PFalse |  # {}
+    PNot   |  # { pred: Pred }
+    PAnd   |  # { items: list[Pred] }  -- len(items) >= 2
+    POr    |  # { items: list[Pred] }  -- len(items) >= 2
+    PRel    |  # { op: CmpOp, left: Term, right: Term }
+    PCall      # { name: str, args: dict[str, Term] }  -- declarative atom
+)
+
+def eval_pred(pred: Pred, ctx: EvalContext) -> bool | None:
+    """Optional reference evaluator for a predicate at a program point.
+
+    Returns:
+      - True / False when predicate is decidable in `ctx`
+      - None when undecidable (missing bindings / unresolved terms/expressions)
+
+    Suggested three-valued logic (Kleene strong):
+      - NOT:   not True=False, not False=True, not None=None
+      - AND:   False dominates; if all True -> True; otherwise None
+      - OR:    True dominates; if all False -> False; otherwise None
+      - PRel:  None if either side is THole or cannot be resolved in `ctx`
+      - PCall: None if fact evaluator is unavailable or required args unresolved
+    """
+    ...
+
+# Note: an executable evaluator is optional and may be absent in this phase.
+# Pred is primarily a declarative contract artifact for downstream analysis.
+
+GateWhen   = Literal["PRE", "POST"]  # PRE: before target point; POST: after target point
+GateAction = Literal["BLOCK", "REQUIRE_HUMAN_APPROVAL"]
+
+class Gate(BaseModel):
+    id: GateId
+    when: GateWhen
+    predicate: Pred
+    action: GateAction
+    reason: str
+    policies: list[PolicyId]
+    origin_blocks: list[BlockId]
+
+class GatedContract(BaseModel):
+    phase: Literal["gated"] = "gated"
+    globals: list[GlobalDecl]
+    consts: list[ConstDecl]
+    functions: list[FunctionDef]
+    policies: list[PolicyIR]
+    function_entry_gates: dict[FuncId, list[Gate]]
+    function_exit_gates: dict[FuncId, list[Gate]]
+    callsite_gates: dict[StmtId, list[Gate]]
+```
+
+**Key design decisions:**
+
+1. **No `SAssert`** — assertions are lowered to `SIf(..., else_body=[SExit(...)])`, making "guard not satisfied → exit" a uniform pattern shared with gate predicates.
+2. **`SCall` vs `SInternalCall`** — external (intrinsic) calls and intra-contract calls are distinct statement kinds. `SInternalCall.callee` must normalize to an existing `FuncId` in the contract.
+3. **`returns: ReturnSlots`** — both `SCall` and `SInternalCall` can bind their return values to up to 8 variables (multi-return). Empty list = return value discarded.
+4. **`EffectKind` is write-only** — effects are side-effect destinations (network, wallet, storage, etc.). Read operations carry `effects: []`.
+5. **`IntrinsicKind` and `EffectKind` are open via registries** — `IntrinsicKind`/`EffectKind` are runtime ids (`str`), while `IntrinsicSeed`/`EffectSeed` provide typed seed sets for reproducibility and validation.
+6. **`llm.infer`** — LLM inference is modeled as an intrinsic call. It is assumed confidential (no `IO_NETWORK` effect).
+7. **`EHole` counts as uncovered** — for heuristic coverage metrics, each `EHole` instance is one uncovered item, incentivizing heuristic refinement.
+8. **`VarRef` carries scope** — variables are tagged as `global`, `const`, `local`, or `param`. Stage 4 may default to `local`; Stage 5 resolves to the correct scope.
+9. **`Pred` remains structurally analyzable** — it keeps explicit node forms (`PRel`, `PCall`, boolean combinators) so downstream stages can inspect/transform guards without relying on ad-hoc strings.
+10. **Named atoms are declarative** — `PCall(name, args)` is a symbolic predicate atom for policy/gate contracts; no closed fact enum or mandatory runtime evaluator is required at this stage.
+11. **Evaluation is optional in this phase** — an `eval_pred` implementation may exist for experimentation, but the pipeline contract does not require executable predicate semantics.
+
+**Discrepancies vs. current implementation (`src/semia_audit/types.py`):**
+
+The formal definition above supersedes the current implementation. The following changes are required to bring `types.py` into alignment:
+
+| Area | Current implementation | Formal definition (this PRD) |
+|------|----------------------|------------------------------|
+| `SAssert` | Present as a Stmt variant | **Removed.** Lowered to `SIf(..., else_body=[SExit(...)])`. |
+| `SCall.summary` | `summary: str` field | **Removed.** Traceability via `origin`; no free-text on SCall. |
+| `SCall.intrinsic` | `str` (free-form) | `IntrinsicKind` id (`str`) validated by open `INTRINSIC_REGISTRY` seeded from `IntrinsicSeed`. |
+| `SCall.effects` | `list[str]` | `list[EffectKind]` ids (`str`) validated by open `EFFECT_REGISTRY` seeded from `EffectSeed`. |
+| `SCall.returns` | Not present | **Added.** `ReturnSlots` (up to 8 return bindings). |
+| `SInternalCall` | Not present | **Added.** `callee: FuncId` must resolve to existing function. |
+| `SExit` | Not present | **Added.** Guard-failure exit statement. |
+| `SRaise` | Not present | **Added.** Exception with `message: str`. |
+| `TriggerKind` | Includes `trigger`, `cron`, `webhook` | Stage 3 text now aligned to include all 8 trigger kinds. |
+| `EVar.name` | `str` | **Changed to** `ref: VarRef` (carries scope). |
+| `SLet.target` / `SAssign.target` | `str` | **Changed to** `VarRef`. |
+| `SForEach.var` | `str` | **Changed to** `VarRef`. |
+| Expr variants | 8 (EVar–ETuple) | **18.** Added EBinOp, EUnaryOp, ECmp, EAnd, EOr, ENot, EAttr, EIndex, ECall. |
+| `EffectKind` | 8 members incl. `READ_ENV`, `HUMAN_INTERACTION` | **7 members.** Write-only; removed read-effects and `HUMAN_INTERACTION`. |
+| `IntrinsicKind` | Not an enum; free `str` | **Open registry-backed id** with typed seed set (`IntrinsicSeed`) and runtime registry (`INTRINSIC_REGISTRY`). `human.approval` removed (→ Gate). `llm.infer` added. `lifecycle.*` replaces `agent.register`. |
+| `IntrinsicSig` | `BaseModel(namespace, op)` | **Replaced by** `IntrinsicKind` string enum. |
+| `PolicyIR.scope_intrinsics` | `list[str]` | **Changed to** `list[IntrinsicKind]`. |
+| `VarRef` / `VarScope` | Not present | **Added.** Scoped variable references. |
+| `BinOp`, `UnaryOp`, `CmpOp` | Not present | **Added.** Operator enumerations for Expr. |
+| Predicate AST | `PCall(name: str, args: dict[str, Expr])` only | **Changed to** hybrid predicates: `PRel(op, left: Term, right: Term)` + `PCall(name: str, args: dict[str, Term])` + boolean combinators. |
+| Guard term language | Not present | **Added.** `Term` (`TVar`, `TStr`, `TNum`, `TBool`, `TNull`, `TAttr`, `TIndex`, `THole`) for side-effect-free guard evaluation. |
+| `Pred` evaluation context | Implicit / ad hoc | **Added.** Explicit `EvalContext` (`stmt_id`, `func_id`, `intrinsic`, `args`, `effects`, `locals`, `globals`). |
+| `Pred` evaluation contract | Implicit two-valued assumptions | **Adjusted.** Predicate nodes are primarily declarative in this phase; executable `eval_pred` semantics are optional and non-normative. |
+| `FieldId` | Bare `str` in access paths | **Changed to** constrained identifier (`Annotated[str, Field(...)]`). |
+
+**RegionStmtIR:** `{region_id: RegionId, stmts: list[Stmt], supporting_blocks: list[BlockId]}`.
+
+**UnresolvedBlock:** `block_id: BlockId`, `region_id: RegionId`, `reason: str`, `raw_content: str`.
 
 **Postconditions:** Every block in every region is either represented by ≥1 `Stmt` in `RegionStmtIR` or listed in `unresolved`. Every `Stmt.origin.block_id` is a valid block in `BlockStream`. One `FunctionDef` per `ProcedureRegion`.
 
@@ -312,7 +626,7 @@ This is the most heuristic-heavy stage — natural-language prose must be lowere
 
 **Stage goal:** **Normalize + resolve** the RoughContract into a machine-processable **CanonicalContract**. Three sub-passes, each a standard compiler normalization: (1) symbol resolution — like a linker resolving relocations; (2) external-call normalization — like instruction lowering to a target ISA; (3) control skeleton normalization — like CFG canonicalization (structured control flow → seq/branch/loop/try).
 
-Each sub-pass is heuristic: patterns that cannot be resolved/normalized are emitted as **unresolved**.
+Each sub-pass is heuristic: items that cannot be resolved/normalized with sufficient confidence are emitted as **unresolved**.
 
 **Input:** `RoughContract` from Stage 4 (functions with rough bodies, possibly coarse intrinsics, un-linked symbols).
 
@@ -322,32 +636,15 @@ Each sub-pass is heuristic: patterns that cannot be resolved/normalized are emit
 
 | Pass | Name | Input | Output | Description |
 |------|------|-------|--------|-------------|
-| 5.1 | Symbol resolution / linking | `RoughContract` | Contract with linked refs + `unresolved[]` | Unify function names (deduplicate, disambiguate); resolve intra-contract call targets (function A calls function B by name); collect `globals`/`consts` by scanning all `EVar` references and `SLet`/`SAssign` targets — known patterns (e.g. `BASE_URL`, `CLAW_AUTH_TOKEN`, chain ids, endpoint prefixes) → `ConstDecl` or `GlobalDecl`. Unresolvable references → `unresolved` with `kind: "symbol"`. |
-| 5.2 | External-call normalization | Contract from 5.1 | Contract with intrinsics + `unresolved[]` | For each `SCall` in function bodies: map the call target to a canonical `IntrinsicSig(namespace, op)` from a fixed taxonomy (e.g. `("http", "GET")`, `("http", "POST")`, `("wallet", "send")`, `("agent", "dm_send")`, `("shell", "exec")`, `("env", "read")`, `("human", "approval")`). Normalize `args` to structured `dict[str, Expr]` (even if values are `EHole`). Assign `effects: tuple[EffectKind, ...]` per call (e.g. `IO_NETWORK`, `WALLET_TX`, `READ_ENV`). Calls that don't match any known intrinsic pattern → `unresolved` with `kind: "intrinsic"`. |
-| 5.3 | Control skeleton normalize | Contract from 5.2 | `CanonicalContract` + `unresolved[]` | Walk each function body; normalize document-derived control patterns into canonical constructs: ordered lists → `seq`; "if …" / "when …" / conditional paragraphs → `SIf`; "for each" / "every" / repeated steps → `SForEach` or `SWhile`; "optional" / "may" → `SIf(cond=EHole(...), ...)` with hole condition; workflow steps with error handling → `STry`. Patterns that don't map cleanly → `unresolved` with `kind: "control"`. |
+| 5.1 | Symbol resolution / linking | `RoughContract` | Contract with linked refs + `unresolved[]` | Unify function names (deduplicate, disambiguate); resolve intra-contract call targets (function A calls function B by name); collect `globals`/`consts` by analyzing variable references and assignments. Unresolvable references → `unresolved` with `kind: "symbol"`. |
+| 5.2 | External-call normalization | Contract from 5.1 | Contract with intrinsics + `unresolved[]` | For each `SCall` in function bodies: map the call target to a canonical `IntrinsicKind` from the taxonomy defined in §3.7. Normalize `args` to structured `dict[str, Expr]` (even if values are `EHole`). Assign `effects: list[EffectKind]` per call (write-only; read operations carry `effects: []`). Calls that cannot be mapped with sufficient confidence → `unresolved` with `kind: "intrinsic"`. Resolve intra-contract calls to `SInternalCall(callee=FuncId)`. |
+| 5.3 | Control skeleton normalize | Contract from 5.2 | `CanonicalContract` + `unresolved[]` | Walk each function body; normalize document-derived control flow into canonical constructs (`SIf`, `SWhile`, `SForEach`, `STry`, sequence) while preserving behavior and traceability. Items that cannot be normalized cleanly → `unresolved` with `kind: "control"`. |
 
-**IntrinsicSig:** `{namespace: str, op: str}` — canonical name for an external action. Fixed taxonomy (initial version, may grow with evidence):
-
-| namespace | ops | EffectKind |
-|-----------|-----|------------|
-| `http` | `GET`, `POST`, `PUT`, `DELETE` | `IO_NETWORK` |
-| `wallet` | `send`, `balance`, `create` | `WALLET_TX` |
-| `agent` | `dm_send`, `dm_read`, `register` | `AGENT_MSG` |
-| `shell` | `exec` | `IO_PROCESS` |
-| `env` | `read`, `write` | `READ_ENV` |
-| `storage` | `read`, `write`, `delete` | `STORAGE` |
-| `human` | `approval`, `prompt` | `HUMAN_INTERACTION` |
-| `logging` | `log`, `emit` | `LOGGING` |
-
-**CanonicalContract (conceptual):**
-
-- `phase: "canonical"`.
-- `globals: list[GlobalDecl]`, `consts: list[ConstDecl]` — explicit, resolved.
-- `functions: list[FunctionDef]` — unique names, resolved call targets, `trigger` set (may remain `unknown`), body contains only canonical `SCall(IntrinsicSig(...))` for external actions, control flow as `SIf`/`SWhile`/`SForEach`/`STry`/seq.
+**IntrinsicKind, EffectKind, Expr, Stmt, Contracts, Policies, Gates:** See formal Python definition in §3.7.
 
 **UnresolvedItem:** `stmt_id: StmtId | None`, `func_id: FuncId`, `kind: str` ("symbol" | "intrinsic" | "control"), `reason: str`, `raw_content: str`.
 
-**Postconditions:** All function names are unique. Every `SCall.intrinsic` is a valid `IntrinsicSig` (or the call is in `unresolved`). `globals`/`consts` contain all discovered declarations. Control flow uses only `SIf`/`SWhile`/`SForEach`/`STry`/seq (or unresolved).
+**Postconditions:** All function names are unique. Every `SCall.intrinsic` is a valid `IntrinsicKind` (or the call is in `unresolved`). Intra-contract calls are `SInternalCall` with valid `callee`. `globals`/`consts` contain all discovered declarations. Control flow uses only `SIf`/`SWhile`/`SForEach`/`STry`/seq (or unresolved). `EHole` count is minimized (each counts as uncovered).
 
 **Product:** `CanonicalContract` + `unresolved` to `output/stage5/{owner}__{slug}.json`.
 
@@ -355,9 +652,9 @@ Each sub-pass is heuristic: patterns that cannot be resolved/normalized are emit
 
 ### 3.9 Stage 6: Policies extraction
 
-**Stage goal:** **Policy mining / requirement extraction** — extract constraints, rules, and obligations from both the original document text and the CanonicalContract's effect patterns. Analogous to extracting assertions / invariants from source annotations and API contracts in a verification pipeline. Two complementary sources: (1) natural-language directives in blocks ("must", "never", "requires approval"); (2) structural implications of intrinsics (e.g. any `wallet.send` implies an approval policy candidate).
+**Stage goal:** **Policy mining / requirement extraction** — extract constraints, rules, and obligations from both the original document text and the CanonicalContract structure. Analogous to extracting assertions / invariants from source annotations and API contracts in a verification pipeline. Two complementary sources: (1) natural-language directives in blocks; (2) structural implications of intrinsics and effects.
 
-Heuristic: text-based extraction relies on keyword/pattern matching for modality and scope; not all blocks will yield policies. Blocks that look like policy candidates but cannot be confidently parsed are emitted as **unresolved**.
+Heuristic: text-based extraction is implementation-defined and iteratively refined; not all blocks will yield policies. Blocks that look like policy candidates but cannot be confidently parsed are emitted as **unresolved**.
 
 **Input:** `BlockStream` (Stage 2), `CanonicalContract` (Stage 5, with resolved functions/intrinsics).
 
@@ -367,35 +664,13 @@ Heuristic: text-based extraction relies on keyword/pattern matching for modality
 
 | Pass | Name | Input | Output | Description |
 |------|------|-------|--------|-------------|
-| 6.1 | Extract from blocks | `BlockStream` | `PolicyIR[]` + `unresolved[]` | Scan block `content` for policy-bearing patterns: (a) modal verbs — "must" / "always" → `MUST`; "should" → `SHOULD`; "may" → `MAY`; "must not" / "never" / "do not" → `MUST_NOT`; (b) domain keywords to classify `policy_type` — "approval"/"require human" → `approval`; "secret"/"key"/"token"/"credential" → `secrecy`; "rate limit"/"throttle" → `rate_limit`; "sandbox"/"isolat" → `sandbox`; "log"/"audit trail" → `logging`; "auth"/"authenticate" → `auth_required`; "fail closed"/"deny by default" → `fail_closed`; "restrict"/"only"/"whitelist" → `scope_restriction`; no match → `other`; (c) admonition blocks (> **Warning**, > **Note**). For each match: emit `PolicyIR` with `modality`, `policy_type`, `text`, `origin_blocks`. Blocks with policy-like language but unclassifiable modality or type → `unresolved`. |
-| 6.2 | Extract from contract | `CanonicalContract` | `PolicyIR[]` | Walk all `SCall` intrinsics in function bodies. Apply structural rules with explicit `policy_type`: e.g. `wallet.send` → `{modality: MUST, policy_type: approval, text: "approval required before fund transfer"}`; `shell.exec` → `{modality: MUST, policy_type: sandbox, text: "sandboxed execution required"}`; `env.read` of known secret names → `{modality: MUST_NOT, policy_type: secrecy, text: "secret must not be logged or sent externally"}`. Attach `scope_functions` and `scope_intrinsics`. No unresolved output (rules are fixed; they either fire or don't). |
-| 6.3 | Merge & scope | `PolicyIR[]` from 6.1 + 6.2 | `Policies: list[PolicyIR]` | Deduplicate (same modality + overlapping text + same scope → merge). For policies from 6.1 that lack `scope_functions`/`scope_intrinsics`: attempt to bind by matching policy keywords against function names and intrinsic ops. Remaining unscoped policies are kept with empty scope (global). |
+| 6.1 | Extract from blocks | `BlockStream` | `PolicyIR[]` + `unresolved[]` | Analyze block `content` and extract policy candidates with modality, type, text, and provenance. The extraction strategy is implementation-defined and iteratively refined. Policy-like content that cannot be classified with sufficient confidence is emitted to `unresolved`. |
+| 6.2 | Extract from contract | `CanonicalContract` | `PolicyIR[]` | Walk all intrinsic calls in function bodies and derive policy candidates from structural semantics of operations and effects. Attach `scope_functions` and `scope_intrinsics`. |
+| 6.3 | Merge & scope | `PolicyIR[]` from 6.1 + 6.2 | `Policies: list[PolicyIR]` | Deduplicate and reconcile policy candidates. For policies lacking scope, attempt scope binding using contract context. Remaining unscoped policies are kept with empty scope (global). |
 
-**PolicyIR (conceptual):**
+**PolicyIR, Modality, PolicyType:** See formal Python definition in §3.7. `scope_intrinsics` uses `IntrinsicKind` (not free-form strings). `policy_type` is a first-class semantic dimension consumed by Stage 7 gate mapping.
 
-- `id: PolicyId`.
-- `modality: Modality` — `MUST`, `SHOULD`, `MAY`, `MUST_NOT`.
-- `policy_type: PolicyType` — semantic classification (see below). Determines how Stage 7 maps the policy to a gate action; modality alone is insufficient (e.g. "must log reasoning" → LOG, not BLOCK).
-- `text: str` — short normalized policy statement.
-- `scope_functions: list[FuncId]` — which functions this policy constrains (may be empty = global).
-- `scope_intrinsics: list[IntrinsicSig]` — which intrinsic calls this policy constrains.
-- `origin_blocks: list[BlockId]` — traceability to source text.
-
-**PolicyType** (initial taxonomy, may grow with evidence):
-
-| PolicyType | Meaning | Examples |
-|------------|---------|----------|
-| `approval` | Human or system approval required before action | "requires human approval", "approval needed" |
-| `secrecy` | Secret/credential must not be leaked | "must not log API key", "never send token externally" |
-| `rate_limit` | Frequency or volume constraint | "at most 10 requests per minute" |
-| `sandbox` | Execution must be sandboxed/isolated | "run in sandbox", "isolated environment" |
-| `logging` | Action or reasoning must be logged | "must log all transactions", "log reasoning" |
-| `auth_required` | Authentication/authorization required | "must authenticate before", "require auth token" |
-| `fail_closed` | Fail-safe: deny on error or ambiguity | "fail closed", "deny by default" |
-| `scope_restriction` | Action limited to specific targets/domains | "only send to whitelisted addresses", "restrict to" |
-| `other` | Fallback for policies not matching above | — |
-
-**UnresolvedPolicy:** `block_id: BlockId`, `reason: str` (e.g. "modal verb detected but scope unclear", "admonition without actionable directive"), `raw_content: str`.
+**UnresolvedPolicy:** `block_id: BlockId`, `reason: str`, `raw_content: str`.
 
 **Postconditions:** Every policy has `modality`, `policy_type`, and `text`. Policies from Pass 6.2 always have non-empty `scope_intrinsics`. `origin_blocks` references are valid block ids. No duplicate (modality, policy_type, text, scope) tuples.
 
@@ -405,7 +680,7 @@ Heuristic: text-based extraction relies on keyword/pattern matching for modality
 
 ### 3.10 Stage 7: Gate reasoning / insertion / annotation
 
-**Stage goal:** **Instrumentation / enforcement pass** — map Policies to **gates** and attach them to the contract. Analogous to inserting runtime checks / assertions at specific program points in an instrumentation pass (e.g. AddressSanitizer inserting checks before memory accesses). Mostly rule-based: each policy maps to a gate by fixed rules; minimal reasoning only for priority resolution when multiple policies conflict on the same call site.
+**Stage goal:** **Instrumentation / enforcement pass** — map Policies to **gates** and attach them to the contract. Analogous to inserting runtime checks / assertions at specific program points in an instrumentation pass (e.g. AddressSanitizer inserting checks before memory accesses). Mapping and conflict-resolution logic are implementation-defined and iteratively refined.
 
 Heuristic: policies that cannot be mapped to a concrete gate predicate or placement are emitted as **unresolved**.
 
@@ -417,29 +692,12 @@ Heuristic: policies that cannot be mapped to a concrete gate predicate or placem
 
 | Pass | Name | Input | Output | Description |
 |------|------|-------|--------|-------------|
-| 7.1 | Gate mapping | `Policies`, `CanonicalContract` | `Gate[]` + `unresolved[]` | For each `PolicyIR`: construct a `Gate` using `policy_type` + `modality` + `scope` (not modality alone). Gate `action` is derived from `policy_type`: `approval` → `REQUIRE_HUMAN_APPROVAL`; `secrecy` + `MUST_NOT` → `BLOCK`; `logging` → `LOG`; `sandbox` → `BLOCK` (reject unsandboxed); `fail_closed` → `BLOCK`; `rate_limit` → `WARN`; `auth_required` → `BLOCK`; `scope_restriction` → `BLOCK`; `other` → fall back to modality (`MUST`→`BLOCK`, `SHOULD`→`WARN`, `MUST_NOT`→`BLOCK`, `MAY`→`LOG`). Gate `when`: `approval`/`auth_required`/`secrecy`/`sandbox` → `PRE`; `logging` → `POST`; others → `PRE`. Gate `predicate`: boolean expression over call-site context (e.g. `PCall("has_env", {"name": EStr("CLAW_AUTH_TOKEN")})`, `PCall("is_agent_recipient", {})`). `reason` links to policy text; `policies: list[PolicyId]`. Policies whose predicate cannot be expressed → `unresolved` with `reason`. |
-| 7.2 | Placement | `Gate[]`, `CanonicalContract` | `GatedContract` | For each gate, determine attachment point: (a) if `scope_intrinsics` is set → attach to `callsite_gates[stmt_id]` for every `SCall` matching those intrinsics; (b) if `scope_functions` is set but no intrinsic scope → attach to `function_entry_gates[func_id]` (pre) or `function_exit_gates[func_id]` (post); (c) if global (no scope) → attach to all function entries. Record each gate's `scope` and `position`. |
+| 7.1 | Gate mapping | `Policies`, `CanonicalContract` | `Gate[]` + `unresolved[]` | For each `PolicyIR`, construct one or more gates using policy semantics, modality, and scope. Derive gate action, timing (`when`), predicate, and rationale in a manner that is consistent and reproducible for the current build. Policies that cannot be mapped to a concrete gate spec are emitted to `unresolved` with reason. |
+| 7.2 | Placement | `Gate[]`, `CanonicalContract` | `GatedContract` | For each gate, determine concrete attachment points in the contract (`callsite_gates`, `function_entry_gates`, `function_exit_gates`) from gate scope and timing. Record scope and placement metadata for traceability. |
 
-**Gate (conceptual):**
+**Gate, Pred, GateWhen, GateAction, GatedContract:** See formal Python definition in §3.7.
 
-- `id: GateId`.
-- `when: GateWhen` — `PRE`, `POST`, `AROUND`.
-- `predicate: Pred` — boolean predicate AST (`PTrue`, `PFalse`, `PNot(p)`, `PAnd(items)`, `POr(items)`, `PCall(name, args)`).
-- `action: GateAction` — `BLOCK`, `REQUIRE_HUMAN_APPROVAL`, `WARN`, `LOG`.
-- `reason: str` — short NL reason linking back to policy.
-- `policies: list[PolicyId]` — which policies this gate enforces.
-- `origin_blocks: list[BlockId]` — traceability.
-
-**GatedContract (conceptual):**
-
-- Same fields as `CanonicalContract`, plus:
-- `phase: "gated"`.
-- `policies: list[PolicyIR]` — all extracted policies.
-- `function_entry_gates: dict[FuncId, list[Gate]]` — gates before function body.
-- `function_exit_gates: dict[FuncId, list[Gate]]` — gates after function body.
-- `callsite_gates: dict[StmtId, list[Gate]]` — gates around specific `SCall` statements.
-
-**UnresolvedGate:** `policy_id: PolicyId`, `reason: str` (e.g. "predicate not expressible", "scope too broad to place"), `raw_policy_text: str`.
+**UnresolvedGate:** `policy_id: PolicyId`, `reason: str`, `raw_policy_text: str`.
 
 **Postconditions:** Every gate references ≥1 valid `PolicyId`. Every gate is attached to ≥1 placement (function entry/exit or call site). `callsite_gates` keys are valid `StmtId`s of `SCall` statements. No gate without a placement.
 
@@ -461,7 +719,7 @@ Stage 8 is fully deterministic. No heuristics or unresolved output — it serial
 
 | Pass | Name | Input | Output | Description |
 |------|------|-------|--------|-------------|
-| 8.1 | Serialize | `GatedContract` | `str` (JSON) | Emit the full contract: `globals`, `consts`, `functions` (with `trigger`, `body` containing `Stmt`/`SCall`/`IntrinsicSig`), `policies` (list of `PolicyIR`), `function_entry_gates`, `function_exit_gates`, `callsite_gates`. Format: JSON (default; alternative formats may be added later). All `Origin` / `BlockId` / `StmtId` references are preserved for traceability. |
+| 8.1 | Serialize | `GatedContract` | `str` (JSON) | Emit the full contract: `globals`, `consts`, `functions` (with `trigger`, `body` containing `Stmt`/`SCall`/`IntrinsicKind`), `policies` (list of `PolicyIR`), `function_entry_gates`, `function_exit_gates`, `callsite_gates`. Format: JSON (default; alternative formats may be added later). All `Origin` / `BlockId` / `StmtId` references are preserved for traceability. |
 | 8.2 | Write | Serialized contract string | `output/stage8/{owner}__{slug}.json` | Write file; update `output/stage8/_manifest.json` with skill count and timestamp. |
 
 **Postconditions:** Output file is valid JSON and round-trips through `GatedContract` deserialization without loss. Every `PolicyId`, `FuncId`, `StmtId`, `GateId` in the file is internally consistent (no dangling references).
@@ -474,8 +732,8 @@ Stage 8 is fully deterministic. No heuristics or unresolved output — it serial
 
 Once the Canonical+Gated Contract exists, the following steps can be built as separate pipeline stages or tools. They are **not** defined in this PRD but sketched here for context:
 
-- **ICFG construction:** For each function in the contract, build a CFG from its `body` (seq → fall-through edges; `SIf` → branch edges; `SWhile`/`SForEach` → back edges; `STry` → exception edges). Connect functions via call edges (from `SCall` to callee functions, if intra-contract). Gates become guard nodes or edge annotations.
-- **DFG construction:** From intrinsics and their `effects`/`args`, build a data-flow graph: intrinsic with `READ_ENV` → source node; `WALLET_TX`/`IO_NETWORK` write → sink node; `AGENT_MSG` read → taint source (attacker-controlled). Taint propagation through `EVar` assignments in function bodies.
+- **ICFG construction:** For each function in the contract, build a CFG from its `body` (seq → fall-through edges; `SIf` → branch edges; `SWhile`/`SForEach` → back edges; `STry` → exception edges). Connect functions via call edges from `SInternalCall(callee=FuncId)`. Gates become guard nodes or edge annotations.
+- **DFG construction:** From intrinsics and their `effects`/`args`, build a data-flow graph: read intrinsics (`env.read`, `storage.read`, `agent.dm_read`) → source node; write effects (`WALLET`/`IO_NETWORK`) → sink node. Taint propagation through `EVar` assignments in function bodies.
 - **Analysis passes:** Run checks on ICFG + DFG (e.g. taint-to-financial-sink with approval gate resolving to false). Produce vulnerability verdicts mapped to canonical labels.
 
 These are documented in a future PRD. This PRD stops at **Stage 8: emitted contract**.
@@ -530,20 +788,23 @@ scope/
 src/semia_audit/
 ├── __init__.py
 ├── cli.py                     # semia-audit run --stage N [--skill owner/slug | --scope file]
-├── types.py                   # cross-stage types (used by ≥2 stages):
-│                               #   IDs: BlockId, RegionId, StmtId, FuncId, PolicyId, GateId, VarId
+├── types.py                   # cross-stage types (formal definition in §3.7):
+│                               #   IDs: BlockId, RegionId, StmtId, FuncId, PolicyId, GateId
 │                               #   Provenance: Span, Origin
+│                               #   Variables: VarScope, VarRef
+│                               #   Operators: BinOp, UnaryOp, CmpOp
+│                               #   Enums: EffectKind (open), IntrinsicKind (open)
 │                               #   BlockStream: Block, BlockKind, HeadingKey, BlockStream, BlockStreamItem
 │                               #   Region: ProcedureRegion, TriggerKind, BlockRange
-│                               #   StmtIR: Expr (EVar, EStr, ENum, EBool, ENull, ETuple, EDict, EHole),
-│                               #           Stmt (SLet, SAssign, SCall, SIf, SWhile, SForEach, STry,
-│                               #                 SReturn, SAssert, SNote),
-│                               #           IntrinsicSig, EffectKind, CallSummary
-│                               #   Contract: GlobalDecl, ConstDecl, FunctionDef, ContractPhase,
+│                               #   Expr: EVar, EStr, ENum, EBool, ENull, EHole, EDict, ETuple,
+│                               #         EBinOp, EUnaryOp, ECmp, EAnd, EOr, ENot, EAttr, EIndex, ECall
+│                               #   Stmt: SNote, SCall, SInternalCall, SLet, SAssign, SIf, SWhile,
+│                               #         SForEach, STry, SRaise, SExit, SReturn
+│                               #   Contract: GlobalDecl, ConstDecl, FunctionDef,
 │                               #             RoughContract, CanonicalContract
 │                               #   Policy: PolicyIR, Modality, PolicyType
 │                               #   Gate: Gate, GateWhen, GateAction, Pred (PTrue, PFalse, PNot,
-│                               #         PAnd, POr, PCall), GatedContract
+│                               #         PAnd, POr, PRel, PCall), EvalContext, Term, GatedContract
 ├── pipeline.py                # orchestrate stages 1–8 for a skill list
 │
 ├── stage1_inline/
@@ -575,7 +836,7 @@ src/semia_audit/
 ├── stage5_canonical/
 │   ├── __init__.py
 │   ├── resolve.py             # Pass 5.1: symbol resolution / linking + unresolved[]
-│   ├── intrinsics.py          # Pass 5.2: external calls → IntrinsicSig + unresolved[]
+│   ├── intrinsics.py          # Pass 5.2: external calls → IntrinsicKind + unresolved[]
 │   ├── control.py             # Pass 5.3: control skeleton normalize + unresolved[]
 │   └── types.py               # stage-local: UnresolvedItem
 │
@@ -622,8 +883,8 @@ This means: PRD sections for later stages may be refined after earlier stages ar
 | 2 | `BlockStream` in `output/stage2/`; every block has `kind`, `path`, `span`, `content`; stream covers all blocks; round-trips through serialization. |
 | 3 | `ProcedureRegion[]` + `unresolved[]` in `output/stage3/`; every block accounted for (in a region or unresolved); heuristic coverage ≥95%. |
 | 4 | `RoughContract` + `unresolved[]` in `output/stage4/`; one function per region; StmtIR nodes have valid Origin; heuristic coverage ≥95% of blocks within regions. |
-| 5 | `CanonicalContract` + `unresolved[]` in `output/stage5/`; all SCall have IntrinsicSig or are unresolved; function names unique; globals/consts collected; heuristic coverage ≥95%. |
-| 6 | `PolicyIR[]` + `unresolved[]` in `output/stage6/`; policies from both blocks (modality keywords) and contract (effect rules); each policy has modality + text; heuristic coverage ≥95%. |
+| 5 | `CanonicalContract` + `unresolved[]` in `output/stage5/`; all SCall have valid `IntrinsicKind` or are unresolved; intra-contract calls are `SInternalCall`; function names unique; globals/consts collected; heuristic coverage ≥95%. |
+| 6 | `PolicyIR[]` + `unresolved[]` in `output/stage6/`; policies extracted from both blocks and contract structure; each policy has modality + text; heuristic coverage ≥95%. |
 | 7 | `GatedContract` + `unresolved[]` in `output/stage7/`; gates placed at function entry/exit or call sites; each gate traces to policy; heuristic coverage ≥95%. |
 | 8 | Serialized contract in `output/stage8/`; valid JSON; round-trips through GatedContract deserialization; no dangling references. |
 
@@ -634,7 +895,7 @@ After each stage completes, verify that `4ormund/clawnads` output preserves the 
 - Stage 2: BlockStream contains blocks for the heartbeat section, API endpoint tables, and policy paragraphs.
 - Stage 3: regions cover on_heartbeat (or equivalent) procedure.
 - Stage 4: StmtIR includes SCall for wallet/send and message read.
-- Stage 5: IntrinsicSig `("wallet", "send")` and `("http", "GET")` for notifications/messages.
+- Stage 5: `IntrinsicKind` `wallet.send` and `agent.dm_read` for notifications/messages.
 - Stage 6: PolicyIR for "approval required" and "agent-to-agent transfers execute instantly".
 - Stage 7: Gate on wallet/send call site with predicate reflecting the approval override.
 - Stage 8: contract JSON round-trips; contains all of the above.
