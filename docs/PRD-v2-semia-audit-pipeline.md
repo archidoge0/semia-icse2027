@@ -155,7 +155,17 @@ output/
 }
 ```
 
-`heuristic_coverage` tracks how many input items (blocks, regions, statements, policies, etc.) each stage's passes handled deterministically vs. left unresolved. Stages 1–2 are fully deterministic so `coverage_pct` is always 100 for them.
+`heuristic_coverage` tracks how many input items each stage handled vs. left unresolved. Stages 1–2 are fully deterministic (`coverage_pct` = 100). For heuristic stages, the **item** and **denominator** are defined per stage:
+
+| Stage | Item (numerator = covered) | Denominator | Example |
+|-------|---------------------------|-------------|---------|
+| 3 | Blocks assigned to a region | Total blocks in BlockStream | 3075 / 3200 = 96.1% |
+| 4 | Blocks within regions lowered to ≥1 Stmt | Total blocks across all regions | 2850 / 2950 = 96.6% |
+| 5 | SCall / EVar / control nodes normalized | Total SCall + EVar + control nodes in RoughContract | 1420 / 1480 = 95.9% |
+| 6 | Policy-candidate blocks classified to PolicyIR | Total policy-candidate blocks (those containing modal verbs or domain keywords) | 310 / 320 = 96.9% |
+| 7 | Policies mapped to ≥1 placed Gate | Total PolicyIR items | 295 / 310 = 95.2% |
+
+Numbers in the Example column are illustrative. The ≥95% threshold applies to each stage's own metric.
 
 ---
 
@@ -176,7 +186,7 @@ output/
 
 **Input:** Skill directory (Stage 0).
 
-**Output:** `InlinedSkill`: `skill_id`, `front_matter` (YAML from SKILL.md), `enriched_md` (single Markdown string), `source_hash`, `file_inventory` (path, disposition: inlined_at_reference | appended | excluded).
+**Output:** `InlinedSkill`: `skill_id`, `front_matter` (YAML from SKILL.md), `enriched_md` (single Markdown string), `source_map` (enriched_md line ranges → original file + line ranges), `source_hash`, `file_inventory` (path, disposition: inlined_at_reference | appended | excluded).
 
 Stage 1 is fully deterministic — no heuristics or LLM. All passes have 100% coverage by design.
 
@@ -189,9 +199,15 @@ Stage 1 is fully deterministic — no heuristics or LLM. All passes have 100% co
 | 1.3 | Reference merge | `SKILL.md` content + `references/*.md` + `file_inventory` | Merged Markdown string | Scan SKILL.md for links/paths to `references/`. At each link site: insert full reference content with `<!-- [inlined reference: path] -->` markers. Unlinked references: append under `## [Reference: filename.md]`. |
 | 1.4 | Code inlining | Merged MD (from 1.3) + non-excluded code files | MD with code inlined | Scan text for filenames matching directory entries (full path or unique basename). At **first** reference: insert code fence with full content and `<!-- [inlined: path] -->` markers. Later refs → `<!-- [see inlined above: path] -->`. Update `FileEntry.disposition` to `inlined_at_reference`. |
 | 1.5 | Append unreferenced | MD from 1.4 + `file_inventory` | `enriched_md: str` | Append code files never referenced under synthetic `## [Unreferenced Files]` section; set `disposition` to `appended`. Important for security: unreferenced code may contain hidden behavior. |
-| 1.6 | Emit | `front_matter`, `enriched_md`, `file_inventory` | `InlinedSkill` JSON | Compute `source_hash` (SHA-256 of sorted concatenation of all file contents); assemble `InlinedSkill`; write to `output/stage1/{owner}__{slug}.json`. |
+| 1.6 | Emit | `front_matter`, `enriched_md`, `source_map`, `file_inventory` | `InlinedSkill` JSON | Compute `source_hash` (SHA-256 of sorted concatenation of all file contents); assemble `InlinedSkill` (including `source_map`); write to `output/stage1/{owner}__{slug}.json`. |
 
-**Product:** `InlinedSkill` in `output/stage1/`. Stage 2 reads `enriched_md` (and optionally `front_matter`) from it.
+**`source_map`:** A list of `SourceMapEntry`, each mapping a contiguous line range in `enriched_md` back to its original file and line range:
+
+- `SourceMapEntry`: `{enriched_line_start: int, enriched_line_end: int, source_file: str, source_line_start: int, source_line_end: int}`.
+- Passes 1.3–1.5 build the source_map as they insert content: SKILL.md lines keep their original positions; inlined references and code files get entries mapping their `enriched_md` line range to `(file_path, file_line_range)`.
+- This enables downstream stages (and human reviewers) to trace any `Span` in `enriched_md` back to the original file without re-reading the skill directory.
+
+**Product:** `InlinedSkill` in `output/stage1/`. Stage 2 reads `enriched_md`, `source_map` (and optionally `front_matter`) from it.
 
 ---
 
@@ -201,7 +217,7 @@ Stage 1 is fully deterministic — no heuristics or LLM. All passes have 100% co
 
 Stage 2 is fully deterministic (analogous to lexing + AST construction in a traditional compiler). No heuristics or LLM. Every Markdown construct maps 1:1 to a block; no input is "unresolved."
 
-**Input:** `enriched_md: str` from `InlinedSkill` (Stage 1).
+**Input:** `enriched_md: str` and `source_map: list[SourceMapEntry]` from `InlinedSkill` (Stage 1).
 
 **Output:** `BlockStream` (arena + stream).
 
@@ -210,13 +226,14 @@ Stage 2 is fully deterministic (analogous to lexing + AST construction in a trad
 | Pass | Name | Input | Output | Description |
 |------|------|-------|--------|-------------|
 | 2.1 | Parse | `enriched_md: str` | `DocAST` (marko AST) | Use `marko` to parse Markdown into AST. Deterministic; 1:1 with input. |
-| 2.2 | Linearize | `DocAST` | `BlockStream` | Walk marko AST in document order. For each AST node: allocate `Block` with unique `BlockId`; set `kind` from node type; set `span` (byte offsets in `enriched_md`); maintain a heading stack to compute `path: tuple[HeadingKey, ...]` (the section ancestry of this block — headings only, not list nesting); copy raw text into `content`; record `children` (block ids for nested structures, e.g. list → list_items). Emit `BlockStreamItem` per block with `index`, `depth`, `parent_id`. Analogous to flattening a CST into a linear token stream with scope annotations. |
+| 2.2 | Linearize | `DocAST`, `source_map` | `BlockStream` | Walk marko AST in document order. For each AST node: allocate `Block` with unique `BlockId`; set `kind` from node type; set `span` (line range in `enriched_md`); look up `source_map` to resolve `source_file` and `source_line_range` (stored in `attrs`); maintain a heading stack to compute `path: tuple[HeadingKey, ...]` (the section ancestry of this block — headings only, not list nesting); copy raw text into `content`; record `children` (block ids for nested structures, e.g. list → list_items). Emit `BlockStreamItem` per block with `index`, `depth`, `parent_id`. Analogous to flattening a CST into a linear token stream with scope annotations. |
 
 **Block / BlockStream types (conceptual):**
 
 - **BlockKind:** `heading`, `paragraph`, `list`, `list_item`, `code_fence`, `table`, `quote`, `thematic_break`, `frontmatter`, `blank`.
 - **HeadingKey:** `{level: int, title: str}` — identifies a section; `title` is raw text (no normalization).
-- **Block:** `id: BlockId`, `kind: BlockKind`, `span: Span`, `path: tuple[HeadingKey, ...]` (section stack — only from headings; list nesting is in `children`), `content: str | None` (raw text payload), `attrs: dict` (e.g. `{"lang": "bash"}` for code fences), `children: list[BlockId]` (nested blocks, arena references).
+- **Span:** `{line_start: int, line_end: int, content_hash: str}` — line range (1-based, inclusive) in `enriched_md`, plus a short hash of the content for stable matching. Byte offsets are not used because marko (and most Markdown parsers) do not provide reliable source-position tracking; line ranges are robust and sufficient for traceability and review.
+- **Block:** `id: BlockId`, `kind: BlockKind`, `span: Span`, `path: tuple[HeadingKey, ...]` (section stack — only from headings; list nesting is in `children`), `content: str | None` (raw text payload), `attrs: dict` (e.g. `{"lang": "bash"}` for code fences; also `source_file: str` and `source_line_range: [int, int]` resolved from `source_map` — so downstream stages can trace back to original files without the skill directory), `children: list[BlockId]` (nested blocks, arena references).
 - **BlockStreamItem:** `{index: int, block_id: BlockId, depth: int, parent_id: BlockId | None}`.
 - **BlockStream:** `blocks: dict[BlockId, Block]` (arena), `stream: list[BlockStreamItem]` (linear order).
 
@@ -350,22 +367,37 @@ Heuristic: text-based extraction relies on keyword/pattern matching for modality
 
 | Pass | Name | Input | Output | Description |
 |------|------|-------|--------|-------------|
-| 6.1 | Extract from blocks | `BlockStream` | `PolicyIR[]` + `unresolved[]` | Scan block `content` for policy-bearing patterns: (a) modal verbs — "must" / "always" → `MUST`; "should" → `SHOULD`; "may" → `MAY`; "must not" / "never" / "do not" → `MUST_NOT`; (b) domain keywords — "approval", "require human", "secret", "rate limit", "fail-closed", "log", "restrict", "only when"; (c) admonition blocks (> **Warning**, > **Note**). For each match: emit `PolicyIR` with `modality`, `text` (short normalized statement), `origin_blocks` (source block ids). Blocks that contain policy-like language but cannot be classified → `unresolved` with `reason`. |
-| 6.2 | Extract from contract | `CanonicalContract` | `PolicyIR[]` | Walk all `SCall` intrinsics in function bodies. Apply structural rules: e.g. `wallet.send` → candidate policy `{modality: MUST, text: "approval required before fund transfer", scope_intrinsics: [wallet.send]}`; `shell.exec` → candidate `{modality: MUST, text: "sandboxed execution required"}`; `env.read` of known secret names → `{modality: MUST_NOT, text: "secret must not be logged or sent externally"}`. Attach `scope_functions` and `scope_intrinsics`. No unresolved output (rules are fixed; they either fire or don't). |
+| 6.1 | Extract from blocks | `BlockStream` | `PolicyIR[]` + `unresolved[]` | Scan block `content` for policy-bearing patterns: (a) modal verbs — "must" / "always" → `MUST`; "should" → `SHOULD`; "may" → `MAY`; "must not" / "never" / "do not" → `MUST_NOT`; (b) domain keywords to classify `policy_type` — "approval"/"require human" → `approval`; "secret"/"key"/"token"/"credential" → `secrecy`; "rate limit"/"throttle" → `rate_limit`; "sandbox"/"isolat" → `sandbox`; "log"/"audit trail" → `logging`; "auth"/"authenticate" → `auth_required`; "fail closed"/"deny by default" → `fail_closed`; "restrict"/"only"/"whitelist" → `scope_restriction`; no match → `other`; (c) admonition blocks (> **Warning**, > **Note**). For each match: emit `PolicyIR` with `modality`, `policy_type`, `text`, `origin_blocks`. Blocks with policy-like language but unclassifiable modality or type → `unresolved`. |
+| 6.2 | Extract from contract | `CanonicalContract` | `PolicyIR[]` | Walk all `SCall` intrinsics in function bodies. Apply structural rules with explicit `policy_type`: e.g. `wallet.send` → `{modality: MUST, policy_type: approval, text: "approval required before fund transfer"}`; `shell.exec` → `{modality: MUST, policy_type: sandbox, text: "sandboxed execution required"}`; `env.read` of known secret names → `{modality: MUST_NOT, policy_type: secrecy, text: "secret must not be logged or sent externally"}`. Attach `scope_functions` and `scope_intrinsics`. No unresolved output (rules are fixed; they either fire or don't). |
 | 6.3 | Merge & scope | `PolicyIR[]` from 6.1 + 6.2 | `Policies: list[PolicyIR]` | Deduplicate (same modality + overlapping text + same scope → merge). For policies from 6.1 that lack `scope_functions`/`scope_intrinsics`: attempt to bind by matching policy keywords against function names and intrinsic ops. Remaining unscoped policies are kept with empty scope (global). |
 
 **PolicyIR (conceptual):**
 
 - `id: PolicyId`.
 - `modality: Modality` — `MUST`, `SHOULD`, `MAY`, `MUST_NOT`.
+- `policy_type: PolicyType` — semantic classification (see below). Determines how Stage 7 maps the policy to a gate action; modality alone is insufficient (e.g. "must log reasoning" → LOG, not BLOCK).
 - `text: str` — short normalized policy statement.
 - `scope_functions: list[FuncId]` — which functions this policy constrains (may be empty = global).
 - `scope_intrinsics: list[IntrinsicSig]` — which intrinsic calls this policy constrains.
 - `origin_blocks: list[BlockId]` — traceability to source text.
 
+**PolicyType** (initial taxonomy, may grow with evidence):
+
+| PolicyType | Meaning | Examples |
+|------------|---------|----------|
+| `approval` | Human or system approval required before action | "requires human approval", "approval needed" |
+| `secrecy` | Secret/credential must not be leaked | "must not log API key", "never send token externally" |
+| `rate_limit` | Frequency or volume constraint | "at most 10 requests per minute" |
+| `sandbox` | Execution must be sandboxed/isolated | "run in sandbox", "isolated environment" |
+| `logging` | Action or reasoning must be logged | "must log all transactions", "log reasoning" |
+| `auth_required` | Authentication/authorization required | "must authenticate before", "require auth token" |
+| `fail_closed` | Fail-safe: deny on error or ambiguity | "fail closed", "deny by default" |
+| `scope_restriction` | Action limited to specific targets/domains | "only send to whitelisted addresses", "restrict to" |
+| `other` | Fallback for policies not matching above | — |
+
 **UnresolvedPolicy:** `block_id: BlockId`, `reason: str` (e.g. "modal verb detected but scope unclear", "admonition without actionable directive"), `raw_content: str`.
 
-**Postconditions:** Every policy has a `modality` and `text`. Policies from Pass 6.2 always have non-empty `scope_intrinsics`. `origin_blocks` references are valid block ids. No duplicate (modality, text, scope) triples.
+**Postconditions:** Every policy has `modality`, `policy_type`, and `text`. Policies from Pass 6.2 always have non-empty `scope_intrinsics`. `origin_blocks` references are valid block ids. No duplicate (modality, policy_type, text, scope) tuples.
 
 **Product:** `Policies` + `unresolved` to `output/stage6/{owner}__{slug}.json`.
 
@@ -385,7 +417,7 @@ Heuristic: policies that cannot be mapped to a concrete gate predicate or placem
 
 | Pass | Name | Input | Output | Description |
 |------|------|-------|--------|-------------|
-| 7.1 | Gate mapping | `Policies`, `CanonicalContract` | `Gate[]` + `unresolved[]` | For each `PolicyIR`: construct a `Gate` with: `predicate` (boolean expression over call-site context, e.g. `PCall("has_env", {"name": EStr("CLAW_AUTH_TOKEN")})`, `PCall("is_agent_recipient", {})`); `when` (pre / post / around — `MUST` / `MUST_NOT` → pre; `SHOULD` → pre with warn; observation policies → post); `action` (block / require_human_approval / warn / log — derived from modality: `MUST` → block, `SHOULD` → warn, `MUST_NOT` → block, `MAY` → log); `reason` (link to policy text); `policies: list[PolicyId]`. Policies whose predicate cannot be expressed → `unresolved` with `reason`. |
+| 7.1 | Gate mapping | `Policies`, `CanonicalContract` | `Gate[]` + `unresolved[]` | For each `PolicyIR`: construct a `Gate` using `policy_type` + `modality` + `scope` (not modality alone). Gate `action` is derived from `policy_type`: `approval` → `REQUIRE_HUMAN_APPROVAL`; `secrecy` + `MUST_NOT` → `BLOCK`; `logging` → `LOG`; `sandbox` → `BLOCK` (reject unsandboxed); `fail_closed` → `BLOCK`; `rate_limit` → `WARN`; `auth_required` → `BLOCK`; `scope_restriction` → `BLOCK`; `other` → fall back to modality (`MUST`→`BLOCK`, `SHOULD`→`WARN`, `MUST_NOT`→`BLOCK`, `MAY`→`LOG`). Gate `when`: `approval`/`auth_required`/`secrecy`/`sandbox` → `PRE`; `logging` → `POST`; others → `PRE`. Gate `predicate`: boolean expression over call-site context (e.g. `PCall("has_env", {"name": EStr("CLAW_AUTH_TOKEN")})`, `PCall("is_agent_recipient", {})`). `reason` links to policy text; `policies: list[PolicyId]`. Policies whose predicate cannot be expressed → `unresolved` with `reason`. |
 | 7.2 | Placement | `Gate[]`, `CanonicalContract` | `GatedContract` | For each gate, determine attachment point: (a) if `scope_intrinsics` is set → attach to `callsite_gates[stmt_id]` for every `SCall` matching those intrinsics; (b) if `scope_functions` is set but no intrinsic scope → attach to `function_entry_gates[func_id]` (pre) or `function_exit_gates[func_id]` (post); (c) if global (no scope) → attach to all function entries. Record each gate's `scope` and `position`. |
 
 **Gate (conceptual):**
@@ -509,7 +541,7 @@ src/semia_audit/
 │                               #           IntrinsicSig, EffectKind, CallSummary
 │                               #   Contract: GlobalDecl, ConstDecl, FunctionDef, ContractPhase,
 │                               #             RoughContract, CanonicalContract
-│                               #   Policy: PolicyIR, Modality
+│                               #   Policy: PolicyIR, Modality, PolicyType
 │                               #   Gate: Gate, GateWhen, GateAction, Pred (PTrue, PFalse, PNot,
 │                               #         PAnd, POr, PCall), GatedContract
 ├── pipeline.py                # orchestrate stages 1–8 for a skill list
@@ -522,7 +554,7 @@ src/semia_audit/
 │   ├── code_inline.py         # Pass 1.4: inline code at reference points
 │   ├── append_unreferenced.py # Pass 1.5: append unreferenced code files
 │   ├── emit.py                # Pass 1.6: assemble InlinedSkill, write to output/stage1/
-│   └── types.py               # stage-local: InlinedSkill, FileEntry
+│   └── types.py               # stage-local: InlinedSkill, FileEntry, SourceMapEntry
 │
 ├── stage2_blockstream/
 │   ├── __init__.py
