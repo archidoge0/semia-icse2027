@@ -1,7 +1,9 @@
 .PHONY: bmk-sync-skills bmk-aggregate bmk-pipeline \
        crawl-htmls parse-vt label-vt \
        sandbox-start sandbox-stop sandbox-validate sandbox-honeypot sandbox-export-csv \
-       audit-parse audit-ir audit-graph audit-analyze audit-all audit-clawnads help
+       audit-stage1 audit-stage2 audit-stage3 audit-stage4 \
+       audit-stage5 audit-stage6 audit-stage7 audit-stage8 \
+       audit-all audit-clawnads help
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -57,21 +59,33 @@ sandbox-clean-errors: ## Delete sandbox-logs/*.json where error != null (failed/
 sandbox-export-csv: ## Extract output/benchmark_sandbox.csv from sandbox-logs/*.json
 	uv run python scripts/sandbox-export-csv.py
 
-# ── Semia-Audit Detection Pipeline ──────────────────────────────────
+# ── Semia-Audit Detection Pipeline (8 stages) ────────────────────────
 
-audit-parse: ## Stage 1: Parse skill dirs → output/stage_1/ (SKILL=owner/slug for single)
+audit-stage1: ## Stage 1: Inline skill dirs → output/stage1/
 	uv run semia-audit run --stage 1 $(if $(SKILL),--skill $(SKILL))
 
-audit-ir: ## Stage 2: Extract IR → output/stage_2/ (SKILL=owner/slug for single)
+audit-stage2: ## Stage 2: BlockStream → output/stage2/
 	uv run semia-audit run --stage 2 $(if $(SKILL),--skill $(SKILL))
 
-audit-graph: ## Stage 3: Build ICFG + DFG → output/stage_3/ (SKILL=owner/slug for single)
+audit-stage3: ## Stage 3: Regions → output/stage3/
 	uv run semia-audit run --stage 3 $(if $(SKILL),--skill $(SKILL))
 
-audit-analyze: ## Stage 4: Analyze → output/stage_4/benchmark_semia.csv (SKILL=owner/slug for single)
+audit-stage4: ## Stage 4: Rough Contract → output/stage4/
 	uv run semia-audit run --stage 4 $(if $(SKILL),--skill $(SKILL))
 
-audit-all: ## Run full Semia-Audit pipeline (stages 1-4, SKILL=owner/slug for single)
+audit-stage5: ## Stage 5: Canonical Contract → output/stage5/
+	uv run semia-audit run --stage 5 $(if $(SKILL),--skill $(SKILL))
+
+audit-stage6: ## Stage 6: Policies → output/stage6/
+	uv run semia-audit run --stage 6 $(if $(SKILL),--skill $(SKILL))
+
+audit-stage7: ## Stage 7: Gates → output/stage7/
+	uv run semia-audit run --stage 7 $(if $(SKILL),--skill $(SKILL))
+
+audit-stage8: ## Stage 8: Emit contract → output/stage8/
+	uv run semia-audit run --stage 8 $(if $(SKILL),--skill $(SKILL))
+
+audit-all: ## Run full Semia-Audit pipeline (stages 1-8, SKILL=owner/slug for single)
 	uv run semia-audit run --stage all $(if $(SKILL),--skill $(SKILL))
 
 audit-clawnads: ## Validate pipeline on clawnads skill (end-to-end gate check)
