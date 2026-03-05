@@ -1,8 +1,7 @@
-"""Stage 4: (blocks → StmtIR) + regions → RoughContract.
+"""Stage 4: Two-phase LLM (SkillSummary + per-region IR) → RoughContract.
 
-Most heuristic-heavy stage.  Natural-language prose is lowered to
-structured StmtIR nodes, then assembled into a rough contract skeleton
-with one function per procedure region.
+Phase 1: One LLM call → SkillSummary (endpoints, functions, policies, globals, consts).
+Phase 2: Per-region LLM → RegionIR (stmts). Then 4.2a merge empty, 4.2b trigger from summary, 4.2c skeleton.
 """
 
 from __future__ import annotations
@@ -10,9 +9,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..types import BlockStream, ProcedureRegion
+from ..types import BlockStream, ProcedureRegion, SkillSummary
+from ..stage1_inline.types import InlinedSkill
 from .skeleton import build_skeleton
-from .stmt_extract import extract_stmts
+from .summary_phase1 import run_phase1
+from .region_phase2 import run_phase2
 from .types import Stage4Result
 
 
@@ -22,33 +23,38 @@ def run_stage4(
     *,
     verbose: bool = False,
 ) -> Stage4Result:
-    """Run all Stage 4 passes for a single skill and write the result."""
+    """Run Stage 4: Phase 1 (SkillSummary) + Phase 2 (per-region IR) + 4.2a/4.2b/4.2c."""
     owner, slug = skill_id.split("/", 1)
     stem = f"{owner}__{slug}"
 
+    stage1_path = Path("output/stage1") / f"{stem}.json"
     stage2_path = Path("output/stage2") / f"{stem}.json"
     stage3_path = Path("output/stage3") / f"{stem}.json"
-    if not stage2_path.exists():
-        raise FileNotFoundError(
-            f"Stage 2 output not found: {stage2_path}  (run stage 2 first)"
-        )
-    if not stage3_path.exists():
-        raise FileNotFoundError(
-            f"Stage 3 output not found: {stage3_path}  (run stage 3 first)"
-        )
+    for p, name in [(stage1_path, "stage1"), (stage2_path, "stage2"), (stage3_path, "stage3")]:
+        if not p.exists():
+            raise FileNotFoundError(
+                f"{name} output not found: {p}  (run {name} first)"
+            )
 
+    inlined = InlinedSkill.model_validate_json(
+        stage1_path.read_text(encoding="utf-8")
+    )
     bs = BlockStream.model_validate_json(
         stage2_path.read_text(encoding="utf-8")
     )
-
     s3_raw = json.loads(stage3_path.read_text(encoding="utf-8"))
     regions = [ProcedureRegion.model_validate(r) for r in s3_raw["regions"]]
 
-    # Pass 4.1 — stmt extraction
-    region_irs, unresolved = extract_stmts(bs, regions)
+    summary = run_phase1(inlined, bs)
+    summary_path = output_dir / f"{stem}_summary.json"
+    summary_path.write_text(
+        summary.model_dump_json(indent=2) + "\n",
+        encoding="utf-8",
+    )
 
-    # Pass 4.2 — skeleton
-    contract = build_skeleton(regions, region_irs)
+    region_irs, unresolved = run_phase2(summary, regions, bs)
+
+    contract = build_skeleton(regions, region_irs, summary=summary)
 
     result = Stage4Result(contract=contract, unresolved=unresolved)
 

@@ -22,8 +22,6 @@ SKILLS_ROOT = Path("resources/skills/skills")
 def run_stage1(
     skill_id: str,
     output_dir: Path,
-    *,
-    verbose: bool = False,
 ) -> InlinedSkill:
     """Run all Stage 1 passes for a single skill and write the result."""
     skill_dir = SKILLS_ROOT / skill_id
@@ -48,7 +46,7 @@ def run_stage1(
             fe.disposition = "inlined_at_reference"
 
     # Pass 1.2 — front matter
-    front_matter, _fm_lines = parse_front_matter(skill_md)
+    front_matter, _ = parse_front_matter(skill_md)
 
     # Seed attributed lines from SKILL.md
     alines: list[AttributedLine] = [

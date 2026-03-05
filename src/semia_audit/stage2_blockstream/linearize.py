@@ -46,6 +46,35 @@ def _content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:8]
 
 
+def _normalize_heading_title(title: str) -> str:
+    """PRD §3.5: strip markdown, collapse whitespace, lower, remove leading numbering and emoji."""
+    if not title:
+        return ""
+    s = title.strip()
+    # Remove markdown links but keep link text: [text](url) -> text
+    s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    # Remove emphasis: *x* _x_ **x**
+    s = re.sub(r"\*+([^*]*)\*+", r"\1", s)
+    s = re.sub(r"_+([^_]*)_+", r"\1", s)
+    # Remove code spans: `x` -> x
+    s = re.sub(r"`([^`]*)`", r"\1", s)
+    # Collapse whitespace
+    s = re.sub(r"\s+", " ", s).strip()
+    # Lowercase
+    s = s.lower()
+    # Remove leading numbering: 1. 1) 1)
+    s = re.sub(r"^\s*\d+[.)]\s*", "", s).strip()
+    # Remove emoji (common ranges)
+    s = re.sub(r"[\u2600-\u27BF\U0001F300-\U0001F9FF]", "", s).strip()
+    return s
+
+
+def _heading_id(normalized_title: str, level: int, line_start: int) -> str:
+    """PRD §3.5: deterministic HeadingId = sha1(normalize(title) + str(level) + str(span.line_start))."""
+    payload = f"{normalized_title}{level}{line_start}"
+    return hashlib.sha1(payload.encode("utf-8", errors="replace")).hexdigest()
+
+
 def _resolve_source(
     source_map: list[SourceMapEntry],
     line: int,
@@ -203,7 +232,8 @@ def linearize(
 
     blocks: dict[BlockId, Block] = {}
     stream: list[BlockStreamItem] = []
-    heading_stack: list[HeadingKey] = []
+    # PRD §3.5: every block has non-empty path (at minimum implicit root heading)
+    heading_stack: list[HeadingKey] = [HeadingKey(level=0, title="")]
     counter = [0]
 
     def _next_id() -> BlockId:
@@ -230,7 +260,7 @@ def linearize(
             id=fm_id,
             kind="frontmatter",
             span=_make_span(1, fm_line_count, fm_content),
-            path=[],
+            path=list(heading_stack),
             content=fm_content,
             attrs=_resolve_source(source_map, 1),
         )
@@ -302,13 +332,15 @@ def linearize(
             heading_stack.append(HeadingKey(level=level, title=title))
             content = _get_content(start, start)
             bid = _next_id()
+            norm_title = _normalize_heading_title(title)
+            hid = _heading_id(norm_title, level, start)
             blocks[bid] = Block(
                 id=bid,
                 kind="heading",
                 span=_make_span(start, start, content),
                 path=list(heading_stack),
                 content=title,
-                attrs={"level": level, **_resolve_source(source_map, start)},
+                attrs={"level": level, "heading_id": hid, **_resolve_source(source_map, start)},
             )
             stream.append(BlockStreamItem(
                 index=len(stream), block_id=bid, depth=depth, parent_id=parent_id,
@@ -329,13 +361,15 @@ def linearize(
             heading_stack.append(HeadingKey(level=level, title=title))
             content = _get_content(start, end)
             bid = _next_id()
+            norm_title = _normalize_heading_title(title)
+            hid = _heading_id(norm_title, level, start)
             blocks[bid] = Block(
                 id=bid,
                 kind="heading",
                 span=_make_span(start, end, content),
                 path=list(heading_stack),
                 content=title,
-                attrs={"level": level, **_resolve_source(source_map, start)},
+                attrs={"level": level, "heading_id": hid, **_resolve_source(source_map, start)},
             )
             stream.append(BlockStreamItem(
                 index=len(stream), block_id=bid, depth=depth, parent_id=parent_id,
@@ -517,11 +551,26 @@ def linearize(
             ))
             return bid
 
-        # -- HTMLBlock (marker comments — skip, don't create Block) ------
+        # -- HTMLBlock (PRD §3.5: preserve as html_block for security) ------
         if ntype == "HTMLBlock":
+            start = tracker.current_line
             n = _count_html_lines(tracker)
             tracker.advance(n)
-            return None
+            end = start + n - 1
+            content = _get_content(start, end)
+            bid = _next_id()
+            blocks[bid] = Block(
+                id=bid,
+                kind="html_block",
+                span=_make_span(start, end, content),
+                path=list(heading_stack),
+                content=content,
+                attrs=_resolve_source(source_map, start),
+            )
+            stream.append(BlockStreamItem(
+                index=len(stream), block_id=bid, depth=depth, parent_id=parent_id,
+            ))
+            return bid
 
         # -- LinkRefDef (skip, metadata) ---------------------------------
         if ntype == "LinkRefDef":

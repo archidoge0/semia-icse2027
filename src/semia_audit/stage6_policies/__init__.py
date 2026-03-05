@@ -1,8 +1,8 @@
 """Stage 6: Policies extraction.
 
-Two complementary sources: (1) natural-language directives in blocks
-(modal verbs + domain keywords), (2) structural implications of intrinsics
-in the CanonicalContract.  Merged and scope-bound into a unified PolicyIR[].
+Pass 6.1: PolicyIR from SkillSummary.policies (PRD §3.9).
+Pass 6.2: Structural policies from CanonicalContract intrinsics.
+Pass 6.3: Scope binding (no dedup — preserve contradictory policies).
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..types import BlockStream, CanonicalContract
-from .from_blocks import extract_from_blocks
+from ..types import CanonicalContract, SkillSummary
+from .from_summary import policies_from_summary
 from .from_contract import extract_from_contract
 from .merge import merge_policies
 from .types import Stage6Result
@@ -23,37 +23,37 @@ def run_stage6(
     *,
     verbose: bool = False,
 ) -> Stage6Result:
-    """Run all Stage 6 passes for a single skill and write the result."""
+    """Run Stage 6: 6.1 from SkillSummary, 6.2 structural, 6.3 scope binding."""
     owner, slug = skill_id.split("/", 1)
     stem = f"{owner}__{slug}"
 
-    stage2_path = Path("output/stage2") / f"{stem}.json"
+    stage4_summary_path = Path("output/stage4") / f"{stem}_summary.json"
     stage5_path = Path("output/stage5") / f"{stem}.json"
-    if not stage2_path.exists():
+    if not stage4_summary_path.exists():
         raise FileNotFoundError(
-            f"Stage 2 output not found: {stage2_path}  (run stage 2 first)"
+            f"Stage 4 summary not found: {stage4_summary_path}  (run stage 4 first)"
         )
     if not stage5_path.exists():
         raise FileNotFoundError(
             f"Stage 5 output not found: {stage5_path}  (run stage 5 first)"
         )
 
-    bs = BlockStream.model_validate_json(
-        stage2_path.read_text(encoding="utf-8")
+    summary = SkillSummary.model_validate_json(
+        stage4_summary_path.read_text(encoding="utf-8")
     )
     s5_raw = json.loads(stage5_path.read_text(encoding="utf-8"))
     contract = CanonicalContract.model_validate(s5_raw["contract"])
 
-    # Pass 6.1 — extract from blocks
-    text_policies, unresolved = extract_from_blocks(bs)
+    # Pass 6.1 — from SkillSummary.policies
+    summary_policies = policies_from_summary(summary, contract)
 
-    # Pass 6.2 — extract from contract
+    # Pass 6.2 — structural from contract
     struct_policies = extract_from_contract(contract)
 
-    # Pass 6.3 — merge & scope
-    policies = merge_policies(text_policies, struct_policies, contract)
+    # Pass 6.3 — merge & scope (preserve all; assign IDs)
+    policies = merge_policies(summary_policies, struct_policies, contract)
 
-    result = Stage6Result(policies=policies, unresolved=unresolved)
+    result = Stage6Result(policies=policies, unresolved=[])
 
     out_path = output_dir / f"{stem}.json"
     out_path.write_text(

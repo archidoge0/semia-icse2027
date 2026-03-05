@@ -15,6 +15,7 @@ from ..types import (
     FunctionDef,
     GlobalDecl,
     RoughContract,
+    SkillSummary,
     Stmt,
 )
 from .types import UnresolvedItem
@@ -35,6 +36,9 @@ _CONST_NAMES = frozenset({
     "CHAIN_ID", "NETWORK_ID", "RPC_URL",
 })
 
+# Only accept identifier-like names as const names (PRD: constant *names*, not literal values)
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
 _NOISE_RE = re.compile(
     r"^[A-Z]$"           # single letter
     r"|^_{1,2}$"          # underscores
@@ -54,31 +58,43 @@ def _collect_assign_targets(functions: list[FunctionDef]) -> Counter[str]:
     for func in functions:
         for stmt in func.body:
             if stmt.kind == "SAssign":
-                targets[stmt.target] += 1  # type: ignore[union-attr]
+                targets[stmt.target.name] += 1  # type: ignore[union-attr]
     return targets
 
 
 def resolve_symbols(
     contract: RoughContract,
+    summary: SkillSummary,
 ) -> tuple[list[GlobalDecl], list[ConstDecl], list[FunctionDef], list[UnresolvedItem]]:
-    """Pass 5.1 — resolve symbols, collect globals/consts, dedup names.
+    """Pass 5.1 — resolve symbols; collect globals/consts from SkillSummary + SAssign; dedup names.
 
     Returns (globals, consts, functions_with_unique_names, unresolved).
     """
     unresolved: list[UnresolvedItem] = []
 
-    # --- Collect globals / consts from SAssign targets ---
-    targets = _collect_assign_targets(contract.functions)
-
+    # --- Globals / consts from SkillSummary (PRD) ---
+    seen_names: set[str] = set()
     globals_out: list[GlobalDecl] = []
     consts_out: list[ConstDecl] = []
-    seen_names: set[str] = set()
+    for name in summary.globals:
+        if name and name not in seen_names:
+            seen_names.add(name)
+            globals_out.append(GlobalDecl(name=name))
+    for name in summary.consts:
+        if not name or name in seen_names:
+            continue
+        # PRD: consts are constant *names* (identifiers). Skip literal values (URLs, addresses).
+        if not _IDENTIFIER_RE.match(name.strip()):
+            continue
+        seen_names.add(name)
+        consts_out.append(ConstDecl(name=name.strip(), value=EStr(value="")))
 
+    # --- Merge from SAssign targets (add any not already in summary) ---
+    targets = _collect_assign_targets(contract.functions)
     for name, _count in targets.most_common():
         if _is_noise(name) or name in seen_names:
             continue
         seen_names.add(name)
-
         if name in _SECRET_NAMES or name.endswith("_TOKEN") or name.endswith("_KEY") or name.endswith("_SECRET"):
             globals_out.append(GlobalDecl(name=name))
         elif name in _CONST_NAMES or name.endswith("_URL") or name.endswith("_DIR"):

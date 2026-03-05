@@ -59,7 +59,7 @@ def _dispatch_stage(
             if stage == 1:
                 from .stage1_inline import run_stage1
 
-                run_stage1(skill_id, output_dir, verbose=verbose)
+                run_stage1(skill_id, output_dir)
             elif stage == 2:
                 from .stage2_blockstream import run_stage2
 
@@ -136,7 +136,7 @@ def _dispatch_stage(
     if stage >= 3 and total_items > 0:
         coverage = {
             "total_items": total_items,
-            "covered_by_heuristic": covered_items,
+            "covered": covered_items,
             "unresolved": total_items - covered_items,
             "coverage_pct": round(covered_items / total_items * 100, 2),
         }
@@ -170,10 +170,10 @@ def _write_manifest(
         "skills_processed": total,
         "skills_succeeded": succeeded,
         "skills_failed": failed,
-        "heuristic_coverage": coverage
+        "coverage": coverage
         or {
             "total_items": total,
-            "covered_by_heuristic": total,
+            "covered": total,
             "unresolved": 0,
             "coverage_pct": 100.0,
         },

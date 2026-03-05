@@ -18,11 +18,6 @@ EXCLUDED_DIRS: frozenset[str] = frozenset({
     "__pycache__",
 })
 
-EXCLUDED_FILENAMES: frozenset[str] = frozenset({
-    "_meta.json",
-    "package.json",
-})
-
 EXCLUDED_SUFFIXES: tuple[str, ...] = (
     ".min.js",
     ".min.css",
@@ -77,10 +72,9 @@ def _detect_language(path: Path) -> str:
 
 
 def _is_excluded(rel: Path) -> bool:
+    """PRD §3.4: exclude only by dirs and suffixes (dist/, build/, node_modules/, .next/, __pycache__/, *.min.js, *.min.css, *.bundle.js, *.map)."""
     parts = rel.parts
     if any(p in EXCLUDED_DIRS for p in parts[:-1]):
-        return True
-    if rel.name in EXCLUDED_FILENAMES:
         return True
     if any(rel.name.endswith(s) for s in EXCLUDED_SUFFIXES):
         return True

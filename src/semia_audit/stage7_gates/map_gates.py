@@ -21,23 +21,22 @@ from .types import UnresolvedGate
 
 # ---------------------------------------------------------------------------
 # Action derivation: policy_type (+ modality for fallback) → GateAction
+# PRD allows only BLOCK and REQUIRE_HUMAN_APPROVAL.
 # ---------------------------------------------------------------------------
 
 _ACTION_BY_TYPE: dict[str, GateAction] = {
     "approval": "REQUIRE_HUMAN_APPROVAL",
     "sandbox": "BLOCK",
-    "fail_closed": "BLOCK",
     "auth_required": "BLOCK",
     "scope_restriction": "BLOCK",
-    "rate_limit": "WARN",
-    "logging": "LOG",
+    "other": "BLOCK",
 }
 
 _ACTION_BY_MODALITY: dict[str, GateAction] = {
     "MUST": "BLOCK",
     "MUST_NOT": "BLOCK",
-    "SHOULD": "WARN",
-    "MAY": "LOG",
+    "SHOULD": "BLOCK",
+    "MAY": "REQUIRE_HUMAN_APPROVAL",
 }
 
 # ---------------------------------------------------------------------------
@@ -46,10 +45,10 @@ _ACTION_BY_MODALITY: dict[str, GateAction] = {
 
 _WHEN_PRE: frozenset[str] = frozenset({
     "approval", "auth_required", "secrecy", "sandbox",
-    "fail_closed", "scope_restriction", "rate_limit", "other",
+    "scope_restriction", "other",
 })
 
-_WHEN_POST: frozenset[str] = frozenset({"logging"})
+_WHEN_POST: frozenset[str] = frozenset()
 
 
 def _derive_action(policy: PolicyIR) -> GateAction:
@@ -57,7 +56,7 @@ def _derive_action(policy: PolicyIR) -> GateAction:
         return "BLOCK"
     if policy.policy_type in _ACTION_BY_TYPE:
         return _ACTION_BY_TYPE[policy.policy_type]
-    return _ACTION_BY_MODALITY.get(policy.modality, "WARN")
+    return _ACTION_BY_MODALITY.get(policy.modality, "BLOCK")
 
 
 def _derive_when(policy: PolicyIR) -> GateWhen:

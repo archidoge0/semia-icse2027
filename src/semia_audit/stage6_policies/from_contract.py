@@ -32,7 +32,7 @@ _INTRINSIC_RULES: dict[str, list[tuple[Modality, PolicyType, str]]] = {
         ("SHOULD", "scope_restriction", "message recipients should be validated"),
     ],
     "agent.dm_read": [
-        ("SHOULD", "logging", "incoming messages should be logged"),
+        ("SHOULD", "other", "incoming messages should be logged"),
     ],
 }
 

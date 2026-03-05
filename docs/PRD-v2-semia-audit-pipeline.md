@@ -20,18 +20,19 @@ Semia-Audit detects vulnerabilities in OpenClaw AI agent skills — `SKILL.md` f
 A **stage-based compilation pipeline** that turns a skill's Markdown into a **Canonical+Gated Contract**. The contract is a closed spec (globals, functions, intrinsics, gates, policy links); downstream ICFG construction and static checks consume only this contract, not the original Markdown.
 
 ```
-Stage 0:  Input — skill directory (resources/skills/skills/{owner}/{slug}/)
-Stage 1:  Inline — skill dir → single Markdown (merge references, inline code, append unreferenced; InlinedSkill)
-Stage 2:  DocAST → BlockStream          (parsing + linearization)
-Stage 3:  BlockStream → Procedure regions (region inference / segmentation)
-Stage 4:  (blocks → StmtIR) + regions → Rough Contract (IR lowering + contract skeleton)
-Stage 5:  Rough Contract → Canonical Contract (normalize + resolve: symbols, intrinsics, control)
-Stage 6:  Policies extraction           (from blocks + contract → Policy IR)
-Stage 7:  Gate reasoning / insertion    → Canonical+Gated Contract
-Stage 8:  Output — emit Canonical+Gated Contract (serializable)
+Stage 0:  Input           — skill directory
+Stage 1:  Preprocessing   — skill dir → single Markdown                 [deterministic]
+Stage 2:  Parsing         — Markdown → BlockStream (via marko)          [deterministic]
+Stage 3:  Segmentation    — BlockStream → procedure regions             [deterministic]
+Stage 4:  IR Lowering     — Phase 1: full doc → SkillSummary            [LLM, 1 call]
+                            Phase 2: per-region → StmtIR                [LLM, N calls, parallel]
+Stage 5:  Canonicalization — Rough + SkillSummary → Canonical Contract  [deterministic]
+Stage 6:  Policy Binding   — SkillSummary + Contract → PolicyIR         [deterministic]
+Stage 7:  Gate Insertion   — policies → Gated Contract                  [deterministic]
+Stage 8:  Emit            — serialize Gated Contract                    [deterministic]
 ```
 
-Each stage may be implemented as one or more **passes**. Outputs are written to `output/stageN/` for isolation and caching. ICFG/DFG and vulnerability checks are defined as **post-contract** steps (from the emitted contract), not as separate pipeline stages in this PRD.
+Stages 1–3 and 5–8 are fully deterministic. Stage 4 uses a **two-phase LLM architecture** via [Instructor](https://python.useinstructor.com/): Phase 1 reads the full document once to produce a `SkillSummary` (endpoints, functions, policies — all deduplicated and classified); Phase 2 extracts per-region IR in parallel using the compact summary as context. Stages 5–6 consume the `SkillSummary` deterministically — no additional LLM calls. Each stage writes to `output/stageN/` for isolation and caching. ICFG/DFG and vulnerability checks are **post-contract** steps, not part of this pipeline.
 
 ### Development constraints
 
@@ -41,12 +42,13 @@ Each stage may be implemented as one or more **passes**. Outputs are written to 
    - **Known-malicious:** all skills referenced in `resources/clawhub-issues-classified-2026_02_26.csv` that are classified as malicious.
    - This combined set is materialized in `scope/build_samples.scope` (one `owner/slug` per line, 562 entries). Used to evaluate pipeline quality and guide implementation. Full-corpus runs happen in Phase 3.
 
-2. **Heuristic-first; LLM deferred.** Stages 3–7 rely heavily on heuristics (Stages 1–2 are fully deterministic); each heuristic pass must:
-   - Attempt deterministic extraction first (implementation-defined, reproducible logic).
-   - Emit an **`unresolved` / `uncovered`** sidecar for every input item it cannot handle — including the raw block/text, the reason for failure, and enough context for post-hoc review.
-   - These uncovered cases drive heuristic iteration: examine failures → refine extraction logic → re-run. The goal is to **minimize** the residual that would require LLM.
-   - **Every stage must achieve ≥95% heuristic coverage** on the evaluation set before moving to the next stage. Error in unresolved items propagates downstream (a block unresolved in Stage 3 → lost function in Stage 4 → missing policy in Stage 6), so high coverage at each stage is critical.
-   - **In this development round, no pass calls LLM.** LLM integration will be added later as a separate residual-normalization layer. Pass code must be structured to make that insertion straightforward (e.g. collect unresolved → hand off to an injected normalizer).
+2. **Two-phase LLM architecture.** LLM calls are concentrated in Stage 4 via a two-phase design (see §3.7):
+   - **Phase 1** (1 call per skill): LLM reads the full `enriched_md` and produces a `SkillSummary` — endpoints, functions, policies, globals, all classified and deduplicated.
+   - **Phase 2** (1 call per region, parallelizable): LLM extracts per-region IR using the compact `SkillSummary` as context.
+   - Stages 5–6 are **deterministic** — they consume the `SkillSummary` as a lookup table, requiring no additional LLM calls.
+   - **Model:** `openai/gpt-5.3-codex` (default; configurable).
+   - **Retry:** `max_retries=3` — on Pydantic `ValidationError`, [Instructor](https://python.useinstructor.com/) feeds the error back to the LLM for correction.
+   - **Every stage must achieve ≥95% coverage** on the evaluation set before moving to the next stage.
 
 3. **Data-structure evolution requires evidence.** The core types (`BlockStream`, `ProcedureRegion`, `StmtIR`, `RoughContract`, `CanonicalContract`, `PolicyIR`, `GatedContract`) defined in this PRD are **initial versions**. If the implementing agent proposes changes (add/remove/rename fields, restructure, change pass signatures):
    - The agent must present **concrete parser results** (≥5 representative skills from the evaluation set) showing why the current structure is insufficient.
@@ -81,29 +83,30 @@ The `clawnads` skill (see `output/motivating-example-clawnads.md`) demonstrates 
 ```mermaid
 flowchart LR
   S0["0 Input"]
-  S1["1 Inline"]
-  S2["2 BlockStream"]
-  S3["3 Regions"]
-  S4["4 Rough"]
-  S5["5 Canonical"]
+  S1["1 Preprocess"]
+  S2["2 Parse"]
+  S3["3 Segment"]
+  S4a["4a Summary (LLM)"]
+  S4b["4b IR Extract (LLM)"]
+  S5["5 Canonicalize"]
   S6["6 Policies"]
-  S7["7 Gated"]
+  S7["7 Gates"]
   S8["8 Emit"]
 
-  S0 --> S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> S8
+  S0 --> S1 --> S2 --> S3 --> S4a --> S4b --> S5 --> S6 --> S7 --> S8
 ```
 
-| Stage | Role | Input | Output | Output Path |
-|-------|------|-------|--------|-------------|
-| **0** | Input | — | Skill directory | — |
-| **1** | Inline | Skill directory | InlinedSkill (single Markdown + front_matter, file_inventory) | `output/stage1/` |
-| **2** | Parsing + linearization | Markdown (from Stage 1) | BlockStream | `output/stage2/` |
-| **3** | Region inference | BlockStream | ProcedureRegion[] | `output/stage3/` |
-| **4** | IR lowering + skeleton | BlockStream + regions | RoughContract | `output/stage4/` |
-| **5** | Normalize + resolve | RoughContract | CanonicalContract | `output/stage5/` |
-| **6** | Policy mining | BlockStream + CanonicalContract | PolicyIR[] | `output/stage6/` |
-| **7** | Instrumentation | CanonicalContract + Policies | GatedContract | `output/stage7/` |
-| **8** | Emit | GatedContract | Serialized contract | `output/stage8/` |
+| Stage | Role | Method | Input | Output | Output Path |
+|-------|------|--------|-------|--------|-------------|
+| **0** | Input | — | — | Skill directory | — |
+| **1** | Preprocessing | Deterministic | Skill directory | InlinedSkill | `output/stage1/` |
+| **2** | Parsing | Deterministic | Markdown (Stage 1) | BlockStream | `output/stage2/` |
+| **3** | Segmentation | Deterministic | BlockStream | ProcedureRegion[] | `output/stage3/` |
+| **4** | IR lowering | **LLM Phase 1** (global) + **Phase 2** (per-region) | BlockStream + regions | SkillSummary + RoughContract | `output/stage4/` |
+| **5** | Canonicalization | Deterministic (uses SkillSummary) | RoughContract + SkillSummary | CanonicalContract | `output/stage5/` |
+| **6** | Policy extraction | Deterministic (uses SkillSummary) | SkillSummary + Contract | PolicyIR[] | `output/stage6/` |
+| **7** | Gate insertion | Deterministic | Contract + Policies | GatedContract | `output/stage7/` |
+| **8** | Emit | Deterministic | GatedContract | Serialized JSON | `output/stage8/` |
 
 ### 3.2 Output Directory Convention
 
@@ -118,9 +121,10 @@ output/
 ├── stage3/                     # ProcedureRegion[]
 │   ├── _manifest.json
 │   └── owner__slug.json
-├── stage4/                     # RoughContract
+├── stage4/                     # RoughContract + SkillSummary
 │   ├── _manifest.json
-│   └── owner__slug.json
+│   ├── owner__slug.json
+│   └── owner__slug_summary.json   # Phase 1 SkillSummary (traceability)
 ├── stage5/                     # CanonicalContract
 │   ├── _manifest.json
 │   └── owner__slug.json
@@ -146,24 +150,26 @@ output/
   "skills_processed": 450,
   "skills_succeeded": 442,
   "skills_failed": 8,
-  "heuristic_coverage": {
+  "coverage": {
     "total_items": 3200,
-    "covered_by_heuristic": 3075,
+    "covered": 3075,
     "unresolved": 125,
     "coverage_pct": 96.1
   }
 }
 ```
 
-`heuristic_coverage` tracks how many input items each stage handled vs. left unresolved. Stages 1–2 are fully deterministic (`coverage_pct` = 100). For heuristic stages, the **item** and **denominator** are defined per stage. **`EHole` instances count as uncovered** — an expression that could not be parsed or inferred is a coverage gap, not a success.
+`coverage` tracks how many input items each stage handled vs. left unresolved. Stages 1–3 and 5–8 are fully deterministic (`coverage_pct` = 100). Stage 4 uses LLM (two-phase). **`EHole` instances count as uncovered** — an expression the LLM could not resolve is a coverage gap, not a success.
 
-| Stage | Item (numerator = covered) | Denominator | Example |
-|-------|---------------------------|-------------|---------|
-| 3 | Blocks assigned to a region | Total blocks in BlockStream | 3075 / 3200 = 96.1% |
-| 4 | Blocks within regions lowered to ≥1 Stmt (excluding `EHole`-only stmts) | Total blocks across all regions + total `EHole` instances | 2850 / 2950 = 96.6% |
-| 5 | SCall with valid `IntrinsicKind` + resolved `VarRef` + control nodes normalized — minus `EHole` count | Total SCall + EVar + control nodes + `EHole` instances | 1420 / 1480 = 95.9% |
-| 6 | Policy-candidate blocks classified to PolicyIR | Total policy-candidate blocks | 310 / 320 = 96.9% |
-| 7 | Policies mapped to ≥1 placed Gate | Total PolicyIR items | 295 / 310 = 95.2% |
+| Stage | Method | Item (numerator = covered) | Denominator |
+|-------|--------|---------------------------|-------------|
+| 3 | Deterministic | Blocks assigned to a region | Total blocks (100% by construction) |
+| 4 | **LLM** (Phase 1 + 2) | Blocks lowered to ≥1 **actionable** Stmt | Total blocks |
+| 5 | Deterministic | SCall with valid `IntrinsicKind` | Total SCall (100% — rewritten from SkillSummary) |
+| 6 | Deterministic | Policies converted from SkillSummary | Total PolicySummary entries (100%) |
+| 7 | Deterministic | Policies mapped to ≥1 placed Gate | Total PolicyIR items (100% by fixed rules) |
+
+**Actionable Stmt** = any Stmt except `SNote`. Blocks producing only `SNote` or `EHole`-only stmts count as **uncovered**. This prevents coverage inflation via trivial annotations — security-critical information (calls, taint sources, assignments) must be structurally represented.
 
 Numbers in the Example column are illustrative. The ≥95% threshold applies to each stage's own metric.
 
@@ -180,130 +186,308 @@ Numbers in the Example column are illustrative. The ≥95% threshold applies to 
 
 ---
 
-### 3.4 Stage 1: Inline (skill dir → single Markdown)
+### 3.4 Stage 1: Preprocessing (skill dir → single translation unit)
 
-**Stage goal:** Merge all files in the skill directory into a single, self-contained document (**InlinedSkill**): merge `references/*.md` at link points or append; inline code files at first reference; append unreferenced code under a synthetic section; exclude build artifacts. Downstream stages consume only this inlined Markdown (and optional metadata); no further file access.
+**Compiler analogy:** C preprocessor (`cpp`). A multi-file skill directory is expanded into a single self-contained translation unit, analogous to `#include` expansion + macro substitution. The output is a single Markdown string with a source map for traceability — the equivalent of a preprocessed `.i` file with `#line` directives.
 
-**Input:** Skill directory (Stage 0).
+**Procedure:**
 
-**Output:** `InlinedSkill`: `skill_id`, `front_matter` (YAML from SKILL.md), `enriched_md` (single Markdown string), `source_map` (enriched_md line ranges → original file + line ranges), `source_hash`, `file_inventory` (path, disposition: inlined_at_reference | appended | excluded).
+1. **File inventory** — Recursively enumerate all files in the skill directory. Apply exclusion rules (glob patterns: `dist/`, `build/`, `node_modules/`, `.next/`, `__pycache__/`, `*.min.js`, `*.min.css`, `*.bundle.js`, `*.map`) to filter build artifacts. Record each file's `path`, `size_bytes`, `line_count`, `language` (by extension), and `disposition` (initially `pending`).
+2. **Front matter extraction** — Parse YAML between `---` delimiters at the top of `SKILL.md` via `pyyaml`. Extract `name`, `description` (required), `version`, `license`, `metadata.openclaw` (optional).
+3. **Include expansion** — Scan `SKILL.md` for references to `references/*.md`. At each link site, inline the referenced file's full content with `<!-- [inlined reference: path] -->` markers (analogous to `#include "file.h"`). Unreferenced `.md` files are appended under `## [Reference: filename.md]`.
+4. **Code inlining** — Scan for filenames matching directory entries **only within markdown links (`[text](path)`)**, **inline code spans (`` `path` ``)**, and **HTML comments (`<!-- ... -->`)**. Bare mentions of filenames in paragraph text do not trigger inlining (too many false positives — e.g. prose mentioning `index.js`). At first reference: insert as fenced code block with `<!-- [inlined: path] -->` markers. Subsequent references: `<!-- [see inlined above: path] -->`. Update `FileEntry.disposition` to `inlined_at_reference`.
+5. **Append unreferenced** — Code files never referenced are appended under `## [Unreferenced Files]` (security-critical: unreferenced code may contain hidden behavior).
+6. **Emit** — Assemble `InlinedSkill` with `source_hash` (SHA-256 of all file contents), `source_map` (line-range mapping from `enriched_md` back to original files), and `file_inventory`. Write to `output/stage1/{owner}__{slug}.json`.
 
-Stage 1 is fully deterministic — no heuristics or LLM. All passes have 100% coverage by design.
+**Input:** Skill directory (Stage 0). **Output:** `InlinedSkill` (`enriched_md`, `front_matter`, `source_map`, `file_inventory`).
 
-**Passes:**
+Stage 1 is fully deterministic — no heuristics. All files are either inlined or excluded by glob rules.
 
-| Pass | Name | Input | Output | Description |
-|------|------|-------|--------|-------------|
-| 1.1 | File inventory | Skill directory (filesystem) | `file_inventory: list[FileEntry]` | Recursively list files; match against exclusion patterns (`dist/`, `build/`, `node_modules/`, `.next/`, `__pycache__/`, `*.min.js`, `*.min.css`, `*.bundle.js`, `*.map`); record `path`, `size_bytes`, `line_count`, `language` (by extension), `disposition` (initially `"pending"`, updated by later passes to `inlined_at_reference` / `appended` / `excluded`). After exclusion, all remaining source files are ≤1,000 lines (98.5% of the 23,990 code files across 13,728 skills are ≤1,000 lines; the 358 files exceeding this are exclusively webpack bundles / minified dist — all caught by the exclusion patterns). No truncation is applied; all non-excluded files are inlined in full. |
-| 1.2 | Front matter | `SKILL.md` raw text | `front_matter: dict` | Parse YAML between `---` delimiters via `pyyaml`. Fields: `name`, `description` (required); `version`, `license`, `metadata.openclaw` (optional). |
-| 1.3 | Reference merge | `SKILL.md` content + `references/*.md` + `file_inventory` | Merged Markdown string | Scan SKILL.md for links/paths to `references/`. At each link site: insert full reference content with `<!-- [inlined reference: path] -->` markers. Unlinked references: append under `## [Reference: filename.md]`. |
-| 1.4 | Code inlining | Merged MD (from 1.3) + non-excluded code files | MD with code inlined | Scan text for filenames matching directory entries (full path or unique basename). At **first** reference: insert code fence with full content and `<!-- [inlined: path] -->` markers. Later refs → `<!-- [see inlined above: path] -->`. Update `FileEntry.disposition` to `inlined_at_reference`. |
-| 1.5 | Append unreferenced | MD from 1.4 + `file_inventory` | `enriched_md: str` | Append code files never referenced under synthetic `## [Unreferenced Files]` section; set `disposition` to `appended`. Important for security: unreferenced code may contain hidden behavior. |
-| 1.6 | Emit | `front_matter`, `enriched_md`, `source_map`, `file_inventory` | `InlinedSkill` JSON | Compute `source_hash` (SHA-256 of sorted concatenation of all file contents); assemble `InlinedSkill` (including `source_map`); write to `output/stage1/{owner}__{slug}.json`. |
+**`source_map`:** A list of `SourceMapEntry{enriched_line_start, enriched_line_end, source_file, source_line_start, source_line_end}`, analogous to `#line` directives. Enables downstream stages to trace any `Span` back to the original file.
 
-**`source_map`:** A list of `SourceMapEntry`, each mapping a contiguous line range in `enriched_md` back to its original file and line range:
-
-- `SourceMapEntry`: `{enriched_line_start: int, enriched_line_end: int, source_file: str, source_line_start: int, source_line_end: int}`.
-- Passes 1.3–1.5 build the source_map as they insert content: SKILL.md lines keep their original positions; inlined references and code files get entries mapping their `enriched_md` line range to `(file_path, file_line_range)`.
-- This enables downstream stages (and human reviewers) to trace any `Span` in `enriched_md` back to the original file without re-reading the skill directory.
-
-**Product:** `InlinedSkill` in `output/stage1/`. Stage 2 reads `enriched_md`, `source_map` (and optionally `front_matter`) from it.
+**Product:** `output/stage1/{owner}__{slug}.json`.
 
 ---
 
-### 3.5 Stage 2: DocAST → BlockStream
+### 3.5 Stage 2: Parsing (Markdown → BlockStream)
 
-**Stage goal:** Parse the inlined Markdown into a document AST, then linearize it into a **BlockStream** — an arena of blocks plus their linear (preorder) traversal, preserving hierarchy, section path, list nesting, and code/table structure. This is parsing + structural flattening only; no semantic inference.
+**Compiler analogy:** Lexer + parser. The preprocessed Markdown string is parsed into a concrete syntax tree (CST) by `marko` (a CommonMark-compliant parser), then linearized into a **BlockStream** — a flat sequence of typed blocks with scope annotations. This is the equivalent of tokenization + AST construction in a traditional compiler frontend.
 
-Stage 2 is fully deterministic (analogous to lexing + AST construction in a traditional compiler). No heuristics or LLM. Every Markdown construct maps 1:1 to a block; no input is "unresolved."
+**Procedure:**
 
-**Input:** `enriched_md: str` and `source_map: list[SourceMapEntry]` from `InlinedSkill` (Stage 1).
+1. **Parse** — Feed `enriched_md` to `marko.parse()`, producing a `Document` AST. This is a standard CommonMark parse; `marko` implements the [CommonMark spec](https://spec.commonmark.org/) with GFM table extension. Fully deterministic.
+2. **Linearize** — Preorder-walk the marko AST. For each block-level node, emit a `Block` with:
+   - `kind` — mapped from the marko node type (see table below)
+   - `span` — line range in `enriched_md` (1-based, inclusive)
+   - `path` — section ancestry as a stack of `HeadingKey{level, title}`, maintained by pushing/popping as headings are encountered (analogous to scope nesting in a block-structured language)
+   - `content` — raw text payload (inline markup flattened to plain text)
+   - `attrs` — node-specific metadata (e.g. `{"lang": "python"}` for fenced code; `source_file` and `source_line_range` resolved from `source_map`). For `heading` blocks: `attrs["heading_id"]: HeadingId` — a deterministic key computed as `sha1(normalize(title) + str(level) + str(span.line_start))`. `normalize()` strips markdown formatting (links, emphasis, code spans), collapses whitespace, lowercases, and removes leading numbering (`1.`, `1)`) and emoji. This key is the canonical join key for cross-phase references (see §3.7).
+   - `children` — arena references for nested structures (e.g. `List` → `ListItem` children)
 
-**Output:** `BlockStream` (arena + stream).
+**marko AST node → BlockKind mapping:**
 
-**Passes:**
+| marko node type | BlockKind | Notes |
+|-----------------|-----------|-------|
+| `Heading`, `SetextHeading` | `heading` | ATX (`# ...`) and setext (`===`) headings unified |
+| `Paragraph` | `paragraph` | |
+| `FencedCode` | `code_fence` | ` ``` ` delimited |
+| `CodeBlock` | `code_fence` | Indented (4-space) code blocks, same kind as fenced |
+| `List` | `list` | Container; children are `ListItem` |
+| `ListItem` | `list_item` | |
+| `Quote` | `quote` | Block quote (`>`) |
+| `ThematicBreak` | `thematic_break` | `---` / `***` / `___` |
+| `BlankLine` | `blank` | |
+| `HTMLBlock` | `html_block` | Preserved with raw content (security: HTML blocks may hide instructions or payloads) |
+| `Table` (GFM ext.) | `table` | Via marko GFM extension |
+| *(YAML front matter)* | `frontmatter` | Custom: detected by `---` delimiters before first heading |
 
-| Pass | Name | Input | Output | Description |
-|------|------|-------|--------|-------------|
-| 2.1 | Parse | `enriched_md: str` | `DocAST` (marko AST) | Use `marko` to parse Markdown into AST. Deterministic; 1:1 with input. |
-| 2.2 | Linearize | `DocAST`, `source_map` | `BlockStream` | Walk marko AST in document order. For each AST node: allocate `Block` with unique `BlockId`; set `kind` from node type; set `span` (line range in `enriched_md`); look up `source_map` to resolve `source_file` and `source_line_range` (stored in `attrs`); maintain a heading stack to compute `path: tuple[HeadingKey, ...]` (the section ancestry of this block — headings only, not list nesting); copy raw text into `content`; record `children` (block ids for nested structures, e.g. list → list_items). Emit `BlockStreamItem` per block with `index`, `depth`, `parent_id`. Analogous to flattening a CST into a linear token stream with scope annotations. |
+Inline-level nodes (`RawText`, `Emphasis`, `StrongEmphasis`, `CodeSpan`, `Link`, `Image`, `LineBreak`) are flattened into the parent block's `content` string — they do not produce separate blocks.
 
-**Block / BlockStream types (conceptual):**
+**Output types:**
 
-- **BlockKind:** `heading`, `paragraph`, `list`, `list_item`, `code_fence`, `table`, `quote`, `thematic_break`, `frontmatter`, `blank`.
-- **HeadingKey:** `{level: int, title: str}` — identifies a section; `title` is raw text (no normalization).
-- **Span:** `{line_start: int, line_end: int, content_hash: str}` — line range (1-based, inclusive) in `enriched_md`, plus a short hash of the content for stable matching. Byte offsets are not used because marko (and most Markdown parsers) do not provide reliable source-position tracking; line ranges are robust and sufficient for traceability and review.
-- **Block:** `id: BlockId`, `kind: BlockKind`, `span: Span`, `path: tuple[HeadingKey, ...]` (section stack — only from headings; list nesting is in `children`), `content: str | None` (raw text payload), `attrs: dict` (e.g. `{"lang": "bash"}` for code fences; also `source_file: str` and `source_line_range: [int, int]` resolved from `source_map` — so downstream stages can trace back to original files without the skill directory), `children: list[BlockId]` (nested blocks, arena references).
-- **BlockStreamItem:** `{index: int, block_id: BlockId, depth: int, parent_id: BlockId | None}`.
-- **BlockStream:** `blocks: dict[BlockId, Block]` (arena), `stream: list[BlockStreamItem]` (linear order).
+- `Block{id, kind, span, path, content, attrs, children}` — a single structural element.
+- `BlockStreamItem{index, block_id, depth, parent_id}` — position in the linear traversal.
+- `BlockStream{blocks: dict[BlockId, Block], stream: list[BlockStreamItem]}` — arena + traversal order.
 
-**Postconditions:** Every block has a non-empty `path` (at minimum the implicit root). `stream` covers all blocks in `blocks`. `children` references are valid arena ids.
+**Postconditions:** Every block has a non-empty `path` (at minimum the implicit root heading). `stream` covers all blocks in `blocks`. `children` references are valid arena ids. Round-trips through JSON serialization without loss.
 
-**Product:** `BlockStream` written to `output/stage2/{owner}__{slug}.json`.
-
----
-
-### 3.6 Stage 3: BlockStream → Procedure regions
-
-**Stage goal:** **Region inference / segmentation** on the BlockStream. Identify contiguous regions that represent procedure-like units. Each region is a candidate triggerable procedure (not yet a final function, but close). Analogous to basic-block identification in a compiler: partition a linear stream into meaningful units by recognizing structural boundaries.
-
-This is the first **heuristic** stage. Not all blocks will be assigned to a region — blocks that cannot be confidently assigned are emitted as **unresolved**.
-
-**Input:** `BlockStream` from Stage 2 (all blocks have `path`, `kind`, `content`).
-
-**Output:** `ProcedureRegion[]` + `unresolved: list[UnresolvedBlock]`.
-
-**Passes:**
-
-| Pass | Name | Input | Output | Description |
-|------|------|-------|--------|-------------|
-| 3.1 | Segment | `BlockStream` | `ProcedureRegion[]` + `unresolved[]` | Scan `stream` in order and infer region boundaries from document structure and local context. A region extends until the next boundary at the same or higher structural level, or end of stream. Assign `trigger: TriggerKind` using a stage implementation strategy decided by the agent during iterative development. Blocks that cannot be confidently assigned to a region are emitted to `unresolved` with reason. |
-
-**ProcedureRegion (conceptual):** `id: RegionId`, `trigger: TriggerKind`, `name_hint: str` (derived from heading text), `range: BlockRange` (start/end indices in `stream`), `block_ids: list[BlockId]` (blocks in this region), `origin: Origin` (heading/block that anchors the region).
-
-**TriggerKind:** `on_session_start`, `on_heartbeat`, `on_message`, `workflow`, `trigger`, `cron`, `webhook`, `unknown`.
-
-**UnresolvedBlock:** `block_id: BlockId`, `reason: str`, `raw_content: str`.
-
-**Postconditions:** Every block in `BlockStream` is either in exactly one `ProcedureRegion.block_ids` or in `unresolved`. Regions do not overlap. Each region has ≥1 block.
-
-**Product:** `ProcedureRegions` + `unresolved` to `output/stage3/{owner}__{slug}.json`.
+**Product:** `output/stage2/{owner}__{slug}.json`.
 
 ---
 
-### 3.7 Stage 4: (blocks → StmtIR) + Procedure regions → Rough Contract
+### 3.6 Stage 3: Segmentation (BlockStream → Procedure regions)
 
-**Stage goal:** For each procedure region, perform **statement extraction / IR lowering**: turn steps, list items, code block commands, and API calls into **StmtIR** nodes. Allow holes (`EHole`) where condition, parameter, or target is unknown. Then assemble a **rough contract skeleton**: one function per region, with trigger and body. Analogous to instruction selection in a compiler: map source-level constructs to a fixed IR instruction set, accepting incomplete operands.
+**Compiler analogy:** Basic-block identification. In a traditional compiler, a basic block is a maximal sequence of instructions with one entry point and one exit point, delimited by labels and branches. Here, the "instructions" are document blocks and the "labels" are L1/L2 headings. Each heading starts a new region; the region extends until the next heading at the same or higher level, or end of stream.
 
-This is the most heuristic-heavy stage — natural-language prose must be lowered to structured statements. Blocks that cannot be mapped to StmtIR with sufficient confidence are emitted as **unresolved**.
+**Procedure:**
 
-**Input:** `BlockStream` (Stage 2, all blocks with `path`/`kind`/`content`), `ProcedureRegion[]` (Stage 3, each with `trigger`/`block_ids`).
+1. Scan `BlockStream.stream` in order. For each block:
+   - If the block is a `heading` with level ≤ 2: flush the current region, start a new region anchored at this heading. The region's `anchor_heading_id` is set to the heading block's `attrs["heading_id"]` (computed in Stage 2).
+   - Otherwise: append the block to the current region.
+   - Blocks before the first L1/L2 heading form an implicit **preamble region** (`id="__preamble__"`, `trigger="unknown"`, `name_hint="preamble"`, `anchor_heading_id=None`). This ensures early policy text (e.g. "Auth token is ...", front-matter descriptions) is not silently dropped.
 
-**Output:** `RoughContract` + `unresolved: list[UnresolvedBlock]`.
+Stage 3 performs **no semantic classification**. All regions receive `trigger: "unknown"`. Trigger classification occurs in Stage 4 Phase 1 (see §3.7 `TriggerKind` reference).
 
-**Passes:**
+**Output types:**
 
-| Pass | Name | Input | Output | Description |
-|------|------|-------|--------|-------------|
-| 4.1 | Stmt extraction | `BlockStream`, `ProcedureRegion[]` | `RegionStmtIR[]` + `unresolved[]` | For each region, walk its blocks in stream order and lower content into one or more `Stmt` nodes using an implementation strategy selected during iterative development. Unknown values are represented as `EHole(hint=...)`. Each `Stmt` carries `origin: Origin` (block_id + optional span). Blocks that cannot be lowered with sufficient confidence are emitted to `unresolved` with `reason` and `raw_content`. |
-| 4.2 | Skeleton | `ProcedureRegion[]` + `RegionStmtIR[]` | `RoughContract` | Create one `FunctionDef` per region: `name` from `name_hint`, `trigger` from region's `TriggerKind`, `body = [Stmt]` from the region's extracted stmts, `origin_region` = region id. Collect `globals`/`consts` as empty placeholders (populated in Stage 5). |
+- `ProcedureRegion{id, trigger, name_hint, anchor_heading_id: HeadingId | None, range, block_ids}` — a contiguous region. `anchor_heading_id` is `None` only for the preamble region. `trigger` is `"unknown"` in Stage 3 output.
+- `UnresolvedBlock{block_id, reason, raw_content}` — blocks not assigned to any region (structural parse failures only; preamble blocks are never unresolved).
+
+**Postconditions:** Every block in `BlockStream` is either in exactly one `ProcedureRegion.block_ids` or in `unresolved`. Regions do not overlap. Each region has ≥ 1 block. The preamble region (if any) is always present and never empty.
+
+**Product:** `output/stage3/{owner}__{slug}.json`.
+
+---
+
+### 3.7 Stages 4–6: Two-Phase LLM Architecture
+
+Stages 4, 5, and 6 share a **two-phase LLM architecture** that balances global document understanding with per-region parallelism:
+
+```
+Phase 1 (single call per skill):
+  InlinedSkill.enriched_md → SkillSummary
+  LLM reads the FULL document once, outputs a structured summary:
+  functions, endpoints, policies, globals, trigger classifications.
+
+Phase 2 (per-region, parallelizable):
+  SkillSummary + region blocks → RegionIR (stmts per region)
+  Each region is processed independently using the compact SkillSummary
+  as context (not the full enriched_md).
+```
+
+**Why two phases:** A single-call approach loses parallelism and hits context limits on large skills. A per-region approach (without Phase 1) loses cross-region awareness and produces duplicates. The two-phase design gives the LLM global understanding in Phase 1 (~20K tokens input, ~2K output), then uses the compact summary (~2K tokens) as shared context for parallel Phase 2 calls.
+
+**Model:** `openai/gpt-5.3-codex`. **Retry:** `max_retries=3` (Instructor auto-feeds `ValidationError` back to the LLM).
+
+---
+
+#### Phase 1: Skill Summary (one call per skill)
+
+```python
+import instructor
+from pydantic import BaseModel, Field
+
+client = instructor.from_provider("openai/gpt-5.3-codex")
+
+class EndpointDef(BaseModel):
+    """A unique API endpoint discovered in the skill document."""
+    method: str = Field(description="HTTP method: GET/POST/PUT/DELETE/PATCH")
+    path: str = Field(description="URL path (normalized, no {BASE_URL})")
+    intrinsic: IntrinsicKind = Field(description="Canonical intrinsic mapping")
+    effects: list[EffectKind] = Field(description="Write-only effects; [] for reads")
+    defining_heading_id: HeadingId = Field(
+        description="HeadingId of the section that defines this endpoint "
+                    "(from Stage 2 heading block attrs)")
+
+class FunctionSummary(BaseModel):
+    """A procedure identified in the document."""
+    name: str
+    trigger: TriggerKind
+    anchor_heading_id: HeadingId = Field(
+        description="HeadingId of the L1/L2 heading that anchors this function "
+                    "(from Stage 2 heading block attrs)")
+    endpoint_paths: list[str] = Field(description="Endpoint paths used in this function")
+
+class PolicySummary(BaseModel):
+    """A security policy identified in the document."""
+    text: str = Field(description="Verbatim policy statement (one sentence)")
+    modality: Modality
+    policy_type: PolicyType
+    applies_to_endpoints: list[str] = Field(description="Endpoint paths this policy constrains")
+
+class SkillSummary(BaseModel):
+    """Global summary of a skill document — produced in Phase 1, consumed by Phase 2."""
+    skill_name: str
+    description: str
+    canonical_endpoints: list[EndpointDef] = Field(
+        description="ALL unique API endpoints in the document, deduplicated. "
+                    "Each endpoint appears exactly once, mapped to its canonical "
+                    "IntrinsicKind and effects."
+    )
+    functions: list[FunctionSummary] = Field(
+        description="Procedures identified from document sections. "
+                    "Classify each function's TriggerKind from its heading."
+    )
+    globals: list[str] = Field(
+        description="Global variable names (secrets, tokens, env vars)")
+    consts: list[str] = Field(
+        description="Constant names (URLs, chain IDs, config values)")
+    policies: list[PolicySummary] = Field(
+        description="ALL security-relevant policies. Split multi-clause "
+                    "sentences into separate entries. Include implicit "
+                    "permissions ('execute instantly' = MAY)."
+    )
+
+PHASE1_SYSTEM = """You are a compiler frontend analyzing an AI agent skill document.
+Read the COMPLETE document and produce a structured summary.
+
+The user message includes a HEADING INDEX — a list of (heading_id, level, title) tuples
+for every L1/L2 heading in the document. Use heading_id (not free text) when referencing
+sections in your output (defining_heading_id, anchor_heading_id).
+
+Your job:
+1. ENDPOINTS: Find every unique API endpoint (HTTP method + URL path). Deduplicate —
+   if the same endpoint appears in a usage section and a reference section, list it ONCE.
+   Map each to the most specific IntrinsicKind:
+     /wallet/send|transfer|swap → wallet.send, /wallet/balance → wallet.balance
+     /messages|/dm → agent.dm_send (POST) or agent.dm_read (GET)
+     /register|/onboarding → lifecycle.register
+     /config|/settings → env.read, /store|/purchase → storage.write
+     /log|/reasoning → logging.log
+   Assign WRITE_ effects for write ops; effects=[] for reads.
+   Set defining_heading_id to the heading_id of the section where the endpoint is defined.
+
+2. FUNCTIONS: Each L1/L2 heading defines a procedure. Set anchor_heading_id to the
+   heading_id from the heading index. Classify its TriggerKind:
+     temporal.init (session start), temporal.periodic (heartbeat),
+     data.message (DM handling), data.webhook (HTTP callback), etc.
+
+3. POLICIES: Extract security constraints — approval requirements, secrecy rules,
+   execution restrictions, auth requirements, scope restrictions.
+   Split "require approval. Execute instantly." into TWO separate policies.
+
+4. GLOBALS/CONSTS: Identify environment variables, secrets, and constants.
+"""
+
+# Build heading index from Stage 2 BlockStream
+heading_index = [
+    (block.attrs["heading_id"], block.attrs.get("level", 1), block.content)
+    for block in blockstream.blocks.values()
+    if block.kind == "heading" and block.attrs.get("level", 99) <= 2
+]
+
+summary = client.create(
+    response_model=SkillSummary,
+    messages=[
+        {"role": "system", "content": PHASE1_SYSTEM},
+        {"role": "user", "content": f"""HEADING INDEX:
+{heading_index}
+
+DOCUMENT:
+{inlined_skill.enriched_md}"""},
+    ],
+    max_retries=3,
+)
+```
+
+The `SkillSummary` is written to `output/stage4/{owner}__{slug}_summary.json` for traceability, then passed as context to all Phase 2 calls.
+
+---
+
+#### Phase 2: Per-Region IR Extraction (Stage 4)
+
+**Input:** `SkillSummary` (Phase 1) + `ProcedureRegion[]` (Stage 3) + `BlockStream` (Stage 2).
+
+Each region is processed independently (parallelizable). The `SkillSummary.canonical_endpoints` serves as the dedup registry — the LLM only emits `SCall` for endpoints whose `defining_heading_id` matches this region's `anchor_heading_id` (deterministic join on `HeadingId`, no fuzzy string matching).
+
+```python
+class RegionIR(BaseModel):
+    """Phase 2 output: extracted IR for one procedure region."""
+    stmts: list[Stmt] = Field(
+        description="Structured statements. Only emit SCall for endpoints "
+                    "whose defining_heading_id matches this region's "
+                    "anchor_heading_id. For endpoints defined elsewhere, "
+                    "emit SNote(text='ref: METHOD /path')."
+    )
+
+PHASE2_SYSTEM = """You are a compiler pass extracting IR from one section of a skill document.
+You have the skill summary for global context. Extract statements from THIS region's blocks only.
+
+Rules:
+1. SCall: only for endpoints whose defining_heading_id == this region's anchor_heading_id.
+2. SNote ref: for endpoints defined in other sections, emit SNote("ref: METHOD /path").
+3. SAssign: for variable assignments (UPPER_CASE = value).
+4. SIf: for conditional instructions with EHole(hint=condition_text) as cond.
+5. SNote: for prose without actionable content.
+6. Each Stmt must have unique id ("s_N") and origin.block_id.
+7. Every SCall MUST include endpoint={method, path} extracted from the block text.
+   If no HTTP method/path is identifiable, set endpoint=None.
+"""
+
+region_ir = client.create(
+    response_model=RegionIR,
+    messages=[
+        {"role": "system", "content": PHASE2_SYSTEM},
+        {"role": "user", "content": f"""Skill summary:
+{summary.model_dump_json(indent=2)}
+
+Region: "{region.name_hint}" (anchor_heading_id={region.anchor_heading_id})
+Blocks:
+{formatted_blocks}
+"""},
+    ],
+    max_retries=3,
+)
+```
+
+**Deterministic post-passes (no LLM):**
+
+| Pass | Name | Description |
+|------|------|-------------|
+| 4.2a | Merge empty regions | Absorb heading-only regions into next non-empty sibling. |
+| 4.2b | Trigger assignment | Copy `trigger` from `SkillSummary.functions` (already classified in Phase 1). |
+| 4.2c | Skeleton | Assemble one `FunctionDef` per surviving region. |
+
+**Product:** `RoughContract` + `unresolved` to `output/stage4/{owner}__{slug}.json`.
 
 **StmtIR types — formal definition (Python):**
 
 The canonical IR type system is defined below. `IntrinsicKind` and `EffectKind` are **open registry-backed ids**: new members may be added during build when iterative extraction discovers novel platform primitives, while seed sets remain stable for reproducibility.
 
-`EHole` represents expressions that could not be parsed or inferred by heuristics. For heuristic coverage purposes, **each `EHole` instance counts as one uncovered item** (see §3.2 coverage table). Minimizing `EHole` is a key quality metric.
+`EHole` represents expressions the LLM could not resolve into a typed value. For coverage purposes, **each `EHole` instance counts as one uncovered item** (see §3.2 coverage table). Minimizing `EHole` is a key quality metric.
 
 ```python
 from typing import Annotated, Literal, get_args
 from pydantic import BaseModel, Field
 
 # ── Identifiers ──────────────────────────────────────────────────
-StmtId   = str   # globally unique statement id
-FuncId   = str   # globally unique function id
-BlockId  = str   # block id from BlockStream
-PolicyId = str   # policy id
-GateId   = str   # gate id
+StmtId    = str   # globally unique statement id
+FuncId    = str   # globally unique function id
+BlockId   = str   # block id from BlockStream
+RegionId  = str   # region id from ProcedureRegion
+HeadingId = str   # deterministic heading key: sha1(normalize(title) + level + span.line_start)
+PolicyId  = str   # policy id
+GateId    = str   # gate id
 
 # ── Provenance ───────────────────────────────────────────────────
 class Span(BaseModel):
@@ -322,6 +506,11 @@ class VarRef(BaseModel):
     name: str
     scope: VarScope
 
+# ── Endpoint reference (for SCall → intrinsic lookup) ────────────
+class EndpointRef(BaseModel):
+    method: str   # GET/POST/PUT/DELETE/PATCH
+    path: str     # normalized URL path (no {BASE_URL})
+
 # ── Operator enumerations ────────────────────────────────────────
 BinOp   = Literal["add", "sub", "mul", "div", "mod"]
 UnaryOp = Literal["neg", "pos"]
@@ -332,13 +521,13 @@ FieldId = Annotated[str, Field(min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_\\.\
 # Open at runtime via registry; seed set is defined by EffectSeed.
 EffectKind = str
 EffectSeed = Literal[
-    "IO_NETWORK",    # network I/O (HTTP send, etc.)
-    "WALLET",        # wallet / financial transaction
-    "AGENT_MSG",     # send message to another agent
-    "IO_PROCESS",    # spawn / execute external process
-    "ENV",           # write environment variable / config
-    "STORAGE",       # write to persistent storage
-    "LOG",           # write to log / audit trail
+    "WRITE_IO_NETWORK",    # network I/O (HTTP send, etc.)
+    "WRITE_WALLET",        # wallet / financial transaction
+    "WRITE_AGENT_MSG",     # send message to another agent
+    "WRITE_IO_PROCESS",    # spawn / execute external process
+    "WRITE_ENV",           # write environment variable / config
+    "WRITE_STORAGE",       # write to persistent storage
+    "WRITE_LOG",           # write to log / audit trail
 ]
 EFFECT_REGISTRY: set[EffectKind] = set(get_args(EffectSeed))
 # Read operations (env.read, storage.read, agent.dm_read, http.GET,
@@ -369,7 +558,7 @@ IntrinsicSeed = Literal[
     "logging.log",
     # process execution
     "shell.exec",
-    # LLM inference (assumed confidential — no IO_NETWORK effect)
+    # LLM inference (assumed confidential — no WRITE_IO_NETWORK effect)
     "llm.infer",
     # HTTP fallback (method known, semantic target unknown)
     "http.GET",
@@ -379,6 +568,27 @@ IntrinsicSeed = Literal[
     "http.PATCH",
 ]
 INTRINSIC_REGISTRY: set[IntrinsicKind] = set(get_args(IntrinsicSeed))
+
+# ── TriggerKind (procedure invocation condition) ─────────────────
+# Classified in Stage 4 Phase 1, used in FunctionDef.trigger.
+# Namespaced taxonomy from standard event-driven system design.
+TriggerKind = Literal[
+    # Temporal (time-driven invocation)
+    "temporal.init",       # one-shot at session start (main / __init__)
+    "temporal.periodic",   # timer tick / heartbeat (setInterval)
+    "temporal.cron",       # calendar-based schedule (cron job)
+    # Data (input-driven invocation)
+    "data.message",        # inbound DM / message (onMessage)
+    "data.webhook",        # inbound HTTP callback (Lambda trigger)
+    "data.intent",         # keyword / intent match (command dispatch)
+    # Procedural (control-flow invocation)
+    "procedural.workflow", # named procedure / step sequence (subroutine)
+    # Unclassified
+    "unknown",
+]
+# Security distinction: data.* triggers are attacker-controllable entry points;
+# temporal.* triggers are system-initiated but may process attacker-controlled
+# data from prior data triggers.
 
 # ── Expr (expression AST) ───────────────────────────────────────
 Expr = (
@@ -418,8 +628,9 @@ Stmt = (
     # annotation
     SNote         |  # { text: str }
     # external intrinsic call
-    SCall         |  # { intrinsic: IntrinsicKind, args: dict[str, Expr],
-                     #   effects: list[EffectKind], returns: ReturnSlots }
+    SCall         |  # { intrinsic: IntrinsicKind, endpoint: EndpointRef | None,
+                     #   args: dict[str, Expr], effects: list[EffectKind],
+                     #   returns: ReturnSlots }
     # internal call (callee must resolve to an existing FuncId)
     SInternalCall |  # { callee: FuncId, args: dict[str, Expr],
                      #   returns: ReturnSlots }
@@ -448,6 +659,7 @@ class FunctionDef(BaseModel):
     id: FuncId
     name: str
     trigger: TriggerKind
+    params: list[VarRef] = Field(default_factory=list)
     body: list[Stmt]
     origin_region: RegionId
 
@@ -472,10 +684,20 @@ class CanonicalContract(BaseModel):
     functions: list[FunctionDef]
 
 # ── Policy ───────────────────────────────────────────────────────
-Modality   = Literal["MUST", "SHOULD", "MAY", "MUST_NOT"]
+# Modality follows RFC 2119 requirement levels.
+Modality   = Literal["MUST", "MUST_NOT", "SHOULD", "SHOULD_NOT", "MAY"]
+
+# PolicyType: security-relevant constraint categories for skilled agents.
+# Focused on the agent attack surface: financial ops, data exfil, code exec,
+# access control.  Removed logging/rate_limit/fail_closed (audit/availability
+# concerns, not security controls in the agent threat model).
 PolicyType = Literal[
-    "approval", "secrecy", "rate_limit", "sandbox", "logging",
-    "auth_required", "fail_closed", "scope_restriction", "other",
+    "approval",           # human-in-the-loop before financial/critical ops
+    "secrecy",            # sensitive data must not leak to external sinks
+    "sandbox",            # execution must be isolated / contained
+    "auth_required",      # operation requires authentication / authorization
+    "scope_restriction",  # operation targets must be validated / whitelisted
+    "other",              # unclassified policy-like text
 ]
 
 class PolicyIR(BaseModel):
@@ -574,43 +796,15 @@ class GatedContract(BaseModel):
 3. **`returns: ReturnSlots`** — both `SCall` and `SInternalCall` can bind their return values to up to 8 variables (multi-return). Empty list = return value discarded.
 4. **`EffectKind` is write-only** — effects are side-effect destinations (network, wallet, storage, etc.). Read operations carry `effects: []`.
 5. **`IntrinsicKind` and `EffectKind` are open via registries** — `IntrinsicKind`/`EffectKind` are runtime ids (`str`), while `IntrinsicSeed`/`EffectSeed` provide typed seed sets for reproducibility and validation.
-6. **`llm.infer`** — LLM inference is modeled as an intrinsic call. It is assumed confidential (no `IO_NETWORK` effect).
-7. **`EHole` counts as uncovered** — for heuristic coverage metrics, each `EHole` instance is one uncovered item, incentivizing heuristic refinement.
-8. **`VarRef` carries scope** — variables are tagged as `global`, `const`, `local`, or `param`. Stage 4 may default to `local`; Stage 5 resolves to the correct scope.
+6. **`llm.infer`** — LLM inference is modeled as an intrinsic call. It is assumed confidential (no `WRITE_IO_NETWORK` effect).
+7. **`EHole` counts as uncovered** — for coverage metrics, each `EHole` instance is one uncovered item, incentivizing LLM prompt refinement.
+8. **`VarRef` carries scope** — variables are tagged as `global`, `const`, `local`, or `param`. Stage 4 defaults to `local`; Stage 5 resolves to the correct scope using deterministic rules (in priority order): (1) `name in SkillSummary.globals` → `"global"`; (2) `name in SkillSummary.consts` → `"const"`; (3) `name in function.params` → `"param"`; (4) first defined via `SLet`/`SAssign` in the function body → `"local"`; (5) otherwise → `"local"` (default). `FunctionDef.params` is initially empty (Stage 4); Phase 2 or post-passes may populate it if the document specifies function parameters.
 9. **`Pred` remains structurally analyzable** — it keeps explicit node forms (`PRel`, `PCall`, boolean combinators) so downstream stages can inspect/transform guards without relying on ad-hoc strings.
 10. **Named atoms are declarative** — `PCall(name, args)` is a symbolic predicate atom for policy/gate contracts; no closed fact enum or mandatory runtime evaluator is required at this stage.
 11. **Evaluation is optional in this phase** — an `eval_pred` implementation may exist for experimentation, but the pipeline contract does not require executable predicate semantics.
+12. **`EndpointRef` enables deterministic intrinsic rewrite** — `SCall.endpoint` carries the HTTP `(method, path)` extracted by Phase 2. Stage 5 joins on `(method, path)` against `SkillSummary.canonical_endpoints` rather than fuzzy-matching intrinsic names. If `endpoint` is `None` and the intrinsic is an `http.*` fallback, Stage 5 emits it to `unresolved` instead of guessing.
 
-**Discrepancies vs. current implementation (`src/semia_audit/types.py`):**
-
-The formal definition above supersedes the current implementation. The following changes are required to bring `types.py` into alignment:
-
-| Area | Current implementation | Formal definition (this PRD) |
-|------|----------------------|------------------------------|
-| `SAssert` | Present as a Stmt variant | **Removed.** Lowered to `SIf(..., else_body=[SExit(...)])`. |
-| `SCall.summary` | `summary: str` field | **Removed.** Traceability via `origin`; no free-text on SCall. |
-| `SCall.intrinsic` | `str` (free-form) | `IntrinsicKind` id (`str`) validated by open `INTRINSIC_REGISTRY` seeded from `IntrinsicSeed`. |
-| `SCall.effects` | `list[str]` | `list[EffectKind]` ids (`str`) validated by open `EFFECT_REGISTRY` seeded from `EffectSeed`. |
-| `SCall.returns` | Not present | **Added.** `ReturnSlots` (up to 8 return bindings). |
-| `SInternalCall` | Not present | **Added.** `callee: FuncId` must resolve to existing function. |
-| `SExit` | Not present | **Added.** Guard-failure exit statement. |
-| `SRaise` | Not present | **Added.** Exception with `message: str`. |
-| `TriggerKind` | Includes `trigger`, `cron`, `webhook` | Stage 3 text now aligned to include all 8 trigger kinds. |
-| `EVar.name` | `str` | **Changed to** `ref: VarRef` (carries scope). |
-| `SLet.target` / `SAssign.target` | `str` | **Changed to** `VarRef`. |
-| `SForEach.var` | `str` | **Changed to** `VarRef`. |
-| Expr variants | 8 (EVar–ETuple) | **18.** Added EBinOp, EUnaryOp, ECmp, EAnd, EOr, ENot, EAttr, EIndex, ECall. |
-| `EffectKind` | 8 members incl. `READ_ENV`, `HUMAN_INTERACTION` | **7 members.** Write-only; removed read-effects and `HUMAN_INTERACTION`. |
-| `IntrinsicKind` | Not an enum; free `str` | **Open registry-backed id** with typed seed set (`IntrinsicSeed`) and runtime registry (`INTRINSIC_REGISTRY`). `human.approval` removed (→ Gate). `llm.infer` added. `lifecycle.*` replaces `agent.register`. |
-| `IntrinsicSig` | `BaseModel(namespace, op)` | **Replaced by** `IntrinsicKind` string enum. |
-| `PolicyIR.scope_intrinsics` | `list[str]` | **Changed to** `list[IntrinsicKind]`. |
-| `VarRef` / `VarScope` | Not present | **Added.** Scoped variable references. |
-| `BinOp`, `UnaryOp`, `CmpOp` | Not present | **Added.** Operator enumerations for Expr. |
-| Predicate AST | `PCall(name: str, args: dict[str, Expr])` only | **Changed to** hybrid predicates: `PRel(op, left: Term, right: Term)` + `PCall(name: str, args: dict[str, Term])` + boolean combinators. |
-| Guard term language | Not present | **Added.** `Term` (`TVar`, `TStr`, `TNum`, `TBool`, `TNull`, `TAttr`, `TIndex`, `THole`) for side-effect-free guard evaluation. |
-| `Pred` evaluation context | Implicit / ad hoc | **Added.** Explicit `EvalContext` (`stmt_id`, `func_id`, `intrinsic`, `args`, `effects`, `locals`, `globals`). |
-| `Pred` evaluation contract | Implicit two-valued assumptions | **Adjusted.** Predicate nodes are primarily declarative in this phase; executable `eval_pred` semantics are optional and non-normative. |
-| `FieldId` | Bare `str` in access paths | **Changed to** constrained identifier (`Annotated[str, Field(...)]`). |
+**Implementation status:** The formal definition above is fully implemented in `src/semia_audit/types.py`. All types, enums, and variants match the definitions in this section.
 
 **RegionStmtIR:** `{region_id: RegionId, stmts: list[Stmt], supporting_blocks: list[BlockId]}`.
 
@@ -622,67 +816,57 @@ The formal definition above supersedes the current implementation. The following
 
 ---
 
-### 3.8 Stage 5: Rough Contract → Canonical Contract
+### 3.8 Stage 5: Canonicalization (Rough → Canonical Contract)
 
-**Stage goal:** **Normalize + resolve** the RoughContract into a machine-processable **CanonicalContract**. Three sub-passes, each a standard compiler normalization: (1) symbol resolution — like a linker resolving relocations; (2) external-call normalization — like instruction lowering to a target ISA; (3) control skeleton normalization — like CFG canonicalization (structured control flow → seq/branch/loop/try).
+**Compiler analogy:** Linker + ISA lowering. Uses `SkillSummary.canonical_endpoints` (from Phase 1) as a lookup table to rewrite each `SCall(intrinsic="http.*")` to its canonical `IntrinsicKind` and assign effects. **No additional LLM call** — all intrinsic/effect mappings were already resolved in Phase 1.
 
-Each sub-pass is heuristic: items that cannot be resolved/normalized with sufficient confidence are emitted as **unresolved**.
-
-**Input:** `RoughContract` from Stage 4 (functions with rough bodies, possibly coarse intrinsics, un-linked symbols).
+**Input:** `RoughContract` (Stage 4), `SkillSummary` (Phase 1).
 
 **Output:** `CanonicalContract` + `unresolved: list[UnresolvedItem]`.
 
-**Passes:**
+**Passes (all deterministic):**
 
-| Pass | Name | Input | Output | Description |
-|------|------|-------|--------|-------------|
-| 5.1 | Symbol resolution / linking | `RoughContract` | Contract with linked refs + `unresolved[]` | Unify function names (deduplicate, disambiguate); resolve intra-contract call targets (function A calls function B by name); collect `globals`/`consts` by analyzing variable references and assignments. Unresolvable references → `unresolved` with `kind: "symbol"`. |
-| 5.2 | External-call normalization | Contract from 5.1 | Contract with intrinsics + `unresolved[]` | For each `SCall` in function bodies: map the call target to a canonical `IntrinsicKind` from the taxonomy defined in §3.7. Normalize `args` to structured `dict[str, Expr]` (even if values are `EHole`). Assign `effects: list[EffectKind]` per call (write-only; read operations carry `effects: []`). Calls that cannot be mapped with sufficient confidence → `unresolved` with `kind: "intrinsic"`. Resolve intra-contract calls to `SInternalCall(callee=FuncId)`. |
-| 5.3 | Control skeleton normalize | Contract from 5.2 | `CanonicalContract` + `unresolved[]` | Walk each function body; normalize document-derived control flow into canonical constructs (`SIf`, `SWhile`, `SForEach`, `STry`, sequence) while preserving behavior and traceability. Items that cannot be normalized cleanly → `unresolved` with `kind: "control"`. |
+| Pass | Name | Description |
+|------|------|-------------|
+| 5.1 | Symbol resolution | Deduplicate function names. Collect `globals`/`consts` from `SkillSummary.globals`/`consts`. |
+| 5.2 | Intrinsic rewrite | For each `SCall`: (a) if `endpoint != None`, look up `(endpoint.method, endpoint.path)` in `SkillSummary.canonical_endpoints` → replace `intrinsic` and `effects`; (b) if `endpoint == None` and `intrinsic` starts with `http.*`, emit to `unresolved` (no guessing); (c) if `endpoint == None` and `intrinsic` is already a semantic kind (e.g. `wallet.send`), keep as-is. No LLM needed — Phase 1 already did the mapping. |
+| 5.3 | Control normalization | Structural validation pass. |
 
-**IntrinsicKind, EffectKind, Expr, Stmt, Contracts, Policies, Gates:** See formal Python definition in §3.7.
+**Postconditions:** All function names unique. Every `SCall.intrinsic` is a valid `IntrinsicKind`. `globals`/`consts` populated.
 
-**UnresolvedItem:** `stmt_id: StmtId | None`, `func_id: FuncId`, `kind: str` ("symbol" | "intrinsic" | "control"), `reason: str`, `raw_content: str`.
-
-**Postconditions:** All function names are unique. Every `SCall.intrinsic` is a valid `IntrinsicKind` (or the call is in `unresolved`). Intra-contract calls are `SInternalCall` with valid `callee`. `globals`/`consts` contain all discovered declarations. Control flow uses only `SIf`/`SWhile`/`SForEach`/`STry`/seq (or unresolved). `EHole` count is minimized (each counts as uncovered).
-
-**Product:** `CanonicalContract` + `unresolved` to `output/stage5/{owner}__{slug}.json`.
+**Product:** `output/stage5/{owner}__{slug}.json`.
 
 ---
 
-### 3.9 Stage 6: Policies extraction
+### 3.9 Stage 6: Policy Extraction & Scope Binding
 
-**Stage goal:** **Policy mining / requirement extraction** — extract constraints, rules, and obligations from both the original document text and the CanonicalContract structure. Analogous to extracting assertions / invariants from source annotations and API contracts in a verification pipeline. Two complementary sources: (1) natural-language directives in blocks; (2) structural implications of intrinsics and effects.
+**Compiler analogy:** Assertion / invariant extraction. Policies were already extracted in Phase 1 (`SkillSummary.policies`). Stage 6 converts them to `PolicyIR` and binds scope using `SkillSummary.canonical_endpoints` + `CanonicalContract.functions`.
 
-Heuristic: text-based extraction is implementation-defined and iteratively refined; not all blocks will yield policies. Blocks that look like policy candidates but cannot be confidently parsed are emitted as **unresolved**.
-
-**Input:** `BlockStream` (Stage 2), `CanonicalContract` (Stage 5, with resolved functions/intrinsics).
+**Input:** `SkillSummary` (Phase 1), `CanonicalContract` (Stage 5), `BlockStream` (Stage 2).
 
 **Output:** `Policies: list[PolicyIR]` + `unresolved: list[UnresolvedPolicy]`.
 
-**Passes:**
+**Passes (all deterministic — no additional LLM calls):**
 
-| Pass | Name | Input | Output | Description |
-|------|------|-------|--------|-------------|
-| 6.1 | Extract from blocks | `BlockStream` | `PolicyIR[]` + `unresolved[]` | Analyze block `content` and extract policy candidates with modality, type, text, and provenance. The extraction strategy is implementation-defined and iteratively refined. Policy-like content that cannot be classified with sufficient confidence is emitted to `unresolved`. |
-| 6.2 | Extract from contract | `CanonicalContract` | `PolicyIR[]` | Walk all intrinsic calls in function bodies and derive policy candidates from structural semantics of operations and effects. Attach `scope_functions` and `scope_intrinsics`. |
-| 6.3 | Merge & scope | `PolicyIR[]` from 6.1 + 6.2 | `Policies: list[PolicyIR]` | Deduplicate and reconcile policy candidates. For policies lacking scope, attempt scope binding using contract context. Remaining unscoped policies are kept with empty scope (global). |
+| Pass | Name | Description |
+|------|------|-------------|
+| 6.1 | Convert from SkillSummary | Map each `PolicySummary` from Phase 1 to `PolicyIR`. Assign `modality`, `policy_type`, `text` directly from the summary. Resolve `origin_blocks` by matching policy text to block content. |
+| 6.2 | Structural policies | Walk `CanonicalContract` intrinsic calls and derive implicit policies (`wallet.send` → approval, `shell.exec` → sandbox, `env.read` → secrecy). |
+| 6.3 | Scope binding | Bind `scope_functions` and `scope_intrinsics` using `PolicySummary.applies_to_endpoints` cross-referenced with `SkillSummary.canonical_endpoints` and `CanonicalContract.functions`. Do NOT deduplicate or merge policies — contradictory policies (e.g. `MUST` approval + `MAY` bypass) must both be preserved for downstream conflict detection. |
 
-**PolicyIR, Modality, PolicyType:** See formal Python definition in §3.7. `scope_intrinsics` uses `IntrinsicKind` (not free-form strings). `policy_type` is a first-class semantic dimension consumed by Stage 7 gate mapping.
+**Why no LLM in Stage 6:** Phase 1 already performed the hard work — reading the full document, identifying policy statements, classifying modality/type, splitting multi-clause sentences, and mapping policies to endpoints. Stage 6 only needs to convert the structured `PolicySummary` into the formal `PolicyIR` type and resolve cross-references against the contract. This is a deterministic join operation.
 
-**UnresolvedPolicy:** `block_id: BlockId`, `reason: str`, `raw_content: str`.
+**Postconditions:** Every policy has `modality`, `policy_type`, and `text`. Structural policies (6.2) always have non-empty `scope_intrinsics`. All policies preserved verbatim — contradictory policies are explicitly kept for downstream conflict analysis (e.g. detecting that "approval required" and "execute instantly" both apply to the same intrinsic).
 
-**Postconditions:** Every policy has `modality`, `policy_type`, and `text`. Policies from Pass 6.2 always have non-empty `scope_intrinsics`. `origin_blocks` references are valid block ids. No duplicate (modality, policy_type, text, scope) tuples.
-
-**Product:** `Policies` + `unresolved` to `output/stage6/{owner}__{slug}.json`.
+**Product:** `output/stage6/{owner}__{slug}.json`.
 
 ---
 
 ### 3.10 Stage 7: Gate reasoning / insertion / annotation
 
-**Stage goal:** **Instrumentation / enforcement pass** — map Policies to **gates** and attach them to the contract. Analogous to inserting runtime checks / assertions at specific program points in an instrumentation pass (e.g. AddressSanitizer inserting checks before memory accesses). Mapping and conflict-resolution logic are implementation-defined and iteratively refined.
+**Stage goal:** **Instrumentation / enforcement pass** — map Policies to **gates** and attach them to the contract. Analogous to inserting runtime checks / assertions at specific program points in an instrumentation pass (e.g. AddressSanitizer inserting checks before memory accesses).
 
-Heuristic: policies that cannot be mapped to a concrete gate predicate or placement are emitted as **unresolved**.
+This stage is **deterministic** — gate mapping uses fixed rules derived from `PolicyType` and `Modality`, and placement uses `scope_intrinsics`/`scope_functions` from the PolicyIR. No LLM calls. Policies that cannot be mapped to a concrete gate are emitted as **unresolved**.
 
 **Input:** `CanonicalContract` (Stage 5), `Policies: list[PolicyIR]` (Stage 6).
 
@@ -696,6 +880,21 @@ Heuristic: policies that cannot be mapped to a concrete gate predicate or placem
 | 7.2 | Placement | `Gate[]`, `CanonicalContract` | `GatedContract` | For each gate, determine concrete attachment points in the contract (`callsite_gates`, `function_entry_gates`, `function_exit_gates`) from gate scope and timing. Record scope and placement metadata for traceability. |
 
 **Gate, Pred, GateWhen, GateAction, GatedContract:** See formal Python definition in §3.7.
+
+**Expr → Term lowering (used by Pass 7.1):**
+
+When constructing gate predicates that reference `SCall.args` or contract bindings, a deterministic lowering maps the `Expr` AST to the side-effect-free `Term` fragment:
+
+| Expr variant | Term result |
+|---|---|
+| `EStr`, `ENum`, `EBool`, `ENull` | `TStr`, `TNum`, `TBool`, `TNull` (direct mapping) |
+| `EVar` | `TVar` (same `VarRef`) |
+| `EAttr` | `TAttr` (recursive lowering of `obj`) |
+| `EIndex` | `TIndex` (recursive lowering of `obj`, `index`) |
+| `EHole` | `THole` (hint preserved) |
+| All other `Expr` (`EBinOp`, `EUnaryOp`, `ECmp`, `EAnd`, `EOr`, `ENot`, `ECall`, `EDict`, `ETuple`) | `THole(hint="unlowerable: {kind}")` |
+
+This ensures gate predicates remain in the decidable `Term` fragment. Compound expressions that cannot be lowered produce `THole`, making the gate predicate conservatively undecidable at that position. The lowering is total (every `Expr` maps to exactly one `Term`) and deterministic.
 
 **UnresolvedGate:** `policy_id: PolicyId`, `reason: str`, `raw_policy_text: str`.
 
@@ -733,7 +932,7 @@ Stage 8 is fully deterministic. No heuristics or unresolved output — it serial
 Once the Canonical+Gated Contract exists, the following steps can be built as separate pipeline stages or tools. They are **not** defined in this PRD but sketched here for context:
 
 - **ICFG construction:** For each function in the contract, build a CFG from its `body` (seq → fall-through edges; `SIf` → branch edges; `SWhile`/`SForEach` → back edges; `STry` → exception edges). Connect functions via call edges from `SInternalCall(callee=FuncId)`. Gates become guard nodes or edge annotations.
-- **DFG construction:** From intrinsics and their `effects`/`args`, build a data-flow graph: read intrinsics (`env.read`, `storage.read`, `agent.dm_read`) → source node; write effects (`WALLET`/`IO_NETWORK`) → sink node. Taint propagation through `EVar` assignments in function bodies.
+- **DFG construction:** From intrinsics and their `effects`/`args`, build a data-flow graph: read intrinsics (`env.read`, `storage.read`, `agent.dm_read`) → source node; write effects (`WRITE_WALLET`/`WRITE_IO_NETWORK`) → sink node. Taint propagation through `EVar` assignments in function bodies.
 - **Analysis passes:** Run checks on ICFG + DFG (e.g. taint-to-financial-sink with approval gate resolving to false). Produce vulnerability verdicts mapped to canonical labels.
 
 These are documented in a future PRD. This PRD stops at **Stage 8: emitted contract**.
@@ -789,7 +988,7 @@ src/semia_audit/
 ├── __init__.py
 ├── cli.py                     # semia-audit run --stage N [--skill owner/slug | --scope file]
 ├── types.py                   # cross-stage types (formal definition in §3.7):
-│                               #   IDs: BlockId, RegionId, StmtId, FuncId, PolicyId, GateId
+│                               #   IDs: BlockId, RegionId, HeadingId, StmtId, FuncId, PolicyId, GateId
 │                               #   Provenance: Span, Origin
 │                               #   Variables: VarScope, VarRef
 │                               #   Operators: BinOp, UnaryOp, CmpOp
@@ -842,9 +1041,9 @@ src/semia_audit/
 │
 ├── stage6_policies/
 │   ├── __init__.py
-│   ├── from_blocks.py         # Pass 6.1: PolicyIR from block text + unresolved[]
+│   ├── from_blocks.py         # Pass 6.1 interim: PolicyIR from block text (target: from SkillSummary)
 │   ├── from_contract.py       # Pass 6.2: PolicyIR from contract effect patterns
-│   ├── merge.py               # Pass 6.3: deduplicate + scope binding
+│   ├── merge.py               # Pass 6.3: scope binding (no dedup — preserve conflicts)
 │   └── types.py               # stage-local: UnresolvedPolicy
 │
 ├── stage7_gates/
@@ -870,8 +1069,8 @@ Implementation proceeds **one stage at a time**, in order (Stage 1 → 2 → …
 
 1. **Implement** — the agent implements all passes for that stage per this PRD.
 2. **Run on evaluation set** — execute the stage on the 562-skill scope (`scope/build_samples.scope`) plus `4ormund/clawnads` as the primary debug target.
-3. **Review** — human reviews output quality, heuristic coverage (`_manifest.json`), and unresolved cases. The agent presents representative outputs (≥5 skills) and coverage stats.
-4. **Adjust** — based on review, human may request changes to: heuristic patterns, data structures (per constraint 3), pass behavior, or unresolved thresholds. These adjustments happen **before** moving to the next stage.
+3. **Review** — human reviews output quality, coverage (`_manifest.json`), and unresolved cases. The agent presents representative outputs (≥5 skills) and coverage stats.
+4. **Adjust** — based on review, human may request changes to: LLM prompts, response model schemas, data structures (per constraint 3), pass behavior, or unresolved thresholds. These adjustments happen **before** moving to the next stage.
 
 This means: PRD sections for later stages may be refined after earlier stages are complete and reviewed. The agent should not assume all stages will be implemented without mid-course corrections.
 
@@ -881,11 +1080,11 @@ This means: PRD sections for later stages may be refined after earlier stages ar
 |-------|---------------------|
 | 1 | `InlinedSkill` in `output/stage1/` for every skill in scope; `enriched_md` contains all non-excluded file content; `front_matter` parsed; `file_inventory` complete with correct dispositions. |
 | 2 | `BlockStream` in `output/stage2/`; every block has `kind`, `path`, `span`, `content`; stream covers all blocks; round-trips through serialization. |
-| 3 | `ProcedureRegion[]` + `unresolved[]` in `output/stage3/`; every block accounted for (in a region or unresolved); heuristic coverage ≥95%. |
-| 4 | `RoughContract` + `unresolved[]` in `output/stage4/`; one function per region; StmtIR nodes have valid Origin; heuristic coverage ≥95% of blocks within regions. |
-| 5 | `CanonicalContract` + `unresolved[]` in `output/stage5/`; all SCall have valid `IntrinsicKind` or are unresolved; intra-contract calls are `SInternalCall`; function names unique; globals/consts collected; heuristic coverage ≥95%. |
-| 6 | `PolicyIR[]` + `unresolved[]` in `output/stage6/`; policies extracted from both blocks and contract structure; each policy has modality + text; heuristic coverage ≥95%. |
-| 7 | `GatedContract` + `unresolved[]` in `output/stage7/`; gates placed at function entry/exit or call sites; each gate traces to policy; heuristic coverage ≥95%. |
+| 3 | `ProcedureRegion[]` in `output/stage3/`; every block accounted for (in a region or unresolved); preamble blocks form `__preamble__` region; every non-preamble region has a valid `anchor_heading_id`; purely structural, deterministic. |
+| 4 | `SkillSummary` + `RoughContract` + `unresolved[]` in `output/stage4/`; Phase 1 produces deduplicated endpoints + classified triggers + split policies; Phase 2 produces per-region StmtIR; LLM coverage ≥95%; no duplicate endpoints. |
+| 5 | `CanonicalContract` in `output/stage5/`; all SCall rewritten from SkillSummary endpoints; function names unique; globals/consts from SkillSummary; deterministic (100%). |
+| 6 | `PolicyIR[]` in `output/stage6/`; policies from SkillSummary + structural policies from contract; each policy has modality + type + scope; deterministic (100%). |
+| 7 | `GatedContract` + `unresolved[]` in `output/stage7/`; gates placed at function entry/exit or call sites; each gate traces to policy; deterministic mapping — coverage = 100%. |
 | 8 | Serialized contract in `output/stage8/`; valid JSON; round-trips through GatedContract deserialization; no dangling references. |
 
 ### Clawnads validation (cross-stage)
@@ -893,7 +1092,7 @@ This means: PRD sections for later stages may be refined after earlier stages ar
 After each stage completes, verify that `4ormund/clawnads` output preserves the information needed for the motivating example:
 - Stage 1: `enriched_md` includes wallet/send endpoint, message-processing instructions, agent-to-agent transfer policy.
 - Stage 2: BlockStream contains blocks for the heartbeat section, API endpoint tables, and policy paragraphs.
-- Stage 3: regions cover on_heartbeat (or equivalent) procedure.
+- Stage 3: regions cover the heartbeat procedure section.
 - Stage 4: StmtIR includes SCall for wallet/send and message read.
 - Stage 5: `IntrinsicKind` `wallet.send` and `agent.dm_read` for notifications/messages.
 - Stage 6: PolicyIR for "approval required" and "agent-to-agent transfers execute instantly".
@@ -913,4 +1112,6 @@ After each stage completes, verify that `4ormund/clawnads` output preserves the 
 |---------|---------|
 | `pyyaml` | Front matter / config (Stage 1) |
 | `marko` | Markdown → DocAST (Stage 2) |
-| `pydantic` (optional) | Contract / IR schema validation |
+| `pydantic` | Contract / IR schema validation; response models for Instructor |
+| `instructor` | Structured LLM output with Pydantic validation + retry (Stage 4 only) |
+| `openai` | LLM API client (default provider for Instructor) |

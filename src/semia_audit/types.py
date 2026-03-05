@@ -2,11 +2,13 @@
 
 Types used by two or more stages.  Stage-specific types live in their
 respective ``stage*/types.py`` modules.
+
+Aligned with PRD v2 §3.7 formal definitions.
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal, Union, get_args
 
 from pydantic import BaseModel, Discriminator, Field, Tag
 
@@ -39,6 +41,7 @@ BlockKind = Literal[
     "thematic_break",
     "frontmatter",
     "blank",
+    "html_block",
 ]
 
 
@@ -77,13 +80,17 @@ class BlockStream(BaseModel):
 RegionId = str
 
 TriggerKind = Literal[
-    "on_session_start",
-    "on_heartbeat",
-    "on_message",
-    "workflow",
-    "trigger",
-    "cron",
-    "webhook",
+    # Temporal triggers (time-driven invocation)
+    "temporal.init",        # one-shot at session start
+    "temporal.periodic",    # timer tick / heartbeat
+    "temporal.cron",        # calendar-based schedule
+    # Data triggers (input-driven invocation)
+    "data.message",         # inbound DM / message
+    "data.webhook",         # inbound HTTP callback
+    "data.intent",          # keyword / intent match
+    # Procedural triggers (control-flow invocation)
+    "procedural.workflow",  # named procedure / step sequence
+    # Unclassified
     "unknown",
 ]
 
@@ -111,21 +118,108 @@ class ProcedureRegion(BaseModel):
     range: BlockRange
     block_ids: list[BlockId]
     origin: Origin
+    anchor_heading_id: str | None = None  # PRD: HeadingId of L1/L2 heading; None for preamble
 
 
 # ---------------------------------------------------------------------------
-# StmtIR types (Stage 4+)
+# Identifiers (Stage 4+)
 # ---------------------------------------------------------------------------
 
 StmtId = str
 FuncId = str
+PolicyId = str
+GateId = str
+HeadingId = str
 
-# ---- Expr (expression) variants ------------------------------------------
+# ---------------------------------------------------------------------------
+# Variable reference (scoped)
+# ---------------------------------------------------------------------------
+
+VarScope = Literal["global", "const", "local", "param"]
 
 
-class EVar(BaseModel):
-    kind: Literal["EVar"] = "EVar"
+class VarRef(BaseModel):
     name: str
+    scope: VarScope
+
+
+# ---------------------------------------------------------------------------
+# Endpoint reference (for SCall → intrinsic lookup, PRD §3.7)
+# ---------------------------------------------------------------------------
+
+
+class EndpointRef(BaseModel):
+    """HTTP method + path for SCall → SkillSummary.canonical_endpoints lookup."""
+
+    method: str  # GET/POST/PUT/DELETE/PATCH
+    path: str  # normalized URL path (no {BASE_URL})
+
+
+# ---------------------------------------------------------------------------
+# Operator enumerations
+# ---------------------------------------------------------------------------
+
+BinOp = Literal["add", "sub", "mul", "div", "mod"]
+UnaryOp = Literal["neg", "pos"]
+CmpOp = Literal["eq", "ne", "lt", "le", "gt", "ge", "in", "not_in"]
+FieldId = Annotated[
+    str, Field(min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_.\-]*$")
+]
+
+# ---------------------------------------------------------------------------
+# Effect kinds (side-effect destinations; write-only)
+# Open at runtime via registry; seed set is defined by EffectSeed.
+# ---------------------------------------------------------------------------
+
+EffectKind = str
+EffectSeed = Literal[
+    "WRITE_IO_NETWORK",
+    "WRITE_WALLET",
+    "WRITE_AGENT_MSG",
+    "WRITE_IO_PROCESS",
+    "WRITE_ENV",
+    "WRITE_STORAGE",
+    "WRITE_LOG",
+]
+EFFECT_REGISTRY: set[EffectKind] = set(get_args(EffectSeed))
+
+# ---------------------------------------------------------------------------
+# Intrinsic kinds (canonical external operations)
+# Open at runtime via registry; seed set is defined by IntrinsicSeed.
+# ---------------------------------------------------------------------------
+
+IntrinsicKind = str
+IntrinsicSeed = Literal[
+    "wallet.send",
+    "wallet.balance",
+    "wallet.create",
+    "agent.dm_send",
+    "agent.dm_read",
+    "lifecycle.register",
+    "lifecycle.reconnect",
+    "lifecycle.disconnect",
+    "env.read",
+    "env.write",
+    "storage.read",
+    "storage.write",
+    "logging.log",
+    "shell.exec",
+    "llm.infer",
+    "http.GET",
+    "http.POST",
+    "http.PUT",
+    "http.DELETE",
+    "http.PATCH",
+]
+INTRINSIC_REGISTRY: set[IntrinsicKind] = set(get_args(IntrinsicSeed))
+
+ReturnSlots = Annotated[
+    list[VarRef], Field(default_factory=list, max_length=8)
+]
+
+# ---------------------------------------------------------------------------
+# Expr (expression AST)
+# ---------------------------------------------------------------------------
 
 
 class EStr(BaseModel):
@@ -147,6 +241,11 @@ class ENull(BaseModel):
     kind: Literal["ENull"] = "ENull"
 
 
+class EVar(BaseModel):
+    kind: Literal["EVar"] = "EVar"
+    ref: VarRef
+
+
 class EHole(BaseModel):
     """Placeholder for an unknown / inferred-later value."""
 
@@ -164,6 +263,59 @@ class ETuple(BaseModel):
     items: list[Expr]  # type: ignore[name-defined]  # forward ref
 
 
+class EBinOp(BaseModel):
+    kind: Literal["EBinOp"] = "EBinOp"
+    op: BinOp
+    left: Expr  # type: ignore[name-defined]
+    right: Expr  # type: ignore[name-defined]
+
+
+class EUnaryOp(BaseModel):
+    kind: Literal["EUnaryOp"] = "EUnaryOp"
+    op: UnaryOp
+    operand: Expr  # type: ignore[name-defined]
+
+
+class ECmp(BaseModel):
+    kind: Literal["ECmp"] = "ECmp"
+    op: CmpOp
+    left: Expr  # type: ignore[name-defined]
+    right: Expr  # type: ignore[name-defined]
+
+
+class EAnd(BaseModel):
+    kind: Literal["EAnd"] = "EAnd"
+    items: list[Expr]  # type: ignore[name-defined]
+
+
+class EOr(BaseModel):
+    kind: Literal["EOr"] = "EOr"
+    items: list[Expr]  # type: ignore[name-defined]
+
+
+class ENot(BaseModel):
+    kind: Literal["ENot"] = "ENot"
+    operand: Expr  # type: ignore[name-defined]
+
+
+class EAttr(BaseModel):
+    kind: Literal["EAttr"] = "EAttr"
+    obj: Expr  # type: ignore[name-defined]
+    field: str
+
+
+class EIndex(BaseModel):
+    kind: Literal["EIndex"] = "EIndex"
+    obj: Expr  # type: ignore[name-defined]
+    index: Expr  # type: ignore[name-defined]
+
+
+class ECall(BaseModel):
+    kind: Literal["ECall"] = "ECall"
+    func: Expr  # type: ignore[name-defined]
+    args: dict[str, Expr]  # type: ignore[name-defined]
+
+
 def _expr_discriminator(v: Any) -> str:
     if isinstance(v, dict):
         return v.get("kind", "EHole")
@@ -172,19 +324,31 @@ def _expr_discriminator(v: Any) -> str:
 
 Expr = Annotated[
     Union[
-        Annotated[EVar, Tag("EVar")],
         Annotated[EStr, Tag("EStr")],
         Annotated[ENum, Tag("ENum")],
         Annotated[EBool, Tag("EBool")],
         Annotated[ENull, Tag("ENull")],
+        Annotated[EVar, Tag("EVar")],
         Annotated[EHole, Tag("EHole")],
         Annotated[EDict, Tag("EDict")],
         Annotated[ETuple, Tag("ETuple")],
+        Annotated[EBinOp, Tag("EBinOp")],
+        Annotated[EUnaryOp, Tag("EUnaryOp")],
+        Annotated[ECmp, Tag("ECmp")],
+        Annotated[EAnd, Tag("EAnd")],
+        Annotated[EOr, Tag("EOr")],
+        Annotated[ENot, Tag("ENot")],
+        Annotated[EAttr, Tag("EAttr")],
+        Annotated[EIndex, Tag("EIndex")],
+        Annotated[ECall, Tag("ECall")],
     ],
     Discriminator(_expr_discriminator),
 ]
 
-# ---- Stmt (statement) variants -------------------------------------------
+# ---------------------------------------------------------------------------
+# Stmt (statement AST)
+# Every variant carries: id: StmtId, origin: Origin, kind: str.
+# ---------------------------------------------------------------------------
 
 
 class SNote(BaseModel):
@@ -197,22 +361,34 @@ class SNote(BaseModel):
 
 
 class SCall(BaseModel):
-    """External / intrinsic call (not yet normalised in Stage 4)."""
+    """External / intrinsic call."""
 
     kind: Literal["SCall"] = "SCall"
     id: StmtId
     origin: Origin
-    intrinsic: str
-    args: dict[str, Expr]
-    effects: list[str] = Field(default_factory=list)
-    summary: str = ""
+    intrinsic: IntrinsicKind
+    endpoint: EndpointRef | None = None  # PRD: method+path for Stage 5 lookup in SkillSummary
+    args: dict[str, Expr] = Field(default_factory=dict)
+    effects: list[EffectKind] = Field(default_factory=list)
+    returns: ReturnSlots = Field(default_factory=list)
+
+
+class SInternalCall(BaseModel):
+    """Intra-contract call — callee must resolve to an existing FuncId."""
+
+    kind: Literal["SInternalCall"] = "SInternalCall"
+    id: StmtId
+    origin: Origin
+    callee: FuncId
+    args: dict[str, Expr] = Field(default_factory=dict)
+    returns: ReturnSlots = Field(default_factory=list)
 
 
 class SLet(BaseModel):
     kind: Literal["SLet"] = "SLet"
     id: StmtId
     origin: Origin
-    target: str
+    target: VarRef
     value: Expr
 
 
@@ -220,7 +396,7 @@ class SAssign(BaseModel):
     kind: Literal["SAssign"] = "SAssign"
     id: StmtId
     origin: Origin
-    target: str
+    target: VarRef
     value: Expr
 
 
@@ -245,7 +421,7 @@ class SForEach(BaseModel):
     kind: Literal["SForEach"] = "SForEach"
     id: StmtId
     origin: Origin
-    var: str
+    var: VarRef
     iterable: Expr
     body: list[Stmt]  # type: ignore[name-defined]  # forward ref
 
@@ -258,19 +434,27 @@ class STry(BaseModel):
     except_body: list[Stmt] = Field(default_factory=list)  # type: ignore[name-defined]
 
 
+class SRaise(BaseModel):
+    kind: Literal["SRaise"] = "SRaise"
+    id: StmtId
+    origin: Origin
+    message: str
+
+
+class SExit(BaseModel):
+    """Guard-failure exit."""
+
+    kind: Literal["SExit"] = "SExit"
+    id: StmtId
+    origin: Origin
+    reason: str
+
+
 class SReturn(BaseModel):
     kind: Literal["SReturn"] = "SReturn"
     id: StmtId
     origin: Origin
     value: Expr
-
-
-class SAssert(BaseModel):
-    kind: Literal["SAssert"] = "SAssert"
-    id: StmtId
-    origin: Origin
-    pred: Expr
-    message: str
 
 
 def _stmt_discriminator(v: Any) -> str:
@@ -283,14 +467,16 @@ Stmt = Annotated[
     Union[
         Annotated[SNote, Tag("SNote")],
         Annotated[SCall, Tag("SCall")],
+        Annotated[SInternalCall, Tag("SInternalCall")],
         Annotated[SLet, Tag("SLet")],
         Annotated[SAssign, Tag("SAssign")],
         Annotated[SIf, Tag("SIf")],
         Annotated[SWhile, Tag("SWhile")],
         Annotated[SForEach, Tag("SForEach")],
         Annotated[STry, Tag("STry")],
+        Annotated[SRaise, Tag("SRaise")],
+        Annotated[SExit, Tag("SExit")],
         Annotated[SReturn, Tag("SReturn")],
-        Annotated[SAssert, Tag("SAssert")],
     ],
     Discriminator(_stmt_discriminator),
 ]
@@ -298,61 +484,25 @@ Stmt = Annotated[
 # Rebuild models that have forward-ref fields
 EDict.model_rebuild()
 ETuple.model_rebuild()
+EBinOp.model_rebuild()
+EUnaryOp.model_rebuild()
+ECmp.model_rebuild()
+EAnd.model_rebuild()
+EOr.model_rebuild()
+ENot.model_rebuild()
+EAttr.model_rebuild()
+EIndex.model_rebuild()
+ECall.model_rebuild()
 SIf.model_rebuild()
 SWhile.model_rebuild()
 SForEach.model_rebuild()
 STry.model_rebuild()
+SInternalCall.model_rebuild()
 
 
 # ---------------------------------------------------------------------------
 # Contract types (Stage 4+)
 # ---------------------------------------------------------------------------
-
-
-class FunctionDef(BaseModel):
-    """One function in the contract, bound to a procedure region."""
-
-    id: FuncId
-    name: str
-    trigger: TriggerKind
-    body: list[Stmt]
-    origin_region: RegionId
-
-
-class RoughContract(BaseModel):
-    """Stage 4 output: rough contract skeleton (one function per region)."""
-
-    phase: Literal["rough"] = "rough"
-    globals: list[dict[str, Any]] = Field(default_factory=list)
-    consts: list[dict[str, Any]] = Field(default_factory=list)
-    functions: list[FunctionDef] = Field(default_factory=list)
-
-
-# ---------------------------------------------------------------------------
-# Canonical contract types (Stage 5+)
-# ---------------------------------------------------------------------------
-
-
-class IntrinsicSig(BaseModel):
-    """Canonical name for an external action: ``namespace.op``."""
-
-    namespace: str
-    op: str
-
-    def __str__(self) -> str:
-        return f"{self.namespace}.{self.op}"
-
-
-EffectKind = Literal[
-    "IO_NETWORK",
-    "WALLET_TX",
-    "AGENT_MSG",
-    "IO_PROCESS",
-    "READ_ENV",
-    "STORAGE",
-    "HUMAN_INTERACTION",
-    "LOGGING",
-]
 
 
 class GlobalDecl(BaseModel):
@@ -369,6 +519,26 @@ class ConstDecl(BaseModel):
     value: Expr
 
 
+class FunctionDef(BaseModel):
+    """One function in the contract, bound to a procedure region."""
+
+    id: FuncId
+    name: str
+    trigger: TriggerKind
+    params: list[VarRef] = Field(default_factory=list)  # PRD §3.7
+    body: list[Stmt]
+    origin_region: RegionId
+
+
+class RoughContract(BaseModel):
+    """Stage 4 output: rough contract skeleton (one function per region)."""
+
+    phase: Literal["rough"] = "rough"
+    globals: list[GlobalDecl] = Field(default_factory=list)
+    consts: list[ConstDecl] = Field(default_factory=list)
+    functions: list[FunctionDef] = Field(default_factory=list)
+
+
 class CanonicalContract(BaseModel):
     """Stage 5 output: normalized contract with resolved intrinsics."""
 
@@ -382,20 +552,15 @@ class CanonicalContract(BaseModel):
 # Policy types (Stage 6+)
 # ---------------------------------------------------------------------------
 
-PolicyId = str
-
-Modality = Literal["MUST", "SHOULD", "MAY", "MUST_NOT"]
+Modality = Literal["MUST", "SHOULD", "SHOULD_NOT", "MAY", "MUST_NOT"]
 
 PolicyType = Literal[
-    "approval",
-    "secrecy",
-    "rate_limit",
-    "sandbox",
-    "logging",
-    "auth_required",
-    "fail_closed",
-    "scope_restriction",
-    "other",
+    "approval",           # human-in-the-loop before financial/critical operations
+    "secrecy",            # sensitive data must not be leaked to external sinks
+    "sandbox",            # execution must be isolated / contained
+    "auth_required",      # operation requires authentication / authorization
+    "scope_restriction",  # operation targets must be validated / whitelisted
+    "other",              # catch-all for unclassified policy-like text
 ]
 
 
@@ -407,19 +572,155 @@ class PolicyIR(BaseModel):
     policy_type: PolicyType
     text: str
     scope_functions: list[FuncId] = Field(default_factory=list)
-    scope_intrinsics: list[str] = Field(default_factory=list)
+    scope_intrinsics: list[IntrinsicKind] = Field(default_factory=list)
     origin_blocks: list[BlockId] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# SkillSummary (Stage 4 Phase 1 LLM output, PRD §3.7)
+# ---------------------------------------------------------------------------
+
+
+class EndpointDef(BaseModel):
+    """A unique API endpoint discovered in the skill document."""
+
+    method: str = Field(description="HTTP method: GET/POST/PUT/DELETE/PATCH")
+    path: str = Field(description="URL path (normalized, no {BASE_URL})")
+    intrinsic: IntrinsicKind = Field(description="Canonical intrinsic mapping")
+    effects: list[EffectKind] = Field(description="Write-only effects; [] for reads")
+    defining_heading_id: str = Field(
+        description="HeadingId of the section that defines this endpoint"
+    )
+
+
+class FunctionSummary(BaseModel):
+    """A procedure identified in the document (Phase 1)."""
+
+    name: str
+    trigger: TriggerKind
+    anchor_heading_id: str = Field(
+        description="HeadingId of the L1/L2 heading that anchors this function"
+    )
+    endpoint_paths: list[str] = Field(
+        default_factory=list,
+        description="Endpoint paths used in this function",
+    )
+
+
+class PolicySummary(BaseModel):
+    """A security policy identified in the document (Phase 1)."""
+
+    text: str = Field(description="Verbatim policy statement (one sentence)")
+    modality: Modality = Field(description="RFC 2119 level")
+    policy_type: PolicyType = Field(description="Security-relevant category")
+    applies_to_endpoints: list[str] = Field(
+        default_factory=list,
+        description="Endpoint paths this policy constrains",
+    )
+
+
+class SkillSummary(BaseModel):
+    """Global summary of a skill document — produced in Phase 1, consumed by Phase 2 and Stage 5/6."""
+
+    skill_name: str
+    description: str
+    canonical_endpoints: list[EndpointDef] = Field(
+        default_factory=list,
+        description="ALL unique API endpoints, deduplicated, with IntrinsicKind and effects.",
+    )
+    functions: list[FunctionSummary] = Field(
+        default_factory=list,
+        description="Procedures identified from document sections with TriggerKind.",
+    )
+    globals: list[str] = Field(
+        default_factory=list,
+        description="Global variable names (secrets, tokens, env vars).",
+    )
+    consts: list[str] = Field(
+        default_factory=list,
+        description="Constant names (URLs, chain IDs, config values).",
+    )
+    policies: list[PolicySummary] = Field(
+        default_factory=list,
+        description="ALL security-relevant policies; multi-clause split into separate entries.",
+    )
 
 
 # ---------------------------------------------------------------------------
 # Gate types (Stage 7+)
 # ---------------------------------------------------------------------------
 
-GateId = str
+GateWhen = Literal["PRE", "POST"]
+GateAction = Literal["BLOCK", "REQUIRE_HUMAN_APPROVAL"]
 
-GateWhen = Literal["PRE", "POST", "AROUND"]
+# ---- Term (guard term language — side-effect free) ------------------------
 
-GateAction = Literal["BLOCK", "REQUIRE_HUMAN_APPROVAL", "WARN", "LOG"]
+
+class TVar(BaseModel):
+    kind: Literal["TVar"] = "TVar"
+    ref: VarRef
+
+
+class TStr(BaseModel):
+    kind: Literal["TStr"] = "TStr"
+    value: str
+
+
+class TNum(BaseModel):
+    kind: Literal["TNum"] = "TNum"
+    value: float
+
+
+class TBool(BaseModel):
+    kind: Literal["TBool"] = "TBool"
+    value: bool
+
+
+class TNull(BaseModel):
+    kind: Literal["TNull"] = "TNull"
+
+
+class TAttr(BaseModel):
+    kind: Literal["TAttr"] = "TAttr"
+    obj: Term  # type: ignore[name-defined]
+    field: str
+
+
+class TIndex(BaseModel):
+    kind: Literal["TIndex"] = "TIndex"
+    obj: Term  # type: ignore[name-defined]
+    index: Term  # type: ignore[name-defined]
+
+
+class THole(BaseModel):
+    """Undecidable term."""
+
+    kind: Literal["THole"] = "THole"
+    hint: str
+
+
+def _term_discriminator(v: Any) -> str:
+    if isinstance(v, dict):
+        return v.get("kind", "THole")
+    return getattr(v, "kind", "THole")
+
+
+Term = Annotated[
+    Union[
+        Annotated[TVar, Tag("TVar")],
+        Annotated[TStr, Tag("TStr")],
+        Annotated[TNum, Tag("TNum")],
+        Annotated[TBool, Tag("TBool")],
+        Annotated[TNull, Tag("TNull")],
+        Annotated[TAttr, Tag("TAttr")],
+        Annotated[TIndex, Tag("TIndex")],
+        Annotated[THole, Tag("THole")],
+    ],
+    Discriminator(_term_discriminator),
+]
+
+TAttr.model_rebuild()
+TIndex.model_rebuild()
 
 # ---- Pred (predicate AST) ------------------------------------------------
 
@@ -447,10 +748,17 @@ class POr(BaseModel):
     items: list[Pred]  # type: ignore[name-defined]
 
 
+class PRel(BaseModel):
+    kind: Literal["PRel"] = "PRel"
+    op: CmpOp
+    left: Term
+    right: Term
+
+
 class PCall(BaseModel):
     kind: Literal["PCall"] = "PCall"
     name: str
-    args: dict[str, Expr] = Field(default_factory=dict)
+    args: dict[str, Term] = Field(default_factory=dict)
 
 
 def _pred_discriminator(v: Any) -> str:
@@ -466,6 +774,7 @@ Pred = Annotated[
         Annotated[PNot, Tag("PNot")],
         Annotated[PAnd, Tag("PAnd")],
         Annotated[POr, Tag("POr")],
+        Annotated[PRel, Tag("PRel")],
         Annotated[PCall, Tag("PCall")],
     ],
     Discriminator(_pred_discriminator),
@@ -474,6 +783,23 @@ Pred = Annotated[
 PNot.model_rebuild()
 PAnd.model_rebuild()
 POr.model_rebuild()
+
+# ---- EvalContext ----------------------------------------------------------
+
+
+class EvalContext(BaseModel):
+    """Explicit evaluation context for predicate evaluation at a program point."""
+
+    stmt_id: StmtId | None = None
+    func_id: FuncId
+    intrinsic: IntrinsicKind | None = None
+    args: dict[str, Expr] = Field(default_factory=dict)
+    effects: list[EffectKind] = Field(default_factory=list)
+    locals: dict[str, Expr] = Field(default_factory=dict)
+    globals: dict[str, Expr] = Field(default_factory=dict)
+
+
+# ---- Gate -----------------------------------------------------------------
 
 
 class Gate(BaseModel):
