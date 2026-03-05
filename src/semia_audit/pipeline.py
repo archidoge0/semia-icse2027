@@ -72,6 +72,54 @@ def _dispatch_stage(
                 n_unresolved = len(result.unresolved)
                 total_items += n_regions + n_unresolved
                 covered_items += n_regions
+            elif stage == 4:
+                from .stage4_rough import run_stage4
+
+                result4 = run_stage4(skill_id, output_dir, verbose=verbose)
+                n_blocks = sum(
+                    len(f.body) for f in result4.contract.functions
+                )
+                n_unresolved = len(result4.unresolved)
+                total_items += n_blocks + n_unresolved
+                covered_items += n_blocks
+            elif stage == 5:
+                from .stage5_canonical import run_stage5
+
+                result5 = run_stage5(skill_id, output_dir, verbose=verbose)
+                for fn in result5.contract.functions:
+                    for s in fn.body:
+                        total_items += 1
+                        if s.kind == "SCall" and s.intrinsic != "unknown":  # type: ignore[union-attr]
+                            covered_items += 1
+                        elif s.kind != "SCall":
+                            covered_items += 1
+                covered_items += 0  # unresolved already excluded
+                total_items += len(result5.unresolved)
+            elif stage == 6:
+                from .stage6_policies import run_stage6
+
+                result6 = run_stage6(skill_id, output_dir, verbose=verbose)
+                n_policies = len(result6.policies)
+                n_unresolved = len(result6.unresolved)
+                total_items += n_policies + n_unresolved
+                covered_items += n_policies
+            elif stage == 7:
+                from .stage7_gates import run_stage7
+
+                result7 = run_stage7(skill_id, output_dir, verbose=verbose)
+                n_policies = len(result7.contract.policies)
+                n_placed = (
+                    len(result7.contract.callsite_gates)
+                    + len(result7.contract.function_entry_gates)
+                    + len(result7.contract.function_exit_gates)
+                )
+                n_unresolved = len(result7.unresolved)
+                total_items += n_policies + n_unresolved
+                covered_items += n_policies
+            elif stage == 8:
+                from .stage8_emit import run_stage8
+
+                run_stage8(skill_id, output_dir, verbose=verbose)
             else:
                 raise NotImplementedError(f"Stage {stage} not yet implemented")
             succeeded += 1
