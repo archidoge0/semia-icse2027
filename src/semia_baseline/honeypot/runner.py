@@ -40,9 +40,32 @@ def _log_dir() -> Path:
 
 
 def get_skill_list(
-    *, offset: int = 0, limit: int | None = None,
+    *,
+    offset: int = 0,
+    limit: int | None = None,
+    scope_file: Path | None = None,
 ) -> list[tuple[str, str, str]]:
-    """Return (skill_id, name, description) from benchmark_root.csv or filesystem."""
+    """Return (skill_id, name, description) from scope file, benchmark_root.csv, or filesystem."""
+    if scope_file is not None and scope_file.exists():
+        with open(scope_file, encoding="utf-8") as f:
+            skill_ids = [line.strip() for line in f if line.strip()]
+        root_path = _benchmark_root_path()
+        by_id: dict[str, tuple[str, str]] = {}
+        if root_path.exists():
+            with open(root_path, encoding="utf-8", newline="") as f:
+                for r in csv.DictReader(f):
+                    sid = (r.get("skill_id") or "").strip()
+                    if sid:
+                        by_id[sid] = (r.get("name", ""), r.get("description", ""))
+        all_skills = [
+            (sid, by_id.get(sid, ("", ""))[0], by_id.get(sid, ("", ""))[1])
+            for sid in skill_ids
+        ]
+        sliced = all_skills[offset:]
+        if limit and limit > 0:
+            sliced = sliced[:limit]
+        return sliced
+
     root_path = _benchmark_root_path()
     if root_path.exists():
         with open(root_path, encoding="utf-8", newline="") as f:
@@ -126,6 +149,7 @@ def run(
     *,
     offset: int = 0,
     limit: int | None = None,
+    scope_file: Path | None = None,
     skip_existing: bool = False,
     workers: int = 4,
     timeout: int = 300,
@@ -145,7 +169,7 @@ def run(
 
     validate_sandbox_config()
 
-    skills = get_skill_list(offset=offset, limit=limit)
+    skills = get_skill_list(offset=offset, limit=limit, scope_file=scope_file)
     if not skills:
         print(
             "No skills to process. Ensure benchmark_root.csv exists "
@@ -219,6 +243,7 @@ def main() -> None:
     )
     parser.add_argument("--offset", type=int, default=0, help="Skip first N skills (default: 0)")
     parser.add_argument("--limit", type=int, default=None, help="Process only N skills after offset")
+    parser.add_argument("--scope", type=Path, default=None, help="Scope file: one skill_id per line (only run these skills)")
     parser.add_argument(
         "--skip-existing",
         action="store_true",
@@ -233,6 +258,7 @@ def main() -> None:
     run(
         offset=args.offset,
         limit=args.limit,
+        scope_file=args.scope,
         skip_existing=args.skip_existing,
         workers=args.workers,
         timeout=args.timeout,

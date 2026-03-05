@@ -126,6 +126,15 @@ def process_log(path: Path) -> dict[str, str]:
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="Export sandbox logs to benchmark_sandbox.csv")
+    parser.add_argument(
+        "--append",
+        action="store_true",
+        help="Merge new logs into existing CSV (update/add by skill_id) instead of overwriting",
+    )
+    args = parser.parse_args()
+
     if not LOG_DIR.exists():
         print(f"No log directory at {LOG_DIR}", file=sys.stderr)
         sys.exit(1)
@@ -135,14 +144,24 @@ def main():
         print(f"No JSON logs in {LOG_DIR}", file=sys.stderr)
         sys.exit(1)
 
-    rows = []
+    rows_by_id: dict[str, dict[str, str]] = {}
+    if args.append and OUTPUT_CSV.exists():
+        with open(OUTPUT_CSV, encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            for r in reader:
+                sid = (r.get("skill_id") or "").strip()
+                if sid:
+                    rows_by_id[sid] = {k: r.get(k, "") for k in COLUMNS}
+
     for path in logs:
         try:
-            rows.append(process_log(path))
+            row = process_log(path)
+            sid = row.get("skill_id", "")
+            rows_by_id[sid] = row
         except Exception as e:
             print(f"  [warn] {path.name}: {e}", file=sys.stderr)
 
-    rows.sort(key=lambda r: r["skill_id"])
+    rows = sorted(rows_by_id.values(), key=lambda r: r.get("skill_id", ""))
 
     OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
     with open(OUTPUT_CSV, "w", encoding="utf-8", newline="") as f:
@@ -150,7 +169,7 @@ def main():
         writer.writeheader()
         writer.writerows(rows)
 
-    print(f"Exported {len(rows)} rows -> {OUTPUT_CSV}")
+    print(f"Exported {len(rows)} rows -> {OUTPUT_CSV}" + (" (merged with existing)" if args.append else ""))
 
 
 if __name__ == "__main__":

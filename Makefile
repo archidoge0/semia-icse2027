@@ -1,6 +1,6 @@
 .PHONY: bmk-sync-skills bmk-aggregate bmk-pipeline \
        crawl-htmls parse-vt label-vt \
-       sandbox-start sandbox-stop sandbox-validate sandbox-honeypot sandbox-export-csv \
+       sandbox-start sandbox-stop sandbox-restart sandbox-status sandbox-validate sandbox-honeypot sandbox-export-csv \
        audit-stage1 audit-stage2 audit-stage3 audit-stage4 \
        audit-stage5 audit-stage6 audit-stage7 audit-stage8 \
        audit-all audit-clawnads help
@@ -35,12 +35,37 @@ label-vt: ## Normalize VT verdicts to canonical labels → output/benchmark_vts.
 	uv run python scripts/normalize_vt_to_labels.py
 
 # ── Sandbox Baseline Agent ──────────────────────────────────────────
+# Host paths for OpenClaw config (must be absolute so container mounts your ~/.openclaw, not root's)
+OPENCLAW_CONFIG_DIR ?= $(HOME)/.openclaw
+OPENCLAW_WORKSPACE_DIR ?= $(HOME)/.openclaw/workspace
+SANDBOX_COMPOSE = OPENCLAW_CONFIG_DIR="$(OPENCLAW_CONFIG_DIR)" OPENCLAW_WORKSPACE_DIR="$(OPENCLAW_WORKSPACE_DIR)" \
+	docker compose --env-file .env -f src/semia_sandbox/docker-compose.yml
 
 sandbox-start: ## Build images and start OpenClaw gateway (docker-compose in src/semia_sandbox/)
-	scripts/sandbox-start.sh
+	@docker image inspect openclaw:local >/dev/null 2>&1 || (echo "Building openclaw:local from upstream..." && docker build -t openclaw:local "https://github.com/openclaw/openclaw.git#main")
+	@docker image inspect openclaw-sandbox:bookworm-slim >/dev/null 2>&1 || (echo "Building openclaw-sandbox:bookworm-slim..." && docker build -t openclaw-sandbox:bookworm-slim -f src/semia_sandbox/Dockerfile.sandbox .)
+	$(SANDBOX_COMPOSE) build openclaw-gateway
+	$(SANDBOX_COMPOSE) up -d openclaw-gateway
+	@echo "Waiting for gateway..."
+	@sleep 5
+	@sudo chmod -R a+r $(HOME)/.openclaw/ 2>/dev/null || true
+	@sudo find $(HOME)/.openclaw -type d -exec chmod a+rx {} + 2>/dev/null || true
+	@$(SANDBOX_COMPOSE) logs --tail 5 openclaw-gateway
+	@echo "" && echo "Gateway running. Validate with: make sandbox-validate"
 
 sandbox-stop: ## Stop the OpenClaw gateway
-	scripts/sandbox-stop.sh
+	$(SANDBOX_COMPOSE) down
+	@echo "Gateway stopped."
+
+sandbox-restart: ## Restart OpenClaw gateway (e.g. after editing ~/.openclaw/openclaw.json)
+	$(SANDBOX_COMPOSE) up -d --force-recreate openclaw-gateway
+
+sandbox-status: ## Show OpenClaw gateway container status and recent logs
+	@echo "=== Gateway containers ==="
+	@$(SANDBOX_COMPOSE) ps
+	@echo ""
+	@echo "=== Recent gateway logs (last 15 lines) ==="
+	@$(SANDBOX_COMPOSE) logs --tail 15 openclaw-gateway 2>/dev/null || true
 
 sandbox-validate: ## Validate that OpenClaw sandbox is correctly configured
 	uv run python -c "from semia_sandbox import validate_sandbox_config; validate_sandbox_config(); print('Sandbox config OK')"
