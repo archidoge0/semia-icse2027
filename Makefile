@@ -1,5 +1,5 @@
 .PHONY: bmk-sync-skills bmk-aggregate bmk-pipeline \
-       crawl-htmls parse-vt label-vt \
+       crawl-htmls parse-vt fetch-github-issues comparison-vt-sandbox label-vt \
        sandbox-start sandbox-stop sandbox-restart sandbox-status sandbox-validate sandbox-honeypot sandbox-export-csv \
        audit-stage1 audit-stage2 audit-stage3 audit-stage4 \
        audit-stage5 audit-stage6 audit-stage7 audit-stage8 \
@@ -28,6 +28,12 @@ crawl-htmls: ## Fetch ClawHub skill pages (resume-safe, use WORKERS=6 LIMIT=N)
 
 parse-vt: ## Parse ClawHub HTMLs into resources/clawhub-virustotal CSV
 	uv run python scripts/parse_clawhub_virustotal.py
+
+fetch-github-issues: ## Fetch GitHub issue body/content from classified CSV → resources/github_issues/
+	uv run python scripts/fetch_github_issues_content.py $(if $(LIMIT),--limit $(LIMIT)) $(if $(SKIP_EXISTING),--skip-existing)
+
+comparison: ## Build comparison CSV from scope via LLM (vt_hit, sandbox_hit); WORKERS=4 SCOPE= LIMIT=
+	uv run python scripts/build_github_comparison.py $(if $(SCOPE),--scope $(SCOPE)) $(if $(LIMIT),--limit $(LIMIT)) $(if $(WORKERS),--workers $(WORKERS))
 
 # ── Label (VT normalization) ──────────────────────────────────────────
 
@@ -81,7 +87,7 @@ sandbox-honeypot: ## Run honeypot benchmark (JSON logs only; OFFSET=0 LIMIT=N WO
 sandbox-clean-errors: ## Delete sandbox-logs/*.json where error != null (failed/timeout runs)
 	uv run python scripts/sandbox-clean-errors.py
 
-sandbox-export-csv: ## Extract output/benchmark_sandbox.csv from sandbox-logs/*.json
+sandbox-export-csv: ## Extract resources/record_sandbox.csv from sandbox-logs/*.json
 	uv run python scripts/sandbox-export-csv.py
 
 # ── Semia-Audit Detection Pipeline (8 stages) ────────────────────────

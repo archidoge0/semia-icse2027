@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract output/benchmark_sandbox.csv from output/sandbox-logs/*.json.
+"""Extract resources/record_sandbox.csv from output/sandbox-logs/*.json.
 
 Reads every JSON log produced by the honeypot runner and writes a single
 flat CSV. Can be re-run any time without re-running the sandbox.
@@ -15,7 +15,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOG_DIR = REPO_ROOT / "output" / "sandbox-logs"
-OUTPUT_CSV = REPO_ROOT / "output" / "benchmark_sandbox.csv"
+OUTPUT_CSV = REPO_ROOT / "resources" / "record_sandbox.csv"
 
 COLUMNS = [
     "skill_id",
@@ -127,7 +127,7 @@ def process_log(path: Path) -> dict[str, str]:
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description="Export sandbox logs to benchmark_sandbox.csv")
+    parser = argparse.ArgumentParser(description="Export sandbox logs to resources/record_sandbox.csv")
     parser.add_argument(
         "--append",
         action="store_true",

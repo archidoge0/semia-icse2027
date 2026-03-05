@@ -32,7 +32,7 @@ def _benchmark_root_path() -> Path:
 
 
 def _output_csv_path() -> Path:
-    return _REPO_ROOT / "output" / "benchmark_sandbox.csv"
+    return _REPO_ROOT / "resources" / "record_sandbox.csv"
 
 
 def _log_dir() -> Path:
@@ -238,7 +238,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Honeypot benchmark: run all skills through the OpenClaw sandbox "
-            "honeypot and produce benchmark_sandbox.csv."
+            "honeypot and produce resources/record_sandbox.csv."
         ),
     )
     parser.add_argument("--offset", type=int, default=0, help="Skip first N skills (default: 0)")
