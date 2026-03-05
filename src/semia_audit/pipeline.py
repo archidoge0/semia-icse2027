@@ -51,6 +51,8 @@ def _dispatch_stage(
     succeeded = 0
     failed = 0
     errors: list[tuple[str, str]] = []
+    total_items = 0
+    covered_items = 0
 
     for skill_id in skill_ids:
         try:
@@ -62,6 +64,14 @@ def _dispatch_stage(
                 from .stage2_blockstream import run_stage2
 
                 run_stage2(skill_id, output_dir, verbose=verbose)
+            elif stage == 3:
+                from .stage3_regions import run_stage3
+
+                result = run_stage3(skill_id, output_dir, verbose=verbose)
+                n_regions = sum(len(r.block_ids) for r in result.regions)
+                n_unresolved = len(result.unresolved)
+                total_items += n_regions + n_unresolved
+                covered_items += n_regions
             else:
                 raise NotImplementedError(f"Stage {stage} not yet implemented")
             succeeded += 1
@@ -74,9 +84,22 @@ def _dispatch_stage(
                 print(f"  FAIL {skill_id}: {exc}")
                 traceback.print_exc()
 
-    _write_manifest(output_dir, stage, succeeded, failed)
+    coverage = None
+    if stage >= 3 and total_items > 0:
+        coverage = {
+            "total_items": total_items,
+            "covered_by_heuristic": covered_items,
+            "unresolved": total_items - covered_items,
+            "coverage_pct": round(covered_items / total_items * 100, 2),
+        }
+    _write_manifest(output_dir, stage, succeeded, failed, coverage)
     total = succeeded + failed
-    print(f"Stage {stage}: {succeeded}/{total} succeeded" + (f", {failed} failed" if failed else ""))
+    pct_str = f" (coverage {coverage['coverage_pct']}%)" if coverage else ""
+    print(
+        f"Stage {stage}: {succeeded}/{total} succeeded"
+        + (f", {failed} failed" if failed else "")
+        + pct_str
+    )
 
     if errors and not verbose:
         for sid, err in errors[:5]:
@@ -90,6 +113,7 @@ def _write_manifest(
     stage: int,
     succeeded: int,
     failed: int,
+    coverage: dict[str, int | float] | None = None,
 ) -> None:
     total = succeeded + failed
     manifest = {
@@ -98,7 +122,8 @@ def _write_manifest(
         "skills_processed": total,
         "skills_succeeded": succeeded,
         "skills_failed": failed,
-        "heuristic_coverage": {
+        "heuristic_coverage": coverage
+        or {
             "total_items": total,
             "covered_by_heuristic": total,
             "unresolved": 0,

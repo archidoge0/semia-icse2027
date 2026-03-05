@@ -68,3 +68,46 @@ class BlockStream(BaseModel):
 
     blocks: dict[BlockId, Block]
     stream: list[BlockStreamItem]
+
+
+# ---------------------------------------------------------------------------
+# Region types (Stage 3+)
+# ---------------------------------------------------------------------------
+
+RegionId = str
+
+TriggerKind = Literal[
+    "on_session_start",
+    "on_heartbeat",
+    "on_message",
+    "workflow",
+    "trigger",
+    "cron",
+    "webhook",
+    "unknown",
+]
+
+
+class BlockRange(BaseModel):
+    """Index range (inclusive) into ``BlockStream.stream``."""
+
+    start_index: int
+    end_index: int
+
+
+class Origin(BaseModel):
+    """Provenance link back to the block that anchors a construct."""
+
+    block_id: BlockId
+    span: Span | None = None
+
+
+class ProcedureRegion(BaseModel):
+    """A contiguous region of blocks representing a procedure-like unit."""
+
+    id: RegionId
+    trigger: TriggerKind
+    name_hint: str
+    range: BlockRange
+    block_ids: list[BlockId]
+    origin: Origin
