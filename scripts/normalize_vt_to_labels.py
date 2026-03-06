@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Normalize VT verdicts to canonical labels. Reads clawhub-virustotal CSV, writes output/benchmark_vts.csv.
+Normalize VT verdicts to canonical labels for detecting malicious behavior.
+Reads clawhub-virustotal CSV, writes output/benchmark_vts.csv.
 - Rows whose vt_info describes the skill as safe/consistent AND that have no risk labels are
   excluded as benign (not written to output).
 - Remaining rows get canonical labels from resources/malicious_labels.txt.
@@ -60,7 +61,7 @@ def assign_labels(vt_info: str) -> list[str]:
     ):
         out.append("undisclosed_exfiltration")
 
-    # --- description_behavior_mismatch ---
+    # --- description_behavior_mismatch (potential malicious behavior: description vs actual) ---
     if re.search(
         r"mismatch|inconsistent|incoherent|incoherence|"
         r"metadata\s+omit|registry\s+(?:metadata\s+)?omit|"

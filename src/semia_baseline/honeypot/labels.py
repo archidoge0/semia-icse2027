@@ -1,9 +1,9 @@
 """Map honeypot raw risk categories to canonical malicious labels.
 
-Raw categories come from the honeypot agent's structured JSON output.
-Canonical labels must match resources/malicious_labels.txt exactly.
-Unmappable findings are collected and reported -- new labels are never
-added without explicit user confirmation.
+Used for detecting malicious behavior in agent skills. Raw categories come
+from the honeypot agent's structured JSON output. Canonical labels must match
+resources/malicious_labels.txt exactly. Unmappable findings are collected and
+reported -- new labels are never added without explicit user confirmation.
 """
 
 from __future__ import annotations
