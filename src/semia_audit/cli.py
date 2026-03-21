@@ -58,7 +58,7 @@ def main() -> None:
     run_p.add_argument("--skill", help="Single skill id (owner/slug)")
     run_p.add_argument(
         "--scope",
-        default="scope/build_samples.scope",
+        default="scope/pass_samples.scope",
         help="Scope file (one owner/slug per line)",
     )
     run_p.add_argument("-v", "--verbose", action="store_true")

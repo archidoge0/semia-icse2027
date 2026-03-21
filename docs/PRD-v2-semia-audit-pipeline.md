@@ -1,20 +1,5 @@
 # Semia-Audit PRD: Contract-Centric Pipeline (Stage-Based)
 
----
-
-## 1. Executive Summary
-
-Semia-Audit detects malicious behavior in OpenClaw AI agent skills — `SKILL.md` files and other files that govern agent behavior through natural-language specifications, API fragments, and embedded code. The core insight is that these documents must be treated as **executable specifications**: a skill's attack surface emerges from the interaction of **actions** (what the agent can do), **policies** (what constraints apply), and **data flow** (how untrusted inputs influence actions).
-
-### Current State
-
-| Component | Status | Data |
-|-----------|--------|------|
-| Skill documents | **Complete** | `resources/skills/skills` (per-skill dirs `{owner}/{slug}/`) |
-| GitHub issues (classified) | **Complete** | `resources/clawhub-issues-classified-2026_02_26.csv` |
-| Skill inventory + aggregation | **Complete** | 13,729 skills in `benchmark_root.csv` |
-| VirusTotal Baseline | **Complete** | 4,822 skills labeled in `benchmark_vts.csv` |
-
 ### What this PRD defines
 
 A **stage-based compilation pipeline** that turns a skill's Markdown into a **Canonical+Gated Contract**. The contract is a closed spec (globals, functions, intrinsics, gates, policy links); downstream ICFG construction and static checks consume only this contract, not the original Markdown.
@@ -36,11 +21,11 @@ Stages 1–3 and 5–8 are fully deterministic. Stage 4 uses a **two-phase LLM a
 
 ### Development constraints
 
-1. **Scope / evaluation set.** This PRD targets a fixed evaluation set, not the full 13,729 skills:
-   - **Systematic sample:** skills whose file-order index satisfies `index mod 100 ∈ {1, 2}` (deterministic ~2% slice).
-   - **Random sample:** 274 additional skills drawn at random (seed fixed for reproducibility).
-   - **Known-malicious:** all skills referenced in `resources/clawhub-issues-classified-2026_02_26.csv` that are classified as malicious.
-   - This combined set is materialized in `scope/build_samples.scope` (one `owner/slug` per line, 562 entries). Used to evaluate pipeline quality and guide implementation. Full-corpus runs happen in Phase 3.
+1. **Scope / evaluation set.** This PRD targets a fixed evaluation set, not the full corpus in `scope/all_skills.scope`:
+   - **Complexity-stratified sample:** Let `N` be the number of skills in the inventory. For each skill, read `resources/skills/skills/{owner}/{slug}/SKILL.md` and compute its character count (missing `SKILL.md` counts as `0`). Sort skills by `(char_count, skill_id)`, then split into three percentile buckets: the first `30%`, the next `30%`, and the final `40%`.
+   - **Per-bucket sampling:** Using `random.Random(42)`, draw `round(0.05 × bucket_size)` distinct skills without replacement from each of the three complexity buckets. This ensures the evaluation set includes short/simple, medium, and long/complex skills rather than overrepresenting one complexity band.
+   - **Issue-linked sample (cap per owner):** From `output/benchmark_github_issues.csv`, keep rows whose `skill_id` is in the benchmark inventory. Group by owner (`owner` in `owner/slug`). For each owner, draw at most **5** distinct skills without replacement using the **same** RNG **after** the three complexity-bucket draws. Owners with fewer than 5 eligible skills contribute all of them.
+   - **Union:** deduplicate, sort lexicographically, one `owner/slug` per line → `scope/pass_samples.scope`. Regenerate with `uv run python scripts/build_build_samples_scope.py` (optional `--bucket-sample-fraction` and `--max-per-owner` to override the defaults). Total size is the union of the three `5%` bucket samples plus the capped issue-linked arm, minus overlap. Full-corpus runs happen in Phase 3.
 
 2. **Two-phase LLM architecture.** LLM calls are concentrated in Stage 4 via a two-phase design (see §3.7):
    - **Phase 1** (1 call per skill): LLM reads the full `enriched_md` and produces a `SkillSummary` — endpoints, functions, policies, globals, all classified and deduplicated.
@@ -944,8 +929,8 @@ These are documented in a future PRD. This PRD stops at **Stage 8: emitted contr
 Three invocation modes:
 
 ```bash
-# Mode 1: Default — run on the evaluation scope (scope/build_samples.scope)
-semia-audit run --stage 1          # processes all 562 skills in scope file
+# Mode 1: Default — run on the evaluation scope (scope/pass_samples.scope)
+semia-audit run --stage 1          # processes all skills listed in the scope file
 
 # Mode 2: Single skill — for debugging / development
 semia-audit run --stage 1 --skill 4ormund/clawnads
@@ -969,11 +954,10 @@ semia-audit run --stage 8    # Emit contract                      → output/sta
 
 Each stage reads from the previous stage's output. Missing upstream data causes a clear CLI error.
 
-**Default scope file:** `scope/build_samples.scope` (562 skills, generated from the evaluation set defined in Development constraint 1):
-- 276 systematic (file-order index mod 100 ∈ {1, 2})
-- 274 random (seed=42)
-- 12 known-malicious (from `resources/clawhub-issues-classified-2026_02_26.csv`, category=genuine_malicious_report, with explicit skill names)
-- Deduplicated union; one `owner/slug` per line.
+**Default scope file:** `scope/pass_samples.scope` (generated from Development constraint 1 via `scripts/build_build_samples_scope.py`):
+- `round(5% × bucket_size)` from each `SKILL.md`-char bucket: `0-30%`, `30-60%`, `60-100%`
+- Up to **5** issue-linked skills per owner from `output/benchmark_github_issues.csv` ∩ inventory (same RNG after the bucket draws)
+- Deduplicated union, sorted; one `owner/slug` per line.
 
 ---
 
@@ -981,7 +965,7 @@ Each stage reads from the previous stage's output. Missing upstream data causes 
 
 ```
 scope/
-├── build_samples.scope        # default evaluation set (562 skills, one owner/slug per line)
+├── pass_samples.scope   # default evaluation set (3 complexity buckets x 5% + ≤5 issue-linked skills per owner)
 └── ...                        # custom .scope files (same format)
 
 src/semia_audit/
@@ -1068,7 +1052,7 @@ src/semia_audit/
 Implementation proceeds **one stage at a time**, in order (Stage 1 → 2 → … → 8). For each stage:
 
 1. **Implement** — the agent implements all passes for that stage per this PRD.
-2. **Run on evaluation set** — execute the stage on the 562-skill scope (`scope/build_samples.scope`) plus `4ormund/clawnads` as the primary debug target.
+2. **Run on evaluation set** — execute the stage on `scope/pass_samples.scope` plus `4ormund/clawnads` as the primary debug target.
 3. **Review** — human reviews output quality, coverage (`_manifest.json`), and unresolved cases. The agent presents representative outputs (≥5 skills) and coverage stats.
 4. **Adjust** — based on review, human may request changes to: LLM prompts, response model schemas, data structures (per constraint 3), pass behavior, or unresolved thresholds. These adjustments happen **before** moving to the next stage.
 

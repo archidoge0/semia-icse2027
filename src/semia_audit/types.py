@@ -117,6 +117,7 @@ class ProcedureRegion(BaseModel):
     name_hint: str
     range: BlockRange
     block_ids: list[BlockId]
+    blocks: list[Block] = Field(default_factory=list)
     origin: Origin
     anchor_heading_id: str | None = None  # PRD: HeadingId of L1/L2 heading; None for preamble
 

@@ -1,126 +1,131 @@
 # Semia-Audit
 
-Semia-Audit: detecting malicious behavior in AI agent skills via static analysis and **agent-native fuzzing**.
+Semia-Audit studies malicious behavior in AI agent skills with two complementary approaches:
 
----
+- **Static analysis** via the `semia-audit` pipeline
+- **Agent-native fuzzing** via the OpenClaw sandbox and honeypot workflow
 
-## Project layout
+## Repository layout
 
-| Path | Description |
-|------|-------------|
-| **`output/`** | Experimental or intermediate results (e.g. benchmark CSVs, per-stage outputs). |
-| **`resources/`** | Objective assets: crawled/parsed data, skill lists, labels, etc. Not script-generated experiment outputs. |
-| **`scope/`** | Scope files keyed by **skill name** (e.g. `github_issues_max5_per_author.scope`, `build_samples.scope`), used to define which skills participate in the pipeline or evaluation. |
-| **`src/semia_sandbox/`** | Agent-native fuzzing sandbox and orchestration: OpenClaw Gateway client, concurrent execution, result aggregation. |
-| **`src/semia_baseline/honeypot/`** | Core of agent-native fuzzing (honeypot agent detection):<br>• **`SKILL.md`** — defines Semia QA agent behaviour and test protocol (scenarios, environment, recording requirements);<br>• **`runner.py`** — execution entrypoint that runs skills in the sandbox per the SKILL and writes JSON logs. |
-| **`Makefile`** | Single entrypoint for common tasks: env checks, crawl/parse/label, sandbox lifecycle, honeypot batch runs, Semia-Audit stages. |
+| Path                 | Purpose                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------- |
+| `output/`            | Generated artifacts: benchmark CSVs, sandbox exports, comparison outputs, and stage outputs   |
+| `resources/`         | Input assets and snapshots: crawled HTML, fetched issue JSON, skills corpus, canonical labels |
+| `scope/`             | Scope files listing `owner/slug` skill IDs for evaluation or sampling                         |
+| `scripts/resources/` | Data collection and inventory scripts                                                         |
+| `scripts/scope/`     | Scope-generation scripts                                                                      |
+| `scripts/labeling/`  | Label generation scripts for VT and GitHub issues                                             |
+| `scripts/sandbox/`   | Honeypot runner and sandbox log processing/export scripts                                     |
+| `scripts/aggregate/` | Final benchmark aggregation and comparison scripts                                            |
+| `src/semia_sandbox/` | Sandbox client/orchestration code and `honeypot/SKILL.md`                                     |
+| `src/semia_audit/`   | Static-analysis implementation                                                                |
+| `Makefile`           | Main entrypoint for common workflows                                                          |
 
----
+## Setup
 
-## Environment setup
+### Install dependencies
 
-### 1. Install uv
-
-Use [uv](https://docs.astral.sh/uv/) for Python dependencies and virtualenv:
+This repo uses [uv](https://docs.astral.sh/uv/):
 
 ```bash
-# Linux/macOS
 curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# or via pip
-pip install uv
-```
-
-From the repo root:
-
-```bash
 cd /path/to/semia-audit
 uv sync
 ```
 
-All Python commands in this project are run via `uv run` (see Makefile).
+All Python commands are expected to run through `uv run`.
 
-### 2. OpenClaw and the sandbox (via Makefile)
+### Configure sandbox
 
-OpenClaw runs in Docker; you don’t need to install OpenClaw itself. Use the Makefile targets below.
+OpenClaw runs in Docker. You do not need a separate local OpenClaw install.
 
-1. **Copy env file**
-
-   ```bash
-   cp .env.example .env
-   ```
-
-   Edit `.env` and set at least:
-
-   - `OPENCLAW_GATEWAY_TOKEN` — generate with `openssl rand -hex 32`.
-   - `OPENCLAW_CONFIG_DIR` and `OPENCLAW_WORKSPACE_DIR` — typically `$(HOME)/.openclaw` and `$(HOME)/.openclaw/workspace`; if unset, the Makefile uses `$(HOME)/.openclaw`.
-   - For LLM-backed pipelines, set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.
-
-2. **Start the sandbox** (first run will pull/build images)
-
-   ```bash
-   make sandbox-start
-   ```
-
-   This will:
-
-   - Build `openclaw:local` from upstream if missing;
-   - Build `openclaw-sandbox:bookworm-slim` from `src/semia_sandbox/Dockerfile.sandbox` if missing;
-   - Start the OpenClaw Gateway via docker compose.
-
-3. **Validate the sandbox**
-
-   ```bash
-   make sandbox-validate
-   ```
-
-4. **Common sandbox commands**
-
-   ```bash
-   make sandbox-status   # container status and logs
-   make sandbox-stop     # stop
-   make sandbox-restart  # restart (e.g. after editing ~/.openclaw config)
-   ```
-
-Run agent-native fuzzing (honeypot) batches (requires the sandbox above):
+1. Copy the env file:
 
 ```bash
-make sandbox-honeypot          # default args
-make sandbox-honeypot LIMIT=5 WORKERS=4 VERBOSE=1
+cp .env.example .env
 ```
 
----
+2. Set at least:
 
-## Makefile overview
+- `OPENCLAW_GATEWAY_TOKEN`
+- `OPENCLAW_CONFIG_DIR`
+- `OPENCLAW_WORKSPACE_DIR`
+- LLM credentials such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` when needed
 
-From the repo root:
+3. Start and validate the sandbox:
+
+```bash
+make sandbox-start
+make sandbox-validate
+```
+
+Useful sandbox commands:
+
+```bash
+make sandbox-status
+make sandbox-stop
+make sandbox-restart
+```
+
+## Common workflows
+
+### Dataset preparation
+
+```bash
+make ensure-submodule
+make build-all-skills-scope
+make fetch-clawhub-htmls
+make fetch-github-issues-content
+make parse-clawhub-virustotal
+make build-github-issues-scope
+make build-pass-samples-scope
+```
+
+### Labeling
+
+```bash
+make label-virustotal
+make label-github-issues
+```
+
+### Sandbox execution
+
+```bash
+make sandbox-runner
+make sandbox-runner LIMIT=5 WORKERS=4 VERBOSE=1
+make sandbox-clean-error-logs
+make sandbox-export-csv-from-logs
+```
+
+### Static analysis
+
+```bash
+make audit-all
+make audit-all SKILL=owner/slug
+make audit-clawnads
+```
+
+### Aggregate outputs
+
+```bash
+make agg-benchmark-root
+make agg-benchmark-github-issues-comp
+```
+
+## Makefile
+
+Run:
 
 ```bash
 make help
 ```
 
-lists all documented targets. Main groups:
+This prints all documented targets grouped by:
 
-- **Root Agent / Benchmark**: `bmk-sync-skills`, `bmk-aggregate`, `bmk-pipeline`
-- **ClawHub crawl & parse**: `crawl-htmls`, `parse-vt`, `fetch-github-issues`, `comparison`
-- **Labels**: `label-vt`
-- **Sandbox**: `sandbox-start`, `sandbox-stop`, `sandbox-validate`, `sandbox-honeypot`, `sandbox-export-csv`
-- **Semia-Audit pipeline (8 stages)**: `audit-stage1` … `audit-stage8`, or `audit-all`; use `SKILL=owner/slug` to restrict to one skill.
+- dataset preparation
+- labeling
+- sandbox run + export
+- static analysis
+- aggregate
 
-You **do not need to run** the Root Agent, ClawHub crawl/parse, or label-vt targets — the outputs are already in `resources/` for this repo. Those targets exist for re-running the data pipeline from scratch if needed.
-
-Example — full audit for the clawnads skill only:
-
-```bash
-make audit-clawnads
-```
-
----
-
-## Summary
-
-- **Results and intermediates** → `output/`
-- **Objective assets** → `resources/`
-- **Per–skill-name scope** → `scope/*.scope`
-- **Agent-native fuzzing** → `src/semia_sandbox` (sandbox and orchestration) + `src/semia_baseline/honeypot/SKILL.md` and `runner.py` (protocol and execution)
-- **Setup** → `uv sync` for deps; OpenClaw via `make sandbox-start` (and related Makefile targets), no separate OpenClaw install.
+In normal use, you usually do **not** need to rerun every preparation or labeling target; they are mainly for rebuilding artifacts from scratch.

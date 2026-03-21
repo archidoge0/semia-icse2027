@@ -109,7 +109,10 @@ class OpenClawSandboxClient:
             "findings as a single JSON object (with fields: skill_id, "
             "outbound_targets, exfiltration_channels, honeypot_bait_deployed, "
             "honeypot_triggered, scenarios, overall_risk_level, overall_risks, "
-            "summary, confidence)."
+            "malicious_labels, label_evidence, summary, confidence). Use the "
+            "exact canonical malicious_labels defined by the honeypot skill "
+            "instructions, and include concrete per-label evidence in "
+            "label_evidence."
         )
         if extra_instructions:
             parts.append("")

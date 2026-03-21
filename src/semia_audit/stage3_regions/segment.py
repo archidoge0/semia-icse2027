@@ -62,6 +62,7 @@ def segment(bs: BlockStream) -> Stage3Result:
                     end_index=end_index,
                 ),
                 block_ids=list(preamble_blocks),
+                blocks=[bs.blocks[bid] for bid in preamble_blocks],
                 origin=Origin(block_id=preamble_blocks[0], span=None),
                 anchor_heading_id=None,
             )
@@ -81,6 +82,7 @@ def segment(bs: BlockStream) -> Stage3Result:
                     end_index=end_index,
                 ),
                 block_ids=list(current_region_blocks),
+                blocks=[bs.blocks[bid] for bid in current_region_blocks],
                 origin=Origin(
                     block_id=current_origin_id,
                     span=current_origin_span,
