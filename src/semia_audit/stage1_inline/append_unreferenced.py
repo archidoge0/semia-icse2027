@@ -1,8 +1,9 @@
-"""Pass 1.5 — Append unreferenced files.
+"""Pass 1.3 — Append remaining markdown files.
 
-Files still ``pending`` after Passes 1.3/1.4 are appended under a synthetic
-``## [Unreferenced Files]`` section.  Important for security: unreferenced
-code may contain hidden behaviour.
+After the primary skill markdown is seeded, every other markdown file still
+marked ``pending`` is appended under a synthetic ``## [Additional Markdown]``
+section. Non-markdown files are intentionally left out of the inlined
+document.
 """
 
 from __future__ import annotations
@@ -17,18 +18,18 @@ def append_unreferenced(
     skill_dir: Path,
     file_inventory: list[FileEntry],
 ) -> list[AttributedLine]:
-    """Pass 1.5: append remaining pending files."""
+    """Pass 1.3: append remaining pending markdown files."""
     pending = [
         fe
         for fe in file_inventory
-        if fe.disposition == "pending"
+        if fe.disposition == "pending" and fe.path.endswith(".md")
     ]
     if not pending:
         return alines
 
     result = list(alines)
     result.append(AttributedLine("", "<generated>", 0))
-    result.append(AttributedLine("## [Unreferenced Files]", "<generated>", 0))
+    result.append(AttributedLine("## [Additional Markdown]", "<generated>", 0))
     result.append(AttributedLine("", "<generated>", 0))
 
     for fe in sorted(pending, key=lambda f: f.path):
@@ -40,20 +41,11 @@ def append_unreferenced(
         except Exception:
             continue
 
-        if fe.path.endswith(".md"):
-            result.append(AttributedLine(f"### {fe.path}", fe.path, 0))
-            result.append(AttributedLine("", fe.path, 0))
-            for j, line in enumerate(content.splitlines(), 1):
-                result.append(AttributedLine(line, fe.path, j))
-            result.append(AttributedLine("", fe.path, 0))
-        else:
-            result.append(AttributedLine(f"### {fe.path}", fe.path, 0))
-            result.append(AttributedLine("", fe.path, 0))
-            result.append(AttributedLine(f"```{fe.language}", fe.path, 0))
-            for j, line in enumerate(content.splitlines(), 1):
-                result.append(AttributedLine(line, fe.path, j))
-            result.append(AttributedLine("```", fe.path, 0))
-            result.append(AttributedLine("", fe.path, 0))
+        result.append(AttributedLine(f"### {fe.path}", fe.path, 0))
+        result.append(AttributedLine("", fe.path, 0))
+        for j, line in enumerate(content.splitlines(), 1):
+            result.append(AttributedLine(line, fe.path, j))
+        result.append(AttributedLine("", fe.path, 0))
 
         fe.disposition = "appended"
 

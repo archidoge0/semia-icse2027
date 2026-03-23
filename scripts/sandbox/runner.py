@@ -19,7 +19,7 @@ from semia_sandbox import SandboxRunner, SkillResult, SkillSpec, validate_sandbo
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HONEYPOT_SKILL_MD = REPO_ROOT / "src" / "semia_sandbox" / "honeypot" / "SKILL.md"
-DEFAULT_SCOPE = REPO_ROOT / "scope" / "pass_samples.scope"
+DEFAULT_SCOPE = REPO_ROOT / "scope" / "dev_dataset.scope"
 DEFAULT_ALL_SKILLS_SCOPE = REPO_ROOT / "scope" / "all_skills.scope"
 
 

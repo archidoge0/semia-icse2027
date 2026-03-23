@@ -78,7 +78,7 @@ make fetch-clawhub-htmls
 make fetch-github-issues-content
 make parse-clawhub-virustotal
 make build-github-issues-scope
-make build-pass-samples-scope
+make build-dev-dataset-scope
 ```
 
 ### Labeling

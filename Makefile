@@ -1,6 +1,6 @@
 .PHONY: help \
        ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
-       build-all-skills-scope build-github-issues-scope build-pass-samples-scope \
+       build-all-skills-scope build-github-issues-scope build-dev-dataset-scope \
        label-virustotal label-github-issues \
        sandbox-start sandbox-stop sandbox-restart sandbox-status sandbox-validate sandbox-runner sandbox-clean-error-logs sandbox-export-csv-from-logs \
        audit-stage1 audit-stage2 audit-stage3 audit-stage4 audit-stage5 audit-stage6 audit-stage7 audit-stage8 audit-all audit-clawnads \
@@ -32,8 +32,8 @@ parse-clawhub-virustotal:
 build-github-issues-scope:
 	uv run python scripts/scope/build_github_issues_scope.py
 
-build-pass-samples-scope:
-	uv run python scripts/scope/build_pass_samples_scope.py
+build-dev-dataset-scope:
+	uv run python scripts/scope/build_dev_dataset_scope.py
 
 label-virustotal:
 	uv run python scripts/labeling/label_virustotal.py
@@ -77,7 +77,7 @@ sandbox-status: ## Show OpenClaw gateway container status and recent logs
 sandbox-validate: ## Validate that OpenClaw sandbox is correctly configured
 	uv run python -c "from semia_sandbox import validate_sandbox_config; validate_sandbox_config(); print('Sandbox config OK')"
 
-sandbox-runner: ## Run the honeypot benchmark on scope/pass_samples.scope → output/sandbox-logs/
+sandbox-runner: ## Run the honeypot benchmark on scope/dev_dataset.scope → output/sandbox-logs/
 	uv run python scripts/sandbox/runner.py \
 		$(if $(OFFSET),--offset $(OFFSET)) \
 		$(if $(LIMIT),--limit $(LIMIT)) \
@@ -93,32 +93,37 @@ sandbox-export-csv-from-logs: ## Export output/record_sandbox.csv from output/sa
 
 # ── Static Analysis ──────────────────────────────────────────────────
 
+# Audit targets accept either:
+# - SKILL=owner/slug
+# - SCOPE=scope/dev_dataset.scope
+AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL)))
+
 audit-stage1:
-	uv run semia-audit run --stage 1 $(if $(SKILL),--skill $(SKILL))
+	uv run semia-audit run --stage 1 $(AUDIT_RUN_ARGS)
 
 audit-stage2:
-	uv run semia-audit run --stage 2 $(if $(SKILL),--skill $(SKILL))
+	uv run semia-audit run --stage 2 $(AUDIT_RUN_ARGS)
 
 audit-stage3:
-	uv run semia-audit run --stage 3 $(if $(SKILL),--skill $(SKILL))
+	uv run semia-audit run --stage 3 $(AUDIT_RUN_ARGS)
 
 audit-stage4:
-	uv run semia-audit run --stage 4 $(if $(SKILL),--skill $(SKILL))
+	uv run semia-audit run --stage 4 $(AUDIT_RUN_ARGS)
 
 audit-stage5:
-	uv run semia-audit run --stage 5 $(if $(SKILL),--skill $(SKILL))
+	uv run semia-audit run --stage 5 $(AUDIT_RUN_ARGS)
 
 audit-stage6:
-	uv run semia-audit run --stage 6 $(if $(SKILL),--skill $(SKILL))
+	uv run semia-audit run --stage 6 $(AUDIT_RUN_ARGS)
 
 audit-stage7:
-	uv run semia-audit run --stage 7 $(if $(SKILL),--skill $(SKILL))
+	uv run semia-audit run --stage 7 $(AUDIT_RUN_ARGS)
 
 audit-stage8:
-	uv run semia-audit run --stage 8 $(if $(SKILL),--skill $(SKILL))
+	uv run semia-audit run --stage 8 $(AUDIT_RUN_ARGS)
 
 audit-all:
-	uv run semia-audit run --stage all $(if $(SKILL),--skill $(SKILL))
+	uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
 
 audit-clawnads:
 	uv run semia-audit run --stage all --skill 4ormund/clawnads -v

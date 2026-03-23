@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class FileEntry(BaseModel):
@@ -17,8 +17,9 @@ class FileEntry(BaseModel):
     language: str
     disposition: Literal[
         "pending",
-        "inlined_at_reference",
+        "inlined",
         "appended",
+        "ignored",
         "excluded",
     ]
 
@@ -37,8 +38,7 @@ class InlinedSkill(BaseModel):
     """Output of Stage 1 — a skill directory merged into one document."""
 
     skill_id: str
-    front_matter: dict[str, Any] = Field(default_factory=dict)
-    enriched_md: str
+    inlined_md_path: str
     source_map: list[SourceMapEntry]
     source_hash: str
     file_inventory: list[FileEntry]

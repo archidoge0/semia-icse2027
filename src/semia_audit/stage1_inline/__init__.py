@@ -1,7 +1,8 @@
-"""Stage 1: Inline — skill directory → single Markdown (InlinedSkill).
+"""Stage 1: Inline all markdown docs — skill directory → single Markdown.
 
-Fully deterministic.  Merges references at link points, inlines code at
-first mention, appends unreferenced files.  No heuristics, no LLM.
+Fully deterministic. Starts from the primary skill markdown, appends every
+other markdown file in the skill directory, and records metadata. No
+heuristics, no LLM.
 """
 
 from __future__ import annotations
@@ -9,14 +10,22 @@ from __future__ import annotations
 from pathlib import Path
 
 from .append_unreferenced import append_unreferenced
-from .code_inline import inline_code_files
-from .emit import build_inlined_skill, compute_source_hash, emit_inlined_skill
+from .emit import compute_source_hash, emit_inlined_skill
 from .file_inventory import build_file_inventory
-from .front_matter import parse_front_matter
-from .reference_merge import merge_references
 from .types import AttributedLine, InlinedSkill, alines_to_enriched
 
 SKILLS_ROOT = Path("resources/skills/skills")
+SKILL_DOC_CANDIDATES = ("SKILL.md", "skill.md", "SKILLS.md", "skills.md")
+
+
+def _resolve_skill_doc_path(skill_dir: Path) -> Path:
+    """Return the canonical skill document path for a skill directory."""
+    for candidate in SKILL_DOC_CANDIDATES:
+        path = skill_dir / candidate
+        if path.exists():
+            return path
+    expected = " or ".join(SKILL_DOC_CANDIDATES)
+    raise FileNotFoundError(f"No {expected} in {skill_dir}")
 
 
 def run_stage1(
@@ -31,52 +40,41 @@ def run_stage1(
     # Pass 1.1 — file inventory
     inventory = build_file_inventory(skill_dir)
 
-    # Locate SKILL.md
-    skill_md_path = skill_dir / "SKILL.md"
-    if not skill_md_path.exists():
-        skill_md_path = skill_dir / "skill.md"
-    if not skill_md_path.exists():
-        raise FileNotFoundError(f"No SKILL.md in {skill_dir}")
+    # Locate the primary skill document.
+    skill_md_path = _resolve_skill_doc_path(skill_dir)
 
     skill_md = skill_md_path.read_text(encoding="utf-8", errors="replace")
 
-    # Mark SKILL.md as consumed
+    # Mark the primary skill markdown as already inlined.
     for fe in inventory:
         if fe.path == skill_md_path.name:
-            fe.disposition = "inlined_at_reference"
+            fe.disposition = "inlined"
 
-    # Pass 1.2 — front matter
-    front_matter, _ = parse_front_matter(skill_md)
-
-    # Seed attributed lines from SKILL.md
+    # Pass 1.2 — seed attributed lines from the primary skill markdown.
     alines: list[AttributedLine] = [
-        AttributedLine(line, "SKILL.md", i + 1)
+        AttributedLine(line, skill_md_path.name, i + 1)
         for i, line in enumerate(skill_md.splitlines())
     ]
 
-    # Pass 1.3 — merge references
-    alines = merge_references(alines, skill_dir, inventory)
-
-    # Pass 1.4 — inline code files
-    alines = inline_code_files(alines, skill_dir, inventory)
-
-    # Pass 1.5 — append unreferenced
+    # Pass 1.3 — append every remaining markdown file
     alines = append_unreferenced(alines, skill_dir, inventory)
 
     # Build enriched_md + source_map
     enriched_md, source_map = alines_to_enriched(alines)
 
-    # Pass 1.6 — compute hash, assemble, write
+    owner, slug = skill_id.split("/", 1)
+    inlined_md_path = str(output_dir / f"{owner}__{slug}" / "SKILLS_INLINED.md")
+
+    # Pass 1.4 — compute hash, assemble, write
     source_hash = compute_source_hash(skill_dir, inventory)
 
-    inlined = build_inlined_skill(
+    inlined = InlinedSkill(
         skill_id=skill_id,
-        front_matter=front_matter,
-        enriched_md=enriched_md,
+        inlined_md_path=inlined_md_path,
         source_map=source_map,
         source_hash=source_hash,
         file_inventory=inventory,
     )
 
-    emit_inlined_skill(inlined, output_dir)
+    emit_inlined_skill(inlined, enriched_md, output_dir)
     return inlined

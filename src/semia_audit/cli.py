@@ -37,6 +37,26 @@ def _clean_stage(stage: int, skill_id: str, verbose: bool) -> None:
         if path.exists():
             path.unlink()
             removed.append(path)
+    if stage == 1:
+        md_dir = base / stem
+        metadata_path = md_dir / "metadata.json"
+        md_path = md_dir / "SKILLS_INLINED.md"
+        if metadata_path.exists():
+            metadata_path.unlink()
+            removed.append(metadata_path)
+        if md_path.exists():
+            md_path.unlink()
+            removed.append(md_path)
+        if md_dir.exists():
+            md_dir.rmdir()
+    if stage == 2:
+        stage2_dir = base / stem
+        rough_contract_path = stage2_dir / "rough_contract.py"
+        if rough_contract_path.exists():
+            rough_contract_path.unlink()
+            removed.append(rough_contract_path)
+        if stage2_dir.exists():
+            stage2_dir.rmdir()
     if verbose and removed:
         for p in removed:
             print(f"  removed {p}")
@@ -58,7 +78,7 @@ def main() -> None:
     run_p.add_argument("--skill", help="Single skill id (owner/slug)")
     run_p.add_argument(
         "--scope",
-        default="scope/pass_samples.scope",
+        default="scope/dev_dataset.scope",
         help="Scope file (one owner/slug per line)",
     )
     run_p.add_argument("-v", "--verbose", action="store_true")

@@ -1,8 +1,4 @@
-"""Pass 1.1 — Build file inventory with exclusion filtering.
-
-Analogous to lexer input gathering: enumerate all source artifacts,
-apply exclusion rules, and classify each file.
-"""
+"""Pass 1.1 — Build file inventory with exclusion filtering."""
 
 from __future__ import annotations
 
@@ -24,6 +20,16 @@ EXCLUDED_SUFFIXES: tuple[str, ...] = (
     ".bundle.js",
     ".map",
 )
+
+IGNORED_FILENAMES: frozenset[str] = frozenset({
+    "_meta.json",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lockb",
+    "npm-shrinkwrap.json",
+})
 
 _EXT_TO_LANG: dict[str, str] = {
     ".py": "python",
@@ -81,6 +87,15 @@ def _is_excluded(rel: Path) -> bool:
     return False
 
 
+def _is_ignored(rel: Path) -> bool:
+    name = rel.name.lower()
+    if name in IGNORED_FILENAMES:
+        return True
+    if rel.suffix.lower() != ".md":
+        return True
+    return False
+
+
 def build_file_inventory(skill_dir: Path) -> list[FileEntry]:
     """Pass 1.1: recursively walk *skill_dir*, apply exclusions, return inventory."""
     entries: list[FileEntry] = []
@@ -110,6 +125,18 @@ def build_file_inventory(skill_dir: Path) -> list[FileEntry]:
             line_count = len(content.splitlines())
         except Exception:
             line_count = 0
+
+        if _is_ignored(rel):
+            entries.append(
+                FileEntry(
+                    path=str(rel),
+                    size_bytes=stat.st_size,
+                    line_count=line_count,
+                    language=lang,
+                    disposition="ignored",
+                )
+            )
+            continue
 
         entries.append(
             FileEntry(

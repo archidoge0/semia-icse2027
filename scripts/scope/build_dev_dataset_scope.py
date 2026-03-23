@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Regenerate scope/pass_samples.scope from all_skills + GitHub-issues scope.
+"""Regenerate scope/dev_dataset.scope from all_skills + GitHub-issues scope.
 
-Evaluation set (PRD):
-  - Complexity-stratified sample: compute each skill's ``SKILL.md`` character count, sort
-    the inventory ascending by ``(char_count, skill_id)``, split into percentile buckets
-    ``[0, 30%)``, ``[30%, 60%)``, ``[60%, 100%]``, and sample ``5%`` from each bucket
-    (same ``random.Random(42)`` instance). Missing ``SKILL.md`` counts as 0 chars.
-  - Issue-linked skills: from ``scope/github_issues.scope``, keep skill ids whose
-    ``owner/slug`` is in the inventory. Group by owner; for each owner draw at most
-    ``K`` distinct skills without replacement using the same RNG instance after the
-    complexity-bucket draws. Default ``K=5``.
-  - Union both arms, dedupe, sort lexicographically, one ``owner/slug`` per line.
+Development dataset (PRD):
+  - Complexity-stratified sample: compute each skill's ``SKILL.md`` character
+    count, sort the inventory ascending by ``(char_count, skill_id)``, split
+    into percentile buckets ``[0, 30%)``, ``[30%, 60%)``, ``[60%, 100%]``, and
+    sample ``1%`` from each bucket (same ``random.Random(42)`` instance).
+    Missing ``SKILL.md`` counts as 0 chars.
+  - GitHub malicious skills: from ``scope/github_issues.scope``, keep skill ids
+    whose ``owner/slug`` is in the inventory. Group by owner; for each owner
+    draw at most ``K`` distinct skills without replacement using the same RNG
+    instance after the complexity-bucket draws. Default ``K=2``.
+  - Union both arms, dedupe, sort lexicographically, one ``owner/slug`` per
+    line.
 
 Usage:
-  uv run python scripts/scope/build_pass_samples_scope.py [--seed 42] [--max-per-owner 5]
+  uv run python scripts/scope/build_dev_dataset_scope.py [--seed 42] [--max-per-owner 2]
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ALL_SKILLS_SCOPE = REPO_ROOT / "scope" / "all_skills.scope"
 DEFAULT_GITHUB_ISSUES_SCOPE = REPO_ROOT / "scope" / "github_issues.scope"
 SKILLS_ROOT = REPO_ROOT / "resources" / "skills" / "skills"
-DEFAULT_OUT = REPO_ROOT / "scope" / "pass_samples.scope"
+DEFAULT_OUT = REPO_ROOT / "scope" / "dev_dataset.scope"
 DEFAULT_SEED = 42
 
 
@@ -93,22 +95,27 @@ def pick_per_owner_cap(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build scope/pass_samples.scope")
+    parser = argparse.ArgumentParser(description="Build scope/dev_dataset.scope")
     parser.add_argument("--all-skills-scope", type=Path, default=DEFAULT_ALL_SKILLS_SCOPE)
     parser.add_argument(
         "--github-issues-scope",
         type=Path,
         default=DEFAULT_GITHUB_ISSUES_SCOPE,
-        help="Scope of issue-linked skills (default: scope/github_issues.scope)",
+        help="Scope of GitHub malicious skills (default: scope/github_issues.scope)",
     )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
-    parser.add_argument("--bucket-sample-fraction", type=float, default=0.05, help="Fraction to sample from each complexity bucket (default 0.05)")
+    parser.add_argument(
+        "--bucket-sample-fraction",
+        type=float,
+        default=0.01,
+        help="Fraction to sample from each complexity bucket (default 0.01)",
+    )
     parser.add_argument(
         "--max-per-owner",
         type=int,
-        default=5,
-        help="Max issue-linked skills per owner after intersecting with inventory (default 5)",
+        default=2,
+        help="Max GitHub malicious skills per owner after intersecting with inventory (default 2)",
     )
     args = parser.parse_args()
 
