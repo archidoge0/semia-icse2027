@@ -1,9 +1,9 @@
 .PHONY: help \
        ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
-       build-all-skills-scope build-github-issues-scope build-dev-dataset-scope \
+       build-all-skills-scope build-github-issues-scope build-dev-dataset-scope build-dev-mini-dataset-scope \
        label-virustotal label-github-issues \
        sandbox-start sandbox-stop sandbox-restart sandbox-status sandbox-validate sandbox-runner sandbox-clean-error-logs sandbox-export-csv-from-logs \
-       audit-stage1 audit-stage2 audit-stage3 audit-stage4 audit-stage5 audit-stage6 audit-stage7 audit-stage8 audit-all audit-clawnads \
+       audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
        agg-benchmark-root agg-benchmark-github-issues-comp benchmark-pipeline
 
 help:
@@ -34,6 +34,9 @@ build-github-issues-scope:
 
 build-dev-dataset-scope:
 	uv run python scripts/scope/build_dev_dataset_scope.py
+
+build-dev-mini-dataset-scope:
+	uv run python scripts/scope/build_dev_mini_dataset_scope.py
 
 label-virustotal:
 	uv run python scripts/labeling/label_virustotal.py
@@ -96,7 +99,7 @@ sandbox-export-csv-from-logs: ## Export output/record_sandbox.csv from output/sa
 # Audit targets accept either:
 # - SKILL=owner/slug
 # - SCOPE=scope/dev_dataset.scope
-AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL)))
+AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL))) $(if $(VERBOSE),-v)
 
 audit-stage1:
 	uv run semia-audit run --stage 1 $(AUDIT_RUN_ARGS)
@@ -109,18 +112,6 @@ audit-stage3:
 
 audit-stage4:
 	uv run semia-audit run --stage 4 $(AUDIT_RUN_ARGS)
-
-audit-stage5:
-	uv run semia-audit run --stage 5 $(AUDIT_RUN_ARGS)
-
-audit-stage6:
-	uv run semia-audit run --stage 6 $(AUDIT_RUN_ARGS)
-
-audit-stage7:
-	uv run semia-audit run --stage 7 $(AUDIT_RUN_ARGS)
-
-audit-stage8:
-	uv run semia-audit run --stage 8 $(AUDIT_RUN_ARGS)
 
 audit-all:
 	uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)

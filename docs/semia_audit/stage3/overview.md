@@ -12,12 +12,12 @@ when they cannot be soundly lowered.
 
 ## Input
 
-- `output/{owner}__{slug}/stage2_rough_contract.py`
+- `output/stages/{run_id}/{owner}__{slug}/stage2_rough_contract.py`
 - `docs/semia_audit/stage3/canonical_contract_template.py`
 
 ## Output
 
-- `output/{owner}__{slug}/stage3_canonical_contract.py`
+- `output/stages/{run_id}/{owner}__{slug}/stage3_canonical_contract.py`
 
 ## Input Contract
 
@@ -37,21 +37,33 @@ when they cannot be soundly lowered.
 
 ## Processing
 
+Stage 3 uses a unified best-of-N synthesis loop. Each iteration produces a
+candidate canonical contract, validates it, scores it, and keeps it if valid.
+After all iterations complete, the highest-scoring valid candidate is selected
+as the final output.
+
 1. Build the synthesis prompt from `stage2_rough_contract.py` and the canonical
    DSL template or schema.
-2. Ask the LLM to emit a single `stage3_canonical_contract.py` candidate.
-3. Validate the candidate by compiling it as Python.
-4. Parse the compiled file into Python AST and run the DSL checker on the AST.
-5. If compilation or DSL checking fails, pass the exact validation feedback back
-   into the next retry.
-6. Repeat the synthesize -> validate -> feedback loop until validation
-   succeeds, the retry budget is exhausted, or the stage timeout is reached.
-7. Write the last successful valid artifact to the output bundle.
+2. For each iteration `i` in `1..N`:
+   a. If `i` is odd or no valid candidate exists yet: call the LLM to generate
+      a fresh candidate from the system prompt and rough contract.
+   b. If `i` is even and a valid candidate exists: ask the LLM to self-critique
+      the current best candidate, then revise it.
+   c. Validate the candidate: compile as Python, then run the DSL checker on
+      the AST.
+   d. If validation fails, pass the exact error back and retry within the same
+      iteration (up to `max_retries` per iteration).
+   e. If a valid candidate is produced, compute its quality score (see Scoring
+      below) and save it.
+3. After all N iterations, select the candidate with the highest quality score.
+4. Write the selected candidate as `stage3_canonical_contract.py`.
+5. If no valid candidate was produced across all iterations, mark the skill as
+   uncovered.
 
 ## Canonical Contract Boundary
 
-`Stage 3` is responsible for producing `CanonicalContract`. The detailed action
-and policy schema inside `CanonicalContract` is defined separately and may be
+`Stage 3` is responsible for producing `CanonicalSkillContract`. The detailed action
+and policy schema inside `CanonicalSkillContract` is defined separately and may be
 extended without reintroducing later stages.
 
 The canonical contract should normalize rough semantics into:
@@ -76,6 +88,8 @@ The current canonical template supports:
 - low- and high-privilege exec
 - ordinary and sensitive environment reads
 - ordinary and sensitive storage reads
+- ordinary and sensitive environment writes
+- ordinary and sensitive storage writes
 - agent calls
 - `canonical_intrinsic_llm_infer` as a narrow fallback when lowering cannot be
   made explicit
@@ -106,6 +120,12 @@ This vocabulary is intended to support downstream graph facts such as:
 - Treat `canonical_intrinsic_llm_infer` as a context-building sink when its
   prompt contains tainted or externally influenced data.
 
+## Scoring
+
+Each valid candidate is scored by the Stage 3 scorer. See
+`docs/semia_audit/stage3/scorer.md` for metric definitions, weights, and
+composite score formula.
+
 ## Constraints
 
 - `Stage 3` consumes only `stage2_rough_contract.py` plus the canonical DSL
@@ -124,21 +144,24 @@ This vocabulary is intended to support downstream graph facts such as:
 
 ## Coverage
 
-`Stage 3` coverage is binary per skill:
+`Stage 3` uses best-of-N synthesis: each valid candidate is scored by data
+flow quality (return capture rate, variable flow rate, and message utilization).
+The highest-scoring valid candidate is selected.
 
-- covered: `stage3_canonical_contract.py` compiles and passes the DSL checker
-- uncovered: no valid canonical DSL file is produced before retry or timeout
-  limits are reached
+- covered: at least one valid `stage3_canonical_contract.py` produced and
+  scored across all iterations
+- uncovered: no valid canonical DSL file is produced before iteration budget
+  is exhausted
 
 ## Concurrency
 
 `Stage 3` may process multiple skills in the selected scope concurrently. Each
-skill runs its own independent synthesize -> validate -> feedback loop.
+skill runs its own independent best-of-N synthesis loop.
 
 ## Maintenance Rules
 
 - The canonical DSL template or schema is a shared boundary between Stage 3 and
-  any consumer of `CanonicalContract`.
+  any consumer of `CanonicalSkillContract`.
 - Retry budget, timeout, and concurrency level are stage configuration.
 - Concurrency is per skill, not per retry attempt within one skill.
 - `Stage 3` reads only `stage2_rough_contract.py`; it does not re-read raw

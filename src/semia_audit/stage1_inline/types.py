@@ -16,10 +16,10 @@ class FileEntry(BaseModel):
     line_count: int
     language: str
     disposition: Literal[
-        "pending",
+        "pending",  # transient; resolved before output
         "inlined",
         "appended",
-        "ignored",
+        "copied",
         "excluded",
     ]
 

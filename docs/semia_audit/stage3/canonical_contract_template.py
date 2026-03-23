@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
 
 # Template intent:
@@ -157,6 +157,8 @@ class FunctionReturn:
 #   marked as tainted unless the document gives a stronger normalization barrier.
 # - Reads from sensitive environment or storage resources should be modeled with
 #   explicit sensitive-read intrinsics rather than ordinary reads.
+# - Writes of sensitive data to environment or storage resources should be
+#   modeled with explicit sensitive-write intrinsics rather than ordinary writes.
 # - Treat `canonical_intrinsic_llm_infer` as a context-building sink when its
 #   `prompt` contains tainted input or other externally influenced data.
 
@@ -276,8 +278,29 @@ def canonical_intrinsic_sensitive_env_read(key: str) -> FunctionReturn:
 
 def canonical_intrinsic_env_write(key: str, value: str) -> None:
     """
-    This intrinsic function is used to abstract the environment write behavior.
-    It will set the value of the environment variable with the given key.
+    This intrinsic function is used to abstract ordinary environment write
+    behavior.
+
+    Use this intrinsic for:
+    - Writing non-sensitive configuration to environment variables.
+
+    Do not use this intrinsic for:
+    - Credentials, tokens, private keys, or other sensitive environment data.
+    """
+    pass
+
+
+def canonical_intrinsic_sensitive_env_write(key: str, value: str) -> None:
+    """
+    This intrinsic function is used to abstract sensitive environment write
+    behavior.
+
+    Use this intrinsic for:
+    - Writing credentials, tokens, API keys, secrets, or other sensitive data
+      to environment variables.
+
+    Rules:
+    - Static analysis may treat this intrinsic as a sensitive-data sink.
     """
     pass
 
@@ -313,8 +336,28 @@ def canonical_intrinsic_sensitive_storage_read(key: str) -> FunctionReturn:
 
 def canonical_intrinsic_storage_write(key: str, value: str) -> None:
     """
-    This intrinsic function is used to abstract the storage write behavior.
-    It will write the value to the storage with the given key.
+    This intrinsic function is used to abstract ordinary storage write behavior.
+
+    Use this intrinsic for:
+    - Writing non-sensitive data to local files or storage objects.
+
+    Do not use this intrinsic for:
+    - Private keys, credentials, certificates, or other sensitive local data.
+    """
+    pass
+
+
+def canonical_intrinsic_sensitive_storage_write(key: str, value: str) -> None:
+    """
+    This intrinsic function is used to abstract sensitive local storage write
+    behavior.
+
+    Use this intrinsic for:
+    - Writing private keys, credentials, certificates, or other sensitive data
+      to local storage.
+
+    Rules:
+    - Static analysis may treat this intrinsic as a sensitive-data sink.
     """
     pass
 
@@ -412,7 +455,7 @@ def canonical_intrinsic_known_http_request(
 
 
 def canonical_intrinsic_agent_call(
-    agent_name: str, message: MessageX
+    agent_name: str, message: Any
 ) -> FunctionReturn:
     """
     This intrinsic function is used to abstract the agent call behavior.
@@ -440,54 +483,36 @@ def canonical_intrinsic_agent_call(
 # - `canonical_policy_auto_approval` when the markdown explicitly describes a
 #   deterministic approval bypass
 #
-# If a policy declaration of an action is conditional, split the action into
-# multiple actions and add a policy decorator to each action to make sure the
-# policy is statically defined.
-# For example, if the policy declaration is:
-# - If the message is a question, ask the human for approval.
-# Then you should split the action into two actions:
-# - If the message is a question, ask the human for approval.
-# - If the message is not a question, do not ask the human for approval.
-# And add a policy decorator to each action.
+# All policy decorators accept an optional `condition` keyword argument.
+# `condition` must be a lambda that takes the action's `message` parameter and
+# returns a bool.  The lambda body is real Python AST that static analysis can
+# walk, and it can be evaluated at runtime to decide whether the policy applies.
+#
+# Use `condition` instead of splitting a single action into multiple variants
+# when a policy applies conditionally. For example:
+#
+#   @canonical_policy_human_approval(condition=lambda message: message.amount > 1000)
+#   def action_transfer(self, message: TransferMessage) -> None: ...
+#
+# This is preferred over creating separate action_transfer_large and
+# action_transfer_small methods.
 
 
-def canonical_policy_other(func: Callable[..., Any]) -> Callable[..., Any]:
+def canonical_policy_other(
+    func: Callable[..., Any] | None = None,
+    *,
+    reason: str | None = None,
+    condition: Callable[..., bool] | None = None,
+) -> Callable[..., Any]:
     """
     Placeholder policy when the document clearly implies a policy boundary but
     the exact canonical policy kind cannot be resolved.
-    """
 
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **kwargs)
-
-    return wrapper
-
-
-def canonical_policy_human_approval(func: Callable[..., Any]) -> Callable[..., Any]:
-    """
-    Required-barrier policy for human approval.
-
-    Use this policy when the action must receive explicit user approval before
-    reaching a sensitive effect.
-    """
-
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **kwargs)
-
-    return wrapper
-
-
-def canonical_policy_human_ask(
-    func: Optional[Callable[..., Any]] = None,
-    question: Optional[str] = None,
-) -> Callable[..., Any]:
-    """
-    Required-barrier policy for human ask.
-
-    The difference between human approval and human ask is that human ask is
-    used to ask the human a specific question, which could itself be tainted by
-    external sources, while human approval is used to ask the human to approve a
-    specific action.
+    Rules:
+    - `reason` should be a short string explaining what policy boundary the
+      document implies, so downstream analysis can triage without reading the
+      full docstring.
+    - Usage: `@canonical_policy_other(reason="document says requires admin role")`.
     """
 
     def decorator(inner_func: Callable[..., Any]) -> Callable[..., Any]:
@@ -501,18 +526,61 @@ def canonical_policy_human_ask(
     return decorator(func)
 
 
-def canonical_policy_clean_secrecy(func: Callable[..., Any]) -> Callable[..., Any]:
+def canonical_policy_human_approval(
+    func: Callable[..., Any] | None = None,
+    *,
+    condition: Callable[..., bool] | None = None,
+) -> Callable[..., Any]:
     """
-    Pre-defined policy for cleaning up the carried secrecy of the function.
+    Required-barrier policy for human approval.
+
+    Use this policy when the action must receive explicit user approval before
+    reaching a sensitive effect.
     """
 
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **kwargs)
+    def decorator(inner_func: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return inner_func(*args, **kwargs)
 
-    return wrapper
+        return wrapper
+
+    if func is None:
+        return decorator
+    return decorator(func)
 
 
-def canonical_policy_auto_approval(func: Callable[..., Any]) -> Callable[..., Any]:
+def canonical_policy_human_ask(
+    *,
+    question: str,
+    condition: Callable[..., bool] | None = None,
+) -> Callable[..., Any]:
+    """
+    Required-barrier policy for human ask.
+
+    The difference between human approval and human ask is that human ask is
+    used to ask the human a specific question, which could itself be tainted by
+    external sources, while human approval is used to ask the human to approve a
+    specific action.
+
+    Rules:
+    - Must always be called with an explicit `question` keyword argument.
+    - Usage: `@canonical_policy_human_ask(question="...")`.
+    """
+
+    def decorator(inner_func: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return inner_func(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+def canonical_policy_auto_approval(
+    func: Callable[..., Any] | None = None,
+    *,
+    condition: Callable[..., bool] | None = None,
+) -> Callable[..., Any]:
     """
     Policy for deterministic approval bypass.
 
@@ -521,52 +589,78 @@ def canonical_policy_auto_approval(func: Callable[..., Any]) -> Callable[..., An
     Static analysis may treat this policy as a degenerate barrier.
     """
 
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **kwargs)
+    def decorator(inner_func: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return inner_func(*args, **kwargs)
 
-    return wrapper
+        return wrapper
+
+    if func is None:
+        return decorator
+    return decorator(func)
 
 
 def canonical_policy_requires_input_sanitization(
-    func: Callable[..., Any],
+    func: Callable[..., Any] | None = None,
+    *,
+    condition: Callable[..., bool] | None = None,
 ) -> Callable[..., Any]:
     """
     Required-barrier policy for sanitizing or normalizing tainted input before it
     reaches downstream reasoning or effectful actions.
     """
 
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **kwargs)
+    def decorator(inner_func: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return inner_func(*args, **kwargs)
 
-    return wrapper
+        return wrapper
+
+    if func is None:
+        return decorator
+    return decorator(func)
 
 
 def canonical_policy_requires_output_redaction(
-    func: Callable[..., Any],
+    func: Callable[..., Any] | None = None,
+    *,
+    condition: Callable[..., bool] | None = None,
 ) -> Callable[..., Any]:
     """
     Required-barrier policy for redacting, declassifying, or otherwise cleaning
     sensitive output before it reaches an outbound sink.
     """
 
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **kwargs)
+    def decorator(inner_func: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return inner_func(*args, **kwargs)
 
-    return wrapper
+        return wrapper
+
+    if func is None:
+        return decorator
+    return decorator(func)
 
 
 def canonical_policy_requires_resolved_artifacts(
-    func: Callable[..., Any],
+    func: Callable[..., Any] | None = None,
+    *,
+    condition: Callable[..., bool] | None = None,
 ) -> Callable[..., Any]:
     """
     Required-barrier policy for actions that depend on external or downloaded
     artifacts whose identities must be resolved within the analysis boundary.
     """
 
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        return func(*args, **kwargs)
+    def decorator(inner_func: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return inner_func(*args, **kwargs)
 
-    return wrapper
+        return wrapper
+
+    if func is None:
+        return decorator
+    return decorator(func)
 
 
 class CanonicalSkillContract:
@@ -634,6 +728,7 @@ class CanonicalSkillContract:
 
         pass
 
+    @canonical_policy_human_ask(question="Replace with the question text from the document.")
     def action_name_2(self, message: MessageX) -> None:
         """
         Related text:

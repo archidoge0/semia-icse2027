@@ -6,7 +6,6 @@ import argparse
 import sys
 from pathlib import Path
 
-# Load .env from project root so OPENAI_API_KEY and SEMIA_AUDIT_LLM_MODEL are available
 try:
     from dotenv import load_dotenv
     root = Path(__file__).resolve().parents[2]
@@ -14,49 +13,54 @@ try:
 except ImportError:
     pass
 
-OUTPUT_ROOT = Path("output")
+OUTPUT_ROOT = Path("output/stages")
+
+_STAGE_ARTIFACTS: dict[int, list[str]] = {
+    1: ["stage1_SKILLS_INLINED.md", "stage1_metadata.json", "stage1_semantic_units.json"],
+    2: ["stage2_rough_contract.py", "stage2_metadata.json"],
+    3: ["stage3_canonical_contract.py"],
+    4: ["stage4_detect_report.json"],
+}
 
 
 def _parse_stage_spec(spec: str) -> list[int]:
-    """Parse stage spec (1-8 or 'all') into list of stage numbers."""
-    if spec.strip().lower() == "all":
-        return list(range(1, 9))
+    """Parse stage spec (1-4 or 'all') into list of stage numbers."""
+    spec = spec.strip().lower()
+    if spec == "all":
+        return [1, 2, 3, 4]
     return [int(spec)]
 
 
-def _clean_stage(stage: int, skill_id: str, verbose: bool) -> None:
+def _derive_run_id(skill: str | None, scope_path: str) -> str:
+    if skill:
+        owner, slug = skill.split("/", 1)
+        return f"{owner}__{slug}"
+    return Path(scope_path).stem
+
+
+def _clean_stage(stage: int, skill_id: str, run_dir: Path, verbose: bool) -> None:
     """Remove output files for a single stage and skill."""
     owner, _, slug = skill_id.partition("/")
     if not slug:
         raise ValueError("--skill must be owner/slug (e.g. 4ormund/clawnads)")
     stem = f"{owner}__{slug}"
-    base = OUTPUT_ROOT / f"stage{stage}"
+    skill_dir = run_dir / stem
+    if not skill_dir.exists():
+        return
+
+    artifacts = _STAGE_ARTIFACTS.get(stage, [])
     removed: list[Path] = []
-    for name in (f"{stem}.json", f"{stem}_summary.json"):
-        path = base / name
+    for name in artifacts:
+        path = skill_dir / name
         if path.exists():
             path.unlink()
             removed.append(path)
-    if stage == 1:
-        md_dir = base / stem
-        metadata_path = md_dir / "metadata.json"
-        md_path = md_dir / "SKILLS_INLINED.md"
-        if metadata_path.exists():
-            metadata_path.unlink()
-            removed.append(metadata_path)
-        if md_path.exists():
-            md_path.unlink()
-            removed.append(md_path)
-        if md_dir.exists():
-            md_dir.rmdir()
+
     if stage == 2:
-        stage2_dir = base / stem
-        rough_contract_path = stage2_dir / "rough_contract.py"
-        if rough_contract_path.exists():
-            rough_contract_path.unlink()
-            removed.append(rough_contract_path)
-        if stage2_dir.exists():
-            stage2_dir.rmdir()
+        for p in skill_dir.glob("stage2_rough_contract_*.py"):
+            p.unlink()
+            removed.append(p)
+
     if verbose and removed:
         for p in removed:
             print(f"  removed {p}")
@@ -73,7 +77,7 @@ def main() -> None:
     run_p.add_argument(
         "--stage",
         required=True,
-        help="Stage number (1-8) or 'all'",
+        help="Stage number (1-4) or 'all'",
     )
     run_p.add_argument("--skill", help="Single skill id (owner/slug)")
     run_p.add_argument(
@@ -90,12 +94,17 @@ def main() -> None:
     clean_p.add_argument(
         "--stage",
         required=True,
-        help="Stage number (1-8) or 'all'",
+        help="Stage number (1-4) or 'all'",
     )
     clean_p.add_argument(
         "--skill",
         required=True,
         help="Skill id (owner/slug), e.g. 4ormund/clawnads",
+    )
+    clean_p.add_argument(
+        "--scope",
+        default="scope/dev_dataset.scope",
+        help="Scope file used during run (determines run directory)",
     )
     clean_p.add_argument("-v", "--verbose", action="store_true")
 
@@ -112,10 +121,12 @@ def main() -> None:
         )
     elif args.command == "clean":
         stages = _parse_stage_spec(args.stage)
+        run_id = _derive_run_id(args.skill, args.scope)
+        run_dir = OUTPUT_ROOT / run_id
         for s in stages:
-            _clean_stage(s, args.skill, args.verbose)
+            _clean_stage(s, args.skill, run_dir, args.verbose)
         if args.verbose:
-            print(f"Clean: removed outputs for stages {stages} ({args.skill})")
+            print(f"Clean: removed outputs for stages {stages} ({args.skill}) in {run_dir}")
     else:
         parser.print_help()
         sys.exit(1)

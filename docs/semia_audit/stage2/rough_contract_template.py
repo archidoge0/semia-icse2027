@@ -22,10 +22,13 @@ class MessageX:
       message shape.
 
     Rules:
-    - Define a message class only when the document supports a distinct message
-      shape or role.
-    - If the schema is unclear, keep args/kwargs as the fallback surface.
+    - Define a named message class for every distinct message shape or role the
+      document supports.
+    - Do not use a generic fallback message. Every action must have a named,
+      document-grounded message type.
     - Add fields only when they are explicitly grounded in the document.
+    - If the schema is unclear, keep args/kwargs fields but still give the class
+      a document-grounded name.
     """
 
     sender: str
@@ -35,7 +38,7 @@ class MessageX:
 
 def policy_X(func):
     """
-    Policy text:
+    Related text:
     - Replace these bullets with the exact or lightly normalized policy text
       from the document.
 

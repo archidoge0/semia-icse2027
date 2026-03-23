@@ -1,17 +1,19 @@
-"""Stage 1: Inline all markdown docs — skill directory → single Markdown.
+"""Stage 1: Inline Markdown + Semantic Unit Extraction.
 
 Fully deterministic. Starts from the primary skill markdown, appends every
-other markdown file in the skill directory, and records metadata. No
-heuristics, no LLM.
+other markdown file in the skill directory, records metadata, and extracts
+semantic units from the inlined document. No heuristics, no LLM.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from .append_unreferenced import append_unreferenced
 from .emit import compute_source_hash, emit_inlined_skill
 from .file_inventory import build_file_inventory
+from .semantic import extract_semantic_units
 from .types import AttributedLine, InlinedSkill, alines_to_enriched
 
 SKILLS_ROOT = Path("resources/skills/skills")
@@ -59,11 +61,16 @@ def run_stage1(
     # Pass 1.3 — append every remaining markdown file
     alines = append_unreferenced(alines, skill_dir, inventory)
 
+    for fe in inventory:
+        if fe.disposition == "pending":
+            fe.disposition = "appended"
+
     # Build enriched_md + source_map
     enriched_md, source_map = alines_to_enriched(alines)
 
     owner, slug = skill_id.split("/", 1)
-    inlined_md_path = str(output_dir / f"{owner}__{slug}" / "SKILLS_INLINED.md")
+    stem = f"{owner}__{slug}"
+    inlined_md_path = str(output_dir / stem / "stage1_SKILLS_INLINED.md")
 
     # Pass 1.4 — compute hash, assemble, write
     source_hash = compute_source_hash(skill_dir, inventory)
@@ -76,5 +83,13 @@ def run_stage1(
         file_inventory=inventory,
     )
 
-    emit_inlined_skill(inlined, enriched_md, output_dir)
+    emit_inlined_skill(inlined, enriched_md, output_dir, skill_dir)
+
+    # Pass 1.5 — semantic unit extraction
+    su_result = extract_semantic_units(skill_id, enriched_md)
+    su_path = output_dir / stem / "stage1_semantic_units.json"
+    su_path.write_text(
+        json.dumps(su_result, indent=2, ensure_ascii=False) + "\n"
+    )
+
     return inlined
