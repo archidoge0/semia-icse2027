@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .. import llm
-from . import dsl_checker
+from . import checker
 from .extract import extract_python_source
 from .prompts import (
     CRITIQUE_PROMPT_TEMPLATE,
@@ -182,7 +182,7 @@ def _validate(source: str) -> str | None:
     except SyntaxError as exc:
         return f"SyntaxError: {exc}"
 
-    result = dsl_checker.check(source)
+    result = checker.check(source)
     if not result.ok:
         return result.format_errors()
     return None

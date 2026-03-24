@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from typing import Iterator
 
-from ..stage3_canonical.dsl_checker.allowlists import (
+from ..stage3_canonical.checker.allowlists import (
     ALLOWED_INTRINSIC_NAMES,
     ALLOWED_POLICY_NAMES,
     INTRINSICS_RETURNING_FUNCTION_RETURN,

@@ -108,6 +108,14 @@ new_score >= current_best_score
 If two candidates have the same score, the current-best candidate is retained
 (the earlier accepted iteration wins).
 
+## Related Text Overlap Check
+
+The checker detects pairs of elements whose `Related text:` citation sets
+overlap by more than 50% (measured against the smaller set). Overlapping
+elements indicate redundant splits that should be merged or differentiated.
+This check is a validation error fed back to the LLM during retry, preventing
+unbounded element inflation across review iterations.
+
 ## Structural Diff
 
 When the reviewer chain produces a new candidate from an existing one, a

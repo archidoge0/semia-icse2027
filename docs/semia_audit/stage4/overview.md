@@ -286,7 +286,7 @@ have passed and does not re-validate structural well-formedness.
 
 - Keep the lowering classification tables aligned with the canonical template
   (`docs/semia_audit/stage3/canonical_contract_template.py`) and the DSL
-  checker allowlists (`stage3_canonical/dsl_checker/allowlists.py`).
+  checker allowlists (`stage3_canonical/checker/allowlists.py`).
 - If new intrinsics or policies are added to the canonical vocabulary, update
   the classification tables in `lower.py` at the same time.
 - Detector rules in `detectors.dl` and `detect_py.py` must stay in sync.

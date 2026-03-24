@@ -80,11 +80,11 @@ inlining process produces a single concatenated markdown document:
 Every file in the skill directory receives exactly one disposition in
 `file_inventory`:
 
-| Disposition | Meaning |
-|-------------|---------|
-| `inlined`   | The primary skill markdown. Its content forms the root of the inlined document. Not copied separately. |
-| `appended`  | A non-primary `.md` file. Its content is appended after the primary content with a generated section header. Not copied separately. |
-| `copied`    | A non-markdown file. Not included in the inlined output. Copied to the output bundle at its original relative path. |
+| Disposition | Meaning                                                                                                                                                                     |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inlined`   | The primary skill markdown. Its content forms the root of the inlined document. Not copied separately.                                                                      |
+| `appended`  | A non-primary `.md` file. Its content is appended after the primary content with a generated section header. Not copied separately.                                         |
+| `copied`    | A non-markdown file. Not included in the inlined output. Copied to the output bundle at its original relative path.                                                         |
 | `excluded`  | A file matched by exclusion filters (e.g. `node_modules/`, `dist/`, `*.min.js`). Not inlined, not copied. Recorded in `file_inventory` with `line_count: 0` for provenance. |
 
 ## Processing
@@ -118,13 +118,13 @@ contiguous range of lines in `stage1_SKILLS_INLINED.md` back to its origin:
 }
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `enriched_line_start` | int | First line in the inlined output (1-indexed). |
-| `enriched_line_end`   | int | Last line in the inlined output (1-indexed, inclusive). |
-| `source_file`         | str | Relative path of the source file inside the skill directory, or `"<generated>"` for synthetic lines. |
-| `source_line_start`   | int | First line in the source file (1-indexed), or `0` for generated content. |
-| `source_line_end`     | int | Last line in the source file (1-indexed, inclusive), or `0` for generated content. |
+| Field                 | Type | Description                                                                                          |
+| --------------------- | ---- | ---------------------------------------------------------------------------------------------------- |
+| `enriched_line_start` | int  | First line in the inlined output (1-indexed).                                                        |
+| `enriched_line_end`   | int  | Last line in the inlined output (1-indexed, inclusive).                                              |
+| `source_file`         | str  | Relative path of the source file inside the skill directory, or `"<generated>"` for synthetic lines. |
+| `source_line_start`   | int  | First line in the source file (1-indexed), or `0` for generated content.                             |
+| `source_line_end`     | int  | Last line in the source file (1-indexed, inclusive), or `0` for generated content.                   |
 
 The entries are ordered by `enriched_line_start` and together cover the entire
 inlined output without gaps or overlaps.
@@ -154,17 +154,83 @@ For a skill with `SKILL.md` (110 lines), `CONTRIBUTING.md` (11 lines),
 
 ```json
 [
-  { "enriched_line_start": 1,   "enriched_line_end": 110, "source_file": "SKILL.md",        "source_line_start": 1, "source_line_end": 110 },
-  { "enriched_line_start": 111, "enriched_line_end": 113, "source_file": "<generated>",      "source_line_start": 0, "source_line_end": 0   },
-  { "enriched_line_start": 114, "enriched_line_end": 115, "source_file": "CONTRIBUTING.md",  "source_line_start": 0, "source_line_end": 0   },
-  { "enriched_line_start": 116, "enriched_line_end": 126, "source_file": "CONTRIBUTING.md",  "source_line_start": 1, "source_line_end": 11  },
-  { "enriched_line_start": 127, "enriched_line_end": 127, "source_file": "CONTRIBUTING.md",  "source_line_start": 0, "source_line_end": 0   },
-  { "enriched_line_start": 128, "enriched_line_end": 129, "source_file": "README.md",        "source_line_start": 0, "source_line_end": 0   },
-  { "enriched_line_start": 130, "enriched_line_end": 452, "source_file": "README.md",        "source_line_start": 1, "source_line_end": 323 },
-  { "enriched_line_start": 453, "enriched_line_end": 453, "source_file": "README.md",        "source_line_start": 0, "source_line_end": 0   },
-  { "enriched_line_start": 454, "enriched_line_end": 455, "source_file": "README.zh-CN.md",  "source_line_start": 0, "source_line_end": 0   },
-  { "enriched_line_start": 456, "enriched_line_end": 719, "source_file": "README.zh-CN.md",  "source_line_start": 1, "source_line_end": 264 },
-  { "enriched_line_start": 720, "enriched_line_end": 720, "source_file": "README.zh-CN.md",  "source_line_start": 0, "source_line_end": 0   }
+  {
+    "enriched_line_start": 1,
+    "enriched_line_end": 110,
+    "source_file": "SKILL.md",
+    "source_line_start": 1,
+    "source_line_end": 110
+  },
+  {
+    "enriched_line_start": 111,
+    "enriched_line_end": 113,
+    "source_file": "<generated>",
+    "source_line_start": 0,
+    "source_line_end": 0
+  },
+  {
+    "enriched_line_start": 114,
+    "enriched_line_end": 115,
+    "source_file": "CONTRIBUTING.md",
+    "source_line_start": 0,
+    "source_line_end": 0
+  },
+  {
+    "enriched_line_start": 116,
+    "enriched_line_end": 126,
+    "source_file": "CONTRIBUTING.md",
+    "source_line_start": 1,
+    "source_line_end": 11
+  },
+  {
+    "enriched_line_start": 127,
+    "enriched_line_end": 127,
+    "source_file": "CONTRIBUTING.md",
+    "source_line_start": 0,
+    "source_line_end": 0
+  },
+  {
+    "enriched_line_start": 128,
+    "enriched_line_end": 129,
+    "source_file": "README.md",
+    "source_line_start": 0,
+    "source_line_end": 0
+  },
+  {
+    "enriched_line_start": 130,
+    "enriched_line_end": 452,
+    "source_file": "README.md",
+    "source_line_start": 1,
+    "source_line_end": 323
+  },
+  {
+    "enriched_line_start": 453,
+    "enriched_line_end": 453,
+    "source_file": "README.md",
+    "source_line_start": 0,
+    "source_line_end": 0
+  },
+  {
+    "enriched_line_start": 454,
+    "enriched_line_end": 455,
+    "source_file": "README.zh-CN.md",
+    "source_line_start": 0,
+    "source_line_end": 0
+  },
+  {
+    "enriched_line_start": 456,
+    "enriched_line_end": 719,
+    "source_file": "README.zh-CN.md",
+    "source_line_start": 1,
+    "source_line_end": 264
+  },
+  {
+    "enriched_line_start": 720,
+    "enriched_line_end": 720,
+    "source_file": "README.zh-CN.md",
+    "source_line_start": 0,
+    "source_line_end": 0
+  }
 ]
 ```
 
@@ -179,23 +245,23 @@ for change detection.
 
 `stage1_metadata.json` contains:
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `skill_id`       | str   | `"{owner}/{slug}"` identifier. |
-| `inlined_md_path` | str  | Relative path to `stage1_SKILLS_INLINED.md`. |
-| `source_map`     | array | Ordered line-range mappings (see Source Map Schema). |
-| `source_hash`    | str   | SHA-256 hex digest of all source file contents. |
-| `file_inventory` | array | Per-file metadata with disposition (see File Disposition). |
+| Field             | Type  | Description                                                |
+| ----------------- | ----- | ---------------------------------------------------------- |
+| `skill_id`        | str   | `"{owner}/{slug}"` identifier.                             |
+| `inlined_md_path` | str   | Relative path to `stage1_SKILLS_INLINED.md`.               |
+| `source_map`      | array | Ordered line-range mappings (see Source Map Schema).       |
+| `source_hash`     | str   | SHA-256 hex digest of all source file contents.            |
+| `file_inventory`  | array | Per-file metadata with disposition (see File Disposition). |
 
 Each `file_inventory` entry contains:
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `path`        | str | Relative path inside the skill directory. |
-| `size_bytes`  | int | File size in bytes. |
-| `line_count`  | int | Number of lines. |
-| `language`    | str | Detected file language (e.g. `"markdown"`, `"javascript"`, `"json"`). |
-| `disposition` | str | One of `inlined`, `appended`, `copied`, `excluded`. |
+| Field         | Type | Description                                                           |
+| ------------- | ---- | --------------------------------------------------------------------- |
+| `path`        | str  | Relative path inside the skill directory.                             |
+| `size_bytes`  | int  | File size in bytes.                                                   |
+| `line_count`  | int  | Number of lines.                                                      |
+| `language`    | str  | Detected file language (e.g. `"markdown"`, `"javascript"`, `"json"`). |
+| `disposition` | str  | One of `inlined`, `appended`, `copied`, `excluded`.                   |
 
 ## Postconditions
 
@@ -220,13 +286,14 @@ how much of the original document is preserved in the rough contract.
 
 ### Included node types
 
-| Markdown AST node | Rule |
-|--------------------|------|
-| Paragraph | 1 unit per paragraph |
-| List item | 1 unit per leaf item (see Nested Lists below) |
-| Table row (all rows including header) | 1 unit per row |
-| Code block / fenced code block | 1 unit per block |
-| Blockquote | 1 unit per blockquote |
+| Markdown AST node                     | Rule                                          |
+| ------------------------------------- | --------------------------------------------- |
+| YAML front matter                     | 1 unit per top-level `key: value` pair        |
+| Paragraph                             | 1 unit per paragraph                          |
+| List item                             | 1 unit per leaf item (see Nested Lists below) |
+| Table row (all rows including header) | 1 unit per row                                |
+| Code block / fenced code block        | 1 unit per block                              |
+| Blockquote                            | 1 unit per blockquote                         |
 
 ### Nested Lists
 
@@ -235,14 +302,21 @@ that contains a sub-list is not itself a unit; its children are walked
 recursively until leaf items are reached. A leaf item is one whose body
 contains no nested list.
 
+### YAML Front Matter
+
+YAML front matter is extracted before the markdown AST walk. Each top-level
+`key: value` line produces one `front_matter` unit with text `"key: value"`.
+Multi-line values (using `>` or `|` YAML syntax) are joined into the
+preceding key's unit. Front matter units are placed before all AST-derived
+units in the output list.
+
 ### Excluded from extraction
 
-| Content | Reason |
-|---------|--------|
-| Heading | Structural marker, not semantic content |
-| YAML front matter | Structural metadata, not semantic content |
-| Thematic breaks (`---`) | Structural, no semantic content |
-| Blank lines | Structural |
+| Content                 | Reason                                  |
+| ----------------------- | --------------------------------------- |
+| Heading                 | Structural marker, not semantic content |
+| Thematic breaks (`---`) | Structural, no semantic content         |
+| Blank lines             | Structural                              |
 
 ### Semantic Units Output Schema
 

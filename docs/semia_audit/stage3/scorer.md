@@ -82,4 +82,4 @@ These are reported alongside the score but do not affect candidate selection:
 - The metric definitions and weights are part of the scoring contract. Changing
   them invalidates previous scores.
 - The set of intrinsics counted as "returning FunctionReturn" must stay aligned
-  with `dsl_checker/allowlists.py:INTRINSICS_RETURNING_FUNCTION_RETURN`.
+  with `checker/allowlists.py:INTRINSICS_RETURNING_FUNCTION_RETURN`.

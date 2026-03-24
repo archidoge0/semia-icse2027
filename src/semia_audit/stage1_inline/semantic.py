@@ -29,14 +29,14 @@ class _SemanticUnit:
 
 def extract_semantic_units(skill_id: str, source: str) -> dict:
     """Return the semantic-units JSON structure as a plain dict."""
-    body, fm_offset = _strip_front_matter(source)
+    fm_units, body, fm_offset = _extract_front_matter(source)
     doc = _GFM.parse(body)
     lines = source.splitlines()
 
     units: list[_SemanticUnit] = []
     _walk(doc, units)
 
-    resolved = _resolve_lines(units, lines, fm_offset)
+    resolved = fm_units + _resolve_lines(units, lines, fm_offset)
 
     return {
         "skill_id": skill_id,
@@ -55,18 +55,75 @@ def extract_semantic_units(skill_id: str, source: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Front-matter stripping
+# Front-matter extraction
 # ---------------------------------------------------------------------------
 
-def _strip_front_matter(source: str) -> tuple[str, int]:
-    """Strip YAML front matter and return (body, number_of_fm_lines)."""
+_FM_KV_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$")
+
+
+def _extract_front_matter(
+    source: str,
+) -> tuple[list[_SemanticUnit], str, int]:
+    """Extract front matter as semantic units, then return remaining body.
+
+    Returns (front_matter_units, body_text, fm_line_count).
+    Each top-level ``key: value`` line becomes one ``front_matter`` unit.
+    Multi-line values (``>``, ``|``, or continuation lines) are joined into
+    the preceding key's unit.
+    """
     src_lines = source.splitlines(keepends=True)
     if not src_lines or not _FM_FENCE.match(src_lines[0]):
-        return source, 0
+        return [], source, 0
+
+    closing = -1
     for i in range(1, len(src_lines)):
         if _FM_FENCE.match(src_lines[i]):
-            return "".join(src_lines[i + 1 :]), i + 1
-    return source, 0
+            closing = i
+            break
+    if closing < 0:
+        return [], source, 0
+
+    fm_lines = src_lines[1:closing]
+    body = "".join(src_lines[closing + 1 :])
+    fm_offset = closing + 1
+
+    units: list[_SemanticUnit] = []
+    current_key: str | None = None
+    current_val_parts: list[str] = []
+    current_start: int = 0
+
+    def _flush() -> None:
+        if current_key is None:
+            return
+        val = " ".join(current_val_parts).strip()
+        if val:
+            text = f"{current_key}: {val}"
+        else:
+            text = current_key
+        units.append(_SemanticUnit(
+            "front_matter",
+            text,
+            current_start,
+            current_start + len(current_val_parts) - 1,
+        ))
+
+    for idx, raw in enumerate(fm_lines):
+        line = raw.rstrip("\n").rstrip("\r")
+        line_no = idx + 2  # 1-indexed, line 1 is opening ---
+
+        m = _FM_KV_RE.match(line)
+        if m:
+            _flush()
+            current_key = m.group(1)
+            val = m.group(2).strip().lstrip(">").lstrip("|").strip()
+            current_val_parts = [val] if val else []
+            current_start = line_no
+        elif current_key is not None:
+            current_val_parts.append(line.strip())
+
+    _flush()
+
+    return units, body, fm_offset
 
 
 # ---------------------------------------------------------------------------

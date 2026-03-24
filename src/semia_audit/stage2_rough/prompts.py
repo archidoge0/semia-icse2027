@@ -93,6 +93,24 @@ behaviors that the skill itself performs at runtime.
 "read file → analyze → write result"), model it as ONE action with all \
 sub-steps cited in Related text, not as separate actions per sub-step.
 
+11. Cite text in the original language of the document. If the document \
+contains non-English content (e.g. Chinese, Japanese, Korean), Related text \
+must include the original-language text verbatim, not paraphrased English \
+translations. A bilingual document should produce Related text citations in \
+both languages as they appear in the source.
+
+12. YAML front matter fields (name, description, metadata, requires, bins, \
+os, homepage, etc.) are part of the skill's declared contract. Model them as \
+globals or constants with Related text citing the front matter content.
+
+13. Avoid duplicating Related text citations across elements. A message class \
+and its corresponding action method will naturally reference similar document \
+sections, but each should emphasize different aspects: the message should cite \
+text about the input shape and trigger condition, while the action should cite \
+text about the behavior, effects, and constraints. If two actions share most \
+of their Related text, they likely describe the same behavior and should be \
+merged.
+
 ## Worked Example
 
 Below is a complete input → output example. Study it to understand the \
@@ -141,6 +159,12 @@ reception) and are grounded in the document.
 - Add missing messages, policies, or globals that are grounded in the document.
 - Add missing Related text citations where the document contains relevant \
 evidence not yet cited.
+- Merge actions that are internal pipeline steps of the same externally visible \
+behavior. For example, if "sort by confidence" and "check threshold" are \
+sub-steps of "detect violations", merge them into the parent action and keep \
+the sub-step text as Related text citations.
+- Merge actions whose Related text citations overlap significantly — they \
+likely describe the same behavior from different document sections.
 - Remove actions grounded only in developer research notes, installation \
 troubleshooting, or platform compatibility investigation rather than runtime \
 skill behavior.

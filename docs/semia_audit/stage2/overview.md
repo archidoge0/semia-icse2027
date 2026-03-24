@@ -83,20 +83,37 @@ current best again (Markov property).
       regardless of accept/reject.
 5. **Plateau early stop**: after each accepted iteration, track whether the
    score improvement over the previous accepted score is below
-   `plateau_min_improvement` (default 0.01). If `plateau_patience` (default 1)
+   `plateau_min_improvement` (default 0.01). If `plateau_patience` (default 3)
    consecutive accepted iterations fall below this threshold, stop early.
 6. Copy the final accepted candidate as `stage2_rough_contract.py`.
 7. Write `stage2_metadata.json` with the full iteration history.
 
 ## Resume
 
-Stage 2 supports resuming from any previously saved iteration. Set the
-environment variable `SEMIA_AUDIT_STAGE2_RESUME_FROM=N` to load
+Stage 2 supports two resume modes:
+
+### Explicit resume
+
+Set the environment variable `SEMIA_AUDIT_STAGE2_RESUME_FROM=N` to load
 `stage2_rough_contract_N.py` as the starting contract and continue from
 iteration N+1.
 
-When resuming, prior iteration records from `stage2_metadata.json` are
-preserved and new records are appended.
+### Auto-resume
+
+When no explicit resume variable is set, Stage 2 automatically detects
+existing results from `stage2_metadata.json`:
+
+- **Previous run plateau-stopped**: the skill is skipped entirely. The
+  existing result is kept as-is.
+- **Previous run did not plateau-stop** (e.g. ran out of iterations or
+  retries): resume from the latest accepted iteration and continue with
+  fresh iterations up to `n_iterations`.
+
+This allows re-running the pipeline with increased `n_iterations` without
+re-doing work for skills that already converged.
+
+When resuming (either mode), prior iteration records from
+`stage2_metadata.json` are preserved and new records are appended.
 
 ## Validation
 
@@ -124,11 +141,11 @@ The synthesis prompt is a two-message chat:
    vocabulary, lists the synthesis rules (map behaviors to
    `RoughSkillContract` actions, `@dataclass` message classes, policy
    decorators, `Related text:` docstrings, `UNKNOWN_*` / `Any` / `Unresolved`
-   placeholders, import restrictions, `pass`-only action bodies), and includes
-   a complete worked example showing an input skill document
-   (`noreplyboter/better-polymarket`) and its expected rough contract output
-   between `--- BEGIN EXAMPLE SKILL DOCUMENT ---` /
-   `--- END EXAMPLE ROUGH CONTRACT ---` delimiters.
+   placeholders, import restrictions, `pass`-only action bodies, original-
+   language citations, YAML front matter modeling, and Related text
+   differentiation between messages and actions), and includes a complete
+   worked example showing an input skill document
+   (`noreplyboter/better-polymarket`) and its expected rough contract output.
 2. **User message**: a short synthesis instruction ("Synthesize a rough contract
    from the following skill document.") followed by the full
    `stage1_SKILLS_INLINED.md` content wrapped in `<skill_document>` XML-like
@@ -189,10 +206,10 @@ Typical rough-contract content includes:
 |-------|------|-------------|
 | `skill_id` | str | `"owner/slug"` identifier |
 | `mode` | str | `"reviewer"` |
-| `n_iterations` | int | Configured maximum iterations |
-| `max_retries` | int | Max retries per iteration |
+| `n_iterations` | int | Configured maximum iterations (default 10) |
+| `max_retries` | int | Max retries per iteration (default 5) |
 | `plateau_min_improvement` | float | Minimum score improvement to reset plateau counter (default 0.01) |
-| `plateau_patience` | int | Consecutive low-improvement accepted iterations before early stop (default 1) |
+| `plateau_patience` | int | Consecutive low-improvement accepted iterations before early stop (default 3) |
 | `selected_iteration` | int | Iteration index of the final accepted candidate |
 | `chain` | list[int] | Ordered list of accepted iteration indices |
 | `iterations` | list | Per-iteration records (see below) |

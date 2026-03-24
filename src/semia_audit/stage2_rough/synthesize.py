@@ -43,8 +43,9 @@ class SynthesisResult:
     iterations: list[dict[str, Any]] = field(default_factory=list)
 
 
+GRANULARITY_WEIGHT = 0.02
 PLATEAU_MIN_IMPROVEMENT = 0.01
-PLATEAU_PATIENCE = 1
+PLATEAU_PATIENCE = 3
 
 
 def synthesize_rough(
@@ -52,12 +53,15 @@ def synthesize_rough(
     *,
     semantic_units: list[dict[str, Any]] | None = None,
     permitted_imports: frozenset[str] = frozenset(),
-    n_iterations: int = 4,
-    max_retries: int = 3,
+    n_iterations: int = 10,
+    max_retries: int = 5,
+    granularity_weight: float = GRANULARITY_WEIGHT,
     plateau_min_improvement: float = PLATEAU_MIN_IMPROVEMENT,
     plateau_patience: int = PLATEAU_PATIENCE,
     start_from: str | None = None,
     start_iteration: int = 0,
+    resume_source_iter: int | None = None,
+    prior_chain: list[int] | None = None,
     on_candidate: Callable[[int, str, dict[str, Any]], None] | None = None,
     verbose: bool = False,
 ) -> SynthesisResult:
@@ -83,10 +87,14 @@ def synthesize_rough(
 
     if current_source is not None:
         current_score = run_scorer(current_source, units)
-        current_iter = start_iteration - 1
+        current_iter = (
+            resume_source_iter
+            if resume_source_iter is not None
+            else start_iteration - 1
+        )
 
-    chain: list[int] = []
-    if current_iter is not None:
+    chain: list[int] = list(prior_chain) if prior_chain else []
+    if current_iter is not None and current_iter not in chain:
         chain.append(current_iter)
 
     iteration_records: list[dict[str, Any]] = []
@@ -131,14 +139,18 @@ def synthesize_rough(
         new_sc = run_scorer(new_source, units)
 
         diff_data: dict[str, Any] | None = None
+        granularity_bonus = 0.0
         if current_source is not None:
             diff = structural_diff(current_source, new_source)
             diff_data = _diff_to_dict(diff)
+            old_count = sum(v["old"] for v in diff.counts.values())
+            if old_count > 0:
+                net_growth = sum(v["new"] for v in diff.counts.values()) - old_count
+                granularity_bonus = granularity_weight * max(0, net_growth / old_count)
 
-        accepted = (
-            current_score is None
-            or new_sc.composite >= current_score.composite
-        )
+        effective_score = new_sc.composite + granularity_bonus
+        baseline = current_score.composite if current_score is not None else None
+        accepted = baseline is None or effective_score >= baseline
 
         record: dict[str, Any] = {
             "iteration": iteration,
@@ -146,6 +158,8 @@ def synthesize_rough(
             "accepted": accepted,
             "parent": current_iter,
             "score": round(new_sc.composite, 6),
+            "granularity_bonus": round(granularity_bonus, 6),
+            "effective_score": round(effective_score, 6),
             "semantic_coverage": round(new_sc.semantic_coverage, 6),
             "non_redundancy": round(new_sc.non_redundancy, 6),
             "element_utilization": round(new_sc.element_utilization, 6),
@@ -164,8 +178,10 @@ def synthesize_rough(
 
         status = "accepted" if accepted else "rejected (rollback)"
         if verbose:
+            bonus_str = f" +g={granularity_bonus:.4f}" if granularity_bonus > 0 else ""
             print(
-                f"    Stage 2 [iter {iteration}]: score={new_sc.composite:.4f} "
+                f"    Stage 2 [iter {iteration}]: score={new_sc.composite:.4f}{bonus_str} "
+                f"eff={effective_score:.4f} "
                 f"(cov={new_sc.semantic_coverage:.3f} "
                 f"nr={new_sc.non_redundancy:.3f} "
                 f"eu={new_sc.element_utilization:.3f}) — {status}"

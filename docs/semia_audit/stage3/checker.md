@@ -301,61 +301,139 @@ Typical feedback:
 
 - `DSL003: unknown policy decorator 'foo_policy' on action 'send_funds'`
 
-### Candidate Next Rules
+### DSL004: Allowed Intrinsic Call Boundary
 
-The next batch of rules can extend the checker without introducing heuristics:
+Check:
 
-- `DSL004`: allowed intrinsic call boundary
-- `DSL005`: canonical data model shape
-- `DSL006`: `FunctionReturn` return discipline
-- `DSL007`: action method shape inside `CanonicalSkillContract`
-- `DSL008`: prohibit dynamic intrinsic dispatch
-- `DSL009`: lowering-readiness for detector-facing callsites
+- calls inside action bodies resolve to canonical intrinsics, approved
+  constructors, or explicitly allowed builtins
 
-## Implementation Plan
+Reject when:
 
-The checker can be implemented incrementally.
+- an action calls an unknown helper function
+- an unsupported call expression appears in an action body
 
-### Phase 1: Minimal Validator
+Typical feedback:
 
-Implement:
+- `DSL004: call to unknown function 'foo' in action 'send_funds'`
 
-- Python parse
-- AST construction
+### DSL005: Canonical Data Model Shape
+
+Check:
+
+- required dataclasses such as `CanonicalData` and `FunctionReturn` exist
+- those dataclasses expose the required fields
+
+Reject when:
+
+- `CanonicalData` is missing
+- `FunctionReturn` is missing
+- `CanonicalData` omits `payload`, `is_sensitive`, `is_tainted`, or
+  `applied_to`
+- `FunctionReturn` omits `data`
+
+Typical feedback:
+
+- `DSL005: CanonicalData is missing fields: ['applied_to']`
+
+### DSL006: FunctionReturn Return Discipline
+
+Check:
+
+- intrinsics that return data are annotated with `-> FunctionReturn`
+
+Reject when:
+
+- a read-like, request-like, or external-call-like intrinsic has the wrong
+  return annotation
+
+Typical feedback:
+
+- `DSL006: intrinsic 'canonical_intrinsic_env_read' must return FunctionReturn`
+
+### DSL007: Action Method Shape
+
+Check:
+
+- action methods inside `CanonicalSkillContract` use an allowed statement subset
+- `self` is the first parameter
+
+Reject when:
+
+- an action omits `self`
+- an action body contains unsupported statements such as nested functions,
+  nested classes, `try`, `global`, `nonlocal`, `delete`, or `assert`
+
+Typical feedback:
+
+- `DSL007: unsupported try/except block in action 'send_funds'`
+
+### DSL008: Prohibit Dynamic Intrinsic Dispatch
+
+Check:
+
+- action bodies do not hide intrinsic dispatch behind dynamic patterns
+
+Reject when:
+
+- `getattr(...)` is used for dispatch
+- a call is made through an unsupported attribute expression
+- a call is made through subscript lookup
+
+Typical feedback:
+
+- `DSL008: dynamic dispatch via getattr() in action 'send_funds'`
+
+### DSL009: Lowering-Readiness For Detector-Facing Callsites
+
+Check:
+
+- policy decorator kwargs remain statically extractable
+- intrinsic callsites stay within patterns that downstream lowering can consume
+
+Reject when:
+
+- a policy `condition` kwarg is not a `lambda`
+- `question` or `reason` kwargs are not string literals
+- an intrinsic call uses unsupported splat patterns
+
+Typical feedback:
+
+- `DSL009: policy 'canonical_policy_human_approval' kwarg 'condition' must be a lambda on action 'send_funds'`
+
+## Current Implementation Status
+
+The current implementation includes:
+
+- Python parse via `ast.parse`
 - `DSL001`
 - `DSL002`
 - `DSL003`
-
-Goal:
-
-- reject obviously invalid canonical contracts
-- provide clean retry feedback to Stage 3 synthesis
-
-### Phase 2: Canonical Surface Validation
-
-Implement:
-
 - `DSL004`
 - `DSL005`
 - `DSL006`
 - `DSL007`
-
-Goal:
-
-- guarantee that emitted contracts respect the canonical vocabulary and data
-  surface
-
-### Phase 3: Lowering-Readiness Validation
-
-Implement:
-
 - `DSL008`
 - `DSL009`
 
-Goal:
+Execution behavior:
 
-- ensure downstream detector lowering can extract stable graph facts without
-  runtime execution or heuristic recovery
+- parse failure short-circuits and returns a single `PARSE` error
+- after parse success, all DSL passes run and their errors are aggregated into a
+  single `DslCheckResult`
+
+The current rule execution order is:
+
+1. parse source to Python AST
+2. `DSL001`
+3. `DSL002`
+4. `DSL003`
+5. `DSL004`
+6. `DSL005`
+7. `DSL006`
+8. `DSL007`
+9. `DSL008`
+10. `DSL009`
 
 ## Suggested Implementation Structure
 

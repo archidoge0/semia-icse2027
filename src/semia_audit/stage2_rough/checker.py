@@ -8,6 +8,7 @@ list of error strings on failure.
 from __future__ import annotations
 
 import ast
+import re
 from typing import Any
 
 _BUILTIN_TYPES = frozenset({
@@ -237,3 +238,5 @@ def _annotation_name(ann: ast.expr) -> str | None:
     if isinstance(ann, ast.Constant):
         return str(ann.value)
     return None
+
+
