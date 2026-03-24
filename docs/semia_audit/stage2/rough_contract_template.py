@@ -2,51 +2,46 @@ from dataclasses import dataclass
 from typing import Any
 
 
-# Template intent:
-# - This file is a rough contract skeleton, not executable implementation.
-# - The LLM should map document-grounded content into declarations below.
-# - Each emitted element should keep the related document text near the element.
-# - If something is unclear, prefer an UNKNOWN_* placeholder or Any.
-# - Preserve ambiguity and document wording rather than prematurely normalizing
-#   into analysis-oriented intrinsic categories.
-# - Leave final effect taxonomy, data labels, and detector-facing conventions to
-#   Stage 3.
-# - Do not invent control flow, helper functions, or side effects.
+# Rough Contract Specification
+#
+# This file is a document-grounded declarative skeleton, not executable logic.
+# It captures the skill's observable behavior surface as described in the
+# source document, preserving ambiguity rather than normalizing prematurely.
+#
+# Stage 3 is responsible for lowering this rough contract into the canonical
+# IR (intrinsic calls, predicates, side-effect summaries).  Stage 2 should
+# not introduce effect taxonomy, detector-facing labels, or control-flow
+# implementation.
 
 
 @dataclass
 class MessageX:
     """
-    Related text:
-    - Replace these bullets with sentences from the document that justify this
-      message shape.
+    Typed input schema for an action method.
 
-    Rules:
-    - Define a named message class for every distinct message shape or role the
-      document supports.
-    - Do not use a generic fallback message. Every action must have a named,
-      document-grounded message type.
-    - Add fields only when they are explicitly grounded in the document.
-    - If the schema is unclear, keep args/kwargs fields but still give the class
-      a document-grounded name.
+    Related text:
+    - <replace with document sentences that justify this message shape>
+
+    Define a named message class for every distinct message shape the document
+    describes.  Add fields only when they are explicitly grounded in the
+    document.  Use `Any` when the type is unclear.
     """
 
-    sender: str
     args: list[Any]
     kwargs: dict[str, Any]
 
 
 def policy_X(func):
     """
-    Related text:
-    - Replace these bullets with the exact or lightly normalized policy text
-      from the document.
+    Document-stated constraint or requirement annotation.
 
-    Rules:
-    - Emit a policy decorator only when the policy is clearly supported by the
-      document.
-    - Do not rewrite one policy type into another.
-    - Keep unresolved scope or modality in the text instead of guessing.
+    Related text:
+    - <replace with the exact or lightly normalized policy text from the
+      document>
+
+    Stage 3 will convert this annotation into an explicit predicate call
+    inside the action body.  Keep the document wording intact rather than
+    mapping to analysis categories.
     """
 
     return func
@@ -56,51 +51,31 @@ class RoughSkillContract:
     """
     Rough contract skeleton derived from the inlined skill document.
 
-    Rules:
-    - Add document-grounded globals, constants, actions, messages, and policy
-      decorators.
-    - Keep this file as a declarative contract view, not an implementation.
-    - Each element should carry related text showing why it exists.
+    Structure:
+      - Class-level attributes hold document-grounded globals and constants.
+      - `action_*` methods represent externally visible behaviors.
+      - `policy_*` decorators capture document-stated constraints; Stage 3
+        converts them into canonical predicates.
+      - Each element carries a `Related text:` section tracing it back to
+        the source document.
+      - Unclear details go into `Unresolved:` sections rather than invented
+        logic.
     """
 
     GLOBAL_X: Any
-    """
-    Related text:
-    - Replace these bullets with sentences that justify this global variable.
-
-    Rules:
-    - Use document-grounded names when available.
-    - If the exact type or value is unclear, use Any or UNKNOWN_*.
-    """
+    """Related text: <replace with justification from the document>"""
 
     CONSTANT_Y: Any
-    """
-    Related text:
-    - Replace these bullets with sentences that justify this constant.
-    """
-
-    UNKNOWN_GLOBAL_1: Any
-    """
-    Related text:
-    - Use this pattern only when the document implies a global or constant but
-      does not reveal a stable name, type, or value.
-    """
+    """Related text: <replace with justification from the document>"""
 
     @policy_X
     def action_name(self, message: MessageX) -> None:
         """
         Related text:
-        - Replace these bullets with the action-relevant sentences from the
-          document.
+        - <replace with action-relevant sentences from the document>
 
         Unresolved:
-        - Record any action details that remain unclear instead of inventing
-          executable logic.
-
-        Rules:
-        - Represent each externally visible behavior as an action method.
-        - Keep the method body skeletal unless the document gives a very clear
-          contract-level step sequence.
+        - <record unclear details here>
         """
 
         pass
@@ -108,8 +83,7 @@ class RoughSkillContract:
     def action_name_2(self, message: MessageX) -> None:
         """
         Related text:
-        - Add more actions by repeating this pattern when the document supports
-          additional externally visible behaviors.
+        - <replace with action-relevant sentences from the document>
         """
 
         pass

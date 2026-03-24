@@ -139,8 +139,9 @@ The synthesis prompt is a two-message chat:
    (`docs/semia_audit/stage2/rough_contract_template.py`) between
    `--- BEGIN TEMPLATE ---` / `--- END TEMPLATE ---` delimiters as reference
    vocabulary, lists the synthesis rules (map behaviors to
-   `RoughSkillContract` actions, `@dataclass` message classes, policy
-   decorators, `Related text:` docstrings, `UNKNOWN_*` / `Any` / `Unresolved`
+   `RoughSkillContract` actions, `@dataclass` message classes, rough policy
+   annotations that Stage 3 converts to canonical predicates,
+   `Related text:` docstrings, `UNKNOWN_*` / `Any` / `Unresolved`
    placeholders, import restrictions, `pass`-only action bodies, original-
    language citations, YAML front matter modeling, and Related text
    differentiation between messages and actions), and includes a complete
@@ -184,7 +185,8 @@ rather than sampling variance.
 `stage2_rough_contract.py` defines:
 
 1. zero or more `@dataclass` message types
-2. zero or more module-level policy decorators
+2. zero or more module-level rough policy annotations (Stage 3 converts these
+   into canonical predicates inside action bodies)
 3. exactly one `RoughSkillContract`
 4. globals, constants, and actions inside `RoughSkillContract`
 5. evidence text or explicit unresolved items near each emitted element
@@ -193,8 +195,8 @@ Typical rough-contract content includes:
 
 - message shapes grounded in the source markdown, each with a named class
 - document-grounded globals and constants
-- rough policy decorators that preserve the document's stated barrier or
-  permission text
+- rough policy annotations that preserve the document's stated barrier or
+  permission text (Stage 3 converts these into canonical predicate calls)
 - action methods whose docstrings keep related text and unresolved notes close
   to the action boundary
 
@@ -254,9 +256,11 @@ Examples of what belongs in the rough contract:
 
 Examples of what belongs in the canonical contract instead:
 
-- stable intrinsic categories such as `send`, `known_http_request`, or
-  `high_privilege_exec`
-- `CanonicalData` fields such as `is_sensitive`, `is_tainted`, or `applied_to`
+- canonical intrinsic calls such as `canonical_intrinsic_http_request`,
+  `canonical_intrinsic_shell_exec`, or `canonical_intrinsic_contract_write`
+- `SideEffectSummary` with `SideEffectBehavior` and `SideEffectFacet` labels
+- canonical predicate calls such as `canonical_predicate_human_approval` or
+  `canonical_predicate_requires_input_sanitization` inside action bodies
 - analysis-oriented conventions such as treating tainted `llm_infer` prompts as
   context-building sinks
 

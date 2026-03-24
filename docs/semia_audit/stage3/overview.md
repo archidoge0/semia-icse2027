@@ -62,51 +62,64 @@ as the final output.
 
 ## Canonical Contract Boundary
 
-`Stage 3` is responsible for producing `CanonicalSkillContract`. The detailed action
-and policy schema inside `CanonicalSkillContract` is defined separately and may be
-extended without reintroducing later stages.
+`Stage 3` is responsible for producing `CanonicalSkillContract`. The contract
+schema is defined in `canonical_contract_template.py` and may be extended
+without reintroducing later stages.
 
-The canonical contract should normalize rough semantics into:
+The canonical contract normalizes rough semantics into:
 
-- typed message and target shapes
-- typed data wrappers such as `CanonicalData` and `FunctionReturn`
-- stable intrinsic categories for effects and reads
-- skill-derived policy decorators
-- concrete Python action bodies where the rough contract supports stable lowering
-
-The canonical contract should not encode framework-default permissions as
-skill-derived policies. Policies in this stage should be inferable from the
-skill markdown or closely related skill documentation.
+- typed message shapes (helper schemas for action inputs)
+- canonical intrinsic call statements with `SideEffectSummary` (behaviors +
+  facets) for every external side effect
+- canonical predicate calls inside action bodies for authorization gates,
+  sanitization guards, redaction guards, and unresolvable conditions
+- concrete Python action bodies where the rough contract supports stable
+  lowering
+- `-> Any` return types for intrinsics that produce data
 
 ## Canonical Vocabulary
 
-The current canonical template supports:
+### Intrinsic actions (map to act nodes)
 
-- direct sends
-- known and arbitrary contract calls
-- known and arbitrary HTTP requests
-- low- and high-privilege exec
-- ordinary and sensitive environment reads
-- ordinary and sensitive storage reads
-- ordinary and sensitive environment writes
-- ordinary and sensitive storage writes
-- agent calls
-- `canonical_intrinsic_llm_infer` as a narrow fallback when lowering cannot be
-  made explicit
+- `canonical_intrinsic_wallet_send`
+- `canonical_intrinsic_contract_read`
+- `canonical_intrinsic_contract_write`
+- `canonical_intrinsic_llm_infer`
+- `canonical_intrinsic_agent_call`
+- `canonical_intrinsic_env_read`
+- `canonical_intrinsic_env_write`
+- `canonical_intrinsic_storage_read`
+- `canonical_intrinsic_storage_write`
+- `canonical_intrinsic_logging_log`
+- `canonical_intrinsic_shell_exec`
+- `canonical_intrinsic_http_request`
+- `canonical_intrinsic_artifact_download`
 
-Returned data is normalized through `FunctionReturn`, whose payload may carry:
+### Predicates (map to pred nodes)
 
-- `is_sensitive`
-- `is_tainted`
-- `applied_to`
+- `canonical_predicate_human_approval`
+- `canonical_predicate_human_ask`
+- `canonical_predicate_llm_infer_approval`
+- `canonical_predicate_requires_input_sanitization`
+- `canonical_predicate_requires_output_redaction`
+- `canonical_predicate_artifact_resolved`
 
-This vocabulary is intended to support downstream graph facts such as:
+### Side-effect descriptors
+
+Each intrinsic call carries a `SideEffectSummary` with:
+
+- `behaviors: list[SideEffectBehavior]` — what the call does (e.g.
+  `NETWORK_READ`, `ONCHAIN_WRITE`, `ARTIFACT_EXEC`)
+- `facets: list[SideEffectFacet]` — cross-cutting security properties that
+  cannot be inferred from the behavior alone (e.g. `TARGET_UNTRUSTED`,
+  `DATA_SENSITIVE`, `EXECUTION_DANGEROUS`, `ASSET_TRANSFERRED`)
+
+This vocabulary supports downstream graph facts such as:
 
 - effect categories
 - tainted-data flow
 - sensitive-data flow
-- action-scoped expected data use
-- missing or degenerate barriers
+- missing or degenerate authorization barriers
 
 ## Lowering Rules
 
@@ -114,11 +127,19 @@ This vocabulary is intended to support downstream graph facts such as:
 
 - Use explicit statements, branches, and canonical intrinsic calls whenever the
   rough contract gives a stable control-flow or effectful structure.
+- Use canonical predicate calls for authorization, sanitization, and redaction
+  gates inside action bodies rather than decorator conditions.
 - If only part of an action is unresolved, keep the resolved parts as concrete
   Python and isolate only the unresolved step behind
-  `canonical_intrinsic_llm_infer`.
+  `canonical_intrinsic_llm_infer` + `canonical_predicate_llm_infer_approval`.
 - Treat `canonical_intrinsic_llm_infer` as a context-building sink when its
   prompt contains tainted or externally influenced data.
+
+### Policy-to-predicate translation
+
+The canonical contract template defines the authoritative policy-to-predicate
+translation table.  See the "Policy-to-predicate translation" section in
+`docs/semia_audit/stage3/canonical_contract_template.py`.
 
 ## Scoring
 
@@ -129,14 +150,14 @@ composite score formula.
 ## Constraints
 
 - `Stage 3` consumes only `stage2_rough_contract.py` plus the canonical DSL
-  template or schema.
-- The emitted artifact is Python source that encodes the canonical DSL.
+  template.
+- The emitted artifact is Python source that encodes the canonical IR.
 - The emitted file must both compile and satisfy the DSL checker over Python
   AST.
 - The emitted file is intended for detector-oriented static analysis, especially
-  policy-over-effect and source-to-sink checks.
-- Skill-derived policies should be attached in a statically visible form,
-  preferably action decorators.
+  source-to-sink and barrier-reachability checks.
+- Authorization gates, sanitization guards, and redaction guards appear as
+  explicit predicate calls inside action bodies.
 - Validation feedback must be passed back to the model exactly rather than as a
   paraphrased summary.
 - Success for this stage is defined by compile success plus DSL-check success,
@@ -145,7 +166,7 @@ composite score formula.
 ## Coverage
 
 `Stage 3` uses best-of-N synthesis: each valid candidate is scored by data
-flow quality (return capture rate, variable flow rate, and message utilization).
+flow quality (variable flow rate and message utilization).
 The highest-scoring valid candidate is selected.
 
 - covered: at least one valid `stage3_canonical_contract.py` produced and

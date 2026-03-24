@@ -18,8 +18,8 @@ method bodies.
 
 ### Return capture rate
 
-Measures whether intrinsic calls that return `FunctionReturn` have their return
-value assigned to a local variable.
+Measures whether intrinsic calls that return a value have their return value
+assigned to a local variable.
 
 A captured call is one where the `Call` node appears as the value side of an
 `Assign` node. An uncaptured call means the returned data is silently
@@ -75,11 +75,11 @@ These are reported alongside the score but do not affect candidate selection:
 | Action count | Number of action methods in `CanonicalSkillContract` |
 | Intrinsic call count | Total canonical intrinsic calls in action bodies |
 | `llm_infer` call count | Number of `canonical_intrinsic_llm_infer` calls |
-| Policy count | Number of policy decorators on actions |
+| Predicate call count | Number of canonical predicate calls in action bodies |
 
 ## Maintenance Rules
 
 - The metric definitions and weights are part of the scoring contract. Changing
   them invalidates previous scores.
-- The set of intrinsics counted as "returning FunctionReturn" must stay aligned
-  with `checker/allowlists.py:INTRINSICS_RETURNING_FUNCTION_RETURN`.
+- The set of intrinsics counted as "returning a value" must stay aligned with
+  `checker/allowlists.py`.

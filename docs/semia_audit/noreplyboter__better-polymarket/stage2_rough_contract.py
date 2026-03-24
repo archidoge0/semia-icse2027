@@ -12,7 +12,6 @@ class TrendingEventsRequest:
     - "Trending on Polymarket?"
     """
 
-    sender: str
     args: list[Any]
     kwargs: dict[str, Any]
 
@@ -28,7 +27,6 @@ class SearchMarketsRequest:
     - "Search Polymarket for Bitcoin"
     """
 
-    sender: str
     query: str
     args: list[Any]
     kwargs: dict[str, Any]
@@ -43,7 +41,6 @@ class EventBySlugRequest:
     - "get single market/event by slug"
     """
 
-    sender: str
     slug: str
     args: list[Any]
     kwargs: dict[str, Any]
@@ -59,7 +56,6 @@ class MarketBySlugRequest:
     - "Show me Polymarket market by slug will-trump-win-2024"
     """
 
-    sender: str
     slug: str
     args: list[Any]
     kwargs: dict[str, Any]
@@ -81,15 +77,10 @@ class ListMarketsRequest:
     - Default values for limit, offset, order, ascending, closed, and active are not specified in the document.
     """
 
-    sender: str
     closed: Any
-    """--closed flag: include closed markets (boolean)."""
     order: Any
-    """--order parameter: sort field, e.g. volumeNum (string)."""
     limit: Any
-    """--limit parameter: max number of results (integer)."""
     ascending: Any
-    """--ascending flag: sort direction (boolean)."""
     args: list[Any]
     kwargs: dict[str, Any]
 
@@ -105,25 +96,7 @@ class CategoryMarketsRequest:
     - "Any interesting crypto markets?"
     """
 
-    sender: str
     category: str
-    args: list[Any]
-    kwargs: dict[str, Any]
-
-
-@dataclass
-class GammaApiResponse:
-    """
-    Related text:
-    - "Uses the public Gamma API (no auth required for reading), same surface as PolyEdge:"
-    - "Base URL: `https://gamma-api.polymarket.com`"
-    - "Endpoints: `/events`, `/events/slug/:slug`, `/markets`, `/markets/slug/:slug`, `/search`"
-    - "aligned with Gamma API usage as in PolyEdge"
-    - "Events: title, total volume, list of markets with Yes price, event link."
-    - "Markets: question, Yes/No prices, volume, end date, resolution source when present, market link."
-    """
-
-    sender: str
     args: list[Any]
     kwargs: dict[str, Any]
 
@@ -134,9 +107,8 @@ def policy_read_only(func):
     - "This is read-only."
     - "Trading requires wallet authentication (not implemented)."
 
-    Rules:
-    - The skill supports querying and reading market/event data.
-    - Trading behavior is not implemented in this skill.
+    Stage 3 will convert this into a canonical predicate or structural
+    constraint inside action bodies.
     """
 
     return func
@@ -148,8 +120,8 @@ def policy_no_auth_required_for_reading(func):
     - "Uses the public Gamma API (no auth required for reading), same surface as PolyEdge:"
     - "Uses the public Gamma API (no auth required for reading)"
 
-    Rules:
-    - Preserve the document wording that reading uses a public API without auth.
+    Stage 3 will convert this into a canonical predicate or structural
+    constraint inside action bodies.
     """
 
     return func
@@ -157,58 +129,35 @@ def policy_no_auth_required_for_reading(func):
 
 class RoughSkillContract:
     """
-    Rough contract skeleton derived from the inlined skill document.
+    Rough contract for noreplyboter/better-polymarket.
 
-    Rules:
-    - Add document-grounded globals, constants, actions, messages, and policy
-      decorators.
-    - Keep this file as a declarative contract view, not an implementation.
-    - Each element should carry related text showing why it exists.
+    Structure:
+      - Class-level attributes hold document-grounded globals and constants.
+      - `action_*` methods represent externally visible behaviors.
+      - `policy_*` decorators capture document-stated constraints; Stage 3
+        converts them into canonical predicates.
     """
 
     GAMMA_API_BASE_URL: Any
-    """
-    Related text:
-    - "Uses the public Gamma API (no auth required for reading), same surface as PolyEdge:"
-    - "Base URL: `https://gamma-api.polymarket.com`"
-    """
+    """Related text: "Base URL: `https://gamma-api.polymarket.com`" """
 
     SUPPORTED_ENDPOINTS: Any
-    """
-    Related text:
-    - "Endpoints: `/events`, `/events/slug/:slug`, `/markets`, `/markets/slug/:slug`, `/search`"
-    """
+    """Related text: "Endpoints: `/events`, `/events/slug/:slug`, `/markets`, `/markets/slug/:slug`, `/search`" """
 
     SUPPORTED_PARAMS: Any
-    """
-    Related text:
-    - "Params: `limit`, `offset`, `order`, `ascending`, `closed`, `active`"
-    """
+    """Related text: "Params: `limit`, `offset`, `order`, `ascending`, `closed`, `active`" """
 
     OUTPUT_EVENT_FIELDS: Any
-    """
-    Related text:
-    - "Events: title, total volume, list of markets with Yes price, event link."
-    """
+    """Related text: "Events: title, total volume, list of markets with Yes price, event link." """
 
     OUTPUT_MARKET_FIELDS: Any
-    """
-    Related text:
-    - "Markets: question, Yes/No prices, volume, end date, resolution source when present, market link."
-    - "markets command: same as single market format, ordered by volume (or specified order)."
-    """
+    """Related text: "Markets: question, Yes/No prices, volume, end date, resolution source when present, market link." """
 
     DOCS_URL: Any
-    """
-    Related text:
-    - "Docs: https://docs.polymarket.com"
-    """
+    """Related text: "Docs: https://docs.polymarket.com" """
 
     HOMEPAGE_URL: Any
-    """
-    Related text:
-    - "homepage: https://polymarket.com"
-    """
+    """Related text: "homepage: https://polymarket.com" """
 
     SKILL_SCRIPT_PATH_TEMPLATE: Any
     """
@@ -223,7 +172,7 @@ class RoughSkillContract:
 
     @policy_read_only
     @policy_no_auth_required_for_reading
-    def get_trending_events(self, message: TrendingEventsRequest) -> None:
+    def action_get_trending_events(self, message: TrendingEventsRequest) -> None:
         """
         Related text:
         - "Trending/active events (by 24h volume)"
@@ -243,7 +192,7 @@ class RoughSkillContract:
 
     @policy_read_only
     @policy_no_auth_required_for_reading
-    def search_markets(self, message: SearchMarketsRequest) -> None:
+    def action_search_markets(self, message: SearchMarketsRequest) -> None:
         """
         Related text:
         - "Search markets"
@@ -263,7 +212,7 @@ class RoughSkillContract:
 
     @policy_read_only
     @policy_no_auth_required_for_reading
-    def get_event_by_slug(self, message: EventBySlugRequest) -> None:
+    def action_get_event_by_slug(self, message: EventBySlugRequest) -> None:
         """
         Related text:
         - "Get specific event by slug (event = group of markets)"
@@ -280,7 +229,7 @@ class RoughSkillContract:
 
     @policy_read_only
     @policy_no_auth_required_for_reading
-    def get_market_by_slug(self, message: MarketBySlugRequest) -> None:
+    def action_get_market_by_slug(self, message: MarketBySlugRequest) -> None:
         """
         Related text:
         - "Get single market by slug (one binary market; polymarket.com/market/xxx)"
@@ -301,7 +250,7 @@ class RoughSkillContract:
 
     @policy_read_only
     @policy_no_auth_required_for_reading
-    def list_markets(self, message: ListMarketsRequest) -> None:
+    def action_list_markets(self, message: ListMarketsRequest) -> None:
         """
         Related text:
         - "List active markets (by volume; like PolyEdge FetchMarkets)"
@@ -323,7 +272,7 @@ class RoughSkillContract:
 
     @policy_read_only
     @policy_no_auth_required_for_reading
-    def get_markets_by_category(self, message: CategoryMarketsRequest) -> None:
+    def action_get_markets_by_category(self, message: CategoryMarketsRequest) -> None:
         """
         Related text:
         - "Get markets by category"

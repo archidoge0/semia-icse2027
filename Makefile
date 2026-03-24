@@ -4,6 +4,7 @@
        label-virustotal label-github-issues \
        sandbox-start sandbox-stop sandbox-restart sandbox-status sandbox-validate sandbox-runner sandbox-clean-error-logs sandbox-export-csv-from-logs \
        audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
+       clean-stage1 clean-stage2 clean-stage3 clean-stage4 clean-all \
        agg-benchmark-root agg-benchmark-github-issues-comp benchmark-pipeline
 
 help:
@@ -118,6 +119,26 @@ audit-all:
 
 audit-clawnads:
 	uv run semia-audit run --stage all --skill 4ormund/clawnads -v
+
+# Clean targets accept either:
+# - SKILL=owner/slug  (clean a single skill)
+# - SCOPE=scope/dev_dataset.scope  (clean all skills in the scope)
+AUDIT_CLEAN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL))) $(if $(VERBOSE),-v)
+
+clean-stage1:
+	uv run semia-audit clean --stage 1 $(AUDIT_CLEAN_ARGS)
+
+clean-stage2:
+	uv run semia-audit clean --stage 2 $(AUDIT_CLEAN_ARGS)
+
+clean-stage3:
+	uv run semia-audit clean --stage 3 $(AUDIT_CLEAN_ARGS)
+
+clean-stage4:
+	uv run semia-audit clean --stage 4 $(AUDIT_CLEAN_ARGS)
+
+clean-all:
+	uv run semia-audit clean --stage all $(AUDIT_CLEAN_ARGS)
 
 # ── Benchmark Aggregation ────────────────────────────────────────────
 

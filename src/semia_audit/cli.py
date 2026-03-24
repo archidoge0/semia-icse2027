@@ -38,6 +38,16 @@ def _derive_run_id(skill: str | None, scope_path: str) -> str:
     return Path(scope_path).stem
 
 
+def _resolve_skills(skill: str | None, scope_path: str) -> list[str]:
+    """Return list of owner/slug ids from --skill or --scope."""
+    if skill:
+        return [skill]
+    path = Path(scope_path)
+    if not path.exists():
+        raise FileNotFoundError(f"Scope file not found: {path}")
+    return [ln.strip() for ln in path.read_text().splitlines() if ln.strip()]
+
+
 def _clean_stage(stage: int, skill_id: str, run_dir: Path, verbose: bool) -> None:
     """Remove output files for a single stage and skill."""
     owner, _, slug = skill_id.partition("/")
@@ -89,22 +99,18 @@ def main() -> None:
 
     clean_p = sub.add_parser(
         "clean",
-        help="Remove output files for given stage(s) and skill (inverse of run)",
+        help="Remove output files for given stage(s) and skill/scope (inverse of run)",
     )
     clean_p.add_argument(
         "--stage",
         required=True,
         help="Stage number (1-4) or 'all'",
     )
-    clean_p.add_argument(
-        "--skill",
-        required=True,
-        help="Skill id (owner/slug), e.g. 4ormund/clawnads",
-    )
+    clean_p.add_argument("--skill", help="Single skill id (owner/slug)")
     clean_p.add_argument(
         "--scope",
         default="scope/dev_dataset.scope",
-        help="Scope file used during run (determines run directory)",
+        help="Scope file (one owner/slug per line)",
     )
     clean_p.add_argument("-v", "--verbose", action="store_true")
 
@@ -121,12 +127,15 @@ def main() -> None:
         )
     elif args.command == "clean":
         stages = _parse_stage_spec(args.stage)
+        skill_ids = _resolve_skills(args.skill, args.scope)
         run_id = _derive_run_id(args.skill, args.scope)
         run_dir = OUTPUT_ROOT / run_id
-        for s in stages:
-            _clean_stage(s, args.skill, run_dir, args.verbose)
+        for sid in skill_ids:
+            for s in stages:
+                _clean_stage(s, sid, run_dir, args.verbose)
         if args.verbose:
-            print(f"Clean: removed outputs for stages {stages} ({args.skill}) in {run_dir}")
+            label = args.skill or args.scope
+            print(f"Clean: removed stage {stages} outputs for {len(skill_ids)} skill(s) ({label}) in {run_dir}")
     else:
         parser.print_help()
         sys.exit(1)

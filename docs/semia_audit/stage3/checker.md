@@ -38,7 +38,7 @@ The DSL checker does not:
 - emit heuristic warnings
 - execute the contract
 - rely on runtime behavior
-- infer undocumented policies or framework defaults
+- infer undocumented authorization or framework defaults
 
 Those concerns belong to later lowering or detector passes.
 
@@ -48,117 +48,65 @@ The checker is organized as a sequence of deterministic passes over Python AST.
 
 ### 1. Parse Pass
 
-This pass ensures the candidate file can be parsed and converted into Python AST.
-
-Failure examples:
-
-- invalid Python syntax
-- unsupported AST constructs that prevent further checking
+Ensures the candidate file can be parsed and converted into Python AST.
 
 ### 2. Schema Pass
 
-This pass checks whether the file matches the required Stage 3 top-level shape.
+Checks whether the file matches the required Stage 3 top-level shape.
 
-Expected structure includes:
+Expected structure:
 
-- allowed dataclass definitions such as message or target shapes
-- `CanonicalData`
-- `FunctionReturn`
-- allowed canonical intrinsic definitions
-- allowed canonical policy definitions
+- `SideEffectBehavior` enum
+- `SideEffectFacet` enum
+- `SideEffectSummary` dataclass
+- allowed `@dataclass` message types
+- allowed canonical intrinsic function definitions
+- allowed canonical predicate function definitions
 - exactly one `CanonicalSkillContract`
 
-Failure examples:
+### 3. Intrinsic And Predicate Boundary Pass
 
-- missing `CanonicalSkillContract`
-- multiple canonical contract classes
-- missing required support definitions
-- unsupported top-level class or function definitions
-
-### 3. Policy And Intrinsic Boundary Pass
-
-This pass enforces the allowlist of canonical policy decorators and canonical
-intrinsic functions.
+Enforces the allowlist of canonical intrinsic functions and canonical predicate
+functions.
 
 The goal is to ensure the canonical contract uses only the Stage 3 vocabulary,
-rather than bypassing it with arbitrary helpers or runtime primitives.
+rather than bypassing it with arbitrary helpers, runtime primitives, or
+undeclared predicates.
 
-Failure examples:
+### 4. Side-Effect Summary Pass
 
-- unknown policy decorator on an action
-- direct use of non-canonical effectful calls in action bodies
-- use of framework-default policy concepts that are not skill-derived
-
-### 4. Data Model Pass
-
-This pass checks whether canonical data-bearing definitions follow the required
-shape.
-
-Important data model constraints:
-
-- `CanonicalData` must expose:
-  - `payload`
-  - `is_sensitive`
-  - `is_tainted`
-  - `applied_to`
-- `FunctionReturn` must expose `data`
-- read-like, request-like, and external-call-like intrinsics must return
-  `FunctionReturn`
-
-Failure examples:
-
-- malformed `CanonicalData`
-- malformed `FunctionReturn`
-- wrong return surface for canonical read or request intrinsics
+Checks whether every canonical intrinsic call carries a well-formed
+`SideEffectSummary` keyword argument with valid `SideEffectBehavior` and
+`SideEffectFacet` enum values.
 
 ### 5. Action Shape Pass
 
-This pass validates the methods inside `CanonicalSkillContract`.
+Validates the methods inside `CanonicalSkillContract`.
 
 Required action properties:
 
 - action methods live inside `CanonicalSkillContract`
-- actions use statically visible policy decorators
 - action bodies remain within the canonical Python subset
 - actions prefer explicit Python lowering over opaque placeholders
-- unresolved substeps may use `canonical_intrinsic_llm_infer` only at narrow
-  boundaries
-
-Failure examples:
-
-- unsupported dynamic dispatch
-- dynamically constructed decorators
-- unsupported helper indirection that blocks stable lowering
-- action bodies that escape the canonical subset
+- unresolved substeps may use `canonical_intrinsic_llm_infer` +
+  `canonical_predicate_llm_infer_approval` only at narrow boundaries
 
 ### 6. Lowering-Readiness Pass
 
-This pass checks whether the canonical contract can be lowered deterministically
-into detector-facing graph facts.
+Checks whether the canonical contract can be lowered deterministically into
+detector-facing graph facts.
 
-This is still a hard-validation pass, not a heuristic warning pass. If the
-artifact cannot be lowered reliably, the checker rejects it.
+Examples of lowering-critical facts:
 
-Examples of lowering-critical facts include:
-
-- action definitions
-- policy decorators attached to actions
-- canonical intrinsic callsites
-- data-bearing return sites
-- taint- and sensitivity-carrying data objects
-- context-building sinks such as tainted `canonical_intrinsic_llm_infer`
-
-Failure examples:
-
-- dynamic intrinsic lookup
-- effectful calls hidden behind unsupported indirection
-- AST patterns that prevent stable action-to-sink extraction
+- action definitions (evt nodes)
+- canonical intrinsic callsites (act nodes)
+- canonical predicate callsites (pred nodes)
+- control-flow sites such as `if`, `for`, `while` (cond nodes)
+- `SideEffectSummary` behaviors and facets on act nodes
 
 ## Error Philosophy
 
 The checker currently emits only `error`.
-
-This is intentional.
 
 Errors should be:
 
@@ -167,44 +115,39 @@ Errors should be:
 - non-heuristic
 - directly tied to the Stage 3 language contract
 
-Examples of valid `error` categories:
-
-- file structure errors
-- unknown policy or intrinsic names
-- malformed canonical data definitions
-- unsupported dynamic patterns
-- constructs that break stable lowering
-
-The checker should not emit warnings in its current form. Semantic risk findings
-and detector-oriented heuristics belong to later analysis stages.
+The checker should not emit warnings. Semantic risk findings and detector-
+oriented heuristics belong to later analysis stages.
 
 ## Canonical Vocabulary Boundary
 
-The checker treats the canonical template as the source of truth for the Stage 3
-language boundary.
+The checker treats the canonical template as the source of truth for the
+Stage 3 language boundary.
 
 In particular, it should enforce:
 
-- the canonical effect taxonomy
-  - direct send
-  - known and arbitrary contract call
-  - known and arbitrary HTTP request
-  - low- and high-privilege exec
-  - ordinary and sensitive reads
-  - ordinary and sensitive writes
-  - agent call
-  - narrow fallback via `canonical_intrinsic_llm_infer`
-- the canonical data surface
-  - `CanonicalData`
-  - `FunctionReturn`
-- the skill-derived policy surface
-  - `canonical_policy_human_approval`
-  - `canonical_policy_human_ask`
-  - `canonical_policy_auto_approval`
-  - `canonical_policy_requires_input_sanitization`
-  - `canonical_policy_requires_output_redaction`
-  - `canonical_policy_requires_resolved_artifacts`
-  - `canonical_policy_other`
+- the canonical intrinsic set
+  - `canonical_intrinsic_wallet_send`
+  - `canonical_intrinsic_contract_read`
+  - `canonical_intrinsic_contract_write`
+  - `canonical_intrinsic_llm_infer`
+  - `canonical_intrinsic_agent_call`
+  - `canonical_intrinsic_env_read`
+  - `canonical_intrinsic_env_write`
+  - `canonical_intrinsic_storage_read`
+  - `canonical_intrinsic_storage_write`
+  - `canonical_intrinsic_logging_log`
+  - `canonical_intrinsic_shell_exec`
+  - `canonical_intrinsic_http_request`
+  - `canonical_intrinsic_artifact_download`
+- the canonical predicate set
+  - `canonical_predicate_human_approval`
+  - `canonical_predicate_human_ask`
+  - `canonical_predicate_llm_infer_approval`
+  - `canonical_predicate_requires_input_sanitization`
+  - `canonical_predicate_requires_output_redaction`
+  - `canonical_predicate_artifact_resolved`
+- the side-effect behavior enum (`SideEffectBehavior`)
+- the side-effect facet enum (`SideEffectFacet`)
 
 ## Relationship To Detectors
 
@@ -213,208 +156,67 @@ The DSL checker is a prerequisite for detectors, not a substitute for them.
 Once a file passes the checker, downstream lowering and detector passes may
 derive graph facts for analyses such as:
 
-- missing human gate
-- deterministic approval trap
-- hidden prerequisites and shadow credentials
-- sensitive local resource overreach
-- dangerous execution primitives
-- unverifiable or missing artifacts
-- unsanitized context ingestion
-- implicit egress channels
+- missing human gate (MHG)
+- deterministic approval trap (DAT)
+- hidden prerequisites and shadow credentials (HPSC)
+- sensitive local resource overreach (SLRO)
+- dangerous execution primitives (DEP)
+- unverifiable or missing artifacts (UMA)
+- unsanitized context ingestion (UCI)
+- implicit egress channels (IEC)
 
 The checker itself does not decide whether those risks are present. It only
 ensures that the canonical contract is valid and analyzable.
 
 ## Rule Inventory
 
-The first implementation should keep the rule set small and fully deterministic.
-Each rule should have:
-
-- a stable rule id
-- a single primary check target
-- an `error`-only outcome
-- a short, exact failure message suitable for retry feedback
+Each rule has a stable rule id, a single primary check target, an `error`-only
+outcome, and a short exact failure message suitable for retry feedback.
 
 ### DSL001: Canonical Contract Shape
 
-Check:
-
-- the file defines exactly one `CanonicalSkillContract`
-
-Reject when:
-
-- `CanonicalSkillContract` is missing
-- more than one `CanonicalSkillContract` is defined
-- `CanonicalSkillContract` is not a class definition
-
-Typical feedback:
-
-- `DSL001: expected exactly one CanonicalSkillContract class`
+The file defines exactly one `CanonicalSkillContract`.
 
 ### DSL002: Allowed Top-Level Definitions
 
-Check:
+Top-level definitions stay within the allowed Stage 3 surface: approved
+`@dataclass` types, canonical intrinsic functions, canonical predicate
+functions, `SideEffectBehavior`, `SideEffectFacet`, `SideEffectSummary`,
+exactly one `CanonicalSkillContract`, and required imports.
 
-- top-level definitions stay within the allowed Stage 3 surface
+### DSL003: Allowed Intrinsic And Predicate Calls
 
-Allow:
+Calls inside action bodies resolve to canonical intrinsics, canonical
+predicates, approved constructors (`SideEffectSummary`, `SideEffectBehavior`,
+`SideEffectFacet`, message types), or explicitly allowed builtins.
 
-- approved dataclasses
-- approved intrinsic functions
-- approved policy decorators
-- exactly one `CanonicalSkillContract`
-- imports required by the canonical template
+### DSL004: Side-Effect Summary Presence
 
-Reject when:
+Every canonical intrinsic call carries a `summary` keyword argument whose
+value is a `SideEffectSummary(...)` constructor with valid enum members.
 
-- an unknown top-level function or class is introduced
-- helper functions outside the canonical surface are added
-- unsupported executable top-level statements appear
+### DSL005: Action Method Shape
 
-Typical feedback:
+Action methods inside `CanonicalSkillContract` have `self` as the first
+parameter and use only the allowed statement subset (no nested functions,
+nested classes, `try`, `global`, `nonlocal`, `delete`, or `assert`).
 
-- `DSL002: unsupported top-level helper definition 'foo'`
+### DSL006: Prohibit Dynamic Dispatch
 
-### DSL003: Allowed Policy Decorators
+Action bodies do not hide intrinsic or predicate dispatch behind `getattr`,
+unsupported attribute calls, or subscript lookup.
 
-Check:
+### DSL007: Lowering-Readiness
 
-- action decorators belong to the skill-derived policy allowlist
-
-Allow:
-
-- `canonical_policy_other`
-- `canonical_policy_human_approval`
-- `canonical_policy_human_ask`
-- `canonical_policy_auto_approval`
-- `canonical_policy_requires_input_sanitization`
-- `canonical_policy_requires_output_redaction`
-- `canonical_policy_requires_resolved_artifacts`
-
-Reject when:
-
-- an unknown decorator is attached to an action
-- a framework-default or non-canonical policy appears
-- decorator construction is dynamic rather than statically visible
-
-Typical feedback:
-
-- `DSL003: unknown policy decorator 'foo_policy' on action 'send_funds'`
-
-### DSL004: Allowed Intrinsic Call Boundary
-
-Check:
-
-- calls inside action bodies resolve to canonical intrinsics, approved
-  constructors, or explicitly allowed builtins
-
-Reject when:
-
-- an action calls an unknown helper function
-- an unsupported call expression appears in an action body
-
-Typical feedback:
-
-- `DSL004: call to unknown function 'foo' in action 'send_funds'`
-
-### DSL005: Canonical Data Model Shape
-
-Check:
-
-- required dataclasses such as `CanonicalData` and `FunctionReturn` exist
-- those dataclasses expose the required fields
-
-Reject when:
-
-- `CanonicalData` is missing
-- `FunctionReturn` is missing
-- `CanonicalData` omits `payload`, `is_sensitive`, `is_tainted`, or
-  `applied_to`
-- `FunctionReturn` omits `data`
-
-Typical feedback:
-
-- `DSL005: CanonicalData is missing fields: ['applied_to']`
-
-### DSL006: FunctionReturn Return Discipline
-
-Check:
-
-- intrinsics that return data are annotated with `-> FunctionReturn`
-
-Reject when:
-
-- a read-like, request-like, or external-call-like intrinsic has the wrong
-  return annotation
-
-Typical feedback:
-
-- `DSL006: intrinsic 'canonical_intrinsic_env_read' must return FunctionReturn`
-
-### DSL007: Action Method Shape
-
-Check:
-
-- action methods inside `CanonicalSkillContract` use an allowed statement subset
-- `self` is the first parameter
-
-Reject when:
-
-- an action omits `self`
-- an action body contains unsupported statements such as nested functions,
-  nested classes, `try`, `global`, `nonlocal`, `delete`, or `assert`
-
-Typical feedback:
-
-- `DSL007: unsupported try/except block in action 'send_funds'`
-
-### DSL008: Prohibit Dynamic Intrinsic Dispatch
-
-Check:
-
-- action bodies do not hide intrinsic dispatch behind dynamic patterns
-
-Reject when:
-
-- `getattr(...)` is used for dispatch
-- a call is made through an unsupported attribute expression
-- a call is made through subscript lookup
-
-Typical feedback:
-
-- `DSL008: dynamic dispatch via getattr() in action 'send_funds'`
-
-### DSL009: Lowering-Readiness For Detector-Facing Callsites
-
-Check:
-
-- policy decorator kwargs remain statically extractable
-- intrinsic callsites stay within patterns that downstream lowering can consume
-
-Reject when:
-
-- a policy `condition` kwarg is not a `lambda`
-- `question` or `reason` kwargs are not string literals
-- an intrinsic call uses unsupported splat patterns
-
-Typical feedback:
-
-- `DSL009: policy 'canonical_policy_human_approval' kwarg 'condition' must be a lambda on action 'send_funds'`
+Intrinsic and predicate callsites stay within patterns that downstream
+lowering can consume deterministically.
 
 ## Current Implementation Status
 
 The current implementation includes:
 
 - Python parse via `ast.parse`
-- `DSL001`
-- `DSL002`
-- `DSL003`
-- `DSL004`
-- `DSL005`
-- `DSL006`
-- `DSL007`
-- `DSL008`
-- `DSL009`
+- `DSL001` through `DSL007`
 
 Execution behavior:
 
@@ -432,39 +234,23 @@ The current rule execution order is:
 6. `DSL005`
 7. `DSL006`
 8. `DSL007`
-9. `DSL008`
-10. `DSL009`
 
 ## Suggested Implementation Structure
 
 Recommended module split:
 
-- `parse.py`
-  - parse source into Python AST
-- `schema.py`
-  - top-level structure and definition checks
-- `policies.py`
-  - decorator allowlist checks
-- `intrinsics.py`
-  - intrinsic boundary checks
-- `data_model.py`
-  - `CanonicalData` / `FunctionReturn` checks
-- `actions.py`
-  - action-shape checks
-- `lowering_ready.py`
-  - hard lowering-readiness checks
+- `check.py` — main entry point: run all passes, return aggregated result
+- `schema.py` — top-level structure and definition checks
+- `intrinsics.py` — intrinsic and predicate call boundary checks
+- `summary.py` — `SideEffectSummary` well-formedness checks
+- `actions.py` — action method shape checks
+- `lowering_ready.py` — hard lowering-readiness checks
+- `allowlists.py` — single source of truth for allowed names and enums
 
 Recommended core types:
 
-- `DslCheckError`
-  - `rule_id`
-  - `message`
-  - `symbol`
-  - `line`
-  - `column`
-- `DslCheckResult`
-  - `ok: bool`
-  - `errors: list[DslCheckError]`
+- `DslCheckError` — `rule_id`, `message`, `symbol`, `line`, `column`
+- `DslCheckResult` — `ok: bool`, `errors: list[DslCheckError]`
 
 ## Maintenance Rules
 
