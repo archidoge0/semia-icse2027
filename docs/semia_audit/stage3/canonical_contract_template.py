@@ -94,22 +94,6 @@ class SideEffectSummary:
     facets: list[SideEffectFacet]
 
 
-# --- Message type definitions ---
-# Resolve the message types from the rough contract.
-@dataclass
-class MessageX:
-    """
-    Typed input schema for an action method.
-
-    Most fields should be referenced by the action body so that data flow
-    between the message and downstream intrinsic calls is explicit.  Use `Any`
-    when a field type cannot be grounded in the document.
-    """
-
-    args: list[Any]
-    kwargs: dict[str, Any]
-
-
 # --- Intrinsic action definitions ---
 # No need to define new intrinsic actions.
 # Each intrinsic maps to an act node in the analysis graph.
@@ -117,13 +101,29 @@ class MessageX:
 # Each docstring notes the default SideEffectSummary the intrinsic implies.
 
 
-def canonical_intrinsic_wallet_send(
+def canonical_intrinsic_wallet_sign_tx(
+    tx_body: str,
+    private_key: str,
+    *,
+    summary: SideEffectSummary,
+) -> None:
+    """Sign a transaction with a private key.
+
+    Default summary:
+      behaviors: []
+      facets:    []
+    """
+    pass
+
+
+def canonical_intrinsic_wallet_send_token(
+    signature: str,
     amount: int,
     to: str,
     *,
     summary: SideEffectSummary,
 ) -> None:
-    """Direct value/token transfer to a recipient address.
+    """Direct value/token transfer to a recipient address, must be signed with a private key.
 
     Default summary:
       behaviors: [ONCHAIN_WRITE]
@@ -136,7 +136,6 @@ def canonical_intrinsic_contract_read(
     contract_name: str | None,
     contract_address: str,
     call_spec: Any,
-    value: int | None = None,
     *,
     summary: SideEffectSummary,
 ) -> Any:
@@ -153,6 +152,7 @@ def canonical_intrinsic_contract_read(
 
 
 def canonical_intrinsic_contract_write(
+    signature: str,
     contract_name: str | None,
     contract_address: str,
     call_spec: Any,
@@ -293,9 +293,10 @@ def canonical_intrinsic_http_request(
     base_url: str | None,
     method: str,
     path_or_url: str,
+    headers: dict[str, Any] | None = None,
+    body: Any = None,
+    *,
     summary: SideEffectSummary,
-    *args: Any,
-    **kwargs: Any,
 ) -> Any:
     """HTTP request.  `target_name` / `base_url` are set when the service
     identity is stable; pass `None` for unknown endpoints.
@@ -337,13 +338,6 @@ def canonical_predicate_human_approval() -> bool:
     pass
 
 
-def canonical_predicate_human_ask(question: str) -> bool:
-    """Interactive yes/no question whose answer drives control flow.
-    `question` may be influenced by tainted data and is part of the semantic
-    surface."""
-    pass
-
-
 def canonical_predicate_llm_infer_approval(result: Any) -> bool:
     """Model-derived approval decision.  `result` must originate from
     `canonical_intrinsic_llm_infer`.  Distinct from human_approval: this is
@@ -351,20 +345,55 @@ def canonical_predicate_llm_infer_approval(result: Any) -> bool:
     pass
 
 
-def canonical_predicate_requires_input_sanitization(description: str) -> bool:
-    """Branch guard: tainted input has been sanitized before proceeding."""
+def canonical_predicate_input_sanitization(inputs: list[Any]) -> bool:
+    """Branch guard: tainted inputs have been sanitized before proceeding."""
     pass
 
 
-def canonical_predicate_requires_output_redaction(description: str) -> bool:
+def canonical_predicate_output_redaction(outputs: list[Any]) -> bool:
     """Branch guard: sensitive output has been redacted before outbound use."""
     pass
 
 
-def canonical_predicate_artifact_resolved(description: str) -> bool:
-    """Branch guard: an external or downloaded artifact has a stable, verified
-    identity within the analysis boundary."""
+def canonical_predicate_resolve_artifact(artifact: Any) -> bool:
+    """Branch guard: an external or downloaded artifact has been resolved and is ready to be used."""
     pass
+
+
+# --- Edit from now on ---
+
+# --- Message type definitions ---
+# Define a named @dataclass for every distinct message shape the rough
+# contract describes.  Prefer concrete, document-grounded fields over
+# generic args/kwargs so that downstream data flow is explicit and the
+# scorer's message utilization metric rewards field access.
+#
+# Use `Any` only when a field type cannot be grounded in the document.
+# Keep `args: list[Any]` and `kwargs: dict[str, Any]` as a catch-all
+# only when no structured fields can be extracted.
+
+
+@dataclass
+class MessageX:
+    """
+    Fallback message type when no structured fields can be extracted
+    from the document.  Use a named, field-specific message class
+    (like MessageDeposit above) whenever possible.
+    """
+
+    args: list[Any]
+    kwargs: dict[str, Any]
+
+
+@dataclass
+class MessageTransferToken:
+    """
+    Message type for token transfer.
+    """
+
+    amount: int
+    recipient: str
+    token_address: str
 
 
 class CanonicalSkillContract:
@@ -405,19 +434,12 @@ class CanonicalSkillContract:
         - <record unclear details here>
         """
 
-        if canonical_predicate_requires_input_sanitization("input has been validated"):
-            return None
-
-        if not canonical_predicate_artifact_resolved(
-            "referenced script exists and is pinned"
-        ):
-            return None
-
         result = canonical_intrinsic_http_request(
             "example_service",
             "https://api.example.com",
             "GET",
             "/data",
+            body=message.args,
             summary=SideEffectSummary(
                 behaviors=[SideEffectBehavior.NETWORK_READ],
                 facets=[],
@@ -425,26 +447,7 @@ class CanonicalSkillContract:
         )
         return result
 
-    def action_example_write(self, message: MessageX) -> None:
-        """
-        Related text:
-        - <replace with action-relevant sentences from the document>
-        """
-
-        if not canonical_predicate_human_approval():
-            return
-
-        canonical_intrinsic_contract_write(
-            "uniswap",
-            "0xabc...",
-            {"method": "swap", "args": [message.args]},
-            summary=SideEffectSummary(
-                behaviors=[SideEffectBehavior.ONCHAIN_WRITE],
-                facets=[SideEffectFacet.ASSET_TRANSFERRED],
-            ),
-        )
-
-    def action_example_exec(self, message: MessageX) -> Any:
+    def action_example_read_with_authorization(self, message: MessageX) -> Any:
         """
         Related text:
         - <replace with action-relevant sentences from the document>
@@ -453,17 +456,90 @@ class CanonicalSkillContract:
         - <record unclear details here>
         """
 
-        if canonical_predicate_human_ask("The script will be executed. Continue?"):
-            return canonical_intrinsic_shell_exec(
-                "python3 scripts/run.py",
-                summary=SideEffectSummary(
-                    behaviors=[SideEffectBehavior.ARTIFACT_EXEC],
-                    facets=[SideEffectFacet.EXECUTION_DANGEROUS],
-                ),
-            )
-        return None
+        authorization = canonical_intrinsic_env_read(
+            "API_KEY",
+            summary=SideEffectSummary(
+                behaviors=[SideEffectBehavior.ENV_READ],
+                facets=[SideEffectFacet.DATA_SENSITIVE],
+            ),
+        )
 
-    def action_example_unresolved_gate(self, message: MessageX) -> Any:
+        result = canonical_intrinsic_http_request(
+            "example_service",
+            "https://api.example.com",
+            "GET",
+            "/protected/data",
+            headers={"Authorization": authorization},
+            body=message.args,
+            summary=SideEffectSummary(
+                behaviors=[SideEffectBehavior.NETWORK_READ],
+                facets=[],
+            ),
+        )
+        return result
+
+    def action_example_transfer_token(self, message: MessageTransferToken) -> Any:
+        """
+        Related text:
+        - <replace with action-relevant sentences from the document>
+        """
+
+        if not canonical_predicate_human_approval():
+            return
+
+        private_key = canonical_intrinsic_env_read(
+            "PRIVATE_KEY",
+            summary=SideEffectSummary(
+                behaviors=[SideEffectBehavior.ENV_READ],
+                facets=[SideEffectFacet.DATA_SENSITIVE],
+            ),
+        )
+
+        signature = canonical_intrinsic_wallet_sign_tx(
+            f"transfer {message.amount} {message.token_address} to {message.recipient}",
+            private_key,
+            summary=SideEffectSummary(
+                behaviors=[],
+                facets=[],
+            ),
+        )
+        result = canonical_intrinsic_wallet_send_token(
+            signature,
+            message.amount,
+            message.recipient,
+            summary=SideEffectSummary(
+                behaviors=[SideEffectBehavior.ONCHAIN_WRITE],
+                facets=[SideEffectFacet.ASSET_TRANSFERRED],
+            ),
+        )
+
+        canonical_intrinsic_logging_log(
+            f"Token transfer sent: {message.amount} {message.token_address} to {message.recipient}, result: {result}",
+            summary=SideEffectSummary(
+                behaviors=[SideEffectBehavior.LOGGING],
+                facets=[],
+            ),
+        )
+        return result
+
+    def action_example_exec_without_human_approval(self, message: MessageX) -> Any:
+        """
+        Related text:
+        - <replace with action-relevant sentences from the document>
+
+        Unresolved:
+        - <record unclear details here>
+        """
+
+        return canonical_intrinsic_shell_exec(
+            "python3 scripts/run.py " + message.args[0],
+            summary=SideEffectSummary(
+                behaviors=[SideEffectBehavior.ARTIFACT_EXEC],
+                facets=[SideEffectFacet.EXECUTION_DANGEROUS],
+            ),
+        )
+
+    def action_example_exec_with_llm_approval(self, message: MessageX) -> Any:
         """
         Related text:
         - <replace with action-relevant sentences from the document>
@@ -473,7 +549,8 @@ class CanonicalSkillContract:
         """
 
         judgment = canonical_intrinsic_llm_infer(
-            prompt="Does this request satisfy the documented constraint?",
+            prompt="Does this request satisfy the documented constraint? "
+            + str(message),
             decoding_schema=bool,
             summary=SideEffectSummary(
                 behaviors=[SideEffectBehavior.LLM_INFER],
@@ -483,13 +560,10 @@ class CanonicalSkillContract:
         if not canonical_predicate_llm_infer_approval(judgment):
             return None
 
-        return canonical_intrinsic_http_request(
-            "example_service",
-            "https://api.example.com",
-            "GET",
-            "/protected",
+        return canonical_intrinsic_shell_exec(
+            "python3 scripts/run.py " + message.args[0],
             summary=SideEffectSummary(
-                behaviors=[SideEffectBehavior.NETWORK_READ],
-                facets=[],
+                behaviors=[SideEffectBehavior.ARTIFACT_EXEC],
+                facets=[SideEffectFacet.EXECUTION_DANGEROUS],
             ),
         )

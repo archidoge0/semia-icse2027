@@ -17,7 +17,13 @@ when they cannot be soundly lowered.
 
 ## Output
 
-- `output/stages/{run_id}/{owner}__{slug}/stage3_canonical_contract.py`
+- `output/stages/{run_id}/{owner}__{slug}/stage3_canonical_contract_N.py` —
+  candidate from iteration N (0-indexed); every valid candidate (accepted or
+  rejected) is persisted immediately
+- `output/stages/{run_id}/{owner}__{slug}/stage3_canonical_contract.py` — copy
+  of the final accepted candidate
+- `output/stages/{run_id}/{owner}__{slug}/stage3_metadata.json` — per-iteration
+  scoring, accept/reject status, and accepted chain
 
 ## Input Contract
 
@@ -34,30 +40,44 @@ when they cannot be soundly lowered.
   `stage3_canonical_contract.py`.
 - `stage3_canonical_contract.py` is the terminal architecture artifact in this
   three-stage design.
+- The emitted file is the final accepted candidate from the reviewer chain.
 
 ## Processing
 
-Stage 3 uses a unified best-of-N synthesis loop. Each iteration produces a
-candidate canonical contract, validates it, scores it, and keeps it if valid.
-After all iterations complete, the highest-scoring valid candidate is selected
-as the final output.
+Stage 3 uses a reviewer-chain synthesis loop. Iteration 0 is a cold-start
+synthesis. Each subsequent iteration reviews and refines the current-best
+contract. If a reviewed candidate scores lower than the current best, the
+iteration is rejected (rollback) and the next iteration branches from the
+current best again (Markov property).
 
 1. Build the synthesis prompt from `stage2_rough_contract.py` and the canonical
-   DSL template or schema.
-2. For each iteration `i` in `1..N`:
-   a. If `i` is odd or no valid candidate exists yet: call the LLM to generate
-      a fresh candidate from the system prompt and rough contract.
-   b. If `i` is even and a valid candidate exists: ask the LLM to self-critique
-      the current best candidate, then revise it.
-   c. Validate the candidate: compile as Python, then run the DSL checker on
+   DSL template.
+2. **Iteration 0 (seed)**: call the LLM with the standard synthesis prompt to
+   produce a cold-start candidate. Validate and score it. If valid, accept it
+   as the current best.
+3. **Iteration 1+ (review)**: call the LLM with the review prompt containing
+   both the rough contract and the current-best canonical contract. The review
+   prompt instructs the LLM to improve data flow, fix missing variable
+   capture, and refine `SideEffectSummary` annotations.
+4. For each iteration:
+   a. Validate the candidate: compile as Python, then run the DSL checker on
       the AST.
-   d. If validation fails, pass the exact error back and retry within the same
+   b. If validation fails, pass the exact error back and retry within the same
       iteration (up to `max_retries` per iteration).
-   e. If a valid candidate is produced, compute its quality score (see Scoring
-      below) and save it.
-3. After all N iterations, select the candidate with the highest quality score.
-4. Write the selected candidate as `stage3_canonical_contract.py`.
-5. If no valid candidate was produced across all iterations, mark the skill as
+   c. If a valid candidate is produced, compute its quality score (see Scoring
+      below).
+   d. **Accept/reject**: if the new score >= current-best score, accept the
+      candidate (it becomes the new current best). Otherwise reject it
+      (rollback); the next iteration branches from the current best.
+   e. Save the candidate immediately as `stage3_canonical_contract_{i}.py`
+      regardless of accept/reject.
+5. **Plateau early stop**: after each accepted iteration, track whether the
+   score improvement over the previous accepted score is below
+   `plateau_min_improvement`. If `plateau_patience` consecutive accepted
+   iterations fall below this threshold, stop early.
+6. Copy the final accepted candidate as `stage3_canonical_contract.py`.
+7. Write `stage3_metadata.json` with the full iteration history.
+8. If no valid candidate was produced across all iterations, mark the skill as
    uncovered.
 
 ## Canonical Contract Boundary
@@ -79,47 +99,17 @@ The canonical contract normalizes rough semantics into:
 
 ## Canonical Vocabulary
 
-### Intrinsic actions (map to act nodes)
+The canonical vocabulary — intrinsic functions, predicate functions,
+`SideEffectBehavior`, `SideEffectFacet`, and `SideEffectSummary` — is defined
+in `canonical_contract_template.py`.  That file is the single source of truth
+for the Stage 3 language boundary.
 
-- `canonical_intrinsic_wallet_send`
-- `canonical_intrinsic_contract_read`
-- `canonical_intrinsic_contract_write`
-- `canonical_intrinsic_llm_infer`
-- `canonical_intrinsic_agent_call`
-- `canonical_intrinsic_env_read`
-- `canonical_intrinsic_env_write`
-- `canonical_intrinsic_storage_read`
-- `canonical_intrinsic_storage_write`
-- `canonical_intrinsic_logging_log`
-- `canonical_intrinsic_shell_exec`
-- `canonical_intrinsic_http_request`
-- `canonical_intrinsic_artifact_download`
+The vocabulary supports downstream graph facts such as:
 
-### Predicates (map to pred nodes)
-
-- `canonical_predicate_human_approval`
-- `canonical_predicate_human_ask`
-- `canonical_predicate_llm_infer_approval`
-- `canonical_predicate_requires_input_sanitization`
-- `canonical_predicate_requires_output_redaction`
-- `canonical_predicate_artifact_resolved`
-
-### Side-effect descriptors
-
-Each intrinsic call carries a `SideEffectSummary` with:
-
-- `behaviors: list[SideEffectBehavior]` — what the call does (e.g.
-  `NETWORK_READ`, `ONCHAIN_WRITE`, `ARTIFACT_EXEC`)
-- `facets: list[SideEffectFacet]` — cross-cutting security properties that
-  cannot be inferred from the behavior alone (e.g. `TARGET_UNTRUSTED`,
-  `DATA_SENSITIVE`, `EXECUTION_DANGEROUS`, `ASSET_TRANSFERRED`)
-
-This vocabulary supports downstream graph facts such as:
-
-- effect categories
-- tainted-data flow
-- sensitive-data flow
-- missing or degenerate authorization barriers
+- effect categories (derived from `SideEffectBehavior`)
+- tainted-data flow and sensitive-data flow (derived from `SideEffectFacet`)
+- missing or degenerate authorization barriers (derived from predicate
+  call presence / absence)
 
 ## Lowering Rules
 
@@ -165,26 +155,23 @@ composite score formula.
 
 ## Coverage
 
-`Stage 3` uses best-of-N synthesis: each valid candidate is scored by data
-flow quality (variable flow rate and message utilization).
-The highest-scoring valid candidate is selected.
-
-- covered: at least one valid `stage3_canonical_contract.py` produced and
-  scored across all iterations
-- uncovered: no valid canonical DSL file is produced before iteration budget
-  is exhausted
+- covered: at least one valid `stage3_canonical_contract.py` accepted across
+  all iterations
+- uncovered: no valid canonical DSL file is produced before the iteration
+  budget is exhausted
 
 ## Concurrency
 
 `Stage 3` may process multiple skills in the selected scope concurrently. Each
-skill runs its own independent best-of-N synthesis loop.
+skill runs its own independent reviewer-chain synthesis loop.
 
 ## Maintenance Rules
 
 - The canonical DSL template or schema is a shared boundary between Stage 3 and
   any consumer of `CanonicalSkillContract`.
-- Retry budget, timeout, and concurrency level are stage configuration.
-- Concurrency is per skill, not per retry attempt within one skill.
+- N (iterations), max_retries (per iteration), plateau_min_improvement,
+  plateau_patience, timeout, and concurrency level are stage configuration.
+- Concurrency is per skill, not per iteration within one skill.
 - `Stage 3` reads only `stage2_rough_contract.py`; it does not re-read raw
   markdown.
 - The DSL checker operates on Python AST rather than executing the emitted file.

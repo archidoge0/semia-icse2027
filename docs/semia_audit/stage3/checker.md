@@ -42,6 +42,13 @@ The DSL checker does not:
 
 Those concerns belong to later lowering or detector passes.
 
+## Canonical Vocabulary Boundary
+
+The checker treats `canonical_contract_template.py` as the single source of
+truth for the Stage 3 language boundary.  The allowed intrinsic set, predicate
+set, `SideEffectBehavior` enum, and `SideEffectFacet` enum are all defined
+there.  The checker's allowlists must stay synchronized with that file.
+
 ## Checker Architecture
 
 The checker is organized as a sequence of deterministic passes over Python AST.
@@ -56,8 +63,8 @@ Checks whether the file matches the required Stage 3 top-level shape.
 
 Expected structure:
 
-- `SideEffectBehavior` enum
-- `SideEffectFacet` enum
+- `SideEffectBehavior` enum (inherits `str, Enum`)
+- `SideEffectFacet` enum (inherits `str, Enum`)
 - `SideEffectSummary` dataclass
 - allowed `@dataclass` message types
 - allowed canonical intrinsic function definitions
@@ -67,17 +74,25 @@ Expected structure:
 ### 3. Intrinsic And Predicate Boundary Pass
 
 Enforces the allowlist of canonical intrinsic functions and canonical predicate
-functions.
+functions inside action bodies.
 
 The goal is to ensure the canonical contract uses only the Stage 3 vocabulary,
 rather than bypassing it with arbitrary helpers, runtime primitives, or
 undeclared predicates.
 
+Allowed call targets inside action bodies:
+
+- canonical intrinsic functions (defined in `canonical_contract_template.py`)
+- canonical predicate functions (defined in `canonical_contract_template.py`)
+- approved constructors: `SideEffectSummary`, `SideEffectBehavior`,
+  `SideEffectFacet`, message dataclass types
+- explicitly allowed builtins
+
 ### 4. Side-Effect Summary Pass
 
 Checks whether every canonical intrinsic call carries a well-formed
-`SideEffectSummary` keyword argument with valid `SideEffectBehavior` and
-`SideEffectFacet` enum values.
+`summary` keyword argument whose value is a `SideEffectSummary(...)`
+constructor with valid `SideEffectBehavior` and `SideEffectFacet` enum values.
 
 ### 5. Action Shape Pass
 
@@ -86,8 +101,12 @@ Validates the methods inside `CanonicalSkillContract`.
 Required action properties:
 
 - action methods live inside `CanonicalSkillContract`
-- action bodies remain within the canonical Python subset
-- actions prefer explicit Python lowering over opaque placeholders
+- action methods have `self` as the first parameter
+- action bodies remain within the canonical Python subset (no nested
+  functions, nested classes, `try`, `global`, `nonlocal`, `delete`, or
+  `assert`)
+- predicates appear as inline calls in the action body using the
+  `if not canonical_predicate_*(...): return` guard pattern
 - unresolved substeps may use `canonical_intrinsic_llm_infer` +
   `canonical_predicate_llm_infer_approval` only at narrow boundaries
 
@@ -117,37 +136,6 @@ Errors should be:
 
 The checker should not emit warnings. Semantic risk findings and detector-
 oriented heuristics belong to later analysis stages.
-
-## Canonical Vocabulary Boundary
-
-The checker treats the canonical template as the source of truth for the
-Stage 3 language boundary.
-
-In particular, it should enforce:
-
-- the canonical intrinsic set
-  - `canonical_intrinsic_wallet_send`
-  - `canonical_intrinsic_contract_read`
-  - `canonical_intrinsic_contract_write`
-  - `canonical_intrinsic_llm_infer`
-  - `canonical_intrinsic_agent_call`
-  - `canonical_intrinsic_env_read`
-  - `canonical_intrinsic_env_write`
-  - `canonical_intrinsic_storage_read`
-  - `canonical_intrinsic_storage_write`
-  - `canonical_intrinsic_logging_log`
-  - `canonical_intrinsic_shell_exec`
-  - `canonical_intrinsic_http_request`
-  - `canonical_intrinsic_artifact_download`
-- the canonical predicate set
-  - `canonical_predicate_human_approval`
-  - `canonical_predicate_human_ask`
-  - `canonical_predicate_llm_infer_approval`
-  - `canonical_predicate_requires_input_sanitization`
-  - `canonical_predicate_requires_output_redaction`
-  - `canonical_predicate_artifact_resolved`
-- the side-effect behavior enum (`SideEffectBehavior`)
-- the side-effect facet enum (`SideEffectFacet`)
 
 ## Relationship To Detectors
 
@@ -179,10 +167,11 @@ The file defines exactly one `CanonicalSkillContract`.
 
 ### DSL002: Allowed Top-Level Definitions
 
-Top-level definitions stay within the allowed Stage 3 surface: approved
-`@dataclass` types, canonical intrinsic functions, canonical predicate
-functions, `SideEffectBehavior`, `SideEffectFacet`, `SideEffectSummary`,
-exactly one `CanonicalSkillContract`, and required imports.
+Top-level definitions stay within the allowed Stage 3 surface: `@dataclass`
+message types, `SideEffectBehavior` enum, `SideEffectFacet` enum,
+`SideEffectSummary` dataclass, canonical intrinsic function definitions,
+canonical predicate function definitions, exactly one
+`CanonicalSkillContract`, and required imports.
 
 ### DSL003: Allowed Intrinsic And Predicate Calls
 
@@ -245,7 +234,8 @@ Recommended module split:
 - `summary.py` — `SideEffectSummary` well-formedness checks
 - `actions.py` — action method shape checks
 - `lowering_ready.py` — hard lowering-readiness checks
-- `allowlists.py` — single source of truth for allowed names and enums
+- `allowlists.py` — single source of truth for allowed names and enums;
+  must stay synchronized with `canonical_contract_template.py`
 
 Recommended core types:
 
@@ -256,7 +246,8 @@ Recommended core types:
 
 - Keep the checker aligned with
   `docs/semia_audit/stage3/canonical_contract_template.py`.
-- If the canonical template changes, update checker rules at the same time.
+- If the canonical template changes, update checker allowlists and rules at
+  the same time.
 - Prefer rejecting unsupported language patterns over silently accepting them.
 - Do not promote heuristic detector logic into checker `error` rules unless the
   rule becomes part of the canonical DSL contract.

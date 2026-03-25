@@ -21,6 +21,9 @@ method bodies.
 Measures whether intrinsic calls that return a value have their return value
 assigned to a local variable.
 
+An intrinsic "returns a value" when its definition in
+`canonical_contract_template.py` annotates `-> Any` rather than `-> None`.
+
 A captured call is one where the `Call` node appears as the value side of an
 `Assign` node. An uncaptured call means the returned data is silently
 discarded, breaking downstream data flow.
@@ -81,5 +84,7 @@ These are reported alongside the score but do not affect candidate selection:
 
 - The metric definitions and weights are part of the scoring contract. Changing
   them invalidates previous scores.
-- The set of intrinsics counted as "returning a value" must stay aligned with
-  `checker/allowlists.py`.
+- The set of intrinsics counted as "returning a value" is determined by the
+  `-> Any` vs `-> None` return annotations in
+  `canonical_contract_template.py`.  The implementation's allowlist must stay
+  synchronized with those annotations.
