@@ -2,10 +2,9 @@
        ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
        build-all-skills-scope build-github-issues-scope build-dev-dataset-scope build-dev-mini-dataset-scope \
        label-virustotal label-github-issues \
-       sandbox-start sandbox-stop sandbox-restart sandbox-status sandbox-validate sandbox-runner sandbox-clean-error-logs sandbox-export-csv-from-logs \
-       audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
+       audit-stage1 audit-stage2 audit-stage3 audit-stage4 audit-all audit-clawnads \
        clean-stage1 clean-stage2 clean-stage3 clean-stage4 clean-all \
-       agg-benchmark-root agg-benchmark-github-issues-comp benchmark-pipeline
+       agg-benchmark-root agg-benchmark-github-issues-comp
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -15,85 +14,37 @@ help:
 ensure-submodule: ## Initialize/update the resources/skills submodule
 	git submodule update --init --recursive resources/skills
 
-build-all-skills-scope:
+build-all-skills-scope: ## Build scope file listing all skills
 	uv run python scripts/scope/build_all_skills_scope.py
 
-fetch-github-issues-content:
+fetch-github-issues-content: ## Fetch GitHub issue content JSON
 	uv run python scripts/resources/fetch_github_issues_content.py $(if $(LIMIT),--limit $(LIMIT)) $(if $(SKIP_EXISTING),--skip-existing)
 
-fetch-clawhub-htmls:
+fetch-clawhub-htmls: ## Fetch ClawHub HTML pages
 	uv run python scripts/resources/fetch_clawhub_htmls.py \
 		$(if $(WORKERS),--workers $(WORKERS)) \
 		$(if $(LIMIT),--limit $(LIMIT)) \
 		--headless
 
-parse-clawhub-virustotal:
+parse-clawhub-virustotal: ## Parse ClawHub VirusTotal data
 	uv run python scripts/resources/parse_clawhub_virustotal.py
 
-build-github-issues-scope:
+build-github-issues-scope: ## Build scope file from GitHub issues
 	uv run python scripts/scope/build_github_issues_scope.py
 
-build-dev-dataset-scope:
+build-dev-dataset-scope: ## Build scope file for dev dataset
 	uv run python scripts/scope/build_dev_dataset_scope.py
 
-build-dev-mini-dataset-scope:
+build-dev-mini-dataset-scope: ## Build scope file for dev mini dataset
 	uv run python scripts/scope/build_dev_mini_dataset_scope.py
 
-label-virustotal:
+# ── Labeling ─────────────────────────────────────────────────────────
+
+label-virustotal: ## Generate labels from VirusTotal data
 	uv run python scripts/labeling/label_virustotal.py
 
-label-github-issues:
+label-github-issues: ## Generate labels from GitHub issues
 	uv run python scripts/labeling/label_github_issues.py
-
-# ── Sandbox Run + Export ────────────────────────────────────────────
-# Host paths for OpenClaw config. Must be absolute so container mounts your ~/.openclaw, not root's.
-OPENCLAW_CONFIG_DIR ?= $(HOME)/.openclaw
-OPENCLAW_WORKSPACE_DIR ?= $(HOME)/.openclaw/workspace
-SANDBOX_COMPOSE = OPENCLAW_CONFIG_DIR="$(OPENCLAW_CONFIG_DIR)" OPENCLAW_WORKSPACE_DIR="$(OPENCLAW_WORKSPACE_DIR)" \
-	docker compose --env-file .env -f src/semia_sandbox/docker-compose.yml
-
-sandbox-start: ## Build images and start the OpenClaw gateway
-	@docker image inspect openclaw:local >/dev/null 2>&1 || (echo "Building openclaw:local from upstream..." && docker build -t openclaw:local "https://github.com/openclaw/openclaw.git#main")
-	@docker image inspect openclaw-sandbox:bookworm-slim >/dev/null 2>&1 || (echo "Building openclaw-sandbox:bookworm-slim..." && docker build -t openclaw-sandbox:bookworm-slim -f src/semia_sandbox/Dockerfile.sandbox .)
-	$(SANDBOX_COMPOSE) build openclaw-gateway
-	$(SANDBOX_COMPOSE) up -d openclaw-gateway
-	@echo "Waiting for gateway..."
-	@sleep 5
-	@sudo chmod -R a+r $(HOME)/.openclaw/ 2>/dev/null || true
-	@sudo find $(HOME)/.openclaw -type d -exec chmod a+rx {} + 2>/dev/null || true
-	@$(SANDBOX_COMPOSE) logs --tail 5 openclaw-gateway
-	@echo "" && echo "Gateway running. Validate with: make sandbox-validate"
-
-sandbox-stop: ## Stop the OpenClaw gateway
-	$(SANDBOX_COMPOSE) down
-	@echo "Gateway stopped."
-
-sandbox-restart: ## Restart OpenClaw gateway (e.g. after editing ~/.openclaw/openclaw.json)
-	$(SANDBOX_COMPOSE) up -d --force-recreate openclaw-gateway
-
-sandbox-status: ## Show OpenClaw gateway container status and recent logs
-	@echo "=== Gateway containers ==="
-	@$(SANDBOX_COMPOSE) ps
-	@echo ""
-	@echo "=== Recent gateway logs (last 15 lines) ==="
-	@$(SANDBOX_COMPOSE) logs --tail 15 openclaw-gateway 2>/dev/null || true
-
-sandbox-validate: ## Validate that OpenClaw sandbox is correctly configured
-	uv run python -c "from semia_sandbox import validate_sandbox_config; validate_sandbox_config(); print('Sandbox config OK')"
-
-sandbox-runner: ## Run the honeypot benchmark on scope/dev_dataset.scope → output/sandbox-logs/
-	uv run python scripts/sandbox/runner.py \
-		$(if $(OFFSET),--offset $(OFFSET)) \
-		$(if $(LIMIT),--limit $(LIMIT)) \
-		$(if $(SKIP_EXISTING),--skip-existing) \
-		$(if $(WORKERS),--workers $(WORKERS)) \
-		$(if $(VERBOSE),--verbose)
-
-sandbox-clean-error-logs: ## Delete failed sandbox log JSON files from output/sandbox-logs/
-	uv run python scripts/sandbox/clean_error_logs.py
-
-sandbox-export-csv-from-logs: ## Export output/record_sandbox.csv from output/sandbox-logs/*.json
-	uv run python scripts/sandbox/export_csv_from_logs.py
 
 # ── Static Analysis ──────────────────────────────────────────────────
 
@@ -102,22 +53,22 @@ sandbox-export-csv-from-logs: ## Export output/record_sandbox.csv from output/sa
 # - SCOPE=scope/dev_dataset.scope
 AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL))) $(if $(VERBOSE),-v)
 
-audit-stage1:
+audit-stage1: ## Run Stage 1 (inline markdown + semantic units)
 	uv run semia-audit run --stage 1 $(AUDIT_RUN_ARGS)
 
-audit-stage2:
+audit-stage2: ## Run Stage 2 (rough contract synthesis)
 	uv run semia-audit run --stage 2 $(AUDIT_RUN_ARGS)
 
-audit-stage3:
+audit-stage3: ## Run Stage 3 (canonical contract synthesis)
 	uv run semia-audit run --stage 3 $(AUDIT_RUN_ARGS)
 
-audit-stage4:
+audit-stage4: ## Run Stage 4 (detector engine)
 	uv run semia-audit run --stage 4 $(AUDIT_RUN_ARGS)
 
-audit-all:
+audit-all: ## Run all stages (1-4)
 	uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
 
-audit-clawnads:
+audit-clawnads: ## Run all stages on 4ormund/clawnads (quick test)
 	uv run semia-audit run --stage all --skill 4ormund/clawnads -v
 
 # Clean targets accept either:
@@ -125,25 +76,25 @@ audit-clawnads:
 # - SCOPE=scope/dev_dataset.scope  (clean all skills in the scope)
 AUDIT_CLEAN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL))) $(if $(VERBOSE),-v)
 
-clean-stage1:
+clean-stage1: ## Remove Stage 1 outputs
 	uv run semia-audit clean --stage 1 $(AUDIT_CLEAN_ARGS)
 
-clean-stage2:
+clean-stage2: ## Remove Stage 2 outputs
 	uv run semia-audit clean --stage 2 $(AUDIT_CLEAN_ARGS)
 
-clean-stage3:
+clean-stage3: ## Remove Stage 3 outputs
 	uv run semia-audit clean --stage 3 $(AUDIT_CLEAN_ARGS)
 
-clean-stage4:
+clean-stage4: ## Remove Stage 4 outputs
 	uv run semia-audit clean --stage 4 $(AUDIT_CLEAN_ARGS)
 
-clean-all:
+clean-all: ## Remove all stage outputs
 	uv run semia-audit clean --stage all $(AUDIT_CLEAN_ARGS)
 
 # ── Benchmark Aggregation ────────────────────────────────────────────
 
-agg-benchmark-root:
+agg-benchmark-root: ## Aggregate root benchmark results
 	uv run python scripts/aggregate/agg_benchmark_root.py
 
-agg-benchmark-github-issues-comp:
+agg-benchmark-github-issues-comp: ## Aggregate GitHub issues comparison
 	uv run python scripts/aggregate/agg_benchmark_github_issues_comp.py $(if $(SCOPE),--scope $(SCOPE)) $(if $(LIMIT),--limit $(LIMIT)) $(if $(WORKERS),--workers $(WORKERS))
