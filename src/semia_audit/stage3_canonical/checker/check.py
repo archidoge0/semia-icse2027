@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import ast
 
-from .actions import check_dsl007
-from .data_model import check_dsl005, check_dsl006
-from .intrinsics import check_dsl004
-from .lowering_ready import check_dsl008, check_dsl009
-from .policies import check_dsl003
-from .schema import check_dsl001, check_dsl002
+from .actions import check_dsl003
+from .intrinsics import check_dsl002
+from .lowering_ready import check_dsl004, check_dsl005
+from .schema import check_dsl001
 from .types import DslCheckError, DslCheckResult
 
 
@@ -38,9 +36,5 @@ def check(source: str) -> DslCheckResult:
     errors.extend(check_dsl003(tree))
     errors.extend(check_dsl004(tree))
     errors.extend(check_dsl005(tree))
-    errors.extend(check_dsl006(tree))
-    errors.extend(check_dsl007(tree))
-    errors.extend(check_dsl008(tree))
-    errors.extend(check_dsl009(tree))
 
     return DslCheckResult(ok=len(errors) == 0, errors=errors)

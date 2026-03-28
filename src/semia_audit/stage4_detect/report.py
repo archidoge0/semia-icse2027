@@ -1,4 +1,4 @@
-"""Build a DetectReport from raw detector output (Soufflé TSV or Python sets)."""
+"""Build a DetectReport from raw detector output."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from .types import (
     DetectReport,
 )
 
-ALL_DETECTORS = ("MHG", "DAT", "HPSC", "SLRO", "DEP", "UMA", "UCI", "IEC")
+ALL_DETECTORS = ("MHG", "HPSC", "SLRO", "DEP", "UMA", "UCI", "IEC")
 
 
 def build_report(

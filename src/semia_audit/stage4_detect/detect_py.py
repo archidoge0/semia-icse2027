@@ -1,4 +1,4 @@
-"""Pure-Python / networkx detector backend (fallback when Soufflé is unavailable)."""
+"""Pure-Python / networkx detector backend."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from .report import ALL_DETECTORS
 
 
 def run_python_detectors(db: FactDB) -> dict[str, set[str]]:
-    """Evaluate all 8 detectors over *db* and return ``{name: {node_ids}}``."""
+    """Evaluate all 7 detectors over *db* and return ``{name: {node_ids}}``."""
     g = _build_cflow_graph(db)
     dg = _build_dflow_graph(db)
 
@@ -23,7 +23,6 @@ def run_python_detectors(db: FactDB) -> dict[str, set[str]]:
         actof.setdefault(nid, set()).add(kind)
     wask_pairs = {(u, v) for u, v in db.wask}
     wsan_pairs = {(u, v) for u, v in db.wsan}
-    wconst_pairs = {(u, v) for u, v in db.wconst}
 
     cflow_reach = _reachability(g, evt_nodes)
     dflow_reach = _reachability(dg, set(dg.nodes))
@@ -33,13 +32,9 @@ def run_python_detectors(db: FactDB) -> dict[str, set[str]]:
     for u in evt_nodes:
         reachable = cflow_reach.get(u, set())
         for v in reachable:
-            # MHG: tainted(v), ¬wask(u,v)
+            # MHG: tainted(v), not wask(u,v)
             if v in tainted and (u, v) not in wask_pairs:
                 hits["MHG"].add(v)
-
-            # DAT: tainted(v), wask(u,v), wconst(u,v)
-            if v in tainted and (u, v) in wask_pairs and (u, v) in wconst_pairs:
-                hits["DAT"].add(v)
 
             # UMA: use(v), unres(v)
             if v in use_set and v in unres_set:
@@ -69,19 +64,19 @@ def run_python_detectors(db: FactDB) -> dict[str, set[str]]:
                         hits["DEP"].add(v)
                         break
 
-            # UCI: tainted(x), dflow+(x,v), actOf(v,ctx), ¬wsan(x,v)
-            if "ctx" in actof.get(v, ()):
+            # UCI: tainted(x), dflow+(x,v), actOf(v,ctx), not wsan(u,v)
+            if "ctx" in actof.get(v, ()) and (u, v) not in wsan_pairs:
                 dflow_sources = _dflow_ancestors(dg, dflow_reach, v)
                 for x in dflow_sources:
-                    if x in tainted and (x, v) not in wsan_pairs:
+                    if x in tainted:
                         hits["UCI"].add(v)
                         break
 
-            # IEC: sens(x), dflow+(x,v), actOf(v,send), ¬wsan(x,v)
-            if "send" in actof.get(v, ()):
+            # IEC: sens(x), dflow+(x,v), actOf(v,send), not wsan(u,v)
+            if "send" in actof.get(v, ()) and (u, v) not in wsan_pairs:
                 dflow_sources = _dflow_ancestors(dg, dflow_reach, v)
                 for x in dflow_sources:
-                    if x in sens_set and (x, v) not in wsan_pairs:
+                    if x in sens_set:
                         hits["IEC"].add(v)
                         break
 

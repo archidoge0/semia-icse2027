@@ -71,6 +71,11 @@ def _clean_stage(stage: int, skill_id: str, run_dir: Path, verbose: bool) -> Non
             p.unlink()
             removed.append(p)
 
+    if stage == 3:
+        for p in skill_dir.glob("stage3_canonical_contract_*.py"):
+            p.unlink()
+            removed.append(p)
+
     if verbose and removed:
         for p in removed:
             print(f"  removed {p}")

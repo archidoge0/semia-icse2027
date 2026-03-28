@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Callable
+
 from .. import llm
 from . import checker
 from .extract import extract_python_source
@@ -23,6 +25,7 @@ def synthesize_canonical(
     *,
     max_retries: int = 3,
     max_refinements: int = 10,
+    on_candidate: Callable[[int, str], None] | None = None,
     verbose: bool = False,
 ) -> str:
     """Synthesize a canonical contract from a rough contract source.
@@ -35,10 +38,26 @@ def synthesize_canonical(
     principles, then revise.  The loop stops early when the LLM reports
     "No issues found" or the DSL check fails on the revised version.
 
+    *on_candidate* is called with ``(iteration_index, source)`` every time a
+    valid candidate is produced (phase 1 initial = 0, each accepted
+    refinement increments).
+
     Returns the final validated source, or raises ``SynthesisError``.
     """
+    candidate_index = 0
+
     source = _phase1_generate(rough_source, max_retries=max_retries, verbose=verbose)
-    source = _phase2_refine(source, rough_source, max_refinements=max_refinements, verbose=verbose)
+    if on_candidate is not None:
+        on_candidate(candidate_index, source)
+
+    source = _phase2_refine(
+        source,
+        rough_source,
+        max_refinements=max_refinements,
+        start_index=candidate_index + 1,
+        on_candidate=on_candidate,
+        verbose=verbose,
+    )
     return source
 
 
@@ -115,6 +134,8 @@ def _phase2_refine(
     rough_source: str,
     *,
     max_refinements: int,
+    start_index: int,
+    on_candidate: Callable[[int, str], None] | None,
     verbose: bool,
 ) -> str:
     if max_refinements <= 0:
@@ -127,6 +148,8 @@ def _phase2_refine(
         {"role": "user", "content": USER_PROMPT_TEMPLATE.format(rough_contract=rough_source)},
         {"role": "assistant", "content": source},
     ]
+
+    candidate_index = start_index
 
     if verbose:
         print(f"    Stage 3 phase 2: starting self-critique refinement (max {max_refinements} rounds)")
@@ -167,6 +190,9 @@ def _phase2_refine(
         if verbose:
             print(f"    Stage 3 phase 2 [round {rnd}/{max_refinements}]: revised version PASSED validation, accepted")
         source = revised
+        if on_candidate is not None:
+            on_candidate(candidate_index, source)
+        candidate_index += 1
 
     return source
 

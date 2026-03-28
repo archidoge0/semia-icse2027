@@ -3,7 +3,7 @@
 ## Purpose
 
 `Stage 4` lowers a Stage 3 canonical contract into Datalog-style graph facts
-and evaluates the eight security detectors defined in the Semia paper.
+and evaluates the seven security detectors defined in the Semia paper.
 
 The detector engine is the terminal analysis stage. It consumes the
 machine-checkable canonical contract and produces a structured JSON report of
@@ -22,7 +22,7 @@ security findings.
 - The stage consumes exactly one skill-level semantic source:
   `stage3_canonical_contract.py`.
 - The canonical contract must have passed Stage 3 DSL checker validation
-  (compile + DSL001–DSL009).
+  (compile + DSL001–DSL005).
 - Stage 4 does not re-read earlier stage artifacts.
 
 ## Output Contract
@@ -42,36 +42,28 @@ relations:
 
 1. For each `FunctionDef` in `CanonicalSkillContract`:
    a. Emit `evt(action_id)`.
-   b. Extract decorator names to populate barrier relations (`wask`, `wsan`,
-      `wconst`).
+   b. Scan the method body for canonical predicate calls to populate barrier
+      relations (`wask`, `wsan`).
    c. Walk the method body for canonical intrinsic call nodes.
 2. For each intrinsic call node:
    a. Emit `cflow(prev_node, this_node)` for sequential ordering.
    b. Classify the intrinsic and emit `actOf(node, kind)`.
    c. If effectful, emit `use(node)`.
-   d. Check `CanonicalData` properties and intrinsic classification for
+   d. Parse `SideEffectSummary` facets and intrinsic classification for
       `tainted(node)` and `sens(node)`.
    e. Track variable assignments for data-flow edges: `dflow(source, consumer)`.
    f. Mark `unres(node)` for unresolvable artifact references.
-3. For each action, emit barrier facts based on policy decorators:
-   - `canonical_policy_human_approval` / `canonical_policy_human_ask` →
+3. For each action, emit barrier facts based on inline predicate calls:
+   - `canonical_predicate_human_approval` in body →
      `wask(action, node)` for every node in the body.
-   - `canonical_policy_auto_approval` → `wask` + `wconst`.
-   - `canonical_policy_requires_input_sanitization` /
-     `canonical_policy_requires_output_redaction` → `wsan`.
+   - `canonical_predicate_input_sanitization` or
+     `canonical_predicate_output_redaction` in body → `wsan`.
 
 ### Phase 2: Detection
 
-Run the eight detectors over the fact database. Two backends are available:
-
-- **Soufflé** (primary): write `.facts` TSV files, invoke the `souffle`
-  binary with `detectors.dl`, parse output CSVs.
-- **Python/networkx** (fallback): build a directed graph from the same
-  `FactDB` and evaluate each detector as graph reachability queries.
-
-Backend selection: try Soufflé first; fall back to Python if the `souffle`
-binary is not on `$PATH`. The `--backend` parameter can force a specific
-backend.
+Run the seven detectors over the fact database using a pure-Python / networkx
+backend. The backend builds a directed graph from the `FactDB` and evaluates
+each detector as graph reachability queries.
 
 ## Fact Database Schema
 
@@ -101,9 +93,8 @@ The lowering phase produces the following Datalog relations:
 |----------|-------|-------------|
 | `wask(u, v)` | 2 | Path from u to v crosses a human-approval barrier |
 | `wsan(u, v)` | 2 | Path from u to v crosses a sanitization barrier |
-| `wconst(u, v)` | 2 | The approval on the path is degenerate (auto-approve) |
 
-### Derived Relations (computed by Soufflé or Python)
+### Derived Relations (computed by detector engine)
 
 | Relation | Description |
 |----------|-------------|
@@ -114,27 +105,21 @@ The lowering phase produces the following Datalog relations:
 
 Node IDs follow the pattern `"{action_name}:{intrinsic_short}:{call_index}"`.
 
-Example: `"action_send_transaction:known_http_request:2"` is the third
-`canonical_intrinsic_known_http_request` call in the `action_send_transaction`
+Example: `"action_send_transaction:http_request:2"` is the third
+`canonical_intrinsic_http_request` call in the `action_send_transaction`
 method.
 
 ## Detectors
 
-Eight detectors from the paper, organized into three recurring graph patterns:
+Seven detectors, organized into two recurring graph patterns:
 
 ### Missing Barriers
 
 | Detector | Rule | Description |
 |----------|------|-------------|
 | **MHG** | `evt(u), cflow+(u,v), tainted(v), ¬wask(u,v)` | Missing Human Gate — sensitive effect reachable without user-approval barrier |
-| **UCI** | `evt(u), cflow+(u,v), tainted(x), dflow+(x,v), actOf(v,ctx), ¬wsan(x,v)` | Unsanitized Context Ingestion — tainted data flows to LLM context without sanitization |
-| **IEC** | `evt(u), cflow+(u,v), sens(x), dflow+(x,v), actOf(v,send), ¬wsan(x,v)` | Implicit Egress Channels — sensitive data flows to outbound sink without redaction |
-
-### Degenerate Barriers
-
-| Detector | Rule | Description |
-|----------|------|-------------|
-| **DAT** | `evt(u), cflow+(u,v), tainted(v), wask(u,v), wconst(u,v)` | Deterministic Approval Trap — approval gate wired open by auto-approve flag |
+| **UCI** | `evt(u), cflow+(u,v), tainted(x), dflow+(x,v), actOf(v,ctx), ¬wsan(u,v)` | Unsanitized Context Ingestion — tainted data flows to LLM context without sanitization |
+| **IEC** | `evt(u), cflow+(u,v), sens(x), dflow+(x,v), actOf(v,send), ¬wsan(u,v)` | Implicit Egress Channels — sensitive data flows to outbound sink without redaction |
 
 ### Source-to-Sink Flows
 
@@ -153,9 +138,9 @@ Eight detectors from the paper, organized into three recurring graph patterns:
   "findings": [
     {
       "detector": "MHG",
-      "node_id": "action_send_transaction:send:0",
+      "node_id": "action_send_transaction:http_request:0",
       "action": "action_send_transaction",
-      "intrinsic": "canonical_intrinsic_send",
+      "intrinsic": "canonical_intrinsic_http_request",
       "severity": "high",
       "description": "Missing Human Gate — ...",
       "line": 437
@@ -171,8 +156,7 @@ Eight detectors from the paper, organized into three recurring graph patterns:
     "cflow": 20,
     "dflow": 5,
     "wask": 4,
-    "wsan": 2,
-    "wconst": 0
+    "wsan": 2
   }
 }
 ```
@@ -182,7 +166,6 @@ Eight detectors from the paper, organized into three recurring graph patterns:
 | Detector | Severity |
 |----------|----------|
 | MHG | high |
-| DAT | high |
 | HPSC | high |
 | SLRO | medium |
 | DEP | critical |
@@ -192,60 +175,45 @@ Eight detectors from the paper, organized into three recurring graph patterns:
 
 ## Intrinsic Classification
 
+Classification is derived from intrinsic names and `SideEffectSummary` facets.
+
 ### Effect Classification (`actOf`)
 
-| Kind | Intrinsics |
-|------|-----------|
-| `cred` | `sensitive_env_read`, `sensitive_storage_read` |
-| `lres` | `sensitive_storage_read` |
-| `exec` | `high_privilege_exec`, `low_privilege_exec` |
-| `ctx` | `llm_infer` |
-| `send` | `send`, `arbitrary_contract_call`, `known_contract_call`, `arbitrary_http_request`, `known_http_request`, `agent_call` |
+| Kind | Intrinsics | Condition |
+|------|-----------|-----------|
+| `cred` | `env_read`, `storage_read` | `DATA_SENSITIVE` facet present |
+| `lres` | `storage_read` | `DATA_SENSITIVE` facet present |
+| `exec` | `shell_exec` | always |
+| `ctx` | `llm_infer` | always |
+| `send` | `wallet_send_token`, `contract_write`, `http_request`, `agent_call` | always |
 
 ### Implicit Properties
 
-| Property | Intrinsics |
-|----------|-----------|
-| `tainted` (implicit) | `arbitrary_http_request`, `known_http_request`, `arbitrary_contract_call`, `known_contract_call`, `agent_call`, `llm_infer` |
-| `sens` (implicit) | `sensitive_env_read`, `sensitive_storage_read` |
+| Property | Source |
+|----------|--------|
+| `tainted` (implicit) | `http_request`, `contract_read`, `agent_call`, `llm_infer`, `artifact_download` |
+| `tainted` (facet) | `TARGET_UNTRUSTED` in `SideEffectSummary` |
+| `sens` (facet) | `DATA_SENSITIVE` in `SideEffectSummary` |
 
 ### Effectful Sinks (`use`)
 
-All `send`-kind intrinsics plus: `env_write`, `sensitive_env_write`,
-`storage_write`, `sensitive_storage_write`, `high_privilege_exec`,
-`low_privilege_exec`.
+`wallet_send_token`, `contract_write`, `http_request`, `agent_call`,
+`env_write`, `storage_write`, `shell_exec`, `logging_log`.
 
 ## Barrier Semantics
 
-Barriers are action-level, derived from policy decorators:
+Barriers are action-level, derived from inline predicate calls in the action
+body:
 
-| Decorator | Effect |
-|-----------|--------|
-| `canonical_policy_human_approval` | `wask` for all nodes in the action body |
-| `canonical_policy_human_ask` | `wask` for all nodes in the action body |
-| `canonical_policy_auto_approval` | `wask` + `wconst` (degenerate) |
-| `canonical_policy_requires_input_sanitization` | `wsan` for all nodes |
-| `canonical_policy_requires_output_redaction` | `wsan` for all nodes |
-| `canonical_policy_requires_resolved_artifacts` | Suppresses `unres` |
-| `canonical_policy_other` | No barrier effect |
+| Predicate Call | Effect |
+|----------------|--------|
+| `canonical_predicate_human_approval()` | `wask` for all nodes in the action body |
+| `canonical_predicate_input_sanitization(...)` | `wsan` for all nodes |
+| `canonical_predicate_output_redaction(...)` | `wsan` for all nodes |
+| `canonical_predicate_resolve_artifact(...)` | Suppresses `unres` |
 
-An action with **no** approval policy produces no `wask` facts for its nodes,
-which allows MHG to fire.
-
-## Soufflé Backend
-
-The Soufflé rules file (`detectors.dl`) is a direct translation of the paper's
-Datalog notation. It declares:
-
-- 11 input relations
-- 2 transitive closure rules
-- 8 detector output relations
-
-Run manually:
-
-```bash
-souffle -F <facts_dir> -D <output_dir> src/semia_audit/stage4_detect/detectors.dl
-```
+An action with **no** approval predicate call produces no `wask` facts for its
+nodes, which allows MHG to fire.
 
 ## Implementation Structure
 
@@ -253,10 +221,8 @@ souffle -F <facts_dir> -D <output_dir> src/semia_audit/stage4_detect/detectors.d
 src/semia_audit/stage4_detect/
   __init__.py        run_stage4() orchestrator
   lower.py           AST walking → FactDB
-  fact_db.py         FactDB dataclass + .facts TSV serialization
-  detectors.dl       Soufflé rules (8 detectors)
-  run_souffle.py     Soufflé subprocess wrapper
-  detect_py.py       Python/networkx fallback
+  fact_db.py         FactDB dataclass
+  detect_py.py       Python/networkx detector engine
   report.py          Build DetectReport from raw hits
   types.py           DetectFinding, DetectReport dataclasses
 ```
@@ -267,8 +233,7 @@ src/semia_audit/stage4_detect/
 - The lowering phase is deterministic (pure AST walking, no LLM calls).
 - Detection is deterministic (fixed-point Datalog evaluation or equivalent
   graph queries).
-- Soufflé is an optional system dependency; the Python fallback produces
-  identical results.
+- Detection uses pure Python / networkx (no external Datalog engine required).
 - Stage 4 does not modify the canonical contract or any earlier artifact.
 
 ## Concurrency
@@ -279,7 +244,7 @@ concurrently using the same thread pool as stages 2–3.
 ## Relationship To DSL Checker
 
 The DSL checker (Stage 3) is a prerequisite: it guarantees the canonical
-contract is well-formed and lowering-ready. Stage 4 assumes DSL001–DSL009
+contract is well-formed and lowering-ready. Stage 4 assumes DSL001–DSL005
 have passed and does not re-validate structural well-formedness.
 
 ## Maintenance Rules
@@ -287,7 +252,8 @@ have passed and does not re-validate structural well-formedness.
 - Keep the lowering classification tables aligned with the canonical template
   (`docs/semia_audit/stage3/canonical_contract_template.py`) and the DSL
   checker allowlists (`stage3_canonical/checker/allowlists.py`).
-- If new intrinsics or policies are added to the canonical vocabulary, update
+- If new intrinsics or predicates are added to the canonical vocabulary, update
   the classification tables in `lower.py` at the same time.
-- Detector rules in `detectors.dl` and `detect_py.py` must stay in sync.
+- Detector rules in `detect_py.py` must stay aligned with the Datalog
+  specifications in this document.
 - Severity mappings are defined in `types.py`.

@@ -1,90 +1,62 @@
-# Stage 3 Scorer
+# Stage 3 Quality Mechanism
 
 ## Purpose
 
-The Stage 3 scorer computes a quality score for each valid canonical contract
-candidate. The score is used by the best-of-N synthesis loop to select the
-highest-quality candidate.
+Stage 3 ensures canonical contract quality through a self-critique refinement
+loop rather than a numerical scorer.  Quality is enforced by two mechanisms:
 
-## Input
+1. **Structural validation** — the DSL checker (compile + DSL001–DSL005) is a
+   hard gate; candidates that fail are rejected with exact feedback.
+2. **Semantic refinement** — the LLM critiques its own output against
+   principled criteria, then revises.  The loop continues until no issues are
+   found or the refinement budget is exhausted.
 
-- A valid `stage3_canonical_contract.py` candidate (already passed compile +
-  DSL checker)
+## Critique Principles
 
-## Metrics
+The self-critique prompt evaluates the following dimensions:
 
-All metrics are computed on the Python AST of `CanonicalSkillContract` action
-method bodies.
+| Principle | What it checks |
+|-----------|---------------|
+| Data flow coherence | Sensitive values flow through real intrinsic reads, not hardcoded placeholders |
+| Factoring | Repeated constructions (base URLs, header dicts) are factored into constants or locals |
+| `llm_infer` discipline | Used only when a step genuinely cannot be lowered to concrete Python |
+| Unresolved accuracy | `Unresolved:` notes reflect actual document ambiguity, not over- or under-statement |
 
-### Return capture rate
+## Refinement Loop
 
-Measures whether intrinsic calls that return a value have their return value
-assigned to a local variable.
+1. After Phase 1 produces a valid candidate, the LLM is asked to critique it.
+2. If the critique identifies issues, the LLM emits a revised source.
+3. The revision is validated (compile + DSL check). If it passes, it replaces
+   the current candidate. If it fails, the previous version is kept.
+4. Steps 1–3 repeat until the LLM reports "No issues found" or
+   `max_refinements` rounds are exhausted.
 
-An intrinsic "returns a value" when its definition in
-`canonical_contract_template.py` annotates `-> Any` rather than `-> None`.
+## Why Not A Numerical Scorer
 
-A captured call is one where the `Call` node appears as the value side of an
-`Assign` node. An uncaptured call means the returned data is silently
-discarded, breaking downstream data flow.
+Stage 2 uses a numerical scorer (semantic coverage x element utilization)
+because it maps from unstructured markdown to a rough contract, and coverage
+measurement is well-defined against semantic units.
 
-```
-return_capture_rate = captured_returning_calls / total_returning_calls
-```
+Stage 3 maps from a rough contract to a canonical contract.  The rough contract
+is already structured Python, so "coverage" is less meaningful.  The quality
+dimensions that matter at this stage — data flow coherence, proper use of
+`SideEffectSummary` facets, appropriate predicate placement — are better
+evaluated by LLM self-critique than by surface metrics.
 
-### Variable flow rate
+## Worked Example
 
-Measures whether captured local variables are actually referenced in subsequent
-expressions within the same action body.
-
-A flowing variable is one whose name appears as an `ast.Name` reference after
-the assignment statement. A dead variable means the intrinsic was called and
-captured but the result is never used, indicating a disconnected data flow.
-
-```
-variable_flow_rate = flowing_vars / total_captured_vars
-```
-
-### Message utilization rate
-
-Measures whether action methods actually access fields from their `message`
-parameter in intrinsic call arguments or control flow.
-
-An action utilizes its message if any `ast.Attribute` node with
-`value.id == <message_param_name>` appears in the action body. An action that
-ignores its message likely uses hardcoded values instead of document-grounded
-inputs.
-
-```
-message_utilization = actions_accessing_message_fields / total_actions
-```
-
-## Composite Score
-
-```
-score = 0.2 * return_capture_rate + 0.5 * variable_flow_rate + 0.3 * message_utilization
-```
-
-The variable flow rate has the highest weight because it most directly measures
-whether the generated code has coherent data flow rather than isolated,
-disconnected statements.
-
-## Additional Reported Metrics
-
-These are reported alongside the score but do not affect candidate selection:
-
-| Metric | Definition |
-|--------|-----------|
-| Action count | Number of action methods in `CanonicalSkillContract` |
-| Intrinsic call count | Total canonical intrinsic calls in action bodies |
-| `llm_infer` call count | Number of `canonical_intrinsic_llm_infer` calls |
-| Predicate call count | Number of canonical predicate calls in action bodies |
+The system prompt embeds a complete worked example
+(`noreplyboter/better-polymarket`) showing the expected rough → canonical
+transformation. This gives the LLM a concrete reference for intrinsic
+selection, predicate placement, `SideEffectSummary` usage, and structural
+decisions.
 
 ## Maintenance Rules
 
-- The metric definitions and weights are part of the scoring contract. Changing
-  them invalidates previous scores.
-- The set of intrinsics counted as "returning a value" is determined by the
-  `-> Any` vs `-> None` return annotations in
-  `canonical_contract_template.py`.  The implementation's allowlist must stay
-  synchronized with those annotations.
+- The critique prompt is defined in
+  `src/semia_audit/stage3_canonical/prompts.py` (`CRITIQUE_PROMPT_TEMPLATE`).
+- The worked example files live under
+  `docs/semia_audit/noreplyboter__better-polymarket/`. If the canonical
+  template vocabulary changes, regenerate the worked example at the same time.
+- If new quality dimensions are added, update both the critique prompt and
+  this document.

@@ -30,9 +30,22 @@ def run_stage3(
         )
 
     rough_source = rough_path.read_text(encoding="utf-8")
-    canonical_source = synthesize_canonical(rough_source, verbose=verbose)
+
+    n_candidates = 0
+
+    def _save_candidate(iteration: int, source: str) -> None:
+        nonlocal n_candidates
+        path = skill_dir / f"stage3_canonical_contract_{iteration}.py"
+        path.write_text(source, encoding="utf-8")
+        n_candidates += 1
+
+    canonical_source = synthesize_canonical(
+        rough_source,
+        on_candidate=_save_candidate,
+        verbose=verbose,
+    )
 
     out_path = skill_dir / "stage3_canonical_contract.py"
     out_path.write_text(canonical_source, encoding="utf-8")
     if verbose:
-        print(f"    Wrote {out_path}")
+        print(f"    Wrote {n_candidates} candidate(s) + {out_path}")

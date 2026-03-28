@@ -71,7 +71,7 @@ def _dispatch_stage(
     failed = 0
     errors: list[tuple[str, str]] = []
 
-    if stage in (2, 3) and len(skill_ids) > 1:
+    if stage in (2, 3, 4) and len(skill_ids) > 1:
         env_key = f"SEMIA_AUDIT_STAGE{stage}_MAX_CONCURRENCY"
         max_conc = max(
             1,

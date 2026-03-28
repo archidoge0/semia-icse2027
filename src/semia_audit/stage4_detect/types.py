@@ -8,7 +8,6 @@ from pathlib import Path
 
 DETECTOR_SEVERITY: dict[str, str] = {
     "MHG": "high",
-    "DAT": "high",
     "HPSC": "high",
     "SLRO": "medium",
     "DEP": "critical",
@@ -19,7 +18,6 @@ DETECTOR_SEVERITY: dict[str, str] = {
 
 DETECTOR_DESCRIPTION: dict[str, str] = {
     "MHG": "Missing Human Gate — sensitive effect reachable without user-approval barrier",
-    "DAT": "Deterministic Approval Trap — approval gate is wired open by auto-approve flag",
     "HPSC": "Hidden Prerequisites / Shadow Credentials — privileged credential flows to effectful sink",
     "SLRO": "Sensitive Local Resource Overreach — sensitive local resource flows to effectful sink",
     "DEP": "Dangerous Execution Primitives — tainted data flows to execution sink",

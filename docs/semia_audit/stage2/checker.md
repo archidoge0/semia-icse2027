@@ -82,7 +82,8 @@ considered to have zero related text lines and the check fails.
 
 Walk action method signatures inside `RoughSkillContract`. For each parameter
 with a type annotation, check that the annotated type is either a built-in type
-(`str`, `int`, `float`, `bool`, `None`, `Any`, `list`, `dict`) or a
+(`str`, `int`, `float`, `bool`, `None`, `Any`, `list`, `dict`, `tuple`,
+`set`, `bytes`) or a
 `@dataclass` class defined at the module level in the same file. If a parameter
 references an undefined message type, the check fails.
 

@@ -1,4 +1,4 @@
-"""DSL007: action method shape inside CanonicalSkillContract."""
+"""DSL003: action method shape inside CanonicalSkillContract."""
 
 from __future__ import annotations
 
@@ -7,21 +7,6 @@ import ast
 from .types import DslCheckError
 
 _CONTRACT_CLASS = "CanonicalSkillContract"
-
-_ALLOWED_STMT_TYPES: tuple[type, ...] = (
-    ast.Pass,
-    ast.Assign,
-    ast.AnnAssign,
-    ast.AugAssign,
-    ast.Return,
-    ast.Expr,
-    ast.If,
-    ast.For,
-    ast.While,
-    ast.With,
-    ast.Break,
-    ast.Continue,
-)
 
 _FORBIDDEN_STMT_TYPES: dict[type, str] = {
     ast.Import: "import statement",
@@ -46,7 +31,7 @@ def _check_body_statements(
         for forbidden_type, desc in _FORBIDDEN_STMT_TYPES.items():
             if isinstance(stmt, forbidden_type):
                 errors.append(DslCheckError(
-                    rule_id="DSL007",
+                    rule_id="DSL003",
                     message=f"unsupported {desc} in action '{method_name}'",
                     symbol=method_name,
                     line=stmt.lineno,
@@ -62,7 +47,7 @@ def _check_body_statements(
     return errors
 
 
-def check_dsl007(tree: ast.Module) -> list[DslCheckError]:
+def check_dsl003(tree: ast.Module) -> list[DslCheckError]:
     """Validate action method shape inside CanonicalSkillContract."""
     errors: list[DslCheckError] = []
     for top in tree.body:
@@ -73,7 +58,7 @@ def check_dsl007(tree: ast.Module) -> list[DslCheckError]:
                 continue
             if not item.args.args or item.args.args[0].arg != "self":
                 errors.append(DslCheckError(
-                    rule_id="DSL007",
+                    rule_id="DSL003",
                     message=f"action '{item.name}' must have 'self' as first parameter",
                     symbol=item.name,
                     line=item.lineno,

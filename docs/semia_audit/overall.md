@@ -9,8 +9,8 @@
 - `Stage 3` reads the rough contract and emits a Python-hosted canonical
   contract designed for static analysis over Python AST.
 - `Stage 4` lowers the canonical contract into Datalog-style graph facts and
-  evaluates the eight security detectors (MHG, DAT, HPSC, SLRO, DEP, UMA,
-  UCI, IEC).
+  evaluates the seven security detectors (MHG, HPSC, SLRO, DEP, UMA, UCI,
+  IEC).
 
 ## Pipeline
 
@@ -94,10 +94,9 @@ The rough contract preserves document evidence and unresolved items close to the
 surface declarations. The canonical contract lowers that rough surface into a
 stable vocabulary for:
 
-- typed message and target shapes
-- typed data wrappers and function returns
-- canonical effect intrinsics
-- skill-derived policy decorators
+- typed message shapes
+- canonical effect intrinsics with `SideEffectSummary`
+- canonical predicate calls for authorization and sanitization gates
 - explicit action methods with concrete Python code where possible
 
 When a behavior cannot be stably lowered into explicit Python control flow,
@@ -108,22 +107,20 @@ When a behavior cannot be stably lowered into explicit Python control flow,
 
 The canonical contract is designed to support Stage 4 static analysis over
 Python AST. Stage 4 lowers the canonical contract into Datalog-style graph
-facts and evaluates eight security detectors:
+facts and evaluates seven security detectors:
 
 - **Missing barriers**: MHG (missing human gate), UCI (unsanitized context
   ingestion), IEC (implicit egress channels)
-- **Degenerate barriers**: DAT (deterministic approval trap)
 - **Source-to-sink flows**: HPSC (shadow credentials), SLRO (local resource
   overreach), DEP (dangerous execution primitives), UMA (unverifiable
   artifacts)
 
 The canonical vocabulary intentionally distinguishes:
 
-- direct sends vs contract calls vs HTTP requests vs exec
-- named known targets vs arbitrary targets
-- ordinary reads vs sensitive reads
-- ordinary writes vs sensitive writes
-- skill-derived policy barriers vs unresolved policy placeholders
+- intrinsic call types (HTTP, contract, exec, env, storage, etc.)
+- sensitive vs ordinary data (via `SideEffectFacet.DATA_SENSITIVE`)
+- trusted vs untrusted targets (via `SideEffectFacet.TARGET_UNTRUSTED`)
+- authorization barriers (via inline predicate calls)
 
 ## Coverage
 
@@ -140,6 +137,5 @@ The canonical vocabulary intentionally distinguishes:
 
 ## Implementation Boundary
 
-Stages 1–4 are implemented. Stage 4 uses Soufflé as its primary Datalog
-backend and falls back to a pure-Python/networkx implementation when
-`souffle` is not installed.
+Stages 1–4 are implemented. Stage 4 uses a pure-Python/networkx
+implementation for detector evaluation.

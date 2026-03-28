@@ -34,7 +34,7 @@ Validation order:
 
 The DSL checker does not:
 
-- perform final detector evaluation such as `MHG`, `DAT`, `DEP`, or `IEC`
+- perform final detector evaluation such as `MHG`, `DEP`, or `IEC`
 - emit heuristic warnings
 - execute the contract
 - rely on runtime behavior
@@ -57,28 +57,14 @@ The checker is organized as a sequence of deterministic passes over Python AST.
 
 Ensures the candidate file can be parsed and converted into Python AST.
 
-### 2. Schema Pass
+### 2. Contract Shape Pass
 
-Checks whether the file matches the required Stage 3 top-level shape.
+Checks that the file defines exactly one `CanonicalSkillContract` class.
 
-Expected structure:
+### 3. Allowed Call Targets Pass
 
-- `SideEffectBehavior` enum (inherits `str, Enum`)
-- `SideEffectFacet` enum (inherits `str, Enum`)
-- `SideEffectSummary` dataclass
-- allowed `@dataclass` message types
-- allowed canonical intrinsic function definitions
-- allowed canonical predicate function definitions
-- exactly one `CanonicalSkillContract`
-
-### 3. Intrinsic And Predicate Boundary Pass
-
-Enforces the allowlist of canonical intrinsic functions and canonical predicate
-functions inside action bodies.
-
-The goal is to ensure the canonical contract uses only the Stage 3 vocabulary,
-rather than bypassing it with arbitrary helpers, runtime primitives, or
-undeclared predicates.
+Enforces the allowlist of canonical intrinsic functions, canonical predicate
+functions, and approved constructors inside action bodies.
 
 Allowed call targets inside action bodies:
 
@@ -88,13 +74,7 @@ Allowed call targets inside action bodies:
   `SideEffectFacet`, message dataclass types
 - explicitly allowed builtins
 
-### 4. Side-Effect Summary Pass
-
-Checks whether every canonical intrinsic call carries a well-formed
-`summary` keyword argument whose value is a `SideEffectSummary(...)`
-constructor with valid `SideEffectBehavior` and `SideEffectFacet` enum values.
-
-### 5. Action Shape Pass
+### 4. Action Shape Pass
 
 Validates the methods inside `CanonicalSkillContract`.
 
@@ -110,18 +90,20 @@ Required action properties:
 - unresolved substeps may use `canonical_intrinsic_llm_infer` +
   `canonical_predicate_llm_infer_approval` only at narrow boundaries
 
-### 6. Lowering-Readiness Pass
+### 5. Dynamic Dispatch Pass
+
+Action bodies do not hide intrinsic or predicate dispatch behind `getattr`,
+unsupported attribute calls, or subscript lookup.
+
+### 6. Static Extractability Pass
 
 Checks whether the canonical contract can be lowered deterministically into
 detector-facing graph facts.
 
-Examples of lowering-critical facts:
-
-- action definitions (evt nodes)
-- canonical intrinsic callsites (act nodes)
-- canonical predicate callsites (pred nodes)
-- control-flow sites such as `if`, `for`, `while` (cond nodes)
-- `SideEffectSummary` behaviors and facets on act nodes
+- Action methods must not have decorators (policy decorators belong to
+  Stage 2; Stage 3 uses inline predicate calls).
+- Intrinsic callsites stay within patterns that downstream lowering can
+  consume deterministically.
 
 ## Error Philosophy
 
@@ -145,7 +127,6 @@ Once a file passes the checker, downstream lowering and detector passes may
 derive graph facts for analyses such as:
 
 - missing human gate (MHG)
-- deterministic approval trap (DAT)
 - hidden prerequisites and shadow credentials (HPSC)
 - sensitive local resource overreach (SLRO)
 - dangerous execution primitives (DEP)
@@ -165,47 +146,34 @@ outcome, and a short exact failure message suitable for retry feedback.
 
 The file defines exactly one `CanonicalSkillContract`.
 
-### DSL002: Allowed Top-Level Definitions
-
-Top-level definitions stay within the allowed Stage 3 surface: `@dataclass`
-message types, `SideEffectBehavior` enum, `SideEffectFacet` enum,
-`SideEffectSummary` dataclass, canonical intrinsic function definitions,
-canonical predicate function definitions, exactly one
-`CanonicalSkillContract`, and required imports.
-
-### DSL003: Allowed Intrinsic And Predicate Calls
+### DSL002: Allowed Call Targets
 
 Calls inside action bodies resolve to canonical intrinsics, canonical
 predicates, approved constructors (`SideEffectSummary`, `SideEffectBehavior`,
 `SideEffectFacet`, message types), or explicitly allowed builtins.
 
-### DSL004: Side-Effect Summary Presence
-
-Every canonical intrinsic call carries a `summary` keyword argument whose
-value is a `SideEffectSummary(...)` constructor with valid enum members.
-
-### DSL005: Action Method Shape
+### DSL003: Action Method Shape
 
 Action methods inside `CanonicalSkillContract` have `self` as the first
 parameter and use only the allowed statement subset (no nested functions,
 nested classes, `try`, `global`, `nonlocal`, `delete`, or `assert`).
 
-### DSL006: Prohibit Dynamic Dispatch
+### DSL004: Prohibit Dynamic Dispatch
 
 Action bodies do not hide intrinsic or predicate dispatch behind `getattr`,
 unsupported attribute calls, or subscript lookup.
 
-### DSL007: Lowering-Readiness
+### DSL005: Static Extractability
 
-Intrinsic and predicate callsites stay within patterns that downstream
-lowering can consume deterministically.
+Action methods must not have decorators.  Intrinsic callsites stay within
+patterns that downstream lowering can consume deterministically.
 
 ## Current Implementation Status
 
 The current implementation includes:
 
 - Python parse via `ast.parse`
-- `DSL001` through `DSL007`
+- `DSL001` through `DSL005`
 
 Execution behavior:
 
@@ -221,23 +189,19 @@ The current rule execution order is:
 4. `DSL003`
 5. `DSL004`
 6. `DSL005`
-7. `DSL006`
-8. `DSL007`
 
-## Suggested Implementation Structure
-
-Recommended module split:
+## Implementation Structure
 
 - `check.py` — main entry point: run all passes, return aggregated result
-- `schema.py` — top-level structure and definition checks
-- `intrinsics.py` — intrinsic and predicate call boundary checks
-- `summary.py` — `SideEffectSummary` well-formedness checks
-- `actions.py` — action method shape checks
-- `lowering_ready.py` — hard lowering-readiness checks
-- `allowlists.py` — single source of truth for allowed names and enums;
-  must stay synchronized with `canonical_contract_template.py`
+- `schema.py` — contract shape check (DSL001)
+- `intrinsics.py` — allowed call target checks (DSL002)
+- `actions.py` — action method shape checks (DSL003)
+- `lowering_ready.py` — dynamic dispatch and static extractability (DSL004,
+  DSL005)
+- `allowlists.py` — single source of truth for allowed names; must stay
+  synchronized with `canonical_contract_template.py`
 
-Recommended core types:
+Core types:
 
 - `DslCheckError` — `rule_id`, `message`, `symbol`, `line`, `column`
 - `DslCheckResult` — `ok: bool`, `errors: list[DslCheckError]`

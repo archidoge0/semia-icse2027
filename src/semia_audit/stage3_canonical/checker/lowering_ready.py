@@ -1,10 +1,10 @@
-"""DSL008 + DSL009: lowering-readiness checks."""
+"""DSL004 + DSL005: lowering-readiness checks."""
 
 from __future__ import annotations
 
 import ast
 
-from .allowlists import ALLOWED_INTRINSIC_NAMES, ALLOWED_POLICY_NAMES
+from .allowlists import ALLOWED_INTRINSIC_NAMES
 from .types import DslCheckError
 
 _CONTRACT_CLASS = "CanonicalSkillContract"
@@ -24,7 +24,7 @@ def _walk_body(stmts: list[ast.stmt]) -> list[ast.AST]:
     return nodes
 
 
-def check_dsl008(tree: ast.Module) -> list[DslCheckError]:
+def check_dsl004(tree: ast.Module) -> list[DslCheckError]:
     """Prohibit dynamic intrinsic dispatch in action bodies."""
     errors: list[DslCheckError] = []
     for top in tree.body:
@@ -39,7 +39,7 @@ def check_dsl008(tree: ast.Module) -> list[DslCheckError]:
                 func = node.func
                 if isinstance(func, ast.Name) and func.id == "getattr":
                     errors.append(DslCheckError(
-                        rule_id="DSL008",
+                        rule_id="DSL004",
                         message=f"dynamic dispatch via getattr() in action '{method.name}'",
                         symbol=method.name,
                         line=node.lineno,
@@ -47,7 +47,7 @@ def check_dsl008(tree: ast.Module) -> list[DslCheckError]:
                 elif isinstance(func, ast.Attribute):
                     if not _is_data_attribute_access(func):
                         errors.append(DslCheckError(
-                            rule_id="DSL008",
+                            rule_id="DSL004",
                             message=(
                                 f"indirect call via attribute '{ast.dump(func)}' "
                                 f"in action '{method.name}'"
@@ -57,7 +57,7 @@ def check_dsl008(tree: ast.Module) -> list[DslCheckError]:
                         ))
                 elif isinstance(func, ast.Subscript):
                     errors.append(DslCheckError(
-                        rule_id="DSL008",
+                        rule_id="DSL004",
                         message=f"call via subscript in action '{method.name}'",
                         symbol=method.name,
                         line=node.lineno,
@@ -65,31 +65,8 @@ def check_dsl008(tree: ast.Module) -> list[DslCheckError]:
     return errors
 
 
-def _is_literal_or_name(node: ast.expr) -> bool:
-    """Check if an expression is a literal, name, or simple attribute access."""
-    if isinstance(node, ast.Constant):
-        return True
-    if isinstance(node, ast.Name):
-        return True
-    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-        return True
-    if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
-        return True
-    if isinstance(node, ast.Call):
-        return True
-    if isinstance(node, ast.JoinedStr):
-        return True
-    if isinstance(node, ast.BinOp):
-        return True
-    if isinstance(node, ast.UnaryOp):
-        return True
-    if isinstance(node, ast.IfExp):
-        return True
-    return False
-
-
-def check_dsl009(tree: ast.Module) -> list[DslCheckError]:
-    """Verify policy decorators and intrinsic callsites are statically extractable."""
+def check_dsl005(tree: ast.Module) -> list[DslCheckError]:
+    """Verify intrinsic callsites are statically extractable."""
     errors: list[DslCheckError] = []
     for top in tree.body:
         if not (isinstance(top, ast.ClassDef) and top.name == _CONTRACT_CLASS):
@@ -97,31 +74,13 @@ def check_dsl009(tree: ast.Module) -> list[DslCheckError]:
         for method in top.body:
             if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            for dec in method.decorator_list:
-                if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Name):
-                    for kw in dec.keywords:
-                        if kw.arg == "condition":
-                            if not isinstance(kw.value, ast.Lambda):
-                                errors.append(DslCheckError(
-                                    rule_id="DSL009",
-                                    message=(
-                                        f"policy '{dec.func.id}' kwarg 'condition' "
-                                        f"must be a lambda on action '{method.name}'"
-                                    ),
-                                    symbol=method.name,
-                                    line=kw.value.lineno if hasattr(kw.value, "lineno") else dec.lineno,
-                                ))
-                        elif kw.arg in ("question", "reason"):
-                            if not isinstance(kw.value, ast.Constant):
-                                errors.append(DslCheckError(
-                                    rule_id="DSL009",
-                                    message=(
-                                        f"policy '{dec.func.id}' kwarg '{kw.arg}' "
-                                        f"must be a string literal on action '{method.name}'"
-                                    ),
-                                    symbol=method.name,
-                                    line=kw.value.lineno if hasattr(kw.value, "lineno") else dec.lineno,
-                                ))
+            if method.decorator_list:
+                errors.append(DslCheckError(
+                    rule_id="DSL005",
+                    message=f"action '{method.name}' must not have decorators",
+                    symbol=method.name,
+                    line=method.lineno,
+                ))
 
             for node in _walk_body(method.body):
                 if not isinstance(node, ast.Call):
@@ -132,7 +91,7 @@ def check_dsl009(tree: ast.Module) -> list[DslCheckError]:
                     continue
                 if node.starargs if hasattr(node, "starargs") else False:
                     errors.append(DslCheckError(
-                        rule_id="DSL009",
+                        rule_id="DSL005",
                         message=(
                             f"intrinsic '{node.func.id}' called with unsupported "
                             f"splat in action '{method.name}'"

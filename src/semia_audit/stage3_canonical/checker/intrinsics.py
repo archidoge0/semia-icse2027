@@ -1,4 +1,4 @@
-"""DSL004: allowed intrinsic call boundary in action bodies."""
+"""DSL002: allowed call targets in action bodies."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def _walk_body(stmts: list[ast.stmt]) -> list[ast.AST]:
     return nodes
 
 
-def check_dsl004(tree: ast.Module) -> list[DslCheckError]:
-    """All calls in action bodies must target canonical intrinsics or known constructors."""
+def check_dsl002(tree: ast.Module) -> list[DslCheckError]:
+    """All calls in action bodies must target canonical intrinsics, predicates, or known constructors."""
     errors: list[DslCheckError] = []
     for top in tree.body:
         if not (isinstance(top, ast.ClassDef) and top.name == _CONTRACT_CLASS):
@@ -45,7 +45,7 @@ def check_dsl004(tree: ast.Module) -> list[DslCheckError]:
                 name = _call_target_name(node)
                 if name is None:
                     errors.append(DslCheckError(
-                        rule_id="DSL004",
+                        rule_id="DSL002",
                         message=f"unsupported call expression in action '{method.name}'",
                         symbol=method.name,
                         line=getattr(node, "lineno", None),
@@ -53,7 +53,7 @@ def check_dsl004(tree: ast.Module) -> list[DslCheckError]:
                     continue
                 if name not in ALLOWED_CALL_TARGETS:
                     errors.append(DslCheckError(
-                        rule_id="DSL004",
+                        rule_id="DSL002",
                         message=f"call to unknown function '{name}' in action '{method.name}'",
                         symbol=name,
                         line=node.lineno,

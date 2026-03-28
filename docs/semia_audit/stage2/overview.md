@@ -260,7 +260,7 @@ Examples of what belongs in the canonical contract instead:
   `canonical_intrinsic_shell_exec`, or `canonical_intrinsic_contract_write`
 - `SideEffectSummary` with `SideEffectBehavior` and `SideEffectFacet` labels
 - canonical predicate calls such as `canonical_predicate_human_approval` or
-  `canonical_predicate_requires_input_sanitization` inside action bodies
+  `canonical_predicate_input_sanitization` inside action bodies
 - analysis-oriented conventions such as treating tainted `llm_infer` prompts as
   context-building sinks
 

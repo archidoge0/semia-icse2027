@@ -27,16 +27,14 @@ from typing import Any
 #   stated constraints.  Stage 3 converts each decorator into an explicit
 #   predicate call at the beginning of the action body and removes the
 #   decorator:
-#   - Policy implies human approval ->
+#   - Policy implies human approval or interactive question ->
 #       if not canonical_predicate_human_approval(): return
-#   - Policy implies interactive question ->
-#       if not canonical_predicate_human_ask(question): return
 #   - Policy implies input sanitization ->
-#       if not canonical_predicate_requires_input_sanitization(desc): return
+#       if not canonical_predicate_input_sanitization(desc): return
 #   - Policy implies output redaction ->
-#       if not canonical_predicate_requires_output_redaction(desc): return
+#       if not canonical_predicate_output_redaction(desc): return
 #   - Policy implies artifact resolution ->
-#       if not canonical_predicate_artifact_resolved(desc): return
+#       if not canonical_predicate_resolve_artifact(desc): return
 #   - Policy is informational only (e.g. "read-only", "no auth required") ->
 #       no predicate needed; drop the decorator silently
 #   - Policy cannot be mapped to any of the above ->

@@ -1,12 +1,8 @@
 """Stage 4: Detector Engine.
 
 Reads a Stage 3 canonical contract, lowers it to a Datalog fact database,
-runs the 8 detectors (MHG, DAT, HPSC, SLRO, DEP, UMA, UCI, IEC), and
-writes a structured JSON report.
-
-Backend selection:
-  - Soufflé (primary) if the ``souffle`` binary is on ``$PATH``.
-  - Pure-Python / networkx (fallback) otherwise.
+runs the 7 detectors (MHG, HPSC, SLRO, DEP, UMA, UCI, IEC) using a
+pure-Python / networkx backend, and writes a structured JSON report.
 """
 
 from __future__ import annotations
@@ -16,7 +12,6 @@ from pathlib import Path
 from .detect_py import run_python_detectors
 from .lower import lower
 from .report import build_report
-from .run_souffle import SouffleNotAvailable, run_souffle, souffle_available
 
 
 def run_stage4(
@@ -24,13 +19,8 @@ def run_stage4(
     output_dir: Path,
     *,
     verbose: bool = False,
-    backend: str = "auto",
 ) -> None:
-    """Run Stage 4 for a single skill: lower + detect + report.
-
-    *backend* is ``"auto"`` (try Soufflé, fall back to Python),
-    ``"souffle"``, or ``"python"``.
-    """
+    """Run Stage 4 for a single skill: lower + detect + report."""
     owner, slug = skill_id.split("/", 1)
     stem = f"{owner}__{slug}"
     skill_dir = output_dir / stem
@@ -52,26 +42,9 @@ def run_stage4(
         print(f"    Lowered {total} facts ({summary})")
 
     # --- Detection ---
-    use_souffle = (
-        backend == "souffle"
-        or (backend == "auto" and souffle_available())
-    )
-
-    if use_souffle:
-        try:
-            if verbose:
-                print("    Backend: Soufflé")
-            hits = run_souffle(db)
-        except SouffleNotAvailable:
-            if backend == "souffle":
-                raise
-            if verbose:
-                print("    Soufflé not available, falling back to Python")
-            hits = run_python_detectors(db)
-    else:
-        if verbose:
-            print("    Backend: Python/networkx")
-        hits = run_python_detectors(db)
+    if verbose:
+        print("    Backend: Python/networkx")
+    hits = run_python_detectors(db)
 
     # --- Report ---
     report = build_report(skill_id, hits, db)
