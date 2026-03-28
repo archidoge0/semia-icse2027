@@ -142,8 +142,8 @@ def _lower_action(method: ast.FunctionDef | ast.AsyncFunctionDef, db: FactDB) ->
         if is_sensitive:
             db.sens.append((node_id,))
 
-        # --- unres (suppressed when resolve_artifact barrier is present) ---
-        if not has_resolve_artifact and _is_unresolvable(call_node, method):
+        # --- unres (based on TARGET_UNTRUSTED facet; suppressed by resolve_artifact barrier) ---
+        if not has_resolve_artifact and _FACET_TARGET_UNTRUSTED in facets:
             db.unres.append((node_id,))
 
         # --- data flow: record variable assignment from intrinsic ---
@@ -281,20 +281,3 @@ def _referenced_names(call: ast.Call) -> set[str]:
     return names
 
 
-def _is_unresolvable(
-    call: ast.Call, method: ast.FunctionDef | ast.AsyncFunctionDef
-) -> bool:
-    """Heuristic: mark as unresolvable if the action docstring contains 'Unresolved'
-    and the intrinsic involves external artifact fetching or execution."""
-    fname = call.func.id if isinstance(call.func, ast.Name) else ""
-    if fname not in (
-        "canonical_intrinsic_http_request",
-        "canonical_intrinsic_shell_exec",
-        "canonical_intrinsic_artifact_download",
-    ):
-        return False
-
-    docstring = ast.get_docstring(method, clean=False)
-    if docstring and "Unresolved" in docstring:
-        return True
-    return False

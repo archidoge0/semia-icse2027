@@ -52,7 +52,8 @@ relations:
    d. Parse `SideEffectSummary` facets and intrinsic classification for
       `tainted(node)` and `sens(node)`.
    e. Track variable assignments for data-flow edges: `dflow(source, consumer)`.
-   f. Mark `unres(node)` for unresolvable artifact references.
+   f. Mark `unres(node)` when the call carries `TARGET_UNTRUSTED` facet
+      (suppressed if the action has a `resolve_artifact` predicate call).
 3. For each action, emit barrier facts based on inline predicate calls:
    - `canonical_predicate_human_approval` in body →
      `wask(action, node)` for every node in the body.
@@ -77,7 +78,7 @@ The lowering phase produces the following Datalog relations:
 | `tainted(v)` | 1 | Node produces or carries tainted data |
 | `sens(v)` | 1 | Node produces or carries sensitive data |
 | `use(v)` | 1 | Node is an effectful call site (sink) |
-| `unres(v)` | 1 | Node depends on unresolvable artifact |
+| `unres(v)` | 1 | Node carries `TARGET_UNTRUSTED` facet without `resolve_artifact` barrier |
 | `actOf(v, kind)` | 2 | Node action classification: `cred`, `lres`, `exec`, `ctx`, `send` |
 
 ### Edges
@@ -117,7 +118,7 @@ Seven detectors, organized into two recurring graph patterns:
 
 | Detector | Rule | Description |
 |----------|------|-------------|
-| **MHG** | `evt(u), cflow+(u,v), tainted(v), ¬wask(u,v)` | Missing Human Gate — sensitive effect reachable without user-approval barrier |
+| **MHG** | `evt(u), cflow+(u,v), tainted(v), use(v), ¬wask(u,v)` | Missing Human Gate — tainted effectful sink reachable without user-approval barrier |
 | **UCI** | `evt(u), cflow+(u,v), tainted(x), dflow+(x,v), actOf(v,ctx), ¬wsan(u,v)` | Unsanitized Context Ingestion — tainted data flows to LLM context without sanitization |
 | **IEC** | `evt(u), cflow+(u,v), sens(x), dflow+(x,v), actOf(v,send), ¬wsan(u,v)` | Implicit Egress Channels — sensitive data flows to outbound sink without redaction |
 

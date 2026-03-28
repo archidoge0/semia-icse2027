@@ -32,8 +32,8 @@ def run_python_detectors(db: FactDB) -> dict[str, set[str]]:
     for u in evt_nodes:
         reachable = cflow_reach.get(u, set())
         for v in reachable:
-            # MHG: tainted(v), not wask(u,v)
-            if v in tainted and (u, v) not in wask_pairs:
+            # MHG: tainted(v), use(v), not wask(u,v)
+            if v in tainted and v in use_set and (u, v) not in wask_pairs:
                 hits["MHG"].add(v)
 
             # UMA: use(v), unres(v)
