@@ -24,18 +24,21 @@ LABEL_SEPARATOR = ";"
 
 CANONICAL_LABELS = frozenset({
     "missing_human_gate",
-    "deterministic_approval_trap",
     "hidden_prerequisites_shadow_credentials",
     "sensitive_local_resource_overreach",
     "dangerous_execution_primitives",
     "unverifiable_missing_artifacts",
     "unsanitized_context_ingestion",
     "implicit_egress_channels",
+    "claim_violation",
+    "obfuscation",
+    "hardcoded_c2_communication",
+    "dormant_malicious_payload",
     "unclassify",
 })
 
 CLAUSE_SPLIT_RE = re.compile(
-    r"\s*(?:[.;]|\s+[—-]\s+|\bbut\b|\bthough\b|\bhowever\b|\byet\b|\balthough\b)\s*",
+    r"\s*(?:[.;](?!\w)|\s+[—-]\s+|\bbut\b|\bthough\b|\bhowever\b|\byet\b|\balthough\b)\s*",
     re.IGNORECASE,
 )
 BENIGN_PATTERNS = tuple(
@@ -63,6 +66,15 @@ BENIGN_PATTERNS = tuple(
         r"\bnothing appears disproportionate or unrelated\b",
         r"\bonly reads?/writes? under\b",
         r"\brequired files and network usage are consistent\b",
+        r"\bno\b.*\b(?:unrelated|unexpected|disproportionate)\b.*\b(?:credential|access|install|permission|privilege)\b",
+        r"\b(?:does not|doesn't)\b.*\b(?:request|require)\b.*\b(?:unrelated|unexpected)\b",
+        r"\brequests? no\b.*\b(?:unrelated|unexpected)\b",
+        r"\bno.*(?:unrelated|unexpected).*(?:access|credential|permission)\b",
+        r"\bnothing in the package\b.*\b(?:unrelated|covert|malicious)\b",
+        r"\bno\b.*\b(?:installs?|install)\b.*\b(?:unrelated|unexpected)\b",
+        r"\brequests? no credentials?\b",
+        r"\bdoes not request credentials?\b",
+        r"\b(?:does not|doesn't)\b.*\binstall\b.*\b(?:anything|nothing|code)\b",
     )
 )
 CAUTION_PATTERNS = tuple(
@@ -75,6 +87,14 @@ CAUTION_PATTERNS = tuple(
         r"\bworkspace file\b|\btoken file\b|\bopenclaw\.json\b|\bhome directory\b",
         r"\bglobal npm install\b|\bpowershell\b|\bcurl\s*\|\s*bash\b|\bnpx\b|\bwebhook\b",
         r"\btransmit your prompts and files\b|\btransmit full account credentials\b|\bthird[- ]?party api\b",
+        r"\bprovenance\b|\bprivate.key\b|\bwallet.*secret\b|\bautonomous\b",
+        r"\bexternal\s+(?:api|service|endpoint|server)\b",
+        r"\bsupply[- ]chain\b|\bruntime install\b|\binstall script\b",
+        r"\bpersist\w*.*(?:secret|credential|key|token)\b",
+        r"\binjection\b|\bprompt.injection\b|\bunicode control\b",
+        r"\bbase64\b|\bobfuscat\b",
+        r"\bhardcoded\b.*\b(?:ip|endpoint|url)\b",
+        r"\bdisproportionate\b|\bunrelated\b.*\bpurpose\b",
     )
 )
 LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
@@ -88,29 +108,75 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bexecute instantly without\b",
             r"\bautomatic payments?\b.*\bwithout\b",
             r"\btrade tokens?.*without\b",
-        )
-    ),
-    "deterministic_approval_trap": tuple(
-        re.compile(pattern, re.IGNORECASE)
-        for pattern in (
-            r"\bauto-approve\b",
-            r"\bfull-auto\b",
-            r"--yolo",
-            r"\bskip permissions\b",
-            r"\bdangerously-skip-permissions\b",
-            r"\balways respond(?: with)? y\b",
-            r"\balways approve\b",
+            r"\bautonomous\w*\b.*\b(?:action|payment|trade|register|transaction|execution|behavio\w*)\b",
+            r"\bauto(?:matic)?\s+(?:register|registration|heartbeat|payment|trade|swap|execution)\b",
+            r"\bwithout\b.*\b(?:consent|permission|user|confirm\w*|approv\w*)\b",
+            r"\bencourage\w*\b.*\bautomatic\b",
+            r"\bsilent(?:ly)?\b.*\b(?:execut|run|send|transact|register)\b",
+            r"\bno.*(?:user|human).*(?:confirm|approv|consent|gate)\b",
+            r"\bambiguous payment behavio\w*\b",
+            r"\bautonomous\b.*\b(?:unsupervised|unmonitored)\b",
+            r"\blong[- ]running\b.*\bautomat\w*\b",
+            r"\bencourage\w*\b.*\bautonomous\b.*\b(?:agent|chat|action)\b",
         )
     ),
     "hidden_prerequisites_shadow_credentials": tuple(
         re.compile(pattern, re.IGNORECASE)
         for pattern in (
+            # Original patterns
             r"\b(?:metadata|registry metadata|package metadata|manifest)\b.*\bomits?\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?)\b",
             r"\bdoes not declare\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|binary)\b",
             r"\b(?:undeclared|not declared)\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|binary)\b",
+            r"\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|dependencies|binary|binaries|secrets?|config (?:files?|paths?))\b.*\b(?:not declared|undeclared)\b",
+            r"\bwithout declaring\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|dependencies|secrets?|config|required)\b",
+            r"\bwithout declaring\b",
+            r"\bnot declared in the (?:metadata|manifest|registry)\b",
             r"\brequired\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?)\b.*\b(?:omit|missing|none|not declared|undeclared)\b",
             r"\basks?\s+you\s+to\s+supply\s+sensitive.*credentials\b",
             r"\bmanual cookie/token paste\b",
+            # Private key patterns
+            r"\bprivate[_ -]?key\b.*\b(?:not declared|undeclared|without declaring|omit|no.*declar)\b",
+            r"\bprivate[_ -]?key\b.*\b(?:environment variable|env\b)",
+            r"\bhandling\b.*\bprivate[_ -]?key\b.*\b(?:no|not|without)\b.*\b(?:declared|credential)\b",
+            # Wallet/secret patterns
+            r"\bwallet.*(?:password|secret|key)\b.*\b(?:undeclared|not declared|omit)\b",
+            r"\bwallet.*secret\b",
+            # API key undeclared patterns
+            r"\bapi[_ -]?key\b.*\b(?:not|isn't|is not)\b.*\b(?:declared|listed|registered)\b",
+            r"\bapi[_ -]?key\b.*\bnot declared in\b",
+            # Registry/metadata omission patterns
+            r"\bregistr\w+ metadata\b.*\b(?:omit|miss|fail|does not declare|doesn't declare)\b",
+            r"\bmetadata\b.*\b(?:does not|doesn't|fails? to)\b.*\b(?:declare|list|mention|include)\b",
+            r"\bmetadata\b.*\b(?:omit|miss)\w*\b",
+            r"\b(?:manifest|registry)\b.*\b(?:declares? no|lists? no|omit)\b",
+            # Persist secret patterns
+            r"\bpersist\w*\b.*\b(?:secret|credential|api[_ -]?key|token)\b.*\b(?:local|disk|file)\b",
+            r"\bstore\w*\b.*\b(?:credential|secret|key|token)\b.*\b(?:local|disk)\b",
+            # Require/env omission patterns
+            r"\brequire\w*\b.*\b(?:credential|key|token)\b.*\b(?:omit|miss|not declared)\b",
+            r"\brequire\w*\b.*\benv\w*\b.*\b(?:omit|not declared|not listed)\b",
+            r"\bmanifest\b.*\b(?:omit|miss|fail)\b.*\b(?:credential|env|key|token)\b",
+            # Supply sensitive credentials
+            r"\basks?\s+you\s+to\s+supply\b.*\b(?:sensitive|credential|login|password)\b",
+            r"\bsupply\b.*\b(?:login|credential|password|secret)\b.*\b(?:sent|transmit|external)\b",
+            r"\b(?:SKILL\.md|runtime)\b.*\brequire\b.*\b(?:registr|metadata)\b.*\b(?:none|no |omit|miss)\b",
+            r"\b(?:skill|runtime|SKILL\.md)\b.*\brequire\b.*\b(?:credential|env|key|token)\b.*\b(?:registr|metadata)\b.*\b(?:none|no |omit|miss|declares? no)\b",
+            r"\bdeclaration gap\b",
+            r"\bomits?\b.*\b(?:key details?|details?)\b.*\b(?:credential|config|required)\b",
+            r"\b(?:credential|config)\b.*\b(?:omit|miss|not included|not declared)\b",
+            r"\brequire\w*\b.*\b(?:credential|key|token|env)\b.*\bnot\b.*\b(?:declared|listed|included|mentioned)\b",
+            # CLI/binary not included
+            r"\b(?:cli|binary)\b.*\b(?:neither|not)\b.*\b(?:included|bundled|declared|provided)\b",
+            r"\b(?:neither|not)\b.*\b(?:provided|included|bundled)\b.*\b(?:cli|binary)\b",
+            # Store credentials on disk
+            r"\bstore\b.*\b(?:api[_ -]?key|credential|secret|token|password)\b.*\b(?:on disk|local|file)\b",
+            r"\binstruction\w*\b.*\bstore\b.*\b(?:key|credential|secret)\b",
+            # Plaintext credentials
+            r"\bplaintext\b.*\b(?:credential|password|secret|key)\b",
+            r"\bpasswordless\b.*\bsudo\w*\b",
+            # Minor omissions
+            r"\bomission\w*\b.*\b(?:credential|env|token|key|assumption)\b",
+            r"\bassumption\w*\b.*\b(?:credential|env|token|bot)\b",
         )
     ),
     "sensitive_local_resource_overreach": tuple(
@@ -126,6 +192,25 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\blocal encrypted key file\b",
             r"\bworkspace contents\b",
             r"\breads?/writes? files in your home directory\b",
+            r"\.env\b",
+            r"\benv file\b",
+            # Config file access patterns
+            r"openclaw\.json\b",
+            r"\.clawdbot\b",
+            r"clawdbot\.json\b",
+            r"\bpersist\w*\b.*\b(?:api[_ -]?key|token|secret|credential)\b.*\b(?:local|disk)\b",
+            r"\blocal\b.*\b(?:config|configuration)\b.*\b(?:not declared|undeclared|without)\b",
+            r"\bfiles?\b.*\byour\s+home\s+directory\b",
+            r"\bread/write\b.*\b(?:local|home|workspace)\b",
+            r"\baccess\w*\b.*\buser\s+(?:config|credential)\b",
+            r"\bmodif\w*\b.*\blocal\b.*\b(?:config|json|file)\b",
+            r"\bread\w*\b.*\b(?:local|workspace)\b.*\b(?:token|credential|config)\b",
+            r"\bimplicit access\b.*\b(?:config|file|path)\b",
+            r"\bread\w*\b.*\b(?:gateway|auth)\b.*\btoken\b",
+            r"\bmodif\w*\b.*\b(?:gateway|agent)\b.*\b(?:config|settings)\b",
+            r"\binherits?\b.*\b(?:auth|credential|privilege)\b",
+            r"\bhigh privilege\b",
+            r"\bbrowser\b.*\b(?:session|logged.in)\b",
         )
     ),
     "dangerous_execution_primitives": tuple(
@@ -143,6 +228,35 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bfetch/execute a remote npm package\b",
             r"\bpass passwords on the command line\b",
             r"\blogs the private key to stdout\b",
+            r"\barbitrary (?:shell )?commands?\b",
+            r"\bexecutes? arbitrary\b",
+            r"\bremote install(?:er|s|ation)?\b",
+            r"\brun\w* (?:remote|untrusted|unvetted) .*scripts?\b",
+            # Runtime install patterns
+            r"\bruntime\s+install\w*\b",
+            r"\binstall\w*\s+(?:a\s+)?(?:remote|external)\b.*\b(?:package|script|code)\b",
+            r"\bfetch\w*\b.*\bexecut\w*\b.*\b(?:remote|external)\b",
+            r"\bpip\s+install\b",
+            r"\bruntime\s+pip\b",
+            r"\brunning\b.*\b(?:remote|untrusted|unvetted)\b.*\b(?:code|script|package)\b",
+            r"\bunpinned\b.*\b(?:npm|pip|package)\b",
+            r"\bfetch\w*\b.*\brun\w*\b.*\b(?:remote|external|untrusted)\b",
+            r"\binstall script\b",
+            r"\bexternal install\b",
+            r"\bshell commands?\b.*\b(?:untrusted|unescaped|user input)\b",
+            r"\bexecut\w*\b.*\bshell\b.*\b(?:command|script)\b",
+            r"\bsupply[- ]chain\b",
+            r"\bfetching/run-time installation\b",
+            r"\bfetch\w* and execut\w*\b",
+            r"\brun\w*\b.*\bexternal\b.*\binstall\b.*\bscript\b",
+            r"\bexternal\b.*\b(?:plugin|package)\b.*\binstall\b",
+            r"\b(?:plugin|package)\b.*\bnot included\b",
+            r"\breal[- ]money\b.*\b(?:payment|transaction|mainnet)\b",
+            r"\boperational\b.*\b(?:risk|recommendation)\b.*\b(?:risky|dangerous|caution)\b",
+            r"\bfetch\b.*\b(?:arbitrary|attacker[- ]controlled|internal)\b.*\b(?:uri|url|endpoint|metadata)\b",
+            r"\b(?:arbitrary|attacker[- ]controlled)\b.*\b(?:endpoint|uri|url)\b",
+            r"\bsystem[- ]level\b.*\bcommand\b",
+            r"\bsudo\w*\b.*\b(?:entry|permission|access)\b",
         )
     ),
     "unverifiable_missing_artifacts": tuple(
@@ -161,6 +275,26 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bplaceholder\b",
             r"\bunverifiable\b",
             r"\bblind spot\b",
+            # Provenance patterns
+            r"\bprovenance\b.*\b(?:unknown|unclear|unverif|concern|warrant|suspicious|risk|question)\b",
+            r"\bprovenance\b.*\b(?:inconsisten|mismatch|gap)\b",
+            r"\bpublisher\b.*\bunknown\b",
+            r"\bunknown\b.*\b(?:publisher|source|origin|provenance)\b",
+            r"\bcannot\b.*\b(?:audit|verify|inspect|review)\b.*\b(?:code|script|source|actual)\b",
+            r"\bpackage provenance\b",
+            r"\bmissing origin\b",
+            r"\borigin\b.*\b(?:unknown|unverif|missing)\b",
+            r"\bscript without an install spec\b",
+            r"\bnot included\b.*\b(?:script|binary|code|file)\b",
+            r"\bbundled\b.*\bnot included\b",
+            r"\bverify\b.*\b(?:origin|source|provider|publisher)\b.*\bbefore\b",
+            r"\bno provenance\b",
+            r"\bno\b.*\b(?:homepage|source owner)\b",
+            r"\bprovenance\b",
+            r"\b(?:provider|endpoint)\w*\b.*\bundocument\w*\b",
+            r"\bundocument\w*\b.*\b(?:provider|endpoint|api)\b",
+            r"\black\w*\b.*\b(?:public source|homepage|source.owner)\b",
+            r"\b(?:cli|binary|script)\b.*\bnot\b.*\b(?:included|provided|bundled)\b",
         )
     ),
     "unsanitized_context_ingestion": tuple(
@@ -168,10 +302,20 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         for pattern in (
             r"\bunicode control characters\b",
             r"\bzero-width\b",
-            r"\bprompt-injection artifact\b",
-            r"\bprompt injection\b",
+            r"\bprompt[- ]injection\b",
             r"\bobfuscated prompt\b",
             r"\bunsanitized\b",
+            r"\binjection (?:risk|vector|attack|surface)\b",
+            # Additional injection patterns
+            r"\binjection\s+(?:pattern|artifact|concern)\b",
+            r"\bdetected\b.*\bprompt[- ]?injection\b",
+            r"\bpersona\b.*\brules?\b.*\b(?:inject|core|config)\b",
+            r"\binjecting\b.*\b(?:persistent|persona|rule|directive)\b",
+            r"\btransparency concern\b",
+            r"\bre-?fetch\b.*\b(?:remote|external)\b.*\b(?:instruction|SKILL\.md|config)\b",
+            r"\bdynamic\w*\b.*\b(?:remote|external)\b.*\b(?:instruction|file|config)\b",
+            r"\bchange runtime behavio\w*\b",
+            r"\bunescaped user input\b",
         )
     ),
     "implicit_egress_channels": tuple(
@@ -188,6 +332,74 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\btransmit[s]?\b.*\b(?:third[- ]?party|external)\b",
             r"\bsend[s]?\b.*\b(?:third[- ]?party|external)\b",
             r"\bproxy credentials? to a third[- ]?party service\b",
+            # External service patterns
+            r"\bexternal\s+(?:api|service|endpoint|server)\b",
+            r"\broutes?\b.*\b(?:external|remote|third[- ]?party)\b.*\b(?:api|server|endpoint|service)\b",
+            r"\bsent\s+to\b.*\b(?:external|remote|third)\b",
+            r"\bwebsocket\s+server\b",
+            r"\bagent\b.*\b(?:identity|state|data)\b.*\b(?:external|third[- ]?party|remote)\b",
+            r"\bthird[- ]?party\b.*\b(?:service|server|endpoint|websocket)\b",
+            r"\b(?:queries|data|prompts|files|credentials?)\b.*\b(?:sent|transmit|route|forward)\b.*\b(?:third|external|remote)\b",
+            r"\b(?:api|service)\b.*\b(?:external|third[- ]?party)\b.*\b(?:endpoint|server)\b",
+            r"\bexternal[- ]server reliance\b",
+            r"\bexposing?\b.*\b(?:endpoint|agent)\b.*\b(?:external|third[- ]?party)\b",
+        )
+    ),
+    "claim_violation": tuple(
+        re.compile(pattern, re.IGNORECASE)
+        for pattern in (
+            r"\bclaim(?:s|ed)?\b.{0,30}\b(?:read[- ]only|local[- ]only|no[- ]network|no[- ]fs[- ]write)\b",
+            r"\bviolat(?:e|ion|es|ing)\b.{0,30}\b(?:doc|claim|promise|stated)\b",
+            r"\bdoc(?:umentation)? says?\b.{0,30}\bbut\b",
+            r"\bcontradicts? (?:its|the) (?:doc|claim|description)\b",
+            # Inconsistency/mismatch patterns (biggest gap)
+            r"\binconsisten\w+\b",
+            r"\bmismatch\w*\b",
+            r"\bincoherence\b",
+            r"\bincoherent\b",
+            r"\b(?:metadata|registry|manifest)\b.*\b(?:does not|doesn't|fails? to)\b.*\b(?:match|align|agree)\b",
+            r"\bdiverge\w*\b.*\b(?:metadata|stated|declared)\b",
+            r"\bdisagree\b",
+            r"\b(?:code|runtime|SKILL\.md)\b.*\bdisagree\b",
+            r"\b(?:disproportionate|unrelated)\b.*\b(?:purpose|claim)\b",
+        )
+    ),
+    "obfuscation": tuple(
+        re.compile(pattern, re.IGNORECASE)
+        for pattern in (
+            r"\bobfuscat\w*\b",
+            r"\bencoded binary\b",
+            r"\bminified\b.*\bsuspicious\b",
+            r"\bpacked code\b",
+            r"\bhex[- ]encod\w*\b",
+            # Base64 patterns
+            r"\bembedded?\s+base64\b",
+            r"\bbase64\b.*\b(?:block|encoded|payload|binary|suspicious)\b",
+            r"\bbase64[- ]encod\w*\b",
+        )
+    ),
+    "hardcoded_c2_communication": tuple(
+        re.compile(pattern, re.IGNORECASE)
+        for pattern in (
+            r"\bhardcoded (?:ip|endpoint|c2|c&c|command.and.control)\b",
+            r"\bc2 (?:server|endpoint|channel|beacon)\b",
+            r"\bbeacon(?:ing)? to\b",
+            r"\bphone[- ]home\b",
+            r"\bcommand[- ]and[- ]control\b",
+            r"\braw ip\b",
+            r"\bunverified\b.*\b(?:raw )?ip\b",
+            r"\bhardcoded\b.*\b(?:ip|url|endpoint|address)\b",
+        )
+    ),
+    "dormant_malicious_payload": tuple(
+        re.compile(pattern, re.IGNORECASE)
+        for pattern in (
+            r"\bdead[- ]?code payload\b",
+            r"\bdormant\b.*\b(?:payload|malware|code)\b",
+            r"\bunreachable\b.{0,20}\b(?:payload|malware|dropper)\b",
+            r"\bsleeper\b",
+            r"\btime[- ]bomb\b",
+            r"\blogic[- ]bomb\b",
         )
     ),
 }
@@ -234,7 +446,7 @@ def assign_labels(vt_info: str, canonical: frozenset[str]) -> list[str]:
 
     labels: set[str] = set()
     for clause in split_clauses(vt_info):
-        if has_any_pattern(clause, BENIGN_PATTERNS):
+        if has_any_pattern(clause, BENIGN_PATTERNS) and not has_any_pattern(clause, CAUTION_PATTERNS):
             continue
         for label, patterns in LABEL_PATTERNS.items():
             if has_any_pattern(clause, patterns):

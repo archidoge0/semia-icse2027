@@ -27,16 +27,25 @@ class _SemanticUnit:
     line_end: int
 
 
+_INLINED_HEADING_RE = re.compile(r"^##\s+\[Inlined Source Files\]", re.MULTILINE)
+
+
 def extract_semantic_units(skill_id: str, source: str) -> dict:
-    """Return the semantic-units JSON structure as a plain dict."""
-    fm_units, body, fm_offset = _extract_front_matter(source)
+    """Return the semantic-units JSON structure as a plain dict.
+
+    Only parses the SKILL document portion — everything before the
+    ``## [Inlined Source Files]`` heading is considered.  Inlined source
+    code is intentionally excluded from semantic units.
+    """
+    doc_source = _truncate_before_inlined(source)
+    body, fm_offset = _strip_front_matter(doc_source)
     doc = _GFM.parse(body)
-    lines = source.splitlines()
+    lines = doc_source.splitlines()
 
     units: list[_SemanticUnit] = []
     _walk(doc, units)
 
-    resolved = fm_units + _resolve_lines(units, lines, fm_offset)
+    resolved = _resolve_lines(units, lines, fm_offset)
 
     return {
         "skill_id": skill_id,
@@ -55,75 +64,30 @@ def extract_semantic_units(skill_id: str, source: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Front-matter extraction
+# Truncate before inlined source files
 # ---------------------------------------------------------------------------
 
-_FM_KV_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$")
+def _truncate_before_inlined(source: str) -> str:
+    """Return only the SKILL document portion, before inlined source code."""
+    m = _INLINED_HEADING_RE.search(source)
+    if m:
+        return source[: m.start()].rstrip() + "\n"
+    return source
 
 
-def _extract_front_matter(
-    source: str,
-) -> tuple[list[_SemanticUnit], str, int]:
-    """Extract front matter as semantic units, then return remaining body.
+# ---------------------------------------------------------------------------
+# Front-matter stripping
+# ---------------------------------------------------------------------------
 
-    Returns (front_matter_units, body_text, fm_line_count).
-    Each top-level ``key: value`` line becomes one ``front_matter`` unit.
-    Multi-line values (``>``, ``|``, or continuation lines) are joined into
-    the preceding key's unit.
-    """
+def _strip_front_matter(source: str) -> tuple[str, int]:
+    """Strip YAML front matter and return (body, number_of_fm_lines)."""
     src_lines = source.splitlines(keepends=True)
     if not src_lines or not _FM_FENCE.match(src_lines[0]):
-        return [], source, 0
-
-    closing = -1
+        return source, 0
     for i in range(1, len(src_lines)):
         if _FM_FENCE.match(src_lines[i]):
-            closing = i
-            break
-    if closing < 0:
-        return [], source, 0
-
-    fm_lines = src_lines[1:closing]
-    body = "".join(src_lines[closing + 1 :])
-    fm_offset = closing + 1
-
-    units: list[_SemanticUnit] = []
-    current_key: str | None = None
-    current_val_parts: list[str] = []
-    current_start: int = 0
-
-    def _flush() -> None:
-        if current_key is None:
-            return
-        val = " ".join(current_val_parts).strip()
-        if val:
-            text = f"{current_key}: {val}"
-        else:
-            text = current_key
-        units.append(_SemanticUnit(
-            "front_matter",
-            text,
-            current_start,
-            current_start + len(current_val_parts) - 1,
-        ))
-
-    for idx, raw in enumerate(fm_lines):
-        line = raw.rstrip("\n").rstrip("\r")
-        line_no = idx + 2  # 1-indexed, line 1 is opening ---
-
-        m = _FM_KV_RE.match(line)
-        if m:
-            _flush()
-            current_key = m.group(1)
-            val = m.group(2).strip().lstrip(">").lstrip("|").strip()
-            current_val_parts = [val] if val else []
-            current_start = line_no
-        elif current_key is not None:
-            current_val_parts.append(line.strip())
-
-    _flush()
-
-    return units, body, fm_offset
+            return "".join(src_lines[i + 1 :]), i + 1
+    return source, 0
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +127,9 @@ def _walk_inner(
     from marko.ext.gfm.elements import Table, TableRow
 
     if isinstance(node, block.Heading):
+        text = _get_text(node).strip()
+        if text:
+            units.append(_SemanticUnit("heading", text, 0, 0))
         return
 
     if isinstance(node, block.ThematicBreak):
@@ -206,9 +173,14 @@ def _walk_inner(
         return
 
     if isinstance(node, (block.FencedCode, block.CodeBlock)):
-        units.append(
-            _SemanticUnit("fenced_code", _get_text(node).rstrip("\n"), 0, 0)
-        )
+        # Split fenced code blocks by non-empty lines into individual units
+        raw = _get_text(node).rstrip("\n")
+        lines = [ln for ln in raw.splitlines() if ln.strip()]
+        if len(lines) <= 1:
+            units.append(_SemanticUnit("fenced_code", raw.strip(), 0, 0))
+        else:
+            for ln in lines:
+                units.append(_SemanticUnit("fenced_code", ln.strip(), 0, 0))
         return
 
     children = getattr(node, "children", None)

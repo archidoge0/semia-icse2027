@@ -1,0 +1,49 @@
+"""Stage 3: Souffle Static Analysis + Label Output.
+
+Runs Souffle on the generated SDL facts from Stage 2, then maps the
+output findings to malicious labels and writes a CSV report.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from .labels import parse_souffle_outputs, write_labels_csv
+from .run_souffle import SouffleError, run_souffle
+
+
+def run_stage3(
+    skill_id: str,
+    output_dir: Path,
+    *,
+    verbose: bool = False,
+) -> None:
+    """Run Stage 3 for a single skill: Souffle analysis + label CSV."""
+    owner, slug = skill_id.split("/", 1)
+    stem = f"{owner}__{slug}"
+    skill_dir = output_dir / stem
+
+    facts_path = skill_dir / "stage2_skill_facts.dl"
+    if not facts_path.exists():
+        raise FileNotFoundError(
+            f"Stage 2 artifact not found: {facts_path}\n"
+            "Run Stage 2 first."
+        )
+
+    if verbose:
+        print(f"    Stage 3: running Souffle on {facts_path}")
+
+    souffle_dir = run_souffle(facts_path, skill_dir, verbose=verbose)
+
+    rows = parse_souffle_outputs(souffle_dir, skill_id)
+
+    labels_path = skill_dir / "stage3_labels.csv"
+    write_labels_csv(rows, labels_path)
+
+    if verbose:
+        print(f"    Stage 3: wrote {len(rows)} label(s) to {labels_path}")
+        for row in rows:
+            print(
+                f"      | {row['label']} ({row['finding']}, "
+                f"{row['severity']}): {row['details'][:80]}"
+            )

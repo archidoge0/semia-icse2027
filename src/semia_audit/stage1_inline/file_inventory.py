@@ -19,7 +19,26 @@ EXCLUDED_SUFFIXES: tuple[str, ...] = (
     ".min.css",
     ".bundle.js",
     ".map",
+    ".lock",
 )
+
+EXCLUDED_FILENAMES: frozenset[str] = frozenset({
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+})
+
+BINARY_SUFFIXES: frozenset[str] = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".ico", ".bmp", ".webp",
+    ".woff", ".woff2", ".ttf", ".eot", ".otf",
+    ".svg",
+    ".mp3", ".mp4", ".wav", ".ogg", ".webm",
+    ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+    ".exe", ".dll", ".so", ".dylib", ".o", ".a",
+    ".pyc", ".pyo", ".class", ".jar",
+    ".wasm",
+})
 
 
 _EXT_TO_LANG: dict[str, str] = {
@@ -69,11 +88,15 @@ def _detect_language(path: Path) -> str:
 
 
 def _is_excluded(rel: Path) -> bool:
-    """PRD §3.4: exclude only by dirs and suffixes (dist/, build/, node_modules/, .next/, __pycache__/, *.min.js, *.min.css, *.bundle.js, *.map)."""
+    """Exclude by dirs, suffixes, filenames, and binary extensions."""
     parts = rel.parts
     if any(p in EXCLUDED_DIRS for p in parts[:-1]):
         return True
     if any(rel.name.endswith(s) for s in EXCLUDED_SUFFIXES):
+        return True
+    if rel.name in EXCLUDED_FILENAMES:
+        return True
+    if rel.suffix.lower() in BINARY_SUFFIXES:
         return True
     return False
 
@@ -108,10 +131,7 @@ def build_file_inventory(skill_dir: Path) -> list[FileEntry]:
         except Exception:
             line_count = 0
 
-        if rel.suffix.lower() == ".md":
-            disposition = "pending"
-        else:
-            disposition = "copied"
+        disposition = "pending"
 
         entries.append(
             FileEntry(

@@ -17,17 +17,16 @@ OUTPUT_ROOT = Path("output/stages")
 
 _STAGE_ARTIFACTS: dict[int, list[str]] = {
     1: ["stage1_SKILLS_INLINED.md", "stage1_metadata.json", "stage1_semantic_units.json"],
-    2: ["stage2_rough_contract.py", "stage2_metadata.json"],
-    3: ["stage3_canonical_contract.py"],
-    4: ["stage4_detect_report.json"],
+    2: ["stage2_skill_facts.dl", "stage2_metadata.json"],
+    3: ["stage3_labels.csv"],
 }
 
 
 def _parse_stage_spec(spec: str) -> list[int]:
-    """Parse stage spec (1-4 or 'all') into list of stage numbers."""
+    """Parse stage spec (1-3 or 'all') into list of stage numbers."""
     spec = spec.strip().lower()
     if spec == "all":
-        return [1, 2, 3, 4]
+        return [1, 2, 3]
     return [int(spec)]
 
 
@@ -67,14 +66,16 @@ def _clean_stage(stage: int, skill_id: str, run_dir: Path, verbose: bool) -> Non
             removed.append(path)
 
     if stage == 2:
-        for p in skill_dir.glob("stage2_rough_contract_*.py"):
+        for p in skill_dir.glob("stage2_skill_facts_*.dl"):
             p.unlink()
             removed.append(p)
 
     if stage == 3:
-        for p in skill_dir.glob("stage3_canonical_contract_*.py"):
-            p.unlink()
-            removed.append(p)
+        souffle_dir = skill_dir / "stage3_souffle_output"
+        if souffle_dir.exists():
+            import shutil
+            shutil.rmtree(souffle_dir)
+            removed.append(souffle_dir)
 
     if verbose and removed:
         for p in removed:
@@ -84,7 +85,7 @@ def _clean_stage(stage: int, skill_id: str, run_dir: Path, verbose: bool) -> Non
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="semia-audit",
-        description="Semia-Audit: contract-centric pipeline for AI agent skills",
+        description="Semia-Audit: facts-based pipeline for AI agent skill security analysis",
     )
     sub = parser.add_subparsers(dest="command")
 
@@ -92,7 +93,7 @@ def main() -> None:
     run_p.add_argument(
         "--stage",
         required=True,
-        help="Stage number (1-4) or 'all'",
+        help="Stage number (1-3) or 'all'",
     )
     run_p.add_argument("--skill", help="Single skill id (owner/slug)")
     run_p.add_argument(
@@ -109,7 +110,7 @@ def main() -> None:
     clean_p.add_argument(
         "--stage",
         required=True,
-        help="Stage number (1-4) or 'all'",
+        help="Stage number (1-3) or 'all'",
     )
     clean_p.add_argument("--skill", help="Single skill id (owner/slug)")
     clean_p.add_argument(

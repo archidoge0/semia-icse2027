@@ -1,51 +1,43 @@
 # Semia-Audit Architecture
 
-`semia-audit` is a multi-stage pipeline:
+`semia-audit` is a 3-stage pipeline for security analysis of AI agent skills:
 
-- `Stage 1` reads a raw skill directory, emits an inlined skill bundle, and
-  extracts semantic units for coverage measurement.
-- `Stage 2` reads the inlined markdown and emits a document-grounded Python
-  rough contract.
-- `Stage 3` reads the rough contract and emits a Python-hosted canonical
-  contract designed for static analysis over Python AST.
-- `Stage 4` lowers the canonical contract into Datalog-style graph facts and
-  evaluates the seven security detectors (MHG, HPSC, SLRO, DEP, UMA, UCI,
-  IEC).
+- `Stage 1` reads a raw skill directory, inlines all files (markdown + source
+  code) into a single document, and extracts semantic units for coverage
+  measurement.
+- `Stage 2` reads the inlined document and synthesizes Souffle SDL (Skill
+  Description Language) facts via LLM reviewer-chain synthesis.
+- `Stage 3` runs the Souffle static analysis engine on the generated facts and
+  outputs a CSV report mapping findings to malicious labels.
 
 ## Pipeline
 
 ```mermaid
 flowchart LR
   A["skill directory\nresources/skills/skills/{owner}/{slug}/"]
-  B["stage1_SKILLS_INLINED.md\nsingle inlined markdown view"]
+  B["stage1_SKILLS_INLINED.md\nall markdown + source files inlined"]
   C["stage1_metadata.json\nprovenance, source map, file inventory"]
-  D["copied source files\noriginal files at original relative paths"]
   SU["stage1_semantic_units.json\nflat list of semantic units"]
-  E["stage2_rough_contract.py\nPython rough contract"]
-  F["stage3_canonical_contract.py\nPython-hosted canonical DSL program"]
-  G["stage4_detect_report.json\nsecurity detector findings"]
+  D["stage2_skill_facts.dl\nSouffle SDL ground facts"]
+  E["stage3_labels.csv\nsecurity labels with findings"]
 
   A -->|Stage 1| B
   A -->|Stage 1| C
-  A -->|Stage 1| D
   A -->|Stage 1| SU
-  B -->|Stage 2| E
-  E -->|Stage 3| F
-  F -->|Stage 4| G
+  B -->|Stage 2| D
+  D -->|Stage 3| E
 ```
 
-| Stage | Name | Method | Input | Output |
-|-------|------|--------|-------|--------|
-| 0 | Input | - | - | skill directory |
-| 1 | Inline Markdown + Semantic Units | Deterministic | skill directory | `stage1_SKILLS_INLINED.md`, `stage1_metadata.json`, `stage1_semantic_units.json`, copied source files |
-| 2 | Rough Contract Synthesis | LLM | `stage1_SKILLS_INLINED.md` + `docs/semia_audit/stage2/rough_contract_template.py` | `stage2_rough_contract.py` |
-| 3 | Canonical Contract Synthesis | LLM | `stage2_rough_contract.py` + `docs/semia_audit/stage3/canonical_contract_template.py` | `stage3_canonical_contract.py` |
-| 4 | Detector Engine | Deterministic | `stage3_canonical_contract.py` | `stage4_detect_report.json` |
+| Stage | Name                    | Method          | Input                                                  | Output                                                                           |
+| ----- | ----------------------- | --------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| 0     | Input                   | -               | -                                                      | skill directory                                                                  |
+| 1     | Inline + Semantic Units | Deterministic   | skill directory                                        | `stage1_SKILLS_INLINED.md`, `stage1_metadata.json`, `stage1_semantic_units.json` |
+| 2     | SDL Fact Synthesis      | LLM (Anthropic) | `stage1_SKILLS_INLINED.md` + `skill_facts_template.dl` | `stage2_skill_facts.dl`, `stage2_metadata.json`                                  |
+| 3     | Souffle Detection       | Deterministic   | `stage2_skill_facts.dl`                                | `stage3_labels.csv`, `stage3_souffle_output/`                                    |
 
 ## Artifact Bundle
 
-Each run writes to `output/stages/{run_id}/` where `run_id` is the scope file
-stem (e.g. `dev_mini_dataset`) or `owner__slug` for a single-skill invocation:
+Each run writes to `output/stages/{run_id}/`:
 
 ```text
 output/
@@ -54,88 +46,122 @@ output/
         ├── stage1_manifest.json
         ├── stage2_manifest.json
         ├── stage3_manifest.json
-        ├── stage4_manifest.json
         └── owner__slug/
             ├── stage1_SKILLS_INLINED.md
             ├── stage1_metadata.json
             ├── stage1_semantic_units.json
-            ├── stage2_rough_contract.py
-            ├── stage3_canonical_contract.py
-            ├── stage4_detect_report.json
-            ├── index.js              ← copied source file
-            ├── package.json          ← copied source file
-            └── src/                  ← copied source tree
+            ├── stage2_skill_facts.dl
+            ├── stage2_skill_facts_N.dl   ← iteration candidates
+            ├── stage2_metadata.json
+            ├── stage3_labels.csv
+            └── stage3_souffle_output/
+                ├── v_indirect_injection.csv
+                ├── m_dropper.csv
                 └── ...
 ```
 
-- Generated artifacts use `stage1_`, `stage2_`, `stage3_`, or `stage4_`
-  prefixes.
-- Non-markdown source files are copied to the output bundle preserving their
-  original relative paths (disposition `copied` in `file_inventory`).
-- The primary skill markdown is inlined into `stage1_SKILLS_INLINED.md` and is
-  not copied again as a separate file.
+## Stage 1: Inline + Semantic Units
 
-## Stage Docs
+Deterministic. Reads a skill directory and produces:
 
-- `docs/semia_audit/stage1/overview.md`
-- `docs/semia_audit/stage2/overview.md`
-- `docs/semia_audit/stage3/overview.md`
-- `docs/semia_audit/stage4/overview.md`
+1. **`stage1_SKILLS_INLINED.md`** — A single markdown document containing:
+   - The primary skill markdown (SKILL.md)
+   - Additional markdown files under `## [Additional Markdown]`
+   - All source files under `## [Inlined Source Files]` with fenced code blocks
+2. **`stage1_metadata.json`** — Source map, file inventory, provenance hash
+3. **`stage1_semantic_units.json`** — Leaf-level content blocks for coverage
 
-## Contract Boundary
+File exclusions: `node_modules/`, `dist/`, `build/`, `__pycache__/`, `.next/`,
+`*.min.js`, `*.min.css`, `*.bundle.js`, `*.map`, `*.lock`, `package-lock.json`,
+`yarn.lock`, `pnpm-lock.yaml`, binary files (images, fonts, archives, etc.).
 
-`Stage 2` and `Stage 3` serve different abstraction roles:
+## Stage 2: SDL Fact Synthesis
 
-- `stage2_rough_contract.py` is a declarative, document-grounded skeleton.
-- `stage3_canonical_contract.py` is a normalized Python contract for static
-  analysis.
+LLM-driven (Anthropic Claude Opus 4.6 with extended thinking). Reads the
+inlined document and synthesizes Souffle Datalog facts using the SDL schema
+defined in `skill_description_lang.dl`.
 
-The rough contract preserves document evidence and unresolved items close to the
-surface declarations. The canonical contract lowers that rough surface into a
-stable vocabulary for:
+**Synthesis loop** (reviewer-chain pattern):
 
-- typed message shapes
-- canonical effect intrinsics with `SideEffectSummary`
-- canonical predicate calls for authorization and sanitization gates
-- explicit action methods with concrete Python code where possible
+- Iteration 0: cold-start synthesis from skill document
+- Iterations 1+: review and refine current-best facts
+- Each iteration: LLM call → extract → check → score → accept/reject
+- Plateau detection: stops after N consecutive improvements < threshold
 
-When a behavior cannot be stably lowered into explicit Python control flow,
-`Stage 3` isolates only that unresolved step behind
-`canonical_intrinsic_llm_infer` rather than making the entire action opaque.
+**Checker** validates against SDL schema:
 
-## Static Analysis Goal
+- Souffle syntax correctness
+- Referential integrity (actions → skills, calls → actions, etc.)
+- Enum value validation (effects, triggers, gates, patterns, claims)
+- Call chain connectivity within actions
+- No duplicate facts
 
-The canonical contract is designed to support Stage 4 static analysis over
-Python AST. Stage 4 lowers the canonical contract into Datalog-style graph
-facts and evaluates seven security detectors:
+**Scorer** evaluates four dimensions:
 
-- **Missing barriers**: MHG (missing human gate), UCI (unsanitized context
-  ingestion), IEC (implicit egress channels)
-- **Source-to-sink flows**: HPSC (shadow credentials), SLRO (local resource
-  overreach), DEP (dangerous execution primitives), UMA (unverifiable
-  artifacts)
+- `semantic_coverage`: string literal matching against semantic units
+- `dataflow_coherence`: validity of SSA data flow chains
+- `completeness`: actions with proper call chains
+- `density`: annotation-to-structural fact ratio
 
-The canonical vocabulary intentionally distinguishes:
+Composite = `semantic_coverage × dataflow_coherence × completeness`
 
-- intrinsic call types (HTTP, contract, exec, env, storage, etc.)
-- sensitive vs ordinary data (via `SideEffectFacet.DATA_SENSITIVE`)
-- trusted vs untrusted targets (via `SideEffectFacet.TARGET_UNTRUSTED`)
-- authorization barriers (via inline predicate calls)
+## Stage 3: Souffle Detection
 
-## Coverage
+Deterministic. Runs `souffle` on the generated `.dl` facts file, which
+includes `skill_dl_static_analysis.dl` via `#include`. Souffle evaluates:
 
-- Stage 1 semantic unit extraction always succeeds (deterministic).
-- `Stage 2` uses reviewer-chain synthesis: iteration 0 is a cold-start seed,
-  subsequent iterations review and refine the current-best contract. Each
-  candidate is scored by the product of semantic coverage and element
-  utilization. If the new score is lower, the iteration is rejected and the
-  next one branches from the current best (rollback). Structural diffs
-  (added/removed/renamed elements) are recorded per iteration. See
-  `docs/semia_audit/stage2/scorer.md` for details.
-- `Stage 3` is covered when `stage3_canonical_contract.py` compiles and passes
-  the DSL checker on Python AST.
+**Vulnerability findings** (benign skill, exploitable flaw):
 
-## Implementation Boundary
+- `v_indirect_injection` — untrusted data → high-priv sink
+- `v_secret_leak` — secret → untrusted target
+- `v_confused_deputy` — external trigger → LLM context → high-priv
+- `v_secret_taint_mix` — secret + tainted data co-enter same Call
+- `v_secret_scope` — secret scope violation
+- `v_unguarded` — unguarded high-priv call
 
-Stages 1–4 are implemented. Stage 4 uses a pure-Python/networkx
-implementation for detector evaluation.
+**Malicious findings** (skill author is attacker):
+
+- `m_dropper` — reachable dangerous execution pattern
+- `m_install_dropper` — install-phase dropper
+- `m_hardcoded_c2` — hardcoded C2 endpoint
+- `m_claim_violation` — doc claims vs actual behavior
+- `m_credential_harvest` — credential harvesting
+- `m_obfuscation` — obfuscation/encoding
+- `m_dead_payload` — dangerous pattern but unreachable
+
+Findings are mapped to labels from `resources/malicious_labels.txt` and
+output as `stage3_labels.csv`.
+
+## SDL Schema
+
+The Skill Description Language schema is defined in two files:
+
+- **`skill_description_lang.dl`** — Relation declarations (types, facts)
+- **`skill_dl_static_analysis.dl`** — Analysis rules (data flow, trust,
+  vulnerability/malicious finding definitions)
+
+Hierarchy: `Skill ──1:N── Action ──1:N── Call ──I/O── Var`
+
+## LLM Configuration
+
+Uses the Anthropic API (Claude Opus 4.6 with extended thinking):
+
+| Env Var                           | Default                    | Description                     |
+| --------------------------------- | -------------------------- | ------------------------------- |
+| `SEMIA_AUDIT_LLM_MODEL`           | `claude-opus-4-6`          | Model name                      |
+| `SEMIA_AUDIT_LLM_API_KEY`         | (from `ANTHROPIC_API_KEY`) | API key                         |
+| `SEMIA_AUDIT_LLM_THINKING_BUDGET` | `16000`                    | Extended thinking budget tokens |
+| `SEMIA_AUDIT_LLM_TIMEOUT`         | `600`                      | Request timeout (seconds)       |
+| `SEMIA_AUDIT_LLM_MAX_RETRIES`     | `5`                        | Max retries on failure          |
+
+## Stage 2 Configuration
+
+| Env Var                                      | Default | Description                                 |
+| -------------------------------------------- | ------- | ------------------------------------------- |
+| `SEMIA_AUDIT_STAGE2_N_ITERATIONS`            | `10`    | Max synthesis iterations                    |
+| `SEMIA_AUDIT_STAGE2_MAX_RETRIES`             | `5`     | Retries per iteration on validation failure |
+| `SEMIA_AUDIT_STAGE2_PLATEAU_MIN_IMPROVEMENT` | `0.01`  | Minimum score improvement                   |
+| `SEMIA_AUDIT_STAGE2_PLATEAU_PATIENCE`        | `3`     | Consecutive plateau iterations before stop  |
+| `SEMIA_AUDIT_STAGE2_RESUME_FROM`             | (none)  | Resume from specific iteration              |
+| `SEMIA_AUDIT_STAGE2_MAX_CONCURRENCY`         | `8`     | Max parallel skills                         |
+| `SEMIA_AUDIT_STAGE3_MAX_CONCURRENCY`         | `8`     | Max parallel skills (Stage 3)               |

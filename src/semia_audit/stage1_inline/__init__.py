@@ -61,9 +61,8 @@ def run_stage1(
     # Pass 1.3 — append every remaining markdown file
     alines = append_unreferenced(alines, skill_dir, inventory)
 
-    for fe in inventory:
-        if fe.disposition == "pending":
-            fe.disposition = "appended"
+    # Any remaining pending files that weren't handled become appended/inlined_source
+    # (append_unreferenced already sets the correct disposition)
 
     # Build enriched_md + source_map
     enriched_md, source_map = alines_to_enriched(alines)

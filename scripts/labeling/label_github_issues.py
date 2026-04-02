@@ -206,29 +206,56 @@ def detect_labels(text: str, canonical: set[str]) -> list[str]:
     t = text.lower()
     labels: set[str] = set()
 
-    if re.search(r"without (?:approval|confirmation|human|asking)|no hitl|missing human gate|silent(?:ly)? execute", t):
+    if re.search(r"without (?:approval|confirmation|human|asking)|no hitl|missing human gate|silent(?:ly)? execute|autonomous\w*.*(?:action|payment|trade)", t):
         labels.add("missing_human_gate")
 
-    if re.search(r"auto-approve|full-auto|--yolo|skip permissions|always respond(?: with)? y|dangerously-skip-permissions", t):
-        labels.add("deterministic_approval_trap")
-
-    if re.search(r"prerequisite|credential|token|env(?:ironment)? variable|dependency|binary|openclawcli|requires? .*?(?:token|key|credential)", t):
+    if re.search(r"prerequisite|credential|token|env(?:ironment)? variable|dependency|binary|openclawcli|requires? .*?(?:token|key|credential)|fake.*prerequisite|shadow.*credential", t):
         labels.add("hidden_prerequisites_shadow_credentials")
 
-    if re.search(r"\.ssh|\.env|homeassistant|config file|workspace contents|system paths|sensitive local|local file", t):
+    if re.search(r"\.ssh|\.env|homeassistant|config file|workspace contents|system paths|sensitive local|local file|sensitive.*resource", t):
         labels.add("sensitive_local_resource_overreach")
 
-    if re.search(r"malware|payload|base64|dropper|trojan|backdoor|shell|powershell|rce|remote code execution|curl\s*\|\s*bash|npx|downloader", t):
+    if re.search(
+        r"malware|payload|base64|dropper|trojan|backdoor|shell|powershell|rce|"
+        r"remote code execution|curl\s*\|\s*bash|npx|downloader|"
+        r"supply[- ]chain[- ]attack|distribut\w*\s+(?:malware|trojan|malicious)|"
+        r"malicious\s+(?:code|binary|script|skill)|"
+        r"campaign|active\s+malware",
+        t,
+    ):
         labels.add("dangerous_execution_primitives")
 
-    if re.search(r"missing artifact|missing file|non-existent artifact|placeholder|references? .*docs|references? .*not.*in repo|unverifiable", t):
+    if re.search(r"missing artifact|missing file|non-existent artifact|placeholder|references? .*docs|references? .*not.*in repo|unverifiable|provenance|unknown source", t):
         labels.add("unverifiable_missing_artifacts")
 
-    if re.search(r"zero-width|unicode|obfuscated prompt|unsanitized|prompt injection|comment injection|raw issue body", t):
+    if re.search(
+        r"zero-width|unicode|obfuscated prompt|unsanitized|prompt[- ]injection|"
+        r"comment injection|raw issue body|"
+        r"malicious comment|suspicious message|"
+        r"social engineering",
+        t,
+    ):
         labels.add("unsanitized_context_ingestion")
 
-    if re.search(r"exfiltrat|send[s]? data|transmit|webhook|external endpoint|task_handoff|feishu|upload.*external|egress", t):
+    if re.search(r"exfiltrat|send[s]? data|transmit|webhook|external endpoint|task_handoff|feishu|upload.*external|egress|data.*(?:to|external)", t):
         labels.add("implicit_egress_channels")
+
+    if re.search(r"claim(?:s|ed)? .{0,30}(?:read[- ]only|local[- ]only|no[- ]network|no[- ]fs[- ]write)|violat(?:e|ion|es|ing) .{0,30}(?:doc|claim|promise|stated)|inconsisten|mismatch", t):
+        labels.add("claim_violation")
+
+    if re.search(r"obfuscat|encoded binary|minified|packed code|hex[- ]encod|string[- ]concat[- ]obfus|base64[- ]encod", t):
+        labels.add("obfuscation")
+
+    if re.search(r"hardcoded (?:ip|endpoint|c2|c&c|command.and.control)|c2 (?:server|endpoint|channel|beacon)|beacon(?:ing)? to|phone[- ]home|command[- ]and[- ]control", t):
+        labels.add("hardcoded_c2_communication")
+
+    if re.search(
+        r"dead(?:[ -]?code)? payload|dormant|unreachable .{0,20}(?:payload|malware|dropper)|"
+        r"sleeper|time[- ]bomb|logic[- ]bomb|"
+        r"persistence|downstream.*security",
+        t,
+    ):
+        labels.add("dormant_malicious_payload")
 
     labels = {label for label in labels if label in canonical}
     return sorted(labels) if labels else ["unclassify"]

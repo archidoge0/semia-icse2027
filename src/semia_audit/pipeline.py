@@ -48,7 +48,7 @@ def run_stages(
 
 def _parse_stage_spec(spec: str) -> list[int]:
     if spec == "all":
-        return [1, 2, 3, 4]
+        return [1, 2, 3]
     return [int(spec.strip())]
 
 
@@ -71,7 +71,7 @@ def _dispatch_stage(
     failed = 0
     errors: list[tuple[str, str]] = []
 
-    if stage in (2, 3, 4) and len(skill_ids) > 1:
+    if stage in (2, 3) and len(skill_ids) > 1:
         env_key = f"SEMIA_AUDIT_STAGE{stage}_MAX_CONCURRENCY"
         max_conc = max(
             1,
@@ -139,17 +139,13 @@ def _run_single(
 
         run_stage1(skill_id, output_dir)
     elif stage == 2:
-        from .stage2_rough import run_stage2
+        from .stage2_facts import run_stage2
 
         run_stage2(skill_id, output_dir, verbose=verbose)
     elif stage == 3:
-        from .stage3_canonical import run_stage3
+        from .stage3_detect import run_stage3
 
         run_stage3(skill_id, output_dir, verbose=verbose)
-    elif stage == 4:
-        from .stage4_detect import run_stage4
-
-        run_stage4(skill_id, output_dir, verbose=verbose)
     else:
         raise ValueError(f"Unknown stage {stage}")
 

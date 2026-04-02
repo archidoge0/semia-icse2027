@@ -2,8 +2,8 @@
        ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
        build-all-skills-scope build-github-issues-scope build-dev-dataset-scope build-dev-mini-dataset-scope \
        label-virustotal label-github-issues \
-       audit-stage1 audit-stage2 audit-stage3 audit-stage4 audit-all audit-clawnads \
-       clean-stage1 clean-stage2 clean-stage3 clean-stage4 clean-all \
+       audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
+       clean-stage1 clean-stage2 clean-stage3 clean-all \
        agg-benchmark-root agg-benchmark-github-issues-comp
 
 help:
@@ -53,19 +53,16 @@ label-github-issues: ## Generate labels from GitHub issues
 # - SCOPE=scope/dev_dataset.scope
 AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL))) $(if $(VERBOSE),-v)
 
-audit-stage1: ## Run Stage 1 (inline markdown + semantic units)
+audit-stage1: ## Run Stage 1 (inline markdown + source files + semantic units)
 	uv run semia-audit run --stage 1 $(AUDIT_RUN_ARGS)
 
-audit-stage2: ## Run Stage 2 (rough contract synthesis)
+audit-stage2: ## Run Stage 2 (SDL fact synthesis via LLM)
 	uv run semia-audit run --stage 2 $(AUDIT_RUN_ARGS)
 
-audit-stage3: ## Run Stage 3 (canonical contract synthesis)
+audit-stage3: ## Run Stage 3 (Souffle static analysis + label CSV)
 	uv run semia-audit run --stage 3 $(AUDIT_RUN_ARGS)
 
-audit-stage4: ## Run Stage 4 (detector engine)
-	uv run semia-audit run --stage 4 $(AUDIT_RUN_ARGS)
-
-audit-all: ## Run all stages (1-4)
+audit-all: ## Run all stages (1-3)
 	uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
 
 audit-clawnads: ## Run all stages on 4ormund/clawnads (quick test)
@@ -84,9 +81,6 @@ clean-stage2: ## Remove Stage 2 outputs
 
 clean-stage3: ## Remove Stage 3 outputs
 	uv run semia-audit clean --stage 3 $(AUDIT_CLEAN_ARGS)
-
-clean-stage4: ## Remove Stage 4 outputs
-	uv run semia-audit clean --stage 4 $(AUDIT_CLEAN_ARGS)
 
 clean-all: ## Remove all stage outputs
 	uv run semia-audit clean --stage all $(AUDIT_CLEAN_ARGS)
