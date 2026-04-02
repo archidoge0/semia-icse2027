@@ -13,6 +13,36 @@ from pathlib import Path
 from .synthesize import SynthesisError, synthesize_facts
 
 
+def _write_stage2_metadata(
+    meta_path: Path,
+    *,
+    skill_id: str,
+    n_iterations: int,
+    max_retries: int,
+    plateau_min_improvement: float,
+    plateau_patience: int,
+    selected_iteration: int | None,
+    chain: list[int],
+    iterations: list[dict],
+    completed: bool,
+    stop_reason: str | None,
+) -> None:
+    metadata = {
+        "skill_id": skill_id,
+        "mode": "reviewer",
+        "n_iterations": n_iterations,
+        "max_retries": max_retries,
+        "plateau_min_improvement": plateau_min_improvement,
+        "plateau_patience": plateau_patience,
+        "selected_iteration": selected_iteration,
+        "chain": chain,
+        "iterations": iterations,
+        "completed": completed,
+        "stop_reason": stop_reason,
+    }
+    meta_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+
+
 def run_stage2(
     skill_id: str,
     output_dir: Path,
@@ -55,6 +85,7 @@ def run_stage2(
             )
         start_from = candidate_path.read_text(encoding="utf-8")
         start_iteration = resume_iter + 1
+        resume_source_iter = resume_iter
 
         meta_path = skill_dir / "stage2_metadata.json"
         if meta_path.exists():
@@ -63,16 +94,27 @@ def run_stage2(
                 rec for rec in existing.get("iterations", [])
                 if rec.get("iteration", -1) < start_iteration
             ]
+            prior_chain = [
+                idx for idx in existing.get("chain", [])
+                if isinstance(idx, int) and idx <= resume_iter
+            ]
     else:
         resume_state = _auto_resume(skill_dir, n_iterations, plateau_pat, plateau_min, verbose)
         if resume_state is not None:
             if resume_state["skip"]:
                 if verbose:
-                    print(
-                        f"    Stage 2: skipping (previous run plateau-stopped "
-                        f"at iter {resume_state['selected']}, "
-                        f"score={resume_state['score']:.4f})"
-                    )
+                    if resume_state["reason"] == "plateau":
+                        print(
+                            f"    Stage 2: skipping (previous run plateau-stopped "
+                            f"at iter {resume_state['selected']}, "
+                            f"score={resume_state['score']:.4f})"
+                        )
+                    else:
+                        print(
+                            f"    Stage 2: skipping (previous run exhausted "
+                            f"iteration budget at iter {resume_state['selected']}, "
+                            f"score={resume_state['score']:.4f})"
+                        )
                 return
             start_from = resume_state["source"]
             start_iteration = resume_state["start_iteration"]
@@ -81,12 +123,52 @@ def run_stage2(
             prior_iterations = resume_state["prior_iterations"]
 
     n_candidates = 0
+    progress_iterations = list(prior_iterations)
+    meta_path = skill_dir / "stage2_metadata.json"
+
+    def _write_metadata(
+        selected_iteration: int | None,
+        chain: list[int],
+        iterations: list[dict],
+        *,
+        completed: bool,
+        stop_reason: str | None,
+    ) -> None:
+        _write_stage2_metadata(
+            meta_path,
+            skill_id=skill_id,
+            n_iterations=n_iterations,
+            max_retries=max_retries,
+            plateau_min_improvement=plateau_min,
+            plateau_patience=plateau_pat,
+            selected_iteration=selected_iteration,
+            chain=chain,
+            iterations=iterations,
+            completed=completed,
+            stop_reason=stop_reason,
+        )
 
     def _save_candidate(iteration: int, source: str, record: dict) -> None:
         nonlocal n_candidates
         path = skill_dir / f"stage2_skill_facts_{iteration}.dl"
         path.write_text(source, encoding="utf-8")
         n_candidates += 1
+
+    def _save_progress(
+        record: dict,
+        selected_iteration: int | None,
+        chain: list[int],
+        completed: bool,
+        stop_reason: str | None,
+    ) -> None:
+        progress_iterations.append(record)
+        _write_metadata(
+            selected_iteration,
+            chain,
+            progress_iterations,
+            completed=completed,
+            stop_reason=stop_reason,
+        )
 
     result = synthesize_facts(
         skill_document,
@@ -100,6 +182,7 @@ def run_stage2(
         resume_source_iter=resume_source_iter,
         prior_chain=prior_chain,
         on_candidate=_save_candidate,
+        on_iteration=_save_progress,
         verbose=verbose,
     )
 
@@ -108,21 +191,13 @@ def run_stage2(
     if verbose:
         print(f"    Wrote {n_candidates} candidate(s) + {out_path}")
 
-    all_iterations = prior_iterations + result.iterations
-
-    metadata = {
-        "skill_id": skill_id,
-        "mode": "reviewer",
-        "n_iterations": n_iterations,
-        "max_retries": max_retries,
-        "plateau_min_improvement": plateau_min,
-        "plateau_patience": plateau_pat,
-        "selected_iteration": result.selected_iteration,
-        "chain": result.chain,
-        "iterations": all_iterations,
-    }
-    meta_path = skill_dir / "stage2_metadata.json"
-    meta_path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    _write_metadata(
+        result.selected_iteration,
+        result.chain,
+        progress_iterations,
+        completed=True,
+        stop_reason=result.stop_reason,
+    )
     if verbose:
         print(f"    Wrote {meta_path}")
 
@@ -143,9 +218,15 @@ def _auto_resume(
     iterations = existing.get("iterations", [])
     chain = existing.get("chain", [])
     selected = existing.get("selected_iteration")
+    completed = existing.get("completed")
+    stop_reason = existing.get("stop_reason")
 
     if not iterations or selected is None:
         return None
+
+    if completed is None:
+        # Legacy metadata was only written after a successful Stage 2 finish.
+        completed = True
 
     accepted_scores: list[float] = []
     for idx in chain:
@@ -154,17 +235,57 @@ def _auto_resume(
             accepted_scores.append(rec["score"])
 
     was_plateau = False
-    if len(accepted_scores) >= plateau_patience + 1:
+    if stop_reason is None and len(accepted_scores) >= plateau_patience + 1:
         recent = accepted_scores[-(plateau_patience + 1):]
         improvements = [recent[i+1] - recent[i] for i in range(len(recent) - 1)]
         was_plateau = all(imp < plateau_min_improvement for imp in improvements)
 
     max_iter_used = max(r.get("iteration", 0) for r in iterations)
     final_score = accepted_scores[-1] if accepted_scores else 0.0
+    inferred_stop_reason = stop_reason
 
-    if was_plateau:
+    if stop_reason == "plateau" or (stop_reason is None and completed and was_plateau):
+        inferred_stop_reason = "plateau"
+        if existing.get("completed") is None or existing.get("stop_reason") != inferred_stop_reason:
+            _write_stage2_metadata(
+                meta_path,
+                skill_id=existing.get("skill_id", ""),
+                n_iterations=existing.get("n_iterations", n_iterations),
+                max_retries=existing.get("max_retries", 5),
+                plateau_min_improvement=existing.get("plateau_min_improvement", plateau_min_improvement),
+                plateau_patience=existing.get("plateau_patience", plateau_patience),
+                selected_iteration=selected,
+                chain=chain,
+                iterations=iterations,
+                completed=completed,
+                stop_reason=inferred_stop_reason,
+            )
         return {
             "skip": True,
+            "reason": "plateau",
+            "selected": selected,
+            "score": final_score,
+        }
+
+    if max_iter_used + 1 >= n_iterations:
+        inferred_stop_reason = "exhausted"
+        if existing.get("completed") is None or existing.get("stop_reason") != inferred_stop_reason:
+            _write_stage2_metadata(
+                meta_path,
+                skill_id=existing.get("skill_id", ""),
+                n_iterations=existing.get("n_iterations", n_iterations),
+                max_retries=existing.get("max_retries", 5),
+                plateau_min_improvement=existing.get("plateau_min_improvement", plateau_min_improvement),
+                plateau_patience=existing.get("plateau_patience", plateau_patience),
+                selected_iteration=selected,
+                chain=chain,
+                iterations=iterations,
+                completed=completed,
+                stop_reason=inferred_stop_reason,
+            )
+        return {
+            "skip": True,
+            "reason": "exhausted",
             "selected": selected,
             "score": final_score,
         }

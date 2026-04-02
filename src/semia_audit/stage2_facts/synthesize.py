@@ -34,6 +34,7 @@ class SynthesisResult:
 
     source: str
     selected_iteration: int
+    stop_reason: str = "exhausted"
     chain: list[int] = field(default_factory=list)
     iterations: list[dict[str, Any]] = field(default_factory=list)
 
@@ -55,6 +56,7 @@ def synthesize_facts(
     resume_source_iter: int | None = None,
     prior_chain: list[int] | None = None,
     on_candidate: Callable[[int, str, dict[str, Any]], None] | None = None,
+    on_iteration: Callable[[dict[str, Any], int | None, list[int], bool, str | None], None] | None = None,
     verbose: bool = False,
 ) -> SynthesisResult:
     """Reviewer-chain SDL fact synthesis.
@@ -69,6 +71,8 @@ def synthesize_facts(
     *start_iteration* sets the iteration counter origin for resume runs.
     *on_candidate* is called immediately after each valid candidate is scored
     so the caller can persist results incrementally.
+    *on_iteration* is called after each iteration record is finalized so the
+    caller can checkpoint metadata incrementally.
     """
     system_prompt = build_system_prompt()
     units = semantic_units or []
@@ -91,6 +95,7 @@ def synthesize_facts(
 
     iteration_records: list[dict[str, Any]] = []
     plateau_counter = 0
+    stop_reason = "exhausted"
     prev_accepted_score: float | None = (
         current_score.composite if current_score is not None else None
     )
@@ -110,6 +115,7 @@ def synthesize_facts(
             )
 
     for iteration in range(start_iteration, n_iterations):
+        is_last_iteration = iteration == n_iterations - 1
         new_source = _run_iteration(
             system_prompt=system_prompt,
             skill_document=skill_document,
@@ -126,6 +132,14 @@ def synthesize_facts(
                 "valid": False,
                 "parent": current_iter,
             })
+            if on_iteration is not None:
+                on_iteration(
+                    iteration_records[-1],
+                    current_iter,
+                    list(chain),
+                    is_last_iteration and current_source is not None,
+                    "exhausted" if is_last_iteration and current_source is not None else None,
+                )
             continue
 
         new_sc = run_scorer(new_source, units)
@@ -154,9 +168,6 @@ def synthesize_facts(
 
         iteration_records.append(record)
 
-        if on_candidate is not None:
-            on_candidate(iteration, new_source, record)
-
         status = "accepted" if accepted else "rejected (rollback)"
         if verbose:
             print(
@@ -167,6 +178,7 @@ def synthesize_facts(
                 f"dens={new_sc.density:.3f}) — {status}"
             )
 
+        plateau_reached = False
         if accepted:
             improvement = (
                 new_sc.composite - prev_accepted_score
@@ -185,13 +197,31 @@ def synthesize_facts(
             chain.append(iteration)
 
             if plateau_counter >= plateau_patience:
+                plateau_reached = True
+                stop_reason = "plateau"
                 if verbose:
                     print(
                         f"    Stage 2: plateau stop at iteration {iteration} "
                         f"({plateau_counter} consecutive accepted iterations "
                         f"with improvement < {plateau_min_improvement})"
                     )
-                break
+
+        if on_candidate is not None:
+            on_candidate(iteration, new_source, record)
+
+        if on_iteration is not None:
+            on_iteration(
+                record,
+                current_iter,
+                list(chain),
+                plateau_reached or (is_last_iteration and current_source is not None),
+                "plateau"
+                if plateau_reached
+                else ("exhausted" if is_last_iteration and current_source is not None else None),
+            )
+
+        if plateau_reached:
+            break
 
     if current_source is None:
         raise SynthesisError(
@@ -209,6 +239,7 @@ def synthesize_facts(
     return SynthesisResult(
         source=current_source,
         selected_iteration=current_iter,
+        stop_reason=stop_reason,
         chain=chain,
         iterations=iteration_records,
     )

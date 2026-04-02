@@ -110,6 +110,11 @@ decisions, especially for non-obvious mappings.
 13. Do NOT emit relation declarations (`.decl`) or rule definitions — only \
 ground facts. The declarations come from the included schema files.
 
+14. For documentation text that does not map to any behavioral fact \
+(troubleshooting sections, options tables, metadata, notes, FAQ, etc.), \
+use `doc_note("<SKILL_ID>", "<CATEGORY>", "<SHORT_SUMMARY>")` to anchor \
+the Related text comments. This prevents dangling comments.
+
 ## Worked Example
 
 Below is a complete input → output example. Study it to understand the \

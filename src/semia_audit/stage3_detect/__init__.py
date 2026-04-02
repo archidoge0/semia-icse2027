@@ -6,10 +6,25 @@ output findings to malicious labels and writes a CSV report.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from .labels import parse_souffle_outputs, write_labels_csv
 from .run_souffle import SouffleError, run_souffle
+
+_DOCS_ROOT = Path(__file__).resolve().parents[3] / "docs" / "semia_audit"
+_RULES_FILES = [
+    "skill_dl_static_analysis.dl",
+    "skill_description_lang.dl",
+]
+
+
+def _ensure_rules(output_dir: Path) -> None:
+    """Copy Souffle rule files into the run-level output directory."""
+    for name in _RULES_FILES:
+        dest = output_dir / name
+        if not dest.exists():
+            shutil.copy2(_DOCS_ROOT / name, dest)
 
 
 def run_stage3(
@@ -29,6 +44,8 @@ def run_stage3(
             f"Stage 2 artifact not found: {facts_path}\n"
             "Run Stage 2 first."
         )
+
+    _ensure_rules(output_dir)
 
     if verbose:
         print(f"    Stage 3: running Souffle on {facts_path}")
