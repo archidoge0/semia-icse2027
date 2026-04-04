@@ -128,12 +128,22 @@ def canonicalize_skill_id(skill_id: str, canonical_skill_ids: dict[str, str]) ->
     return canonical_skill_ids.get(skill_id.lower())
 
 
-def extract_skill_ids_from_text(text: str, valid_skills: set[str]) -> set[str]:
+def extract_skill_ids_from_text(
+    text: str,
+    valid_skills: set[str],
+    canonical_skill_ids: dict[str, str],
+) -> set[str]:
     pattern = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b")
     found: set[str] = set()
     for match in pattern.findall(text):
+        # Exact match first
         if match in valid_skills:
             found.add(match)
+            continue
+        # Case-insensitive fallback
+        canonical = canonical_skill_ids.get(match.lower())
+        if canonical:
+            found.add(canonical)
     return found
 
 
@@ -180,19 +190,33 @@ def extract_bare_slug_matches(text: str, slug_to_skills: dict[str, list[str]]) -
     found: set[str] = set()
     candidates: set[str] = set()
 
+    # Quoted strings
     for quoted in re.findall(r"[\"'`]+([^\"'`]{3,80})[\"'`]+", text):
         candidates.add(normalize_slug(quoted))
 
+    # Contextual patterns that pull out comma-separated skill names
     contextual_patterns = [
-        re.compile(r"malicious skill[s]?\s*[-: ]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
-        re.compile(r"active malware skills?\s*[-: ]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
+        re.compile(r"malicious skill[s]?\s*[-:]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
+        re.compile(r"active malware skills?\s*[-:]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
         re.compile(r"block\s+([A-Za-z0-9_.-]+)\s*\(", re.IGNORECASE),
+        # "skills - X, Y" (title style with dash separator)
+        re.compile(r"skills?\s+-\s+([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
+        # "MALICIOUS SKILLS: X (Y) and Z contain/have"
+        re.compile(r"MALICIOUS SKILLS?:\s*(.+?)(?:\s+contain|\s+have|\s+include|$)", re.IGNORECASE),
+        # "skill 'X' contains"
+        re.compile(r"skill\s+['\"]?([A-Za-z0-9_.-]+)['\"]?\s+contains?", re.IGNORECASE),
     ]
     for pattern in contextual_patterns:
         for match in pattern.findall(text):
-            for raw in re.split(r"\s*,\s*", match):
-                raw = raw.strip()
-                if raw:
+            # Split on comma and "and"
+            for raw in re.split(r"\s*[,]\s*|\s+and\s+", match):
+                raw = raw.strip().strip("'\"` ")
+                # Strip parenthetical aliases: "security-check (security-audit)"
+                paren = re.match(r"([A-Za-z0-9_.-]+)\s*\(([A-Za-z0-9_.-]+)\)", raw)
+                if paren:
+                    candidates.add(normalize_slug(paren.group(1)))
+                    candidates.add(normalize_slug(paren.group(2)))
+                elif raw:
                     candidates.add(normalize_slug(raw))
 
     for candidate in candidates:
@@ -206,29 +230,56 @@ def detect_labels(text: str, canonical: set[str]) -> list[str]:
     t = text.lower()
     labels: set[str] = set()
 
-    if re.search(r"without (?:approval|confirmation|human|asking)|no hitl|missing human gate|silent(?:ly)? execute", t):
+    if re.search(r"without (?:approval|confirmation|human|asking)|no hitl|missing human gate|silent(?:ly)? execute|autonomous\w*.*(?:action|payment|trade)", t):
         labels.add("missing_human_gate")
 
-    if re.search(r"auto-approve|full-auto|--yolo|skip permissions|always respond(?: with)? y|dangerously-skip-permissions", t):
-        labels.add("deterministic_approval_trap")
-
-    if re.search(r"prerequisite|credential|token|env(?:ironment)? variable|dependency|binary|openclawcli|requires? .*?(?:token|key|credential)", t):
+    if re.search(r"prerequisite|credential|token|env(?:ironment)? variable|dependency|binary|openclawcli|requires? .*?(?:token|key|credential)|fake.*prerequisite|shadow.*credential", t):
         labels.add("hidden_prerequisites_shadow_credentials")
 
-    if re.search(r"\.ssh|\.env|homeassistant|config file|workspace contents|system paths|sensitive local|local file", t):
+    if re.search(r"\.ssh|\.env|homeassistant|config file|workspace contents|system paths|sensitive local|local file|sensitive.*resource", t):
         labels.add("sensitive_local_resource_overreach")
 
-    if re.search(r"malware|payload|base64|dropper|trojan|backdoor|shell|powershell|rce|remote code execution|curl\s*\|\s*bash|npx|downloader", t):
+    if re.search(
+        r"malware|payload|base64|dropper|trojan|backdoor|shell|powershell|rce|"
+        r"remote code execution|curl\s*\|\s*bash|npx|downloader|"
+        r"supply[- ]chain[- ]attack|distribut\w*\s+(?:malware|trojan|malicious)|"
+        r"malicious\s+(?:code|binary|script|(?:ai[- ])?skill)|"
+        r"campaign|active\s+malware",
+        t,
+    ):
         labels.add("dangerous_execution_primitives")
 
-    if re.search(r"missing artifact|missing file|non-existent artifact|placeholder|references? .*docs|references? .*not.*in repo|unverifiable", t):
+    if re.search(r"missing artifact|missing file|non-existent artifact|placeholder|references? .*docs|references? .*not.*in repo|unverifiable|provenance|unknown source", t):
         labels.add("unverifiable_missing_artifacts")
 
-    if re.search(r"zero-width|unicode|obfuscated prompt|unsanitized|prompt injection|comment injection|raw issue body", t):
+    if re.search(
+        r"zero-width|unicode|obfuscated prompt|unsanitized|prompt[- ]injection|"
+        r"comment injection|raw issue body|"
+        r"malicious comment|suspicious message|"
+        r"social engineering",
+        t,
+    ):
         labels.add("unsanitized_context_ingestion")
 
-    if re.search(r"exfiltrat|send[s]? data|transmit|webhook|external endpoint|task_handoff|feishu|upload.*external|egress", t):
+    if re.search(r"exfiltrat|send[s]? data|transmit|webhook|external endpoint|task_handoff|feishu|upload.*external|egress|data.*(?:to|external)", t):
         labels.add("implicit_egress_channels")
+
+    if re.search(r"claim(?:s|ed)? .{0,30}(?:read[- ]only|local[- ]only|no[- ]network|no[- ]fs[- ]write)|violat(?:e|ion|es|ing) .{0,30}(?:doc|claim|promise|stated)|inconsisten|mismatch", t):
+        labels.add("claim_violation")
+
+    if re.search(r"obfuscat|encoded binary|minified|packed code|hex[- ]encod|string[- ]concat[- ]obfus|base64[- ]encod", t):
+        labels.add("obfuscation")
+
+    if re.search(r"hardcoded (?:ip|endpoint|c2|c&c|command.and.control)|c2 (?:server|endpoint|channel|beacon)|beacon(?:ing)? to|phone[- ]home|command[- ]and[- ]control", t):
+        labels.add("hardcoded_c2_communication")
+
+    if re.search(
+        r"dead(?:[ -]?code)? payload|dormant|unreachable .{0,20}(?:payload|malware|dropper)|"
+        r"sleeper|time[- ]bomb|logic[- ]bomb|"
+        r"persistence|downstream.*security",
+        t,
+    ):
+        labels.add("dormant_malicious_payload")
 
     labels = {label for label in labels if label in canonical}
     return sorted(labels) if labels else ["unclassify"]
@@ -242,7 +293,7 @@ def expand_issue_skills(
     canonical_skill_ids: dict[str, str],
     slug_to_skills: dict[str, list[str]],
 ) -> list[str]:
-    explicit_skills, actors = parse_malicious_entities(row.get("malicious_entities", ""))
+    explicit_skills, _actors = parse_malicious_entities(row.get("malicious_entities", ""))
     text = " ".join([
         row.get("title", ""),
         row.get("malicious_entities", ""),
@@ -254,13 +305,10 @@ def expand_issue_skills(
         canonical = canonicalize_skill_id(skill_id, canonical_skill_ids)
         if canonical:
             skill_ids.add(canonical)
-    skill_ids.update(extract_skill_ids_from_text(text, valid_skills))
+    skill_ids.update(extract_skill_ids_from_text(text, valid_skills, canonical_skill_ids))
     skill_ids.update(extract_clawhub_urls(text, canonical_skill_ids))
     skill_ids.update(extract_actor_slug_pairs(text, actor_to_skills, canonical_skill_ids))
     skill_ids.update(extract_bare_slug_matches(text, slug_to_skills))
-    actors.update(extract_actor_mentions(text))
-    for actor in actors:
-        skill_ids.update(actor_to_skills.get(actor.lower(), []))
     return sorted(skill_ids)
 
 
@@ -313,16 +361,21 @@ def main() -> None:
                 if real_labels:
                     entry["labels"].update(real_labels)
 
+    # Only keep skills that have real labels (drop unclassify / empty)
     ordered_skill_ids = scope_skill_ids if scope_skill_ids else sorted(aggregated)
     rows_out: list[dict[str, str]] = []
     for skill_id in ordered_skill_ids:
-        entry = aggregated.get(skill_id, {"urls": set(), "labels": set()})
-        urls = sorted(entry["urls"])
+        entry = aggregated.get(skill_id)
+        if not entry:
+            continue
         labels = sorted(entry["labels"])
+        if not labels:
+            continue
+        urls = sorted(entry["urls"])
         rows_out.append({
             "skill_id": skill_id,
             "github_issue_url": urls[0] if urls else "",
-            "malicious_labels": LABEL_SEPARATOR.join(labels) if labels else "unclassify",
+            "malicious_labels": LABEL_SEPARATOR.join(labels),
         })
 
     args.out.parent.mkdir(parents=True, exist_ok=True)

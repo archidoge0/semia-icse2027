@@ -1,10 +1,12 @@
 .PHONY: help \
        ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
-       build-all-skills-scope build-github-issues-scope build-dev-dataset-scope build-dev-mini-dataset-scope \
+       build-all-skills-scope build-github-issues-scope build-human-audit-safe-scope build-dev-dataset-scope build-dev-mini-dataset-scope \
        label-virustotal label-github-issues \
-       audit-stage1 audit-stage2 audit-stage3 audit-stage4 audit-all audit-clawnads \
-       clean-stage1 clean-stage2 clean-stage3 clean-stage4 clean-all \
-       agg-benchmark-root agg-benchmark-github-issues-comp
+       audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
+       mcp-serve \
+       clean-stage1 clean-stage2 clean-stage3 clean-all \
+       agg-benchmark-root agg-benchmark-github-issues-comp \
+       agg-dev-mini-comparison agg-dev-comparison
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -32,6 +34,9 @@ parse-clawhub-virustotal: ## Parse ClawHub VirusTotal data
 build-github-issues-scope: ## Build scope file from GitHub issues
 	uv run python scripts/scope/build_github_issues_scope.py
 
+build-human-audit-safe-scope: ## Build fixed scope file for human-audit-safe skills
+	uv run python scripts/scope/build_human_audit_safe_scope.py
+
 build-dev-dataset-scope: ## Build scope file for dev dataset
 	uv run python scripts/scope/build_dev_dataset_scope.py
 
@@ -53,23 +58,20 @@ label-github-issues: ## Generate labels from GitHub issues
 # - SCOPE=scope/dev_dataset.scope
 AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL))) $(if $(VERBOSE),-v)
 
-audit-stage1: ## Run Stage 1 (inline markdown + semantic units)
+audit-stage1: ## Run Stage 1 (inline markdown + source files + semantic units)
 	uv run semia-audit run --stage 1 $(AUDIT_RUN_ARGS)
 
-audit-stage2: ## Run Stage 2 (rough contract synthesis)
+audit-stage2: ## Run Stage 2 (SDL fact synthesis via LLM)
 	uv run semia-audit run --stage 2 $(AUDIT_RUN_ARGS)
 
-audit-stage3: ## Run Stage 3 (canonical contract synthesis)
+audit-stage3: ## Run Stage 3 (Souffle static analysis + label CSV)
 	uv run semia-audit run --stage 3 $(AUDIT_RUN_ARGS)
 
-audit-stage4: ## Run Stage 4 (detector engine)
-	uv run semia-audit run --stage 4 $(AUDIT_RUN_ARGS)
-
-audit-all: ## Run all stages (1-4)
+audit-all: ## Run all stages (1-3)
 	uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
 
-audit-clawnads: ## Run all stages on 4ormund/clawnads (quick test)
-	uv run semia-audit run --stage all --skill 4ormund/clawnads -v
+mcp-serve: ## Start the stdio MCP wrapper around the existing semia-audit CLI
+	PYTHONPATH=src .venv/bin/python -m semia_audit.mcp_server
 
 # Clean targets accept either:
 # - SKILL=owner/slug  (clean a single skill)
@@ -85,9 +87,6 @@ clean-stage2: ## Remove Stage 2 outputs
 clean-stage3: ## Remove Stage 3 outputs
 	uv run semia-audit clean --stage 3 $(AUDIT_CLEAN_ARGS)
 
-clean-stage4: ## Remove Stage 4 outputs
-	uv run semia-audit clean --stage 4 $(AUDIT_CLEAN_ARGS)
-
 clean-all: ## Remove all stage outputs
 	uv run semia-audit clean --stage all $(AUDIT_CLEAN_ARGS)
 
@@ -98,3 +97,9 @@ agg-benchmark-root: ## Aggregate root benchmark results
 
 agg-benchmark-github-issues-comp: ## Aggregate GitHub issues comparison
 	uv run python scripts/aggregate/agg_benchmark_github_issues_comp.py $(if $(SCOPE),--scope $(SCOPE)) $(if $(LIMIT),--limit $(LIMIT)) $(if $(WORKERS),--workers $(WORKERS))
+
+agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (recall & F1)
+	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_mini_dataset.scope
+
+agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (recall & F1)
+	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_dataset.scope

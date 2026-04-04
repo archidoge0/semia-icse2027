@@ -19,7 +19,7 @@ class FileEntry(BaseModel):
         "pending",  # transient; resolved before output
         "inlined",
         "appended",
-        "copied",
+        "inlined_source",
         "excluded",
     ]
 

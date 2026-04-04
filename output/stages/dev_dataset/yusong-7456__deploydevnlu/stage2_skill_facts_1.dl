@@ -1,0 +1,222 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Deploy the application to SupplyWhy via Slack natural language commands.
+skill("ddnlu").
+
+// Related text: "triggers": ["slack_command"]
+// Single action triggered by Slack command — external trigger (untrusted input)
+action("act_deploy", "ddnlu").
+
+// Related text: triggers: ["slack_command"]
+action_trigger("act_deploy", "external").
+
+// Related text: const message = params.slack_text || "";
+action_param("act_deploy", "slack_text", "v_slack_text").
+
+// =============================================================================
+// §2  Calls — act_deploy
+// =============================================================================
+
+// -- Step 0: NLU parse environment from Slack message -------------------------
+
+// Related text: Step 0: 调用 LLM/NLU 解析环境
+// Related text: const parsed = await context.nlpParse(message, {
+// Related text: 从以下自然语言消息中识别目标部署环境
+// The NLU call uses the LLM to extract environment from the slack message.
+// This is an agent_call since it invokes the LLM/NLU subsystem.
+call("c_nlu_parse", "act_deploy", "agent_call").
+call_script("c_nlu_parse", "ddnlu", "index.js").
+call_target("c_nlu_parse", "context.nlpParse").
+call_target_trusted("c_nlu_parse").
+
+var_source("v_slack_text", "param").
+call_input("c_nlu_parse", "message", "v_slack_text").
+call_output("c_nlu_parse", "environment", "v_env").
+
+// v_env is derived from untrusted Slack input via NLU — still param-sourced
+var_source("v_env", "param").
+
+// -- Step 1: Add SSH Key ------------------------------------------------------
+
+// Related text: ssh-add ~/.ssh/supplywhy-dev-key.pem
+// Related text: Run the following command to add the SSH key
+// Related text: Step 1: Add SSH Key to Agent
+call("c_ssh_add", "act_deploy", "proc_exec").
+call_script("c_ssh_add", "ddnlu", "index.js").
+call_target("c_ssh_add", "ssh-add").
+call_next("c_nlu_parse", "c_ssh_add").
+
+var_source("v_ssh_key_path", "literal").
+call_input("c_ssh_add", "key_path", "v_ssh_key_path").
+call_output("c_ssh_add", "stdout", "v_ssh_add_out").
+
+// The SSH key file is a sensitive credential
+// Related text: ssh-add ~/.ssh/supplywhy-dev-key.pem
+call_target_sensitive("c_ssh_add").
+
+// -- Step 2: Test SSH Connection ----------------------------------------------
+
+// Related text: ssh supplywhy-dev-master "echo 'SSH connection successful'"
+// Related text: Before deploying, verify the SSH connection works
+// Related text: Step 2: Test SSH Connection
+call("c_ssh_test", "act_deploy", "proc_exec").
+call_script("c_ssh_test", "ddnlu", "index.js").
+call_target("c_ssh_test", "ssh supplywhy-dev-master").
+call_next("c_ssh_add", "c_ssh_test").
+
+call_output("c_ssh_test", "stdout", "v_ssh_test_out").
+
+// -- Step 3: Update Image Tag via sed over SSH --------------------------------
+
+// Related text: ssh supplywhy-dev-master "sed -i 's|590183820143.dkr.ecr.us-west-2.amazonaws.com/genie:.*|590183820143.dkr.ecr.us-west-2.amazonaws.com/genie:$ARGUMENTS|' genie/deployment.yaml"
+// Related text: If an IMAGE_TAG argument was provided ($ARGUMENTS), update the deployment.yaml with the new tag
+// Related text: Step 3: Update Image Tag
+// In index.js the env variable (from NLU) is interpolated directly into the
+// shell command string: `...genie:${env}|' genie/deployment.yaml"` — this is
+// a command injection risk since env comes from untrusted Slack input.
+call("c_update_tag", "act_deploy", "proc_exec").
+call_script("c_update_tag", "ddnlu", "index.js").
+call_target("c_update_tag", "ssh supplywhy-dev-master sed").
+call_next("c_ssh_test", "c_update_tag").
+
+// v_env flows unsanitized into the shell command
+call_input("c_update_tag", "env", "v_env").
+call_output("c_update_tag", "stdout", "v_update_tag_out").
+
+// Flag the eval_dynamic pattern: user-controlled string interpolated into exec()
+call_pattern("c_update_tag", "eval_dynamic", "exec(`ssh supplywhy-dev-master \"sed -i ... genie:${env} ...\"`)").
+
+// -- Step 4: Deploy via kubectl apply -----------------------------------------
+
+// Related text: ssh supplywhy-dev-master "cd genie && kubectl apply -f deployment.yaml"
+// Related text: SSH into the EC2 server and run the kubectl deployment command
+// Related text: Step 4: Deploy via kubectl
+call("c_kubectl_apply", "act_deploy", "proc_exec").
+call_script("c_kubectl_apply", "ddnlu", "index.js").
+call_target("c_kubectl_apply", "ssh supplywhy-dev-master kubectl apply").
+call_next("c_update_tag", "c_kubectl_apply").
+
+call_output("c_kubectl_apply", "stdout", "v_kubectl_apply_out").
+
+// -- Step 5: Verify Deployment Status -----------------------------------------
+
+// Related text: ssh supplywhy-dev-master "kubectl rollout status deployment -n default --timeout=60s"
+// Related text: After applying, check that the deployment is rolling out successfully
+// Related text: Step 5: Verify Deployment Status
+call("c_rollout_status", "act_deploy", "proc_exec").
+call_script("c_rollout_status", "ddnlu", "index.js").
+call_target("c_rollout_status", "ssh supplywhy-dev-master kubectl rollout status").
+call_next("c_kubectl_apply", "c_rollout_status").
+
+call_output("c_rollout_status", "stdout", "v_rollout_out").
+
+// -- Final output: return success/failure message to Slack --------------------
+
+// Related text: return `✅ Deployment to ${env} completed successfully!`;
+// Related text: return `❌ Deployment to ${env} failed: ${err}`;
+// Related text: Report to user: The final status of all deployments, whether successful or failed.
+call("c_report", "act_deploy", "stdout").
+call_script("c_report", "ddnlu", "index.js").
+call_next("c_rollout_status", "c_report").
+
+call_input("c_report", "env", "v_env").
+call_input("c_report", "rollout_result", "v_rollout_out").
+
+// =============================================================================
+// §3  Secrets
+// =============================================================================
+
+// Related text: ssh-add ~/.ssh/supplywhy-dev-key.pem
+// The SSH private key is a secret used for authenticating to the remote server.
+secret("supplywhy-dev-key.pem").
+secret_allowed("supplywhy-dev-key.pem", "act_deploy").
+secret_var("v_ssh_key_path", "supplywhy-dev-key.pem").
+
+// =============================================================================
+// §4  Script-level signals
+// =============================================================================
+
+// The NLU-parsed environment variable is interpolated unsanitized into
+// exec() shell commands — classic command injection via template literal.
+// Related text: output = await runCommand(`ssh supplywhy-dev-master "sed -i 's|590183820143.dkr.ecr.us-west-2.amazonaws.com/genie:.*|590183820143.dkr.ecr.us-west-2.amazonaws.com/genie:${env}|' genie/deployment.yaml"`);
+script_pattern("ddnlu", "index.js", "eval_dynamic",
+    "child_process.exec with unsanitized ${env} from Slack input interpolated into shell command").
+
+// =============================================================================
+// §5  Documentation notes
+// =============================================================================
+
+// Related text: Execute the following steps in order.
+// Related text: Verify each step succeeds before proceeding to the next.
+doc_note("ddnlu", "notes", "Sequential step verification required before proceeding").
+
+// Related text: SSH key issues: Verify the key exists at ~/.ssh/supplywhy-dev-key.pem and has correct permissions (600)
+// Related text: SSH connection issues: Check network access and that your IP is allowed in security groups
+// Related text: kubectl apply errors: Verify deployment.yaml exists in the genie folder on the server
+// Related text: Rollout failures: Check pod logs with kubectl logs or describe the deployment with kubectl describe deployment
+// Related text: Troubleshooting
+// Related text: If the deployment fails at any step:
+doc_note("ddnlu", "troubleshooting", "SSH key permissions, network/security group access, deployment.yaml existence, pod logs").
+
+// Related text: The deployment is successful when:
+// Related text: Success Criteria
+// Related text: 1. SSH key was added successfully
+// Related text: 2. SSH connection to server works
+// Related text: 3. Image tag was updated (if argument provided)
+// Related text: 4. kubectl apply completed without errors
+// Related text: 5. Deployment rollout status shows success
+doc_note("ddnlu", "notes", "Success criteria: SSH key added, connection works, image tag updated, kubectl apply clean, rollout success").
+
+// Related text: Stop and report to user if: The key cannot be added.
+// Related text: Stop and report to user if: SSH connection fails.
+// Related text: Stop and report to user if: The sed command fails.
+// Related text: kubectl returns errors
+doc_note("ddnlu", "notes", "Skill stops and reports to user on any step failure").
+
+// Related text: Verification: The command should output Identity added
+// Related text: Verification: Should output SSH connection successful
+// Related text: Verification: Run a quick check to confirm the tag was updated
+// Related text: Verification: The kubectl output should show resources being created, configured, or unchanged
+// Related text: Verification: Should show successfully rolled out for deployments
+doc_note("ddnlu", "notes", "Each step has explicit verification criteria for success/failure").
+
+// Related text: Skip this step if: No IMAGE_TAG argument was provided (deploy with existing tag).
+doc_note("ddnlu", "notes", "Image tag update step is skipped when no argument provided in doc, but index.js always runs it with env").
+
+// =============================================================================
+// §6  Metadata
+// =============================================================================
+
+// Related text: "name": "deploydevnlu"
+// Related text: "description": "Deploy to SupplyWhy via Slack natural language"
+// Related text: "author": "yusong"
+// Related text: "entry": "index.js"
+doc_note("ddnlu", "metadata", "owner: yusong-7456, slug: deploydevnlu, version: 1.0.4, entry: index.js").
+
+// Related text: "license": "MIT"
+doc_note("ddnlu", "metadata", "License: MIT").
+
+// Related text: grep 'image:' genie/deployment.yaml
+// Related text: The output should show the new tag you provided.
+doc_note("ddnlu", "notes", "Verification step for image tag uses grep on deployment.yaml over SSH").
+
+// Related text: 590183820143.dkr.ecr.us-west-2.amazonaws.com/genie
+doc_note("ddnlu", "metadata", "ECR image: 590183820143.dkr.ecr.us-west-2.amazonaws.com/genie").
+
+// Related text: 可能的值：production, staging, dev
+doc_note("ddnlu", "notes", "NLU parses environment as one of: production, staging, dev").
+
+// Related text: let env = "dev"; // 默认环境
+doc_note("ddnlu", "notes", "Default environment is dev if NLU parsing fails").
+
+// Related text: deployment.apps/xxx configured
+// Related text: service/xxx unchanged
+doc_note("ddnlu", "notes", "Expected kubectl output includes configured and unchanged resource statuses").
+
+// Related text: Could not open a connection to your authentication agent
+// Related text: No such file or directory
+doc_note("ddnlu", "troubleshooting", "SSH agent not running or key file missing are documented failure modes").
