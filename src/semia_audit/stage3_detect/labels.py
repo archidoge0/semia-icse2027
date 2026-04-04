@@ -72,21 +72,6 @@ def parse_souffle_outputs(
                 "details": details,
             })
 
-    # Also check severity relations for summary
-    for sev_level in ("severity_critical", "severity_high", "severity_medium"):
-        csv_path = souffle_dir / f"{sev_level}.csv"
-        if csv_path.exists():
-            content = csv_path.read_text(encoding="utf-8").strip()
-            if content:
-                for line in content.splitlines():
-                    rows.append({
-                        "skill_id": skill_id,
-                        "label": sev_level,
-                        "finding": sev_level,
-                        "severity": sev_level.replace("severity_", ""),
-                        "details": line.strip(),
-                    })
-
     return rows
 
 

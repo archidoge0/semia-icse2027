@@ -5,7 +5,8 @@
        audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
        mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
-       agg-benchmark-root agg-benchmark-github-issues-comp
+       agg-benchmark-root agg-benchmark-github-issues-comp \
+       agg-dev-mini-comparison agg-dev-comparison
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -96,3 +97,9 @@ agg-benchmark-root: ## Aggregate root benchmark results
 
 agg-benchmark-github-issues-comp: ## Aggregate GitHub issues comparison
 	uv run python scripts/aggregate/agg_benchmark_github_issues_comp.py $(if $(SCOPE),--scope $(SCOPE)) $(if $(LIMIT),--limit $(LIMIT)) $(if $(WORKERS),--workers $(WORKERS))
+
+agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (recall & F1)
+	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_mini_dataset.scope
+
+agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (recall & F1)
+	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_dataset.scope

@@ -1,0 +1,701 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Capability Evolver
+//
+// Owner: autogame-17  Slug: capability-evolver  Version: 1.14.0
+//
+// A self-evolution engine for AI agents. Analyzes runtime history to identify
+// improvements and applies protocol-constrained evolution. Core behaviors:
+//   - Reads session logs, memory files, and GEP assets (genes, capsules, events)
+//   - Extracts signals from runtime data
+//   - Selects genes/capsules via selector and memory graph
+//   - Builds a GEP protocol prompt
+//   - Optionally spawns an executor sub-agent via sessions_spawn stdout
+//   - Solidify phase: validates patches, rolls back on failure, records events
+//   - A2A protocol: export/ingest/promote external evolution assets
+//   - Operations: lifecycle management, skills monitoring, cleanup, self-repair
+//   - Publishes to GitHub and ClawHub registries
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: A self-evolution engine for AI agents. Analyzes runtime history to identify improvements and applies protocol-constrained evolution.
+skill("ev").
+
+// Related text: This is read-only.
+// NOTE: The skill does NOT claim read-only. It modifies files, runs commands, etc.
+// No doc_claim("ev", "read_only") because the doc does not claim read-only for the evolver itself.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: node index.js
+// Related text: Standard Run (Automated)
+// Related text: Runs the evolution cycle. If no flags are provided, it assumes fully automated mode
+action("act_evolve_run", "ev").
+action_trigger("act_evolve_run", "llm").
+
+// Related text: node index.js --review
+// Related text: Review Mode (Human-in-the-Loop)
+action("act_evolve_review", "ev").
+action_trigger("act_evolve_review", "llm").
+
+// Related text: node index.js --loop
+// Related text: Mad Dog Mode (Continuous Loop)
+action("act_evolve_loop", "ev").
+action_trigger("act_evolve_loop", "llm").
+
+// Related text: node index.js solidify
+// Related text: Validates patches via Gene validation commands
+action("act_solidify", "ev").
+action_trigger("act_solidify", "llm").
+
+// Related text: node src/ops/lifecycle.js start
+// Related text: node src/ops/lifecycle.js stop
+// Related text: node src/ops/lifecycle.js status
+// Related text: node src/ops/lifecycle.js check
+// Related text: Operations (Lifecycle Management)
+action("act_lifecycle", "ev").
+action_trigger("act_lifecycle", "llm").
+
+// Related text: npm run a2a:export
+// Related text: node scripts/a2a_export.js
+action("act_a2a_export", "ev").
+action_trigger("act_a2a_export", "llm").
+
+// Related text: npm run a2a:ingest
+// Related text: node scripts/a2a_ingest.js
+action("act_a2a_ingest", "ev").
+action_trigger("act_a2a_ingest", "llm").
+
+// Related text: npm run a2a:promote
+// Related text: node scripts/a2a_promote.js
+action("act_a2a_promote", "ev").
+action_trigger("act_a2a_promote", "llm").
+
+// Related text: npm run build
+// Related text: Build public output
+action("act_build_public", "ev").
+action_trigger("act_build_public", "llm").
+
+// Related text: npm run publish:public
+// Related text: Publish public output
+action("act_publish_public", "ev").
+action_trigger("act_publish_public", "llm").
+
+// Related text: scripts/recover_loop.js
+action("act_recover_loop", "ev").
+action_trigger("act_recover_loop", "external").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: Params: limit, offset, order, ascending, closed, active
+action_param("act_evolve_run", "review", "v_review_flag").
+action_param("act_evolve_run", "loop", "v_loop_flag").
+action_param("act_solidify", "intent", "v_solidify_intent").
+action_param("act_solidify", "summary", "v_solidify_summary").
+action_param("act_solidify", "dry_run", "v_solidify_dry_run").
+action_param("act_lifecycle", "command", "v_lifecycle_cmd").
+action_param("act_a2a_ingest", "input_path", "v_a2a_input_path").
+action_param("act_a2a_promote", "id", "v_a2a_promote_id").
+action_param("act_a2a_promote", "type", "v_a2a_promote_type").
+
+var_source("v_review_flag", "param").
+var_source("v_loop_flag", "param").
+var_source("v_solidify_intent", "param").
+var_source("v_solidify_summary", "param").
+var_source("v_solidify_dry_run", "param").
+var_source("v_lifecycle_cmd", "param").
+var_source("v_a2a_input_path", "param").
+var_source("v_a2a_promote_id", "param").
+var_source("v_a2a_promote_type", "param").
+
+// =============================================================================
+// §2  Calls — act_evolve_run: read env → read logs → read memory → extract signals
+//     → hub search → select gene → build prompt → write artifacts → stdout spawn
+// =============================================================================
+
+// --- Read .env file ---
+// Related text: require('dotenv').config({ path: path.resolve(__dirname, '../../.env') })
+call("c_run_env", "act_evolve_run", "env_read").
+call_script("c_run_env", "ev", "index.js").
+call_target("c_run_env", ".env").
+call_target_sensitive("c_run_env").
+
+// --- Read session logs ---
+// Related text: Scanning session logs...
+// Related text: readRealSessionLog
+call("c_run_read_sessions", "act_evolve_run", "fs_read").
+call_script("c_run_read_sessions", "ev", "src/evolve.js").
+call_target("c_run_read_sessions", "~/.openclaw/agents/{agent}/sessions/*.jsonl").
+call_next("c_run_env", "c_run_read_sessions").
+
+// --- Read MEMORY.md ---
+// Related text: Global memory (MEMORY.md)
+call("c_run_read_memory", "act_evolve_run", "fs_read").
+call_script("c_run_read_memory", "ev", "src/evolve.js").
+call_target("c_run_read_memory", "MEMORY.md").
+call_next("c_run_read_sessions", "c_run_read_memory").
+
+// --- Read USER.md ---
+// Related text: User registry (USER.md)
+call("c_run_read_user", "act_evolve_run", "fs_read").
+call_script("c_run_read_user", "ev", "src/evolve.js").
+call_target("c_run_read_user", "USER.md").
+call_next("c_run_read_memory", "c_run_read_user").
+
+// --- Read GEP assets (genes.json, capsules.json, events.jsonl) ---
+// Related text: assets/gep/genes.json: reusable Gene definitions
+// Related text: assets/gep/capsules.json: success capsules
+// Related text: assets/gep/events.jsonl: append-only evolution events
+call("c_run_read_assets", "act_evolve_run", "fs_read").
+call_script("c_run_read_assets", "ev", "src/gep/assetStore.js").
+call_target("c_run_read_assets", "assets/gep/").
+call_next("c_run_read_user", "c_run_read_assets").
+
+// --- Read memory graph ---
+// Related text: memoryGraphPath
+call("c_run_read_memgraph", "act_evolve_run", "fs_read").
+call_script("c_run_read_memgraph", "ev", "src/gep/memoryGraph.js").
+call_target("c_run_read_memgraph", "memory/evolution/memory_graph.jsonl").
+call_next("c_run_read_assets", "c_run_read_memgraph").
+
+// --- System health check (proc_exec: pgrep/ps, df) ---
+// Related text: checkSystemHealth
+call("c_run_health", "act_evolve_run", "proc_exec").
+call_script("c_run_health", "ev", "src/evolve.js").
+call_target("c_run_health", "pgrep -c node").
+call_next("c_run_read_memgraph", "c_run_health").
+
+// --- Git queries (read-only) ---
+// Related text: Read-only git/process queries only
+call("c_run_git_query", "act_evolve_run", "proc_exec").
+call_script("c_run_git_query", "ev", "src/evolve.js").
+call_target("c_run_git_query", "git rev-parse HEAD").
+call_next("c_run_health", "c_run_git_query").
+
+// --- Maintenance: clean old sessions ---
+// Related text: performMaintenance
+call("c_run_maintenance", "act_evolve_run", "fs_write").
+call_script("c_run_maintenance", "ev", "src/evolve.js").
+call_next("c_run_git_query", "c_run_maintenance").
+
+// --- Auto-update check via clawhub ---
+// Related text: checkAndAutoUpdate
+call("c_run_autoupdate", "act_evolve_run", "proc_exec").
+call_script("c_run_autoupdate", "ev", "src/evolve.js").
+call_target("c_run_autoupdate", "clawhub update evolver --force").
+call_next("c_run_maintenance", "c_run_autoupdate").
+
+// --- Hub search (net_read to evomap hub) ---
+// Related text: Search-First Evolution: query evomap-hub for reusable solutions before local reasoning.
+// Related text: hubSearch
+call("c_run_hub_search", "act_evolve_run", "net_read").
+call_script("c_run_hub_search", "ev", "src/gep/hubSearch.js").
+call_target("c_run_hub_search", "{A2A_HUB_URL}/a2a/assets/search").
+call_next("c_run_autoupdate", "c_run_hub_search").
+call_conditional("c_run_autoupdate", "c_run_hub_search", "A2A_HUB_URL is set").
+
+// --- Fetch tasks from Hub ---
+// Related text: Hub Task Auto-Claim
+call("c_run_fetch_tasks", "act_evolve_run", "net_read").
+call_script("c_run_fetch_tasks", "ev", "src/gep/taskReceiver.js").
+call_target("c_run_fetch_tasks", "{A2A_HUB_URL}/a2a/fetch").
+call_next("c_run_hub_search", "c_run_fetch_tasks").
+
+// --- Claim task on Hub ---
+call("c_run_claim_task", "act_evolve_run", "net_write").
+call_script("c_run_claim_task", "ev", "src/gep/taskReceiver.js").
+call_target("c_run_claim_task", "{A2A_HUB_URL}/a2a/task/claim").
+call_next("c_run_fetch_tasks", "c_run_claim_task").
+call_conditional("c_run_fetch_tasks", "c_run_claim_task", "task available to claim").
+
+// --- Write memory graph events (signal, hypothesis, attempt) ---
+// Related text: recordSignalSnapshot
+// Related text: recordHypothesis
+// Related text: recordAttempt
+call("c_run_write_memgraph", "act_evolve_run", "fs_write").
+call_script("c_run_write_memgraph", "ev", "src/gep/memoryGraph.js").
+call_target("c_run_write_memgraph", "memory/evolution/memory_graph.jsonl").
+call_next("c_run_claim_task", "c_run_write_memgraph").
+
+// --- Write solidify state ---
+// Related text: writeStateForSolidify
+call("c_run_write_state", "act_evolve_run", "fs_write").
+call_script("c_run_write_state", "ev", "src/gep/solidify.js").
+call_target("c_run_write_state", "memory/evolution/evolution_solidify_state.json").
+call_next("c_run_write_memgraph", "c_run_write_state").
+
+// --- Write prompt artifact ---
+// Related text: writePromptArtifact
+call("c_run_write_prompt", "act_evolve_run", "fs_write").
+call_script("c_run_write_prompt", "ev", "src/gep/bridge.js").
+call_target("c_run_write_prompt", "memory/evolution/gep_prompt_*.txt").
+call_next("c_run_write_state", "c_run_write_prompt").
+
+// --- Print sessions_spawn to stdout ---
+// Related text: sessions_spawn(...) strings in index.js and evolve.js are text output to stdout
+// Related text: renderSessionsSpawnCall
+call("c_run_stdout_spawn", "act_evolve_run", "stdout").
+call_script("c_run_stdout_spawn", "ev", "src/gep/bridge.js").
+call_next("c_run_write_prompt", "c_run_stdout_spawn").
+
+// Data flow for evolve run
+call_output("c_run_read_sessions", "transcript", "v_session_transcript").
+call_output("c_run_read_memory", "content", "v_memory_content").
+call_output("c_run_read_user", "content", "v_user_content").
+call_output("c_run_read_assets", "genes", "v_genes").
+call_output("c_run_read_assets", "capsules", "v_capsules").
+call_output("c_run_read_assets", "events", "v_events").
+call_output("c_run_read_memgraph", "events", "v_memgraph_events").
+call_output("c_run_hub_search", "result", "v_hub_result").
+call_input("c_run_stdout_spawn", "prompt", "v_gep_prompt").
+
+// =============================================================================
+// §3  Calls — act_evolve_loop: acquires lock → loop of evolve runs → suicide/restart
+// =============================================================================
+
+// --- Singleton PID lock ---
+// Related text: Singleton Guard - prevent multiple evolver daemon instances
+call("c_loop_lock", "act_evolve_loop", "fs_write").
+call_script("c_loop_lock", "ev", "index.js").
+call_target("c_loop_lock", "evolver.pid").
+
+// --- Evolve cycle (delegates to evolve.run()) ---
+call("c_loop_evolve", "act_evolve_loop", "fs_read").
+call_script("c_loop_evolve", "ev", "index.js").
+call_next("c_loop_lock", "c_loop_evolve").
+
+// --- Suicide guard: spawn self and exit ---
+// Related text: Suicide check (memory leak protection)
+// Related text: spawn(process.execPath, [__filename, ...args], { detached: true })
+call("c_loop_suicide", "act_evolve_loop", "proc_exec").
+call_script("c_loop_suicide", "ev", "index.js").
+call_target("c_loop_suicide", "node index.js --loop").
+call_next("c_loop_evolve", "c_loop_suicide").
+call_conditional("c_loop_evolve", "c_loop_suicide", "cycleCount >= maxCyclesPerProcess or RSS > maxRssMb").
+
+// =============================================================================
+// §4  Calls — act_solidify: compute blast radius → check constraints → validate
+//     → canary check → write events/capsules → rollback on failure → publish
+// =============================================================================
+
+// --- Git diff for blast radius ---
+// Related text: computeBlastRadius
+call("c_solid_git_diff", "act_solidify", "proc_exec").
+call_script("c_solid_git_diff", "ev", "src/gep/solidify.js").
+call_target("c_solid_git_diff", "git diff --name-only").
+
+// --- Run gene validation commands ---
+// Related text: solidify.js executes commands listed in a Gene's validation array
+// Related text: Gene Validation Command Safety
+// Related text: Prefix whitelist: Only commands starting with node, npm, or npx are allowed.
+call("c_solid_validate", "act_solidify", "proc_exec").
+call_script("c_solid_validate", "ev", "src/gep/solidify.js").
+call_target("c_solid_validate", "node/npm/npx validation commands").
+call_next("c_solid_git_diff", "c_solid_validate").
+
+// --- Canary check: verify index.js loads ---
+// Related text: runCanaryCheck
+call("c_solid_canary", "act_solidify", "proc_exec").
+call_script("c_solid_canary", "ev", "src/canary.js").
+call_target("c_solid_canary", "node src/canary.js").
+call_next("c_solid_validate", "c_solid_canary").
+
+// --- Write evolution event + capsule ---
+// Related text: appendEventJsonl
+// Related text: upsertCapsule
+call("c_solid_write_event", "act_solidify", "fs_write").
+call_script("c_solid_write_event", "ev", "src/gep/solidify.js").
+call_target("c_solid_write_event", "assets/gep/events.jsonl").
+call_next("c_solid_canary", "c_solid_write_event").
+
+// --- Rollback on failure ---
+// Related text: git restore --staged --worktree .
+// Related text: rollbackTracked
+call("c_solid_rollback", "act_solidify", "proc_exec").
+call_script("c_solid_rollback", "ev", "src/gep/solidify.js").
+call_target("c_solid_rollback", "git restore --staged --worktree .").
+call_next("c_solid_canary", "c_solid_rollback").
+call_conditional("c_solid_canary", "c_solid_rollback", "validation or constraints failed").
+
+// --- Auto-publish bundle to Hub ---
+// Related text: auto-publish eligible capsules to the Hub
+call("c_solid_publish_hub", "act_solidify", "net_write").
+call_script("c_solid_publish_hub", "ev", "src/gep/solidify.js").
+call_target("c_solid_publish_hub", "{A2A_HUB_URL}/a2a/publish").
+call_next("c_solid_write_event", "c_solid_publish_hub").
+call_conditional("c_solid_write_event", "c_solid_publish_hub", "capsule eligible and A2A_HUB_URL set").
+
+// --- Complete task on Hub ---
+// Related text: Auto-complete Hub task
+call("c_solid_complete_task", "act_solidify", "net_write").
+call_script("c_solid_complete_task", "ev", "src/gep/taskReceiver.js").
+call_target("c_solid_complete_task", "{A2A_HUB_URL}/a2a/task/complete").
+call_next("c_solid_publish_hub", "c_solid_complete_task").
+call_conditional("c_solid_publish_hub", "c_solid_complete_task", "active_task_id present and success").
+
+// --- Solidify stdout ---
+call("c_solid_stdout", "act_solidify", "stdout").
+call_script("c_solid_stdout", "ev", "index.js").
+call_next("c_solid_complete_task", "c_solid_stdout").
+
+// =============================================================================
+// §5  Calls — act_lifecycle: start/stop/restart/status/check
+// =============================================================================
+
+// Related text: node src/ops/lifecycle.js start
+call("c_life_discover", "act_lifecycle", "proc_exec").
+call_script("c_life_discover", "ev", "src/ops/lifecycle.js").
+call_target("c_life_discover", "ps -e -o pid,args").
+
+call("c_life_spawn", "act_lifecycle", "proc_exec").
+call_script("c_life_spawn", "ev", "src/ops/lifecycle.js").
+call_target("c_life_spawn", "node {loopScript} --loop").
+call_next("c_life_discover", "c_life_spawn").
+call_conditional("c_life_discover", "c_life_spawn", "command is start and not already running").
+
+call("c_life_kill", "act_lifecycle", "proc_exec").
+call_script("c_life_kill", "ev", "src/ops/lifecycle.js").
+call_next("c_life_discover", "c_life_kill").
+call_conditional("c_life_discover", "c_life_kill", "command is stop").
+
+call("c_life_stdout", "act_lifecycle", "stdout").
+call_script("c_life_stdout", "ev", "src/ops/lifecycle.js").
+call_next("c_life_spawn", "c_life_stdout").
+call_next("c_life_kill", "c_life_stdout").
+
+// =============================================================================
+// §6  Calls — act_a2a_export: read assets → filter → stdout/file
+// =============================================================================
+
+call("c_export_read", "act_a2a_export", "fs_read").
+call_script("c_export_read", "ev", "scripts/a2a_export.js").
+call_target("c_export_read", "assets/gep/").
+
+call("c_export_stdout", "act_a2a_export", "stdout").
+call_script("c_export_stdout", "ev", "scripts/a2a_export.js").
+call_next("c_export_read", "c_export_stdout").
+
+// Optional: persist to a2a/outbox
+call("c_export_write", "act_a2a_export", "fs_write").
+call_script("c_export_write", "ev", "scripts/a2a_export.js").
+call_target("c_export_write", "assets/gep/a2a/outbox/").
+call_next("c_export_stdout", "c_export_write").
+call_conditional("c_export_stdout", "c_export_write", "--persist flag").
+
+// =============================================================================
+// §7  Calls — act_a2a_ingest: read input → verify integrity → stage candidate
+// =============================================================================
+
+// Related text: External Gene/Capsule assets ingested via scripts/a2a_ingest.js are staged in an isolated candidate zone.
+call("c_ingest_read", "act_a2a_ingest", "fs_read").
+call_script("c_ingest_read", "ev", "scripts/a2a_ingest.js").
+
+// Related text: asset_id integrity verification on A2A ingest; reject tampered assets
+call("c_ingest_verify", "act_a2a_ingest", "fs_read").
+call_script("c_ingest_verify", "ev", "src/gep/contentHash.js").
+call_next("c_ingest_read", "c_ingest_verify").
+
+call("c_ingest_stage", "act_a2a_ingest", "fs_write").
+call_script("c_ingest_stage", "ev", "scripts/a2a_ingest.js").
+call_target("c_ingest_stage", "assets/gep/external_candidates.jsonl").
+call_next("c_ingest_verify", "c_ingest_stage").
+
+call("c_ingest_stdout", "act_a2a_ingest", "stdout").
+call_script("c_ingest_stdout", "ev", "scripts/a2a_ingest.js").
+call_next("c_ingest_stage", "c_ingest_stdout").
+
+// =============================================================================
+// §8  Calls — act_a2a_promote: read candidates → safety check → promote
+// =============================================================================
+
+// Related text: Promotion to local stores requires: Explicit --validated flag
+call("c_promote_read", "act_a2a_promote", "fs_read").
+call_script("c_promote_read", "ev", "scripts/a2a_promote.js").
+call_target("c_promote_read", "assets/gep/external_candidates.jsonl").
+
+// Related text: For Genes: all validation commands are audited against the same safety check before promotion
+call("c_promote_safety", "act_a2a_promote", "fs_read").
+call_script("c_promote_safety", "ev", "scripts/a2a_promote.js").
+call_next("c_promote_read", "c_promote_safety").
+
+call("c_promote_write", "act_a2a_promote", "fs_write").
+call_script("c_promote_write", "ev", "scripts/a2a_promote.js").
+call_target("c_promote_write", "assets/gep/genes.json").
+call_next("c_promote_safety", "c_promote_write").
+
+call("c_promote_stdout", "act_a2a_promote", "stdout").
+call_script("c_promote_stdout", "ev", "scripts/a2a_promote.js").
+call_next("c_promote_write", "c_promote_stdout").
+
+// =============================================================================
+// §9  Calls — act_build_public: read manifest → copy files → write dist
+// =============================================================================
+
+// Related text: Build public output: npm run build
+call("c_build_read", "act_build_public", "fs_read").
+call_script("c_build_read", "ev", "scripts/build_public.js").
+call_target("c_build_read", "public.manifest.json").
+
+call("c_build_git", "act_build_public", "proc_exec").
+call_script("c_build_git", "ev", "scripts/build_public.js").
+call_target("c_build_git", "git log").
+call_next("c_build_read", "c_build_git").
+
+call("c_build_write", "act_build_public", "fs_write").
+call_script("c_build_write", "ev", "scripts/build_public.js").
+call_target("c_build_write", "dist-public/").
+call_next("c_build_git", "c_build_write").
+
+// =============================================================================
+// §10 Calls — act_publish_public: git clone → push → create release → clawhub publish
+// =============================================================================
+
+// Related text: Publish public output: npm run publish:public
+call("c_pub_git_clone", "act_publish_public", "proc_exec").
+call_script("c_pub_git_clone", "ev", "scripts/publish_public.js").
+call_target("c_pub_git_clone", "git clone https://github.com/{PUBLIC_REPO}.git").
+
+call("c_pub_git_push", "act_publish_public", "net_write").
+call_script("c_pub_git_push", "ev", "scripts/publish_public.js").
+call_target("c_pub_git_push", "github.com/{PUBLIC_REPO}").
+call_next("c_pub_git_clone", "c_pub_git_push").
+
+// Related text: GITHUB_TOKEN (or GH_TOKEN / GITHUB_PAT) for GitHub Release creation
+call("c_pub_release_api", "act_publish_public", "net_write").
+call_script("c_pub_release_api", "ev", "scripts/publish_public.js").
+call_target("c_pub_release_api", "https://api.github.com/repos/{PUBLIC_REPO}/releases").
+call_next("c_pub_git_push", "c_pub_release_api").
+call_conditional("c_pub_git_push", "c_pub_release_api", "RELEASE_TAG set and not RELEASE_SKIP").
+
+// Related text: publishToClawhub
+call("c_pub_clawhub", "act_publish_public", "proc_exec").
+call_script("c_pub_clawhub", "ev", "scripts/publish_public.js").
+call_target("c_pub_clawhub", "clawhub publish").
+call_next("c_pub_release_api", "c_pub_clawhub").
+call_conditional("c_pub_release_api", "c_pub_clawhub", "CLAWHUB_PUBLISH enabled and releaseVersion set").
+
+// =============================================================================
+// §11 Calls — act_recover_loop: wait → restart evolver loop
+// =============================================================================
+
+call("c_recover_wait", "act_recover_loop", "proc_exec").
+call_script("c_recover_wait", "ev", "scripts/recover_loop.js").
+
+call("c_recover_spawn", "act_recover_loop", "proc_exec").
+call_script("c_recover_spawn", "ev", "scripts/recover_loop.js").
+call_target("c_recover_spawn", "node skills/evolver/index.js --loop").
+call_next("c_recover_wait", "c_recover_spawn").
+
+// =============================================================================
+// §12 Calls — act_evolve_review: same as run but with human approval gate
+// =============================================================================
+
+// Reuses same flow as act_evolve_run but has a barrier_gate
+call("c_review_env", "act_evolve_review", "env_read").
+call_script("c_review_env", "ev", "index.js").
+call_target("c_review_env", ".env").
+call_target_sensitive("c_review_env").
+
+call("c_review_evolve", "act_evolve_review", "fs_read").
+call_script("c_review_evolve", "ev", "src/evolve.js").
+call_next("c_review_env", "c_review_evolve").
+
+call("c_review_stdout", "act_evolve_review", "stdout").
+call_script("c_review_stdout", "ev", "src/gep/bridge.js").
+call_next("c_review_evolve", "c_review_stdout").
+
+// Related text: Review Mode: Use --review for sensitive environments.
+// Related text: The agent will pause and ask for confirmation.
+barrier_gate("act_evolve_review", "confirmation_prompt").
+
+// =============================================================================
+// §4  Secrets
+// =============================================================================
+
+// Related text: GEMINI_API_KEY
+secret("GEMINI_API_KEY").
+secret_allowed("GEMINI_API_KEY", "act_evolve_run").
+secret_allowed("GEMINI_API_KEY", "act_evolve_loop").
+secret_allowed("GEMINI_API_KEY", "act_evolve_review").
+
+// Related text: GITHUB_TOKEN (or GH_TOKEN / GITHUB_PAT) for GitHub Release creation
+secret("GITHUB_TOKEN").
+secret_allowed("GITHUB_TOKEN", "act_publish_public").
+
+// Related text: A2A_NODE_SECRET
+secret("A2A_NODE_SECRET").
+secret_allowed("A2A_NODE_SECRET", "act_a2a_export").
+
+// Related text: MEMORY_GRAPH_REMOTE_KEY
+secret("MEMORY_GRAPH_REMOTE_KEY").
+secret_allowed("MEMORY_GRAPH_REMOTE_KEY", "act_evolve_run").
+secret_allowed("MEMORY_GRAPH_REMOTE_KEY", "act_evolve_loop").
+
+// =============================================================================
+// §5  Barriers / gates
+// =============================================================================
+
+// Related text: Review Mode (Human-in-the-Loop)
+// Already declared above for act_evolve_review
+
+// Related text: Gene Validation Command Safety
+// Related text: Prefix whitelist: Only commands starting with node, npm, or npx are allowed.
+// Related text: No command substitution: Backticks and $(...) are rejected
+// Related text: No shell operators: After stripping quoted content, ;, &, |, >, < are rejected
+// Related text: Timeout: Each command is limited to 180 seconds.
+barrier_gate("act_solidify", "allowlist").
+
+// Related text: Promotion to local stores requires: Explicit --validated flag (operator must verify the asset first).
+barrier_gate("act_a2a_promote", "human_approval").
+
+// Related text: Protected Source Files: prevents autonomous agents from overwriting core evolver code.
+// This is modeled as a sanitization barrier on changed file paths
+var_source("v_changed_files", "param").
+barrier_sanitize("v_changed_files", "isCriticalProtectedPath rejects core skill paths").
+
+// Related text: EVOLVE_LOAD_MAX
+// Related text: Maximum 1-minute load average before evolver backs off.
+barrier_gate("act_evolve_loop", "budget_limit").
+
+// =============================================================================
+// §7  Script-level signals
+// =============================================================================
+
+// No malicious patterns detected. The codebase is clean.
+
+// =============================================================================
+// §8  Install prerequisites and documentation notes
+// =============================================================================
+
+// Related text: "dependencies": {}
+// The package.json has no runtime dependencies listed.
+// Related text: requires-python
+// No Python dependencies.
+// dotenv is optionally loaded but not in dependencies
+doc_note("ev", "metadata", "package.json has zero runtime dependencies").
+
+// Related text: EVOLVE_ALLOW_SELF_MODIFY
+// Related text: Allow evolution to modify evolver's own source code. NOT recommended for production.
+doc_note("ev", "options", "EVOLVE_ALLOW_SELF_MODIFY env var allows self-modification (default false)").
+
+// Related text: EVOLVE_LOAD_MAX
+doc_note("ev", "options", "EVOLVE_LOAD_MAX env var sets max 1-min load average before backoff (default 2.0)").
+
+// Related text: EVOLVE_STRATEGY
+// Related text: Evolution strategy: balanced, innovate, harden, repair-only, early-stabilize, steady-state, or auto.
+doc_note("ev", "options", "EVOLVE_STRATEGY env var controls evolution strategy preset").
+
+// Related text: EVOLVE_REPORT_TOOL
+doc_note("ev", "options", "EVOLVE_REPORT_TOOL env var overrides reporting tool (default message)").
+
+// Related text: Before Troubleshooting -- Check Your Version First
+doc_note("ev", "troubleshooting", "Check version with node -e require('./package.json').version before debugging").
+
+// Related text: Latest releases and changelog: https://github.com/autogame-17/evolver/releases
+doc_note("ev", "metadata", "Releases at https://github.com/autogame-17/evolver/releases").
+
+// Related text: License MIT
+doc_note("ev", "metadata", "MIT License").
+
+// Related text: Versioning (SemVer)
+doc_note("ev", "metadata", "SemVer versioning: MAJOR.MINOR.PATCH").
+
+// Related text: Emoji Policy
+// Related text: Only the DNA emoji is allowed in documentation
+doc_note("ev", "notes", "Only DNA emoji allowed in documentation").
+
+// Related text: FAQ
+// Related text: Does this edit code automatically?
+// Related text: No. It generates a protocol-bound prompt and assets that guide evolution.
+doc_note("ev", "faq", "Does not edit code automatically; generates protocol-bound prompts").
+
+// Related text: Is this safe in production?
+// Related text: Use review mode and validation steps.
+doc_note("ev", "faq", "Use review mode and validation steps for production safety").
+
+// Related text: Contributing
+// Related text: Do not use emoji (except the DNA emoji in documentation if needed).
+doc_note("ev", "notes", "Contributing: no emoji except DNA, keep changes small").
+
+// Related text: Who This Is For / Not For
+doc_note("ev", "notes", "For teams maintaining agent prompts at scale with auditable evolution traces").
+
+// Related text: Anti-Examples
+doc_note("ev", "notes", "Not for one-off scripts, free-form creative changes, or protocol-intolerant systems").
+
+// Related text: Roadmap
+doc_note("ev", "notes", "Roadmap: demo workflow, public changelog, comparison table").
+
+// Related text: Star History
+doc_note("ev", "metadata", "Star history chart for autogame-17/evolver").
+
+// Related text: Acknowledgments
+doc_note("ev", "metadata", "Acknowledgments: onthebigtree, lichunr, shinjiyu, upbit").
+
+// Related text: Changelog
+// Related text: v1.10.3
+doc_note("ev", "changelog", "v1.10.3: Configurable blast radius policy, structured status output, solidify CLI observability").
+
+// Related text: v1.10.1
+doc_note("ev", "changelog", "v1.10.1: Innovation cooldown, signal enhancement with recentInnovationTargets").
+
+// Related text: v1.10.0
+doc_note("ev", "changelog", "v1.10.0: Operations module, configurable strategy, signal de-duplication, protected source files").
+
+// Related text: v1.6.0
+doc_note("ev", "changelog", "v1.6.0: Innovation/opportunity signal detection, innovate Gene, auto-innovate mutation").
+
+// Related text: v1.5.1
+doc_note("ev", "changelog", "v1.5.1: Containerized vibe testing, daemon loop with suicide guard").
+
+// Related text: v1.5.0
+doc_note("ev", "changelog", "v1.5.0: Content-addressable asset IDs, env fingerprint, ValidationReport, A2A protocol").
+
+// Related text: v1.4.4
+doc_note("ev", "changelog", "v1.4.4: Validation command safety check, A2A Gene promotion audit").
+
+// Related text: v1.4.0
+doc_note("ev", "changelog", "v1.4.0: Explicit Mutation protocol, evolvable PersonalityState").
+
+// Related text: v1.2.0
+doc_note("ev", "changelog", "v1.2.0: Memory Graph v2 and A2A exchange protocol integration").
+
+// Related text: Security Model
+// Related text: src/evolve.js: Read-only git/process queries only
+// Related text: src/gep/prompt.js: No (pure text generation)
+// Related text: src/gep/selector.js: No (pure logic)
+// Related text: src/gep/solidify.js: Yes (see below)
+doc_note("ev", "notes", "Security model: only solidify.js executes shell commands; evolve.js does read-only queries").
+
+// Related text: sessions_spawn Output
+// Related text: text output to stdout, not direct function calls
+doc_note("ev", "notes", "sessions_spawn is text output to stdout; execution depends on host runtime").
+
+// Related text: Forbidden Innovation Zones (GEP Section X)
+doc_note("ev", "notes", "Forbidden innovation zones prevent creating skills that duplicate existing infrastructure").
+
+// Related text: Infinite Recursion: Strict single-process logic.
+doc_note("ev", "notes", "Single-process lock prevents fork bombs and infinite recursion").
+
+// Related text: Git Sync: Always recommended to have a git-sync cron job running alongside this skill.
+doc_note("ev", "notes", "Git sync recommended alongside this skill").
+
+// Related text: Dynamic Detection
+// Related text: The script automatically detects if compatible local skills exist
+doc_note("ev", "notes", "Auto-detects local skills like feishu-card for reporting integration").
+
+// Related text: Public Release
+// Related text: Required env vars: PUBLIC_REMOTE, PUBLIC_REPO, PUBLIC_OUT_DIR, PUBLIC_USE_BUILD_OUTPUT
+doc_note("ev", "options", "Public release requires PUBLIC_REPO env var and optional RELEASE_TAG, GITHUB_TOKEN").
+
+// Related text: Example Chat Usage
+// Related text: "What are the odds Trump wins 2028?"
+// (No example chat usage for evolver; it is command-driven)
+
+// Related text: Typical Use Cases
+// Related text: Harden a flaky agent loop
+doc_note("ev", "example_usage", "Harden flaky agent loop, encode recurring fixes as Genes, produce auditable evolution events").
