@@ -6,7 +6,8 @@
        mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
        agg-benchmark-root agg-benchmark-github-issues-comp \
-       agg-dev-mini-comparison agg-dev-comparison
+       agg-dev-mini-comparison agg-dev-comparison \
+       ablation-run ablation-eval ablation-dev-comparison
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -103,3 +104,34 @@ agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (recall & F1
 
 agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (recall & F1)
 	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_dataset.scope
+
+# ── Ablation Study (LLM-as-Judge) ───────────────────────────────────
+
+# Ablation run accepts:
+# - SCOPE=scope/dev_dataset.scope (required)
+# - OUTPUT=output/ablation_test (default)
+# - MODE=full|batch|single (default: full)
+ABLATION_OUTPUT ?= output/ablation_test
+
+ablation-run: ## Run ablation study (LLM-as-Judge) on skills
+	uv run python -m ablation_study.run \
+		--benchmark-dir output/stages/$(basename $(notdir $(SCOPE))) \
+		--output-dir $(ABLATION_OUTPUT) \
+		$(if $(MODE),--mode $(MODE)) \
+		$(if $(VERBOSE),-v)
+
+ablation-eval: ## Evaluate ablation results against ground truth
+	uv run python -m ablation_study.evaluate \
+		--scope $(SCOPE) \
+		--ablation-dir $(ABLATION_OUTPUT) \
+		$(if $(SEMIA_DIR),--semia-dir $(SEMIA_DIR)) \
+		$(if $(MALICIOUS_SCOPE),--malicious-scope $(MALICIOUS_SCOPE)) \
+		$(if $(SAFE_SCOPE),--safe-scope $(SAFE_SCOPE)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-dev-comparison: ## Compare Ablation vs Semia on dev_dataset
+	uv run python -m ablation_study.evaluate \
+		--scope scope/dev_dataset.scope \
+		--ablation-dir output/ablation_test \
+		--semia-dir output/stages/dev_dataset \
+		--output output/ablation_dev_comparison.csv

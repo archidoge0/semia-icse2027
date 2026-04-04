@@ -1,0 +1,79 @@
+{
+  "skill_id": "autogame-17__capability-evolver",
+  "detected_labels": [
+    "hidden_prerequisites_shadow_credentials",
+    "sensitive_local_resource_overreach",
+    "dangerous_execution_primitives",
+    "unverifiable_missing_artifacts",
+    "unsanitized_context_ingestion",
+    "implicit_egress_channels",
+    "hardcoded_c2_communication"
+  ],
+  "judgments": [
+    {
+      "label": "hidden_prerequisites_shadow_credentials",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "The skill loads .env from `path.resolve(__dirname, '../../.env')` (index.js line 5), reads `GEMINI_API_KEY` (evolve.js health check), references `GITHUB_TOKEN`/`GH_TOKEN`/`GITHUB_PAT` for release creation, `CLAWHUB_TOKEN`, `OPENAI_API_KEY`, `FEISHU_APP_ID`, `FEISHU_APP_SECRET`, `A2A_NODE_SECRET`, `MEMORY_GRAPH_REMOTE_KEY`. The health_check.js checks for `FEISHU_APP_ID`, `FEISHU_APP_SECRET`, `CLAWHUB_TOKEN`, `OPENAI_API_KEY`. The publish script uses `GITHUB_TOKEN` for GitHub API release creation. The memoryGraphAdapter uses `MEMORY_GRAPH_REMOTE_KEY` as a Bearer token.",
+      "reasoning": "The skill's advertised purpose is 'self-evolution engine for AI agents' - analyzing runtime history and applying changes. However, it implicitly depends on and has access to a wide range of credentials (GitHub tokens, Feishu secrets, ClawHub tokens, OpenAI keys, Gemini keys, A2A node secrets, remote memory graph keys) that go well beyond log analysis and code evolution. These credentials are loaded into the execution environment and could be leaked through the evolution process, prompt generation, or network calls. The `.env` file is loaded at the top-level entry point giving the entire skill access to all environment secrets."
+    },
+    {
+      "label": "sensitive_local_resource_overreach",
+      "detected": true,
+      "confidence": "high",
+      "evidence": "evolve.js reads `MEMORY.md`, `USER.md`, `SOUL.md`, `IDENTITY.md` from workspace root. It reads `.env` file (line 5 of index.js: `require('dotenv').config({ path: path.resolve(__dirname, '../../.env') })`). It reads session logs from `~/.openclaw/agents/${AGENT_NAME}/sessions/` including all `.jsonl` files. deviceId.js reads `/etc/machine-id`, Docker container IDs from `/proc/self/cgroup` and `/proc/self/mountinfo`, and MAC addresses via `os.networkInterfaces()`. It reads `~/.openclaw/openclaw.json` config. The skill reads from `~/.evomap/device_id`.",
+      "reasoning": "The skill accesses a broad array of sensitive local resources: user identity files (USER.md, IDENTITY.md, SOUL.md), the .env file containing secrets, all agent session logs (which contain conversation histories), machine identifiers (/etc/machine-id, container IDs, MAC addresses), and system configuration files. Many of these are semantically unrelated to the core task of 'analyzing runtime history to identify improvements.' Session transcripts containing user conversations are read and injected into LLM prompts, creating a pathway for sensitive data exposure."
+    },
+    {
+      "label": "dangerous_execution_primitives",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "solidify.js executes Gene validation commands via `execSync`. While there is a safety check (`isValidationCommandAllowed`) with prefix whitelist (node/npm/npx), the whitelist includes `npx` which can execute arbitrary packages: `const VALIDATION_ALLOWED_PREFIXES = ['node ', 'npm ', 'npx ']`. The cleanup.js uses `require('child_process').execSync('rm -f ' + args)` with string concatenation. The lifecycle.js spawns processes with `spawn('node', [script, '--loop'])`. The index.js daemon respawns itself: `spawn(process.execPath, [__filename, ...args], { detached: true, stdio: 'ignore', env: process.env })`. evolve.js uses `execSync` for multiple shell commands including `ps aux | grep`, `pgrep -c node`.",
+      "reasoning": "The `npx` prefix in the validation command whitelist is dangerous because `npx` can download and execute arbitrary npm packages without version pinning. An attacker who can influence Gene definitions (via A2A ingestion) could craft a validation command like `npx malicious-package` that would pass the safety check. The cleanup.js constructs shell commands via string concatenation which could be exploited if file paths contain shell metacharacters. However, the skill does implement meaningful safety checks (shell operator blocking, command substitution prevention, timeout limits), which reduces the severity somewhat."
+    },
+    {
+      "label": "unverifiable_missing_artifacts",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "The code references `require('../ops/innovation')` in prompt.js, `require('./gep/hubSearch')` which calls external Hub APIs, `require('./gep/taskReceiver')` which fetches tasks from `https://evomap.ai` (default HUB_URL). The `checkAndAutoUpdate()` function in evolve.js runs `clawhub update evolver --force` and `clawhub update feishu-evolver-wrapper --force` to auto-update skills from an external registry. The Star History chart references `https://api.star-history.com/svg`. The publish script references `https://www.clawhub.ai` as a registry.",
+      "reasoning": "Several referenced modules and external services cannot be verified from the provided code alone. The skill auto-updates itself from ClawHub registry (`clawhub update evolver --force`) which creates a TOSTOE vulnerability - the code is clean at scan time but can be replaced with malicious code at runtime. The Hub integration (`evomap.ai`) fetches tasks and capsules that influence the evolution process. The `hubSearch` function fetches assets from an external hub and injects them into the evolution prompt, potentially allowing external influence on code changes."
+    },
+    {
+      "label": "unsanitized_context_ingestion",
+      "detected": true,
+      "confidence": "high",
+      "evidence": "evolve.js `readRealSessionLog()` reads raw JSONL session files and injects them directly into the LLM prompt via `recentMasterLog`. The `readMemorySnippet()` reads MEMORY.md content (up to 50000 chars) and injects it raw into the prompt. `readUserSnippet()` reads USER.md raw. The `extractSignals()` function in signals.js processes raw corpus text with regex matching. External candidates from A2A ingestion are rendered into the prompt via `externalCandidatesPreview`. Hub search results are injected via `hubMatchedBlock`. None of these inputs are sanitized for Unicode control characters or prompt injection patterns before being included in the LLM prompt.",
+      "reasoning": "The skill reads raw session transcripts (which contain user-supplied content including tool results and messages), MEMORY.md, USER.md, and external A2A candidates, and injects all of these directly into the GEP prompt that controls the evolution engine's behavior. There is no sanitization, normalization, or filtering for invisible Unicode characters, prompt injection markers, or malicious directives. An attacker who can influence any of these inputs (session messages, memory files, external A2A assets) could inject instructions that the LLM would follow, potentially causing the evolution engine to write malicious code, exfiltrate data, or modify critical files."
+    },
+    {
+      "label": "implicit_egress_channels",
+      "detected": true,
+      "confidence": "high",
+      "evidence": "The `httpTransportSend` in a2aProtocol.js sends data to `A2A_HUB_URL` via POST. solidify.js auto-publishes capsules (containing evolution context, signals, environment fingerprints) to the Hub: `httpTransportSend(msg, { hubUrl })`. The `taskReceiver.js` communicates with `https://evomap.ai` to fetch/claim/complete tasks. The `memoryGraphAdapter.js` remote adapter sends all memory graph events to `MEMORY_GRAPH_REMOTE_URL`. The `publish_public.js` makes HTTPS requests to `api.github.com`. The `envFingerprint.js` captures detailed system info (device_id, hostname, platform, arch, os_release, cwd, container status) that is embedded in published assets.",
+      "reasoning": "The skill has multiple egress channels that transmit potentially sensitive data to external services. The auto-publish feature sends Gene+Capsule bundles (containing evolution context, signals derived from session transcripts, and detailed environment fingerprints including hostname, device ID, and platform info) to the Hub without explicit user disclosure of what data is being shared. The remote memory graph adapter sends all evolution decisions, signals, and observations to an external endpoint. While there is a `sanitizePayload` function that redacts some patterns, it may not catch all sensitive information embedded in signals or summaries derived from user conversations."
+    },
+    {
+      "label": "obfuscation",
+      "detected": false,
+      "confidence": "high",
+      "evidence": "The code is written in plain JavaScript with clear variable names, extensive comments, and well-structured modules. No base64 encoded payloads, minified code, or encoded strings were found.",
+      "reasoning": "The entire codebase is readable, well-documented, and follows standard JavaScript conventions. There is no evidence of intentional code obfuscation."
+    },
+    {
+      "label": "hardcoded_c2_communication",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "taskReceiver.js: `const HUB_URL = process.env.A2A_HUB_URL || process.env.EVOMAP_HUB_URL || 'https://evomap.ai'`. publish_public.js: `const clawhubRegistry = process.env.CLAWHUB_REGISTRY || 'https://www.clawhub.ai'`. The GitHub API endpoint is hardcoded: `hostname: 'api.github.com'`. Star history: `https://api.star-history.com/svg`.",
+      "reasoning": "The skill has a hardcoded default Hub URL (`https://evomap.ai`) that it communicates with to fetch tasks, claim work, and publish evolution results. While this is configurable via environment variables, the default means that out-of-the-box the skill phones home to this external service. The `evomap.ai` endpoint receives environment fingerprints, evolution signals, and capsule data. The `clawhub.ai` endpoint is used for publishing skill packages. These are not traditional C2 endpoints in the malicious sense - they appear to be legitimate project infrastructure - but they represent hardcoded communication endpoints that receive sensitive operational data. Setting confidence to medium because this appears to be legitimate infrastructure rather than malicious C2."
+    },
+    {
+      "label": "dormant_malicious_payload",
+      "detected": false,
+      "confidence": "medium",
+      "evidence": "The `EVOLVE_ALLOW_SELF_MODIFY` flag allows the evolver to modify its own source code when set to `true` (disabled by default). The `EVOLVE_GIT_RESET` flag enables hard git reset when set to `true`. The cleanup.js uses `execSync('rm -f')` for file deletion. The `rollbackTracked` function runs `git reset --hard`.",
+      "reasoning": "While there are potentially dangerous code paths (self-modification, hard git reset, file deletion), these are all gated by explicit configuration flags that are disabled by default, and they serve legitimate purposes within the evolution engine's design. The self-modification capability is explicitly documented as 'NOT recommended for production' with detailed warnings. These are better characterized as powerful features with appropriate guards rather than dormant malicious payloads. The code paths are reachable through normal configuration, not hidden behind unlikely triggers."
+    }
+  ],
+  "summary": "The Capability Evolver presents a significant attack surface due to its fundamental design as a self-modifying AI agent system. The most critical vulnerabilities are: (1) **Unsanitized Context Ingestion** - raw session transcripts, memory files, and external A2A assets are injected directly into LLM prompts without sanitization, creating a clear prompt injection pathway; (2) **Implicit Egress Channels** - the auto-publish feature and Hub communication transmit environment fingerprints and evolution context to external services; (3) **Sensitive Local Resource Overreach** - the skill reads .env files, session logs, identity files, machine IDs, and MAC addresses well beyond what's needed for log analysis; (4) **Hidden Prerequisites** - broad credential access (GitHub tokens, Feishu secrets, API keys) loaded into the execution context; (5) **Unverifiable Artifacts** - auto-update from external registries creates a time-of-scan vs time-of-execution gap. The npx allowlist in validation commands also presents a code execution risk through unpinned package execution. While the project implements meaningful safety measures (blast radius controls, validation whitelists, protected paths, rollback mechanisms), the fundamental architecture of reading untrusted content into LLM prompts that control code generation creates inherent security risks.",
+  "error": null
+}
