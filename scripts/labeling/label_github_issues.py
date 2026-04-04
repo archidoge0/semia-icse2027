@@ -128,12 +128,22 @@ def canonicalize_skill_id(skill_id: str, canonical_skill_ids: dict[str, str]) ->
     return canonical_skill_ids.get(skill_id.lower())
 
 
-def extract_skill_ids_from_text(text: str, valid_skills: set[str]) -> set[str]:
+def extract_skill_ids_from_text(
+    text: str,
+    valid_skills: set[str],
+    canonical_skill_ids: dict[str, str],
+) -> set[str]:
     pattern = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b")
     found: set[str] = set()
     for match in pattern.findall(text):
+        # Exact match first
         if match in valid_skills:
             found.add(match)
+            continue
+        # Case-insensitive fallback
+        canonical = canonical_skill_ids.get(match.lower())
+        if canonical:
+            found.add(canonical)
     return found
 
 
@@ -180,19 +190,33 @@ def extract_bare_slug_matches(text: str, slug_to_skills: dict[str, list[str]]) -
     found: set[str] = set()
     candidates: set[str] = set()
 
+    # Quoted strings
     for quoted in re.findall(r"[\"'`]+([^\"'`]{3,80})[\"'`]+", text):
         candidates.add(normalize_slug(quoted))
 
+    # Contextual patterns that pull out comma-separated skill names
     contextual_patterns = [
-        re.compile(r"malicious skill[s]?\s*[-: ]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
-        re.compile(r"active malware skills?\s*[-: ]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
+        re.compile(r"malicious skill[s]?\s*[-:]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
+        re.compile(r"active malware skills?\s*[-:]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
         re.compile(r"block\s+([A-Za-z0-9_.-]+)\s*\(", re.IGNORECASE),
+        # "skills - X, Y" (title style with dash separator)
+        re.compile(r"skills?\s+-\s+([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
+        # "MALICIOUS SKILLS: X (Y) and Z contain/have"
+        re.compile(r"MALICIOUS SKILLS?:\s*(.+?)(?:\s+contain|\s+have|\s+include|$)", re.IGNORECASE),
+        # "skill 'X' contains"
+        re.compile(r"skill\s+['\"]?([A-Za-z0-9_.-]+)['\"]?\s+contains?", re.IGNORECASE),
     ]
     for pattern in contextual_patterns:
         for match in pattern.findall(text):
-            for raw in re.split(r"\s*,\s*", match):
-                raw = raw.strip()
-                if raw:
+            # Split on comma and "and"
+            for raw in re.split(r"\s*[,]\s*|\s+and\s+", match):
+                raw = raw.strip().strip("'\"` ")
+                # Strip parenthetical aliases: "security-check (security-audit)"
+                paren = re.match(r"([A-Za-z0-9_.-]+)\s*\(([A-Za-z0-9_.-]+)\)", raw)
+                if paren:
+                    candidates.add(normalize_slug(paren.group(1)))
+                    candidates.add(normalize_slug(paren.group(2)))
+                elif raw:
                     candidates.add(normalize_slug(raw))
 
     for candidate in candidates:
@@ -219,7 +243,7 @@ def detect_labels(text: str, canonical: set[str]) -> list[str]:
         r"malware|payload|base64|dropper|trojan|backdoor|shell|powershell|rce|"
         r"remote code execution|curl\s*\|\s*bash|npx|downloader|"
         r"supply[- ]chain[- ]attack|distribut\w*\s+(?:malware|trojan|malicious)|"
-        r"malicious\s+(?:code|binary|script|skill)|"
+        r"malicious\s+(?:code|binary|script|(?:ai[- ])?skill)|"
         r"campaign|active\s+malware",
         t,
     ):
@@ -269,7 +293,7 @@ def expand_issue_skills(
     canonical_skill_ids: dict[str, str],
     slug_to_skills: dict[str, list[str]],
 ) -> list[str]:
-    explicit_skills, actors = parse_malicious_entities(row.get("malicious_entities", ""))
+    explicit_skills, _actors = parse_malicious_entities(row.get("malicious_entities", ""))
     text = " ".join([
         row.get("title", ""),
         row.get("malicious_entities", ""),
@@ -281,13 +305,10 @@ def expand_issue_skills(
         canonical = canonicalize_skill_id(skill_id, canonical_skill_ids)
         if canonical:
             skill_ids.add(canonical)
-    skill_ids.update(extract_skill_ids_from_text(text, valid_skills))
+    skill_ids.update(extract_skill_ids_from_text(text, valid_skills, canonical_skill_ids))
     skill_ids.update(extract_clawhub_urls(text, canonical_skill_ids))
     skill_ids.update(extract_actor_slug_pairs(text, actor_to_skills, canonical_skill_ids))
     skill_ids.update(extract_bare_slug_matches(text, slug_to_skills))
-    actors.update(extract_actor_mentions(text))
-    for actor in actors:
-        skill_ids.update(actor_to_skills.get(actor.lower(), []))
     return sorted(skill_ids)
 
 
@@ -340,16 +361,21 @@ def main() -> None:
                 if real_labels:
                     entry["labels"].update(real_labels)
 
+    # Only keep skills that have real labels (drop unclassify / empty)
     ordered_skill_ids = scope_skill_ids if scope_skill_ids else sorted(aggregated)
     rows_out: list[dict[str, str]] = []
     for skill_id in ordered_skill_ids:
-        entry = aggregated.get(skill_id, {"urls": set(), "labels": set()})
-        urls = sorted(entry["urls"])
+        entry = aggregated.get(skill_id)
+        if not entry:
+            continue
         labels = sorted(entry["labels"])
+        if not labels:
+            continue
+        urls = sorted(entry["urls"])
         rows_out.append({
             "skill_id": skill_id,
             "github_issue_url": urls[0] if urls else "",
-            "malicious_labels": LABEL_SEPARATOR.join(labels) if labels else "unclassify",
+            "malicious_labels": LABEL_SEPARATOR.join(labels),
         })
 
     args.out.parent.mkdir(parents=True, exist_ok=True)

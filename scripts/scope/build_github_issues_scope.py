@@ -9,10 +9,9 @@ Inputs:
 Output:
 - scope/github_issues.scope
 
-The scope is the union of:
-- explicitly mentioned malicious skills
-- valid skill ids found in issue title/body/entities text
-- all currently present skills published by actors named in genuine malicious reports
+The scope is the union of skills explicitly referenced in genuine malicious reports
+(via malicious_entities field, owner/slug patterns, clawhub URLs, slug-by-actor
+pairs, and bare slug matches in issue title/body).
 """
 
 from __future__ import annotations
@@ -113,12 +112,20 @@ def canonicalize_skill_id(skill_id: str, canonical_skill_ids: dict[str, str]) ->
     return canonical_skill_ids.get(skill_id.lower())
 
 
-def extract_skill_ids_from_text(text: str, valid_skills: set[str]) -> set[str]:
+def extract_skill_ids_from_text(
+    text: str,
+    valid_skills: set[str],
+    canonical_skill_ids: dict[str, str],
+) -> set[str]:
     pattern = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b")
     found: set[str] = set()
     for match in pattern.findall(text):
         if match in valid_skills:
             found.add(match)
+            continue
+        canonical = canonical_skill_ids.get(match.lower())
+        if canonical:
+            found.add(canonical)
     return found
 
 
@@ -130,10 +137,6 @@ def extract_clawhub_urls(text: str, canonical_skill_ids: dict[str, str]) -> set[
         if canonical:
             found.add(canonical)
     return found
-
-
-def extract_actor_mentions(text: str) -> set[str]:
-    return {match.lstrip("@") for match in re.findall(r"@([A-Za-z0-9_.-]+)", text)}
 
 
 def extract_actor_slug_pairs(text: str, actor_to_skills: dict[str, list[str]], canonical_skill_ids: dict[str, str]) -> set[str]:
@@ -165,15 +168,22 @@ def extract_bare_slug_matches(text: str, slug_to_skills: dict[str, list[str]]) -
         candidates.add(normalize_slug(quoted))
 
     contextual_patterns = [
-        re.compile(r"malicious skill[s]?\s*[-: ]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
-        re.compile(r"active malware skills?\s*[-: ]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
+        re.compile(r"malicious skill[s]?\s*[-:]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
+        re.compile(r"active malware skills?\s*[-:]\s*([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
         re.compile(r"block\s+([A-Za-z0-9_.-]+)\s*\(", re.IGNORECASE),
+        re.compile(r"skills?\s+-\s+([A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*)", re.IGNORECASE),
+        re.compile(r"MALICIOUS SKILLS?:\s*(.+?)(?:\s+contain|\s+have|\s+include|$)", re.IGNORECASE),
+        re.compile(r"skill\s+['\"]?([A-Za-z0-9_.-]+)['\"]?\s+contains?", re.IGNORECASE),
     ]
     for pattern in contextual_patterns:
         for match in pattern.findall(text):
-            for raw in re.split(r"\s*,\s*", match):
-                raw = raw.strip()
-                if raw:
+            for raw in re.split(r"\s*[,]\s*|\s+and\s+", match):
+                raw = raw.strip().strip("'\"` ")
+                paren = re.match(r"([A-Za-z0-9_.-]+)\s*\(([A-Za-z0-9_.-]+)\)", raw)
+                if paren:
+                    candidates.add(normalize_slug(paren.group(1)))
+                    candidates.add(normalize_slug(paren.group(2)))
+                elif raw:
                     candidates.add(normalize_slug(raw))
 
     for candidate in candidates:
@@ -212,15 +222,10 @@ def main() -> None:
                 issue_doc.get("title", ""),
                 issue_doc.get("body", ""),
             ])
-            selected.update(extract_skill_ids_from_text(text, valid_skills))
+            selected.update(extract_skill_ids_from_text(text, valid_skills, canonical_skill_ids))
             selected.update(extract_clawhub_urls(text, canonical_skill_ids))
             selected.update(extract_actor_slug_pairs(text, actor_to_skills, canonical_skill_ids))
             selected.update(extract_bare_slug_matches(text, slug_to_skills))
-
-            actors.update(extract_actor_mentions(text))
-
-            for actor in actors:
-                selected.update(actor_to_skills.get(actor.lower(), []))
 
     ordered = sorted(selected)
 

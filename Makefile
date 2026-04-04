@@ -1,8 +1,9 @@
 .PHONY: help \
        ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
-       build-all-skills-scope build-github-issues-scope build-dev-dataset-scope build-dev-mini-dataset-scope \
+       build-all-skills-scope build-github-issues-scope build-human-audit-safe-scope build-dev-dataset-scope build-dev-mini-dataset-scope \
        label-virustotal label-github-issues \
        audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
+       mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
        agg-benchmark-root agg-benchmark-github-issues-comp
 
@@ -31,6 +32,9 @@ parse-clawhub-virustotal: ## Parse ClawHub VirusTotal data
 
 build-github-issues-scope: ## Build scope file from GitHub issues
 	uv run python scripts/scope/build_github_issues_scope.py
+
+build-human-audit-safe-scope: ## Build fixed scope file for human-audit-safe skills
+	uv run python scripts/scope/build_human_audit_safe_scope.py
 
 build-dev-dataset-scope: ## Build scope file for dev dataset
 	uv run python scripts/scope/build_dev_dataset_scope.py
@@ -65,8 +69,8 @@ audit-stage3: ## Run Stage 3 (Souffle static analysis + label CSV)
 audit-all: ## Run all stages (1-3)
 	uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
 
-audit-clawnads: ## Run all stages on 4ormund/clawnads (quick test)
-	uv run semia-audit run --stage all --skill 4ormund/clawnads -v
+mcp-serve: ## Start the stdio MCP wrapper around the existing semia-audit CLI
+	PYTHONPATH=src .venv/bin/python -m semia_audit.mcp_server
 
 # Clean targets accept either:
 # - SKILL=owner/slug  (clean a single skill)

@@ -4,9 +4,9 @@
 Reads resources/clawhub-virustotal-2026_02_26.csv and writes
 output/benchmark_vts.csv.
 
-- Rows whose VT narrative is clearly benign and yields no taxonomy labels are skipped.
-- Remaining rows are labeled using the canonical taxonomy from
-  resources/malicious_labels.txt.
+- All rows are kept; an ``is_suspicious`` column mirrors the source.
+- Only rows with ``is_suspicious=true`` get malicious labels assigned
+  from resources/malicious_labels.txt; others get empty ``malicious_labels``.
 """
 
 from __future__ import annotations
@@ -434,12 +434,6 @@ def has_any_pattern(text: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
     return any(pattern.search(text) for pattern in patterns)
 
 
-def is_benign(vt_info: str) -> bool:
-    """True if vt_info is clearly benign and contains no caution signal."""
-    text = vt_info.strip()
-    return bool(text) and has_any_pattern(text, BENIGN_PATTERNS) and not has_any_pattern(text, CAUTION_PATTERNS)
-
-
 def assign_labels(vt_info: str, canonical: frozenset[str]) -> list[str]:
     if not (vt_info and vt_info.strip()):
         return ["unclassify"]
@@ -460,52 +454,63 @@ def format_labels(labels: list[str]) -> str:
     return LABEL_SEPARATOR.join(labels)
 
 
+def is_suspicious_true(raw: str) -> bool:
+    return raw.strip().lower() == "true"
+
+
 def main() -> None:
     canonical = load_canonical_labels()
     rows_out: list[dict[str, str]] = []
-    skipped_benign = 0
+    suspicious_count = 0
+    safe_count = 0
 
     with open(INPUT_CSV, encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
         for row in reader:
+            suspicious = is_suspicious_true(row.get("is_suspicious") or "")
             vt_info = (row.get("vt_info") or "").strip()
 
-            labels = assign_labels(vt_info, canonical)
-            has_risk = labels != ["unclassify"]
-
-            if not has_risk and is_benign(vt_info):
-                skipped_benign += 1
-                continue
+            if suspicious:
+                suspicious_count += 1
+                labels = assign_labels(vt_info, canonical)
+            else:
+                safe_count += 1
+                labels = []
 
             sha256 = extract_sha256(row.get("vt_url") or "")
             rows_out.append({
                 "skill_id": row.get("skill_id", ""),
+                "is_suspicious": str(suspicious).lower(),
                 "sha256": sha256,
                 "vt_url": row.get("vt_url", ""),
                 "vt_info": vt_info,
-                "malicious_labels": format_labels(labels),
+                "malicious_labels": format_labels(labels) if labels else "",
             })
 
     OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
     with open(OUTPUT_CSV, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(
             f,
-            fieldnames=["skill_id", "sha256", "vt_url", "vt_info", "malicious_labels"],
+            fieldnames=["skill_id", "is_suspicious", "sha256", "vt_url", "vt_info", "malicious_labels"],
         )
         writer.writeheader()
         writer.writerows(rows_out)
 
     counts = Counter()
     for row in rows_out:
+        if row["is_suspicious"] != "true":
+            continue
         for label in row["malicious_labels"].split(LABEL_SEPARATOR):
-            counts[label.strip()] += 1
+            if label.strip():
+                counts[label.strip()] += 1
 
-    print(f"Skipped {skipped_benign} benign rows (no taxonomy labels + safe vt_info)")
-    print(f"Wrote {len(rows_out)} rows to {OUTPUT_CSV}")
-    print("Label distribution:")
-    for label, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
-        pct = count / len(rows_out) * 100 if rows_out else 0.0
-        print(f"  {label}: {count} ({pct:.1f}%)")
+    print(f"Total: {len(rows_out)} rows ({suspicious_count} suspicious, {safe_count} safe)")
+    print(f"Wrote to {OUTPUT_CSV}")
+    if suspicious_count:
+        print("Label distribution (suspicious only):")
+        for label, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+            pct = count / suspicious_count * 100
+            print(f"  {label}: {count} ({pct:.1f}%)")
 
 
 if __name__ == "__main__":

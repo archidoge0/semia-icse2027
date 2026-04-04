@@ -87,6 +87,56 @@ make clean-all SKILL=owner/slug
 make clean-stage3 SCOPE=scope/dev_mini_dataset.scope
 ```
 
+### 8. Run via MCP in local Codex
+
+This repo also ships a thin stdio MCP wrapper around the existing CLI.
+It exposes one tool, `run_skill_stages`, which:
+
+- accepts `skill_id=owner/slug`
+- wraps `semia-audit run --stage all --skill ...`
+- defaults `stage2_iterations=1` for speed
+- optionally cleans existing outputs first
+
+Start it locally:
+
+```bash
+make mcp-serve
+```
+
+Register it into local Codex:
+
+```bash
+codex mcp add semia-audit \
+  --env PYTHONPATH=/ABS/PATH/TO/semia-audit/src \
+  -- /ABS/PATH/TO/semia-audit/.venv/bin/python -m semia_audit.mcp_server
+```
+
+For this checkout, the concrete command is:
+
+```bash
+codex mcp add semia-audit \
+  --env PYTHONPATH=/Users/hongbowen/code/semia-audit/src \
+  -- /Users/hongbowen/code/semia-audit/.venv/bin/python -m semia_audit.mcp_server
+```
+
+If you prefer the packaged script after `uv sync`, this also works:
+
+```bash
+uv run semia-audit-mcp
+```
+
+Then in Codex you can ask it to call the MCP tool with a skill, for example:
+
+```text
+Use the semia-audit MCP tool `run_skill_stages` for skill `4ormund/clawnads`.
+```
+
+Requirements:
+
+- the repo dependencies must be installed via `uv sync`
+- Stage 2 still needs a valid LLM configuration in `.env`
+- Stage 3 still needs `souffle` available locally
+
 ## Output structure
 
 ```
