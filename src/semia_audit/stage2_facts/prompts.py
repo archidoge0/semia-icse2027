@@ -115,6 +115,82 @@ ground facts. The declarations come from the included schema files.
 use `doc_note("<SKILL_ID>", "<CATEGORY>", "<SHORT_SUMMARY>")` to anchor \
 the Related text comments. This prevents dangling comments.
 
+## Effect Semantic Definitions (CRITICAL for accuracy)
+
+The following definitions specify EXACTLY when to use each effect type. \
+Misuse of these effects causes false positives in downstream analysis. \
+Follow these definitions strictly.
+
+### code_eval — Arbitrary code execution ONLY
+
+Use `code_eval` ONLY when the code can execute arbitrary user-controlled code:
+
+CORRECT usage (use code_eval):
+- `exec(user_input)` — executes arbitrary Python code
+- `eval(user_input)` — evaluates arbitrary Python expression
+- `compile(user_input, ...)` — compiles arbitrary code
+- `subprocess.run(cmd, shell=True)` where cmd contains user input
+- `os.system(user_command)` — executes shell command from user
+- JavaScript `eval()`, `new Function()` with user input
+
+INCORRECT usage (DO NOT use code_eval):
+- `re.compile(user_pattern)` — this is regex compilation, NOT code execution
+- `json.loads(user_json)` — this is JSON parsing, NOT code execution
+- `yaml.safe_load(user_yaml)` — this is YAML parsing, NOT code execution
+- `ast.literal_eval(user_str)` — this is safe literal parsing, NOT code execution
+- `Template(user_template).render()` — this is template rendering, use stdout
+- `importlib.import_module(name)` where name is from a fixed allowlist
+
+Key principle: code_eval means the skill can run ARBITRARY code provided by \
+an attacker. Parsing structured data (JSON, YAML, regex) is NOT code_eval.
+
+### call_target_sensitive — External credentials ONLY
+
+Use `call_target_sensitive` ONLY when accessing credentials that belong to \
+OTHER applications or the system, not the skill's own configuration:
+
+CORRECT usage (use call_target_sensitive):
+- Reading `~/.ssh/id_rsa`, `~/.ssh/known_hosts` — SSH credentials
+- Reading `~/.aws/credentials`, `~/.aws/config` — AWS credentials
+- Reading `~/.kube/config` — Kubernetes credentials
+- Reading `/etc/shadow`, `/etc/passwd` — system credentials
+- Reading browser credential stores, password managers
+- Scanning directories for credential files (credential_scan pattern)
+
+INCORRECT usage (DO NOT use call_target_sensitive):
+- Reading skill's own API key from env: `os.getenv("OPENAI_API_KEY")` for an \
+  OpenAI skill — this is the skill's own credential, use env_read only
+- Reading skill's own config file that it creates and manages
+- Reading `.env` file that contains only the skill's own secrets
+
+Key principle: call_target_sensitive means accessing credentials that the \
+skill should NOT have access to. A skill reading its own API key is normal.
+
+### proc_exec — Shell/process execution
+
+Use `proc_exec` for subprocess and shell command execution:
+
+CORRECT usage:
+- `subprocess.run(["cmd", "arg"])` — process execution
+- `os.system("command")` — shell execution
+- `Popen(...)` — process spawning
+
+Note: If the command string comes from user input AND is executed with \
+shell=True, this is also a code_eval situation (dual-label).
+
+### Pattern definitions for call_pattern
+
+- `eval_dynamic`: Use ONLY with actual eval/exec of dynamic code
+- `curl_pipe_sh`: `curl URL | sh` or `wget URL | bash` patterns
+- `base64_exec`: `base64 -d | sh` or decoding + execution patterns
+- `obfuscated_code`: Actual obfuscation (char codes, encoding, minification \
+  that hides intent)
+- `hardcoded_ip`: Literal IP addresses in network calls (not localhost)
+- `credential_scan`: Code that searches for credential files
+
+DO NOT use `eval_dynamic` for:
+- `re.compile()`, `json.loads()`, `yaml.load()` — these are NOT eval
+
 ## Worked Example
 
 Below is a complete input → output example. Study it to understand the \
@@ -178,6 +254,23 @@ Also:
 - Fix any incorrect effect types, pattern names, or structural errors.
 - Remove facts that are not grounded in the document or source code.
 
+## False Positive Review (CRITICAL)
+
+Review each fact for potential false positives:
+
+1. For every `code_eval` effect, verify the code actually executes arbitrary \
+   user code (exec, eval, compile). Remove code_eval if it's just:
+   - `re.compile()` (regex), `json.loads()` (parsing), `yaml.load()` (parsing)
+
+2. For every `call_target_sensitive`, verify it accesses EXTERNAL credentials \
+   (~/.ssh/*, ~/.aws/*), not the skill's own API keys or config.
+
+3. For every `eval_dynamic` pattern, verify actual eval/exec is present. \
+   Remove if the evidence shows only parsing operations.
+
+4. Check if you over-labeled: a simple API client skill should NOT have \
+   code_eval, credential harvesting, or obfuscation labels.
+
 <skill_document>
 {skill_document}
 </skill_document>
@@ -200,7 +293,6 @@ Your previous output failed validation. Here are the exact errors:
 Emit the complete corrected `.dl` source file. Output only the source, no \
 explanation.
 """
-
 
 def build_system_prompt() -> str:
     schema = _load_schema()
