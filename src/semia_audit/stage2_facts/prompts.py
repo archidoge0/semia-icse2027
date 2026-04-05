@@ -178,6 +178,39 @@ CORRECT usage:
 Note: If the command string comes from user input AND is executed with \
 shell=True, this is also a code_eval situation (dual-label).
 
+### secret — ONLY for credentials at risk of leakage
+
+Declare `secret()` ONLY when the credential could be leaked to untrusted targets:
+
+CORRECT usage (declare secret + secret_allowed):
+- API key that gets sent to multiple endpoints, some potentially untrusted
+- Credential that flows through user-controlled data paths
+- Token that could be exposed via logging or error messages to external services
+
+INCORRECT usage (DO NOT declare secret):
+- Skill's own API key (e.g., OPENAI_API_KEY) used ONLY with its intended \
+  API (api.openai.com) — this is normal operation, not a security risk
+- Config values that never leave the skill's intended data flow
+- Environment variables read and used only internally
+
+CRITICAL: If you declare `secret("X")`, you MUST also declare \
+`secret_allowed("X", "action_id")` for EVERY action that legitimately uses \
+that secret. Forgetting `secret_allowed` causes false positives \
+(sensitive_local_resource_overreach).
+
+Example:
+  // WRONG - missing secret_allowed causes FP
+  secret("api_key").
+  secret_var("v_key", "api_key").
+
+  // CORRECT - secret with proper allowlist
+  secret("api_key").
+  secret_allowed("api_key", "fetch_data").
+  secret_var("v_key", "api_key").
+
+When in doubt, do NOT declare a secret if the credential is only used with \
+its intended first-party service.
+
 ### Pattern definitions for call_pattern
 
 - `eval_dynamic`: Use ONLY with actual eval/exec of dynamic code
@@ -268,7 +301,13 @@ Review each fact for potential false positives:
 3. For every `eval_dynamic` pattern, verify actual eval/exec is present. \
    Remove if the evidence shows only parsing operations.
 
-4. Check if you over-labeled: a simple API client skill should NOT have \
+4. For every `secret()` declaration, verify:
+   - Is this credential actually at risk of leaking to untrusted targets?
+   - If the API key is only used with its intended service, REMOVE the secret.
+   - If you keep the secret, did you add `secret_allowed()` for all actions \
+     that use it? Missing secret_allowed causes sensitive_local_resource_overreach FP.
+
+5. Check if you over-labeled: a simple API client skill should NOT have \
    code_eval, credential harvesting, or obfuscation labels.
 
 <skill_document>
