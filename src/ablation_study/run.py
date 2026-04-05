@@ -209,12 +209,12 @@ def main():
         help="Judgment mode: full (detailed), batch (quick), single (per-label)",
     )
 
-    # LLM options
+    # LLM options (default from env)
     parser.add_argument(
         "--provider",
         choices=["anthropic", "openai"],
-        default="anthropic",
-        help="LLM provider",
+        default=None,
+        help="LLM provider (default: from SEMIA_AUDIT_LLM_PROVIDER or 'anthropic')",
     )
     parser.add_argument(
         "--model",
@@ -244,10 +244,12 @@ def main():
 
     args = parser.parse_args()
 
-    # Set up LLM environment
-    os.environ["SEMIA_AUDIT_LLM_PROVIDER"] = args.provider
+    # Set up LLM environment (only override if explicitly provided)
+    if args.provider:
+        os.environ["SEMIA_AUDIT_LLM_PROVIDER"] = args.provider
     if args.model:
-        if args.provider == "anthropic":
+        provider = args.provider or os.environ.get("SEMIA_AUDIT_LLM_PROVIDER", "anthropic")
+        if provider == "anthropic":
             os.environ["SEMIA_AUDIT_ANTHROPIC_MODEL"] = args.model
         else:
             os.environ["SEMIA_AUDIT_OPENAI_MODEL"] = args.model
