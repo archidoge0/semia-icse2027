@@ -65,7 +65,7 @@ class LLMJudge:
 
     def __init__(
         self,
-        llm_provider: str = "anthropic",
+        llm_provider: Optional[str] = None,
         model: Optional[str] = None,
         temperature: float = 0.0,
         verbose: bool = False,
@@ -74,27 +74,19 @@ class LLMJudge:
         Initialize the LLM judge.
 
         Args:
-            llm_provider: "anthropic" or "openai"
-            model: Model name (default: claude-sonnet-4-20250514 for anthropic)
+            llm_provider: "anthropic" or "openai" (default: from env or "anthropic")
+            model: Model name (default: from env)
             temperature: Sampling temperature (0.0 for deterministic)
             verbose: Print debug info
         """
-        self.llm_provider = llm_provider
+        # Read from environment if not explicitly provided
+        self.llm_provider = llm_provider or os.environ.get("SEMIA_AUDIT_LLM_PROVIDER", "anthropic")
         self.model = model
         self.temperature = temperature
         self.verbose = verbose
 
-        # Set up environment for LLM client
-        os.environ.setdefault("SEMIA_AUDIT_LLM_PROVIDER", llm_provider)
-        if model:
-            if llm_provider == "anthropic":
-                os.environ["SEMIA_AUDIT_ANTHROPIC_MODEL"] = model
-            else:
-                os.environ["SEMIA_AUDIT_OPENAI_MODEL"] = model
-
     def _call_llm(self, messages: List[Dict[str, Any]]) -> str:
         """Call LLM and return response text."""
-        # Use semia_audit.llm which handles all the API configuration
         from semia_audit.llm import chat_completion
         return chat_completion(
             messages,
