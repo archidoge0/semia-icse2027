@@ -211,6 +211,29 @@ Example:
 When in doubt, do NOT declare a secret if the credential is only used with \
 its intended first-party service.
 
+### unsanitized_context_ingestion — when to flag vs not flag
+
+This label triggers when untrusted input flows to a high-privilege sink \
+(code_eval, proc_exec) without sanitization. Be precise about when to flag.
+
+Flag as potential unsanitized_context_ingestion ONLY when:
+- User input is DIRECTLY passed to exec/eval/subprocess without validation
+- External API response is executed as code without verification
+- Untrusted data controls the command/code string itself
+
+DO NOT flag (these are safe patterns):
+- Input is validated/sanitized before use — declare `barrier_sanitize()`
+- Input only controls non-sensitive parameters (filenames in a safe \
+  directory, format strings, config options from a fixed allowlist)
+- Subprocess with hardcoded command where user input only fills safe \
+  arguments (e.g., `subprocess.run(["ls", user_dir])` with validated dir)
+- Template rendering where user controls data, not the template itself
+
+If user input is validated before dangerous use, you MUST declare:
+  `barrier_sanitize("v_validated_input", "validation_description").`
+
+This prevents false positives by telling the analyzer the input is safe.
+
 ### Pattern definitions for call_pattern
 
 - `eval_dynamic`: Use ONLY with actual eval/exec of dynamic code
@@ -307,7 +330,13 @@ Review each fact for potential false positives:
    - If you keep the secret, did you add `secret_allowed()` for all actions \
      that use it? Missing secret_allowed causes sensitive_local_resource_overreach FP.
 
-5. Check if you over-labeled: a simple API client skill should NOT have \
+5. For potential unsanitized_context_ingestion, verify:
+   - Does user input DIRECTLY control exec/eval/subprocess command?
+   - If input is validated first, add `barrier_sanitize()` to mark it safe.
+   - If user input only controls safe arguments (not the command itself), \
+     this is NOT unsanitized_context_ingestion.
+
+6. Check if you over-labeled: a simple API client skill should NOT have \
    code_eval, credential harvesting, or obfuscation labels.
 
 <skill_document>
