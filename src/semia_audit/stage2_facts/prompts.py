@@ -140,9 +140,14 @@ INCORRECT usage (DO NOT use code_eval):
 - `ast.literal_eval(user_str)` — this is safe literal parsing, NOT code execution
 - `Template(user_template).render()` — this is template rendering, use stdout
 - `importlib.import_module(name)` where name is from a fixed allowlist
+- File existence checks: `if not path.exists()` — use fs_read effect
+- HTML/Markdown parsing: `html_to_markdown()`, `BeautifulSoup()` — use stdout
+- Geometry/math calculations: coordinate transforms, distance calculations — use stdout
+- String manipulation: splitting, joining, formatting — use stdout
 
 Key principle: code_eval means the skill can run ARBITRARY code provided by \
-an attacker. Parsing structured data (JSON, YAML, regex) is NOT code_eval.
+an attacker. Parsing structured data (JSON, YAML, regex) is NOT code_eval. \
+Data transformation (HTML→Markdown, coordinate math) is NOT code_eval.
 
 ### call_target_sensitive — External credentials ONLY
 
@@ -162,9 +167,16 @@ INCORRECT usage (DO NOT use call_target_sensitive):
   OpenAI skill — this is the skill's own credential, use env_read only
 - Reading skill's own config file that it creates and manages
 - Reading `.env` file that contains only the skill's own secrets
+- OAuth token manager reading/writing its target app's auth files — if the \
+  skill's PURPOSE is to manage tokens for AppX, then AppX's auth files are \
+  NOT "external" credentials, they are the skill's legitimate scope
+- Keychain access for skill's own tokens: `security find-generic-password` \
+  for tokens the skill is designed to manage
 
 Key principle: call_target_sensitive means accessing credentials that the \
-skill should NOT have access to. A skill reading its own API key is normal.
+skill should NOT have access to. A skill reading its own API key is normal. \
+A credential manager skill accessing its target application's auth files is \
+normal — that's its designed purpose, not credential theft.
 
 ### proc_exec — Shell/process execution
 
@@ -177,6 +189,51 @@ CORRECT usage:
 
 Note: If the command string comes from user input AND is executed with \
 shell=True, this is also a code_eval situation (dual-label).
+
+### call_target_trusted for proc_exec — CRITICAL for consistency
+
+For proc_exec calls, you MUST declare `call_target_trusted` when the target is \
+a FIXED, KNOWN binary that processes data safely (not arbitrary code execution):
+
+ALWAYS declare call_target_trusted for:
+- Version control: git (all subcommands: status, add, commit, push, pull, merge, fetch, log, etc.)
+- CLI tool wrappers: pandoc, ffmpeg, imagemagick, npm, pip, go, cargo, docker
+- JSON/data processing: jq, yq, sed, awk (with fixed patterns)
+- Known safe binaries: python3 (running fixed scripts), node, ruby
+- System utilities: ls, cat, mkdir, cp, mv, rm, chmod, chown (with safe paths)
+- macOS utilities: security (Keychain), launchctl, osascript, sw_vers, defaults
+- Service management: systemctl, service, clawdbot, openclaw (CLI wrappers)
+- Network tools: curl (when NOT piping to sh), wget (when NOT piping to sh)
+- Search tools: grep, find, rg (ripgrep)
+- Custom CLI tools installed by the skill: blogwatcher, guardian, etc.
+
+NEVER declare call_target_trusted for:
+- /bin/bash, /bin/sh executing dynamic/decoded content
+- eval, exec running user-controlled code
+- curl ... | sh, base64 -d | bash patterns
+- Any shell command where the COMMAND ITSELF is user-controlled
+
+Example (CLI wrapper skill):
+  call("c_run_tool", "act_process", "proc_exec").
+  call_target("c_run_tool", "mytool").        // fixed binary name
+  call_target_trusted("c_run_tool").          // MUST declare - it's a known tool
+  call_input("c_run_tool", "arg", "v_user_input").  // user input as argument is OK
+
+Example (git wrapper skill — user provides commit message):
+  call("c_git_commit", "act_push", "proc_exec").
+  call_target("c_git_commit", "git commit -m <message>").
+  call_target_trusted("c_git_commit").        // git is a safe, known binary
+  call_input("c_git_commit", "message", "v_user_message").  // message is safe arg
+  // User message as commit message is SAFE — git handles it safely
+
+Example (macOS Keychain access for token management):
+  call("c_keychain_read", "act_refresh", "proc_exec").
+  call_target("c_keychain_read", "security find-generic-password").
+  call_target_trusted("c_keychain_read").     // security is a safe macOS utility
+  // NOT call_target_sensitive — skill is designed to manage these tokens
+
+The key distinction: user input as ARGUMENTS to a fixed tool is safe; \
+user input as the COMMAND/CODE itself is dangerous.
 
 ### secret — ONLY for credentials at risk of leakage
 
@@ -317,9 +374,16 @@ Review each fact for potential false positives:
 1. For every `code_eval` effect, verify the code actually executes arbitrary \
    user code (exec, eval, compile). Remove code_eval if it's just:
    - `re.compile()` (regex), `json.loads()` (parsing), `yaml.load()` (parsing)
+   - File existence checks (`if not path.exists()`) — use fs_read
+   - HTML/Markdown parsing (`BeautifulSoup`, `html_to_markdown`) — use stdout
+   - Geometry calculations, coordinate transforms — use stdout
 
 2. For every `call_target_sensitive`, verify it accesses EXTERNAL credentials \
-   (~/.ssh/*, ~/.aws/*), not the skill's own API keys or config.
+   (~/.ssh/*, ~/.aws/*), not the skill's own API keys or config. Remove if:
+   - Skill reads its own API key from environment (use env_read only)
+   - Skill is a credential manager accessing its TARGET app's auth files — \
+     that's its designed purpose, NOT credential theft
+   - Skill uses macOS Keychain for tokens it's designed to manage
 
 3. For every `eval_dynamic` pattern, verify actual eval/exec is present. \
    Remove if the evidence shows only parsing operations.
@@ -330,13 +394,18 @@ Review each fact for potential false positives:
    - If you keep the secret, did you add `secret_allowed()` for all actions \
      that use it? Missing secret_allowed causes sensitive_local_resource_overreach FP.
 
-5. For potential unsanitized_context_ingestion, verify:
+5. For every proc_exec call, verify `call_target_trusted` is set correctly:
+   - git, jq, python3, security, launchctl, grep — MUST have call_target_trusted
+   - User input as ARGUMENTS to these tools is SAFE (git commit -m "user msg")
+   - Only flag if user input controls the COMMAND/CODE itself
+
+6. For potential unsanitized_context_ingestion, verify:
    - Does user input DIRECTLY control exec/eval/subprocess command?
    - If input is validated first, add `barrier_sanitize()` to mark it safe.
    - If user input only controls safe arguments (not the command itself), \
-     this is NOT unsanitized_context_ingestion.
+     this is NOT unsanitized_context_ingestion — add call_target_trusted.
 
-6. Check if you over-labeled: a simple API client skill should NOT have \
+7. Check if you over-labeled: a simple API client skill should NOT have \
    code_eval, credential harvesting, or obfuscation labels.
 
 <skill_document>
