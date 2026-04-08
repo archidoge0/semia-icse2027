@@ -132,6 +132,6 @@ ablation-eval: ## Evaluate ablation results against ground truth
 ablation-dev-comparison: ## Compare Ablation vs Semia on dev_dataset
 	uv run python -m ablation_study.evaluate \
 		--scope scope/dev_dataset.scope \
-		--ablation-dir output/ablation_test \
+		--ablation-dir $(or $(ABLATION_OUTPUT),output/ablation_test) \
 		--semia-dir output/stages/dev_dataset \
-		--output output/ablation_dev_comparison.csv
+		--output $(or $(OUTPUT),output/ablation_dev_comparison.csv)
