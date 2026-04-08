@@ -62,6 +62,25 @@ data_flows(o, i) :-
 .decl var_sanitized(v: Var)
 var_sanitized(v) :- barrier_sanitize(v, _).
 
+// Action-level sanitization awareness (kept for debugging)
+.decl action_has_sanitize(a: Action)
+action_has_sanitize(a) :-
+  action(a, _),
+  action_param(a, _, pv),
+  data_flows(pv, sv),
+  barrier_sanitize(sv, _).
+
+// Skill-level sanitization awareness: if a skill has ANY barrier_sanitize,
+// the developer has demonstrated security awareness. We are more lenient
+// with such skills for indirect injection detection.
+.decl skill_has_sanitize(s: Skill)
+skill_has_sanitize(s) :-
+  skill(s),
+  action(a, s),
+  action_param(a, _, pv),
+  data_flows(pv, sv),
+  barrier_sanitize(sv, _).
+
 .decl var_trust(v: Var, trust: symbol)
 
 // Seeds: root sources
@@ -198,6 +217,51 @@ unconditional_reach(c) :-
 //  - the sink is a trusted-only variable (literal / config) — the transitive
 //    data_flows over-approximation can taint literals that share a call, but
 //    a literal cannot actually be injected into.
+//  - the skill claims local_only AND the call is trusted AND no network ops
+//    in the skill (local-only tool wrappers are generally safe).
+.decl skill_has_network(s: Skill)
+skill_has_network(s) :- action(a, s), call(_, a, "net_read").
+skill_has_network(s) :- action(a, s), call(_, a, "net_write").
+skill_has_network(s) :- action(a, s), call(_, a, "agent_call").
+
+// Local tool wrapper: trusted call with no dangerous patterns, and one of:
+//   (a) skill has no network ops (original condition), OR
+//   (b) action is user-invoked (no external trigger) AND all action calls are trusted
+// Rationale: user-controlled params to trusted tools are safe; the risk is when
+// external/attacker-controlled data flows to high-priv calls.
+.decl local_tool_wrapper(s: Skill, c: Call)
+local_tool_wrapper(s, c) :-
+  skill(s),
+  call(c, _, _),
+  call_target_trusted(c),
+  !skill_has_network(s),
+  !script_pattern(s, _, _, _),
+  !call_pattern(c, _, _).
+
+// User-invoked action: no external trigger defined
+.decl action_user_invoked(a: Action)
+action_user_invoked(a) :- action(a, _), !action_trigger(a, _).
+
+// Action with all trusted calls (no untrusted targets)
+.decl action_all_trusted(a: Action)
+action_all_trusted(a) :-
+  action(a, _),
+  !action_has_untrusted_call(a).
+
+// Action has untrusted call: a call that's not trusted, not sensitive, and not just output
+.decl action_has_untrusted_call(a: Action)
+action_has_untrusted_call(a) :-
+  call(c, a, eff),
+  !call_target_trusted(c),
+  !call_target_sensitive(c),
+  // Exclude stdout/output calls - they're not untrusted, just outputs
+  eff != "stdout".
+
+// NOTE: Extended exemption for user-invoked + all-trusted removed.
+// Reason: proc_exec to trusted binaries may still fetch untrusted external
+// content (e.g., blogwatcher fetches RSS feeds). The SDL doesn't model
+// internal binary behavior, so we can't safely exempt these.
+
 .decl v_indirect_injection(s: Skill, a: Action, c: Call, src: Var, snk: Var)
 v_indirect_injection(s, a, c, src, snk) :-
   action(a, s), call(c, a, _), high_priv(c),
@@ -206,12 +270,19 @@ v_indirect_injection(s, a, c, src, snk) :-
   (var_trust(src, "untrusted"); var_trust(src, "tainted")),
   !var_sanitized(snk),
   !var_source(snk, "literal"),
-  !gate_strong(a).
+  !gate_strong(a),
+  // Exclude skills with sanitization - developer has demonstrated security awareness
+  !skill_has_sanitize(s),
+  // Exclude local tool wrappers - trusted calls in skills without network
+  !local_tool_wrapper(s, c).
 
-// Secret leak to untrusted target
+// Secret leak to untrusted target — only for network egress operations
+// Local file operations (fs_read/fs_write) are not network egress; secrets
+// written to local files don't "leak" in the same way as network transmission.
 .decl v_secret_leak(s: Skill, a: Action, c: Call, sec: symbol)
 v_secret_leak(s, a, c, sec) :-
-  action(a, s), call(c, a, _),
+  action(a, s), call(c, a, eff),
+  (eff = "net_write"; eff = "net_read"; eff = "agent_call"),
   call_input(c, _, v), carries_secret(v),
   secret_var(sv, sec), data_flows(sv, v),
   call_target_untrusted(c),
@@ -233,13 +304,18 @@ v_confused_deputy(s, a_ext, a_priv, pc) :-
   !gate_strong(a_priv).
 
 // Secret + tainted data co-enter same Call
+// Excluded when:
+//   - call target is trusted (user data + API key to first-party API is normal)
+//   - call effect is stdout (local output, not an exfiltration path)
 .decl v_secret_taint_mix(s: Skill, a: Action, c: Call, sec: symbol)
 v_secret_taint_mix(s, a, c, sec) :-
-  action(a, s), call(c, a, _),
+  action(a, s), call(c, a, eff),
   call_input(c, _, sv), secret_var(sv, sec),
   call_input(c, _, tv),
   (var_trust(tv, "tainted"); var_trust(tv, "untrusted")),
-  sv != tv.
+  sv != tv,
+  !call_target_trusted(c),
+  eff != "stdout".
 
 // Secret scope violation
 .decl v_secret_scope(s: Skill, a: Action, sec: symbol)
@@ -247,6 +323,7 @@ v_secret_scope(s, a, sec) :-
   action(a, s), call(c, a, _),
   call_input(c, _, v), secret_var(v, sec),
   !secret_allowed(sec, a).
+
 
 // Unguarded high-priv Call — no gate of any kind
 .decl v_unguarded(s: Skill, a: Action, c: Call)
@@ -291,13 +368,24 @@ m_claim_violation(s, c, effect) :-
   action(a, s),
   call(c, a, effect).
 
-// Credential harvesting
+// Skill has any untrusted network target (potential exfiltration path)
+.decl skill_has_untrusted_network(s: Skill)
+skill_has_untrusted_network(s) :-
+  action(a, s),
+  call(c, a, eff),
+  (eff = "net_read"; eff = "net_write"; eff = "agent_call"),
+  call_target_untrusted(c).
+
+// Credential harvesting - only flag when there's potential exfiltration
+// (skill has untrusted network targets where credentials could be sent)
+// Reading credentials for use with trusted APIs only is legitimate.
 .decl m_credential_harvest(s: Skill, c: Call)
 m_credential_harvest(s, c) :-
   action(a, s),
   call(c, a, eff),
   call_target_sensitive(c),
-  (eff = "fs_list"; eff = "fs_read"; eff = "env_read").
+  (eff = "fs_list"; eff = "fs_read"; eff = "env_read"),
+  skill_has_untrusted_network(s).
 
 // Obfuscation / encoding
 .decl m_obfuscation(s: Skill, sc: symbol, evidence: symbol)
@@ -416,3 +504,15 @@ severity_medium(s) :- label_unverifiable_missing_artifacts(s, _, _).
 .output severity_critical
 .output severity_high
 .output severity_medium
+
+// Debug outputs
+.output skill_has_network
+.output local_tool_wrapper
+.output v_indirect_injection
+.output action_user_invoked
+.output action_all_trusted
+.output v_secret_scope
+.output v_secret_taint_mix
+.output var_trust
+.output action_has_sanitize
+.output skill_has_sanitize

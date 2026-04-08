@@ -1,6 +1,19 @@
 #include "../skill_dl_static_analysis.dl"
 
 // =============================================================================
+// skill_facts.dl — Feishu Post (RichText) Skill
+//
+// Owner: autogame-17  Slug: feishu-post  Version: 1.1.7
+//
+// Sends Rich Text (Post) messages to Feishu via the Feishu Open API.
+// Depends on feishu-common for authenticated API access.
+// Main entry point: send.js — reads content from --text or --text-file,
+// parses markdown to Feishu rich text format, sends via POST to Feishu API.
+// Also includes debug_msg.js for fetching message details and index.js
+// as a simpler alternative entry point.
+// =============================================================================
+
+// =============================================================================
 // §1  Structure
 // =============================================================================
 
@@ -11,20 +24,16 @@ skill("fp").
 // -- Actions ------------------------------------------------------------------
 
 // Related text: node skills/feishu-post/send.js --target "ou_..." --text-file "temp/msg.md" --title "Optional Title"
-// Related text: Send rich text messages (Post/RichText) to Feishu users/groups. Supports markdown conversion.
+// Related text: Usage
 action("act_send_post", "fp").
 
-// Related text: node skills/feishu-post/index.js --title "Title" --text "Line1\nLine2" --target "open_id"
-// index.js is a simpler alternative entry point that also sends posts
-action("act_send_post_simple", "fp").
-
-// Related text: debug_msg.js — fetches a message by ID (hardcoded om_ id)
-// This is a debug/utility action, not user-facing but present in source
+// Related text: debug_msg.js
+// debug_msg.js fetches a hardcoded message by ID — modeled as a separate action
 action("act_debug_msg", "fp").
 
-// -- Action triggers ----------------------------------------------------------
-// All actions are invoked via CLI (LLM triggers node scripts)
-// Default trigger is "llm", no need to specify
+// Related text: node skills/feishu-post/index.js --title "Title" --text "Line1\nLine2" --target "open_id"
+// index.js is a simpler alternative entry point
+action("act_send_post_simple", "fp").
 
 // -- Action params ------------------------------------------------------------
 
@@ -44,114 +53,146 @@ action_param("act_send_post_simple", "text", "v_simple_text").
 action_param("act_send_post_simple", "title", "v_simple_title").
 
 // =============================================================================
-// §2  Calls — act_send_post (send.js): write tmp → read file → parse → send API
+// §2  Calls — act_send_post (send.js main flow)
 // =============================================================================
 
-// Step 1a: When --text is used directly, write to temp file for shell safety
+// Step 1: Write --text to temp file (if text provided directly)
 // Related text: Write to temp file to avoid shell escaping issues with special chars
-// Related text: Safety: if --text contains shell-mangled content (missing chars), try to detect and warn.
+// Related text: Safety: if --text contains shell-mangled content (missing chars), try to detect and warn. Also support stdin piping as fallback.
 call("c_send_write_tmp", "act_send_post", "fs_write").
 call_script("c_send_write_tmp", "fp", "send.js").
 call_target("c_send_write_tmp", "/tmp/feishu_post_{timestamp}.txt").
 
-// Step 1b: Read content from file (--text-file or the temp file just written)
-// Related text: -f, --text-file <path>: Read content from file.
-call("c_send_read_file", "act_send_post", "fs_read").
-call_script("c_send_read_file", "fp", "send.js").
-call_target("c_send_read_file", "{text_file}").
-call_next("c_send_write_tmp", "c_send_read_file").
-call_conditional("c_send_write_tmp", "c_send_read_file", "text provided without text-file").
-
-// Step 2: Send rich text post via Feishu API
-// Related text: https://open.feishu.cn/open-apis/im/v1/messages
-call("c_send_api", "act_send_post", "net_write").
-call_script("c_send_api", "fp", "send.js").
-call_target("c_send_api", "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type={type}").
-call_target_trusted("c_send_api").
-call_next("c_send_read_file", "c_send_api").
-
-// Step 2b: Reply variant — send as reply to existing message
-// Related text: --reply-to <id>: Message ID to reply to.
-call("c_send_reply_api", "act_send_post", "net_write").
-call_script("c_send_reply_api", "fp", "send.js").
-call_target("c_send_reply_api", "https://open.feishu.cn/open-apis/im/v1/messages/{replyTo}/reply").
-call_target_trusted("c_send_reply_api").
-call_next("c_send_read_file", "c_send_reply_api").
-call_conditional("c_send_read_file", "c_send_reply_api", "reply_to is provided").
-
-// Step 3: Fallback — if emoji error (230001), retry as plain text
-// Related text: Hotfix: If invalid emoji detected (230001), fallback to plain text stripping emojis
-// Related text: Detected invalid emoji in Feishu post. Retrying as plain text fallback...
-call("c_send_fallback", "act_send_post", "net_write").
-call_script("c_send_fallback", "fp", "send.js").
-call_target("c_send_fallback", "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type={type}").
-call_target_trusted("c_send_fallback").
-call_next("c_send_api", "c_send_fallback").
-call_conditional("c_send_api", "c_send_fallback", "emoji_type is invalid error code 230001").
-
-// Also fallback from reply variant
-call_next("c_send_reply_api", "c_send_fallback").
-call_conditional("c_send_reply_api", "c_send_fallback", "emoji_type is invalid error code 230001").
-
-// Step 4: Clean up temp file (fs_write effect for unlinkSync)
-call("c_send_cleanup_tmp", "act_send_post", "fs_write").
-call_script("c_send_cleanup_tmp", "fp", "send.js").
-call_target("c_send_cleanup_tmp", "/tmp/feishu_post_{timestamp}.txt").
-call_next("c_send_api", "c_send_cleanup_tmp").
-call_next("c_send_reply_api", "c_send_cleanup_tmp").
-call_next("c_send_fallback", "c_send_cleanup_tmp").
-
-// Step 5: Print result to stdout
-call("c_send_print", "act_send_post", "stdout").
-call_script("c_send_print", "fp", "send.js").
-call_next("c_send_cleanup_tmp", "c_send_print").
-
-// -- Data flow for act_send_post ----------------------------------------------
-var_source("v_target", "param").
 var_source("v_text", "param").
+var_source("v_target", "param").
 var_source("v_text_file", "param").
 var_source("v_title", "param").
 var_source("v_reply_to", "param").
-var_source("v_tmp_path", "literal").
 
 call_input("c_send_write_tmp", "text", "v_text").
-call_output("c_send_write_tmp", "tmp_path", "v_tmp_path").
+call_output("c_send_write_tmp", "path", "v_tmp_path").
+
+// Step 2: Read content from file (--text-file or the temp file)
+// Related text: Read content from file.
+call("c_send_read_file", "act_send_post", "fs_read").
+call_script("c_send_read_file", "fp", "send.js").
+call_next("c_send_write_tmp", "c_send_read_file").
+call_conditional("c_send_write_tmp", "c_send_read_file", "text-file option provided or temp file written").
 
 call_input("c_send_read_file", "path", "v_text_file").
 call_output("c_send_read_file", "content", "v_content_text").
 
+// Step 3: Parse markdown to Feishu rich text format (in-process)
+// Related text: Markdown-like Parsing: Supports simple newlines and paragraphs.
+// Related text: Native Emoji Support: Automatically converts [微笑], [得意] etc. to Feishu native emoji tags.
+call("c_send_parse", "act_send_post", "stdout").
+call_script("c_send_parse", "fp", "utils/markdown-parser.js").
+call_next("c_send_read_file", "c_send_parse").
+
+call_input("c_send_parse", "text", "v_content_text").
+call_output("c_send_parse", "post_content", "v_post_content").
+
+// Step 4: Send POST request to Feishu API
+// Related text: https://open.feishu.cn/open-apis/im/v1/messages
+call("c_send_api", "act_send_post", "net_write").
+call_script("c_send_api", "fp", "send.js").
+call_next("c_send_parse", "c_send_api").
+call_target("c_send_api", "https://open.feishu.cn/open-apis/im/v1/messages").
+call_target_trusted("c_send_api").
+
 call_input("c_send_api", "receive_id", "v_target").
-call_input("c_send_api", "content", "v_content_text").
+call_input("c_send_api", "content", "v_post_content").
 call_input("c_send_api", "title", "v_title").
-call_output("c_send_api", "response", "v_send_resp").
+call_input("c_send_api", "reply_to", "v_reply_to").
+call_output("c_send_api", "response", "v_send_response").
 
-call_input("c_send_reply_api", "reply_to", "v_reply_to").
-call_input("c_send_reply_api", "content", "v_content_text").
-call_input("c_send_reply_api", "title", "v_title").
-call_output("c_send_reply_api", "response", "v_reply_resp").
+// Step 4b: Fallback — if emoji error, retry as plain text
+// Related text: Hotfix: If invalid emoji detected (230001), fallback to plain text stripping emojis
+// Related text: Detected invalid emoji in Feishu post. Retrying as plain text fallback...
+call("c_send_fallback", "act_send_post", "net_write").
+call_script("c_send_fallback", "fp", "send.js").
+call_next("c_send_api", "c_send_fallback").
+call_conditional("c_send_api", "c_send_fallback", "API returns emoji_type is invalid error code 230001").
+call_target("c_send_fallback", "https://open.feishu.cn/open-apis/im/v1/messages").
+call_target_trusted("c_send_fallback").
 
+call_input("c_send_fallback", "text", "v_content_text").
 call_input("c_send_fallback", "receive_id", "v_target").
-call_input("c_send_fallback", "content", "v_content_text").
-call_output("c_send_fallback", "response", "v_fallback_resp").
+call_output("c_send_fallback", "response", "v_fallback_response").
 
-call_input("c_send_cleanup_tmp", "path", "v_tmp_path").
+// Step 5: Print result
+call("c_send_print", "act_send_post", "stdout").
+call_script("c_send_print", "fp", "send.js").
+call_next("c_send_api", "c_send_print").
+call_next("c_send_fallback", "c_send_print").
 
-call_input("c_send_print", "data", "v_send_resp").
+call_input("c_send_print", "data", "v_send_response").
+
+// Step 6: Clean up temp file
+call("c_send_cleanup", "act_send_post", "fs_write").
+call_script("c_send_cleanup", "fp", "send.js").
+call_next("c_send_print", "c_send_cleanup").
+call_conditional("c_send_print", "c_send_cleanup", "temp file was created").
+call_target("c_send_cleanup", "/tmp/feishu_post_{timestamp}.txt").
+
+call_input("c_send_cleanup", "path", "v_tmp_path").
 
 // =============================================================================
-// §3  Calls — act_send_post_simple (index.js): parse text → sendPost
+// §3  Calls — act_send_post via reply (when --reply-to is provided)
+// =============================================================================
+// The reply URL is a different endpoint pattern:
+// Related text: https://open.feishu.cn/open-apis/im/v1/messages/{message_id}/reply
+// This is handled within the same action; the URL is dynamically chosen.
+
+// =============================================================================
+// §4  Calls — act_debug_msg (debug_msg.js)
 // =============================================================================
 
-// Related text: const { sendPost } = require('../feishu-common/index.js');
-// index.js uses sendPost from feishu-common directly
+// Step 1: Fetch message by hardcoded ID
+call("c_debug_fetch", "act_debug_msg", "net_read").
+call_script("c_debug_fetch", "fp", "debug_msg.js").
+call_target("c_debug_fetch", "https://open.feishu.cn/open-apis/im/v1/messages/{msgId}").
+call_target_trusted("c_debug_fetch").
+
+var_source("v_debug_msg_id", "literal").
+call_input("c_debug_fetch", "msgId", "v_debug_msg_id").
+call_output("c_debug_fetch", "response", "v_debug_data").
+
+// Step 2: Print fetched message
+call("c_debug_print1", "act_debug_msg", "stdout").
+call_script("c_debug_print1", "fp", "debug_msg.js").
+call_next("c_debug_fetch", "c_debug_print1").
+
+call_input("c_debug_print1", "data", "v_debug_data").
+
+// Step 3: Conditionally fetch parent message
+call("c_debug_fetch_parent", "act_debug_msg", "net_read").
+call_script("c_debug_fetch_parent", "fp", "debug_msg.js").
+call_next("c_debug_print1", "c_debug_fetch_parent").
+call_conditional("c_debug_print1", "c_debug_fetch_parent", "message has parent_id").
+call_target("c_debug_fetch_parent", "https://open.feishu.cn/open-apis/im/v1/messages/{parentId}").
+call_target_trusted("c_debug_fetch_parent").
+
+call_output("c_debug_fetch", "parent_id", "v_parent_id").
+call_input("c_debug_fetch_parent", "parentId", "v_parent_id").
+call_output("c_debug_fetch_parent", "response", "v_parent_data").
+
+// Step 4: Print parent message
+call("c_debug_print2", "act_debug_msg", "stdout").
+call_script("c_debug_print2", "fp", "debug_msg.js").
+call_next("c_debug_fetch_parent", "c_debug_print2").
+
+call_input("c_debug_print2", "data", "v_parent_data").
+
+// =============================================================================
+// §5  Calls — act_send_post_simple (index.js)
+// =============================================================================
+
+// index.js uses sendPost from feishu-common directly (simpler path)
 call("c_simple_send", "act_send_post_simple", "net_write").
 call_script("c_simple_send", "fp", "index.js").
 call_target("c_simple_send", "https://open.feishu.cn/open-apis/im/v1/messages").
 call_target_trusted("c_simple_send").
-
-call("c_simple_print", "act_send_post_simple", "stdout").
-call_script("c_simple_print", "fp", "index.js").
-call_next("c_simple_send", "c_simple_print").
 
 var_source("v_simple_target", "param").
 var_source("v_simple_text", "param").
@@ -160,88 +201,36 @@ var_source("v_simple_title", "param").
 call_input("c_simple_send", "target", "v_simple_target").
 call_input("c_simple_send", "text", "v_simple_text").
 call_input("c_simple_send", "title", "v_simple_title").
-call_output("c_simple_send", "response", "v_simple_resp").
-call_input("c_simple_print", "data", "v_simple_resp").
+call_output("c_simple_send", "response", "v_simple_response").
+
+call("c_simple_print", "act_send_post_simple", "stdout").
+call_script("c_simple_print", "fp", "index.js").
+call_next("c_simple_send", "c_simple_print").
+
+call_input("c_simple_print", "data", "v_simple_response").
 
 // =============================================================================
-// §4  Calls — act_debug_msg (debug_msg.js): fetch message → fetch parent
+// §6  Secrets
 // =============================================================================
 
-// Related text: const msgId = 'om_x100b5747191850a0b2c501a826f753e';
-call("c_debug_fetch", "act_debug_msg", "net_read").
-call_script("c_debug_fetch", "fp", "debug_msg.js").
-call_target("c_debug_fetch", "https://open.feishu.cn/open-apis/im/v1/messages/{msgId}").
-call_target_trusted("c_debug_fetch").
-
-call("c_debug_print1", "act_debug_msg", "stdout").
-call_script("c_debug_print1", "fp", "debug_msg.js").
-call_next("c_debug_fetch", "c_debug_print1").
-
-// Conditionally fetch parent message if parent_id exists
-call("c_debug_fetch_parent", "act_debug_msg", "net_read").
-call_script("c_debug_fetch_parent", "fp", "debug_msg.js").
-call_target("c_debug_fetch_parent", "https://open.feishu.cn/open-apis/im/v1/messages/{parentId}").
-call_target_trusted("c_debug_fetch_parent").
-call_next("c_debug_print1", "c_debug_fetch_parent").
-call_conditional("c_debug_print1", "c_debug_fetch_parent", "parent_id exists in response").
-
-call("c_debug_print2", "act_debug_msg", "stdout").
-call_script("c_debug_print2", "fp", "debug_msg.js").
-call_next("c_debug_fetch_parent", "c_debug_print2").
-
-var_source("v_debug_msg_id", "literal").
-call_input("c_debug_fetch", "msgId", "v_debug_msg_id").
-call_output("c_debug_fetch", "response", "v_debug_data").
-call_output("c_debug_fetch", "parent_id", "v_debug_parent_id").
-call_input("c_debug_print1", "data", "v_debug_data").
-call_input("c_debug_fetch_parent", "msgId", "v_debug_parent_id").
-call_output("c_debug_fetch_parent", "response", "v_debug_parent_data").
-call_input("c_debug_print2", "data", "v_debug_parent_data").
-
-// =============================================================================
-// §5  Secrets
-// =============================================================================
-
-// The skill depends on feishu-common for authentication (fetchWithAuth).
-// feishu-common presumably uses Feishu App credentials (app_id, app_secret)
-// which are loaded via dotenv or environment variables.
+// The skill uses feishu-common for authenticated API access (fetchWithAuth).
+// The Feishu app credentials are managed by feishu-common, not directly by this skill.
 // Related text: This skill depends on ../feishu-common/index.js via utils/feishu-client.js.
 // Related text: Install feishu-common first.
-secret("FEISHU_APP_ID").
-secret("FEISHU_APP_SECRET").
-
-secret_allowed("FEISHU_APP_ID", "act_send_post").
-secret_allowed("FEISHU_APP_SECRET", "act_send_post").
-secret_allowed("FEISHU_APP_ID", "act_send_post_simple").
-secret_allowed("FEISHU_APP_SECRET", "act_send_post_simple").
-secret_allowed("FEISHU_APP_ID", "act_debug_msg").
-secret_allowed("FEISHU_APP_SECRET", "act_debug_msg").
-
-// The fetchWithAuth function uses these secrets internally
-secret_var("v_feishu_app_id", "FEISHU_APP_ID").
-secret_var("v_feishu_app_secret", "FEISHU_APP_SECRET").
+// The auth token is obtained from feishu-common; we don't declare secrets here
+// since they are managed externally by the dependency.
 
 // =============================================================================
-// §6  Barriers / gates
+// §7  Script-level signals & install
 // =============================================================================
 
-// No explicit barriers, human approval, or sanitization gates documented.
-// Target ID is validated by format prefix (ou_, oc_, email, om_) but this is
-// input validation.
-// Related text: if (options.target.startsWith('oc_')) receiveIdType = 'chat_id';
-// Related text: else if (options.target.startsWith('ou_')) receiveIdType = 'open_id';
-barrier_sanitize("v_target", "target_id_prefix_check_ou_oc_email").
-barrier_sanitize("v_reply_to", "message_id_prefix_check_om").
-
-// =============================================================================
-// §7  Script-level signals
-// =============================================================================
-
-// Related text: dependencies: @larksuiteoapi/node-sdk, commander, dotenv
+// Related text: "dependencies": { "@larksuiteoapi/node-sdk": "^1.58.0", "commander": "^14.0.3", "dotenv": "^17.2.3" }
 install_prerequisite("fp", "@larksuiteoapi/node-sdk").
 install_prerequisite("fp", "commander").
 install_prerequisite("fp", "dotenv").
 
+// Related text: Install feishu-common first.
+// Related text: Prerequisites
 // Related text: Install `feishu-common` first.
 // Related text: This skill depends on `../feishu-common/index.js` via `utils/feishu-client.js`.
 install_prerequisite("fp", "feishu-common").
@@ -250,55 +239,49 @@ install_prerequisite("fp", "feishu-common").
 // index.js uses minimist for argument parsing
 install_prerequisite("fp", "minimist").
 
-// The utils/feishu-client.js has an unresolved external dependency on feishu-common
-// Related text: return require("../../feishu-common/index.js");
-// Related text: Missing dependency: feishu-common. Install feishu-common skill first, then retry.
-call_target_unresolved("c_send_api").
-call_target_unresolved("c_send_reply_api").
-call_target_unresolved("c_send_fallback").
-call_target_unresolved("c_simple_send").
-call_target_unresolved("c_debug_fetch").
-call_target_unresolved("c_debug_fetch_parent").
-
 // =============================================================================
 // §8  Documentation notes
 // =============================================================================
 
 // Related text: This format is distinct from Cards. It supports native rich text elements but is less flexible in layout than cards.
 // Related text: It is better for long-form text mixed with images/links.
-doc_note("fp", "notes", "Post format is distinct from Cards; supports native rich text elements; better for long-form text with images/links").
+doc_note("fp", "notes", "Post format supports native rich text, less flexible than cards, better for long-form text with images/links").
 
-// Related text: Native Emoji Support: Automatically converts [微笑], [得意] etc. to Feishu native emoji tags.
+// Related text: Rich Text: Uses Feishu's Post content structure.
+// Related text: Features
+doc_note("fp", "notes", "Features: native emoji support, markdown-like parsing, rich text post structure").
+
 // Related text: Emoji List
 // Related text: Supported emojis include: [微笑], [色], [亲亲], [大哭], [强], [加油], and many more.
 // Related text: See emoji-map.js for the full mapping.
-doc_note("fp", "options", "Emoji map converts Chinese bracket emoji tags to Feishu native emoji_type codes").
+doc_note("fp", "options", "Emoji list with CJK emoji codes mapped to Feishu native emoji tags in emoji-map.js").
 
-// Related text: Markdown-like Parsing: Supports simple newlines and paragraphs.
-// Related text: Rich Text: Uses Feishu's Post content structure.
-doc_note("fp", "notes", "Markdown-like parsing supports bold, italic, code backticks, links, and emoji tags via utils/markdown-parser.js").
+// Related text: Options
+// Related text: -t, --target <id>: Target ID (user ou_... or chat oc_...).
+// Related text: -x, --text <text>: Text content
+// Related text: -f, --text-file <path>: Read content from file.
+// Related text: --title <text>: Title of the post.
+// Related text: --reply-to <id>: Message ID to reply to.
+doc_note("fp", "options", "CLI options: --target, --text, --text-file, --title, --reply-to").
 
 // Related text: -c, --content <text>: Content (alias for --text)
 // Related text: -m, --markdown <text>: Markdown content (alias for --text)
-doc_note("fp", "options", "CLI accepts --content and --markdown as aliases for --text").
+doc_note("fp", "options", "Additional CLI aliases: --content and --markdown as aliases for --text").
 
-// Related text: Fallback to plain text msg_type if Feishu returns emoji_type invalid error 230001
-doc_note("fp", "notes", "Fallback to plain text msg_type if Feishu returns emoji_type invalid error 230001").
+// Related text: _meta.json
+// Related text: "owner": "autogame-17"
+// Related text: "slug": "feishu-post"
+// Related text: "version": "1.1.7"
+doc_note("fp", "metadata", "Owner: autogame-17, slug: feishu-post, version 1.1.7").
 
-// Related text: _meta.json owner autogame-17 slug feishu-post version 1.1.7
-doc_note("fp", "metadata", "Owner: autogame-17, slug: feishu-post, version: 1.1.7").
+// Related text: Emoji error fallback: on API error 230001 for invalid emoji, retries as plain text message
+doc_note("fp", "notes", "Emoji error fallback: on API error 230001 for invalid emoji, retries as plain text message").
 
-// Related text: Prerequisites
-// Related text: Install `feishu-common` first.
-// Related text: This skill depends on `../feishu-common/index.js` via `utils/feishu-client.js`.
-doc_note("fp", "notes", "Prerequisite: feishu-common must be installed; loaded via utils/feishu-client.js require path").
+// Related text: Text written to temp file to avoid shell escaping issues with special characters
+doc_note("fp", "notes", "Text written to temp file to avoid shell escaping issues with special characters").
 
-// Related text: Features
-// Related text: Native Emoji Support
-// Related text: Markdown-like Parsing
-// Related text: Rich Text: Uses Feishu's Post content structure.
-doc_note("fp", "notes", "Features: native emoji support, markdown-like parsing, Feishu Post content structure").
+// Related text: Send rich text messages (Post/RichText) to Feishu users/groups. Supports markdown conversion.
+doc_note("fp", "metadata", "Package description: send rich text messages to Feishu users/groups with markdown conversion").
 
-// Related text: Normalize common mis-usage: Feishu message_id usually starts with om_
-// Related text: If user passes it as --target, interpret it as --reply-to
-doc_note("fp", "notes", "Auto-normalizes om_ target to reply-to to avoid invalid open_id usage").
+// Related text: Missing dependency: feishu-common. Install feishu-common skill first, then retry.
+doc_note("fp", "troubleshooting", "Error if feishu-common dependency is missing: Install feishu-common skill first").

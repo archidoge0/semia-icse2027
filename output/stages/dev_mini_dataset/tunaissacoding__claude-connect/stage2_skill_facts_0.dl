@@ -1,32 +1,55 @@
 #include "../skill_dl_static_analysis.dl"
 
 // =============================================================================
+// skill_facts.dl — claude-connect
+//
+// Owner: tunaissacoding  Slug: claude-connect  Version: 1.1.0
+//
+// OAuth token management skill for connecting Claude CLI to Clawdbot.
+// Reads OAuth tokens from macOS Keychain, writes them to Clawdbot's
+// auth-profiles.json, refreshes via Anthropic's OAuth endpoint, syncs
+// back to Keychain, restarts the gateway, and sends notifications.
+// Auto-refresh via launchd every 2 hours.
+//
+// Key operations:
+//   - install.sh: one-time setup (verify, detect notifications, test refresh,
+//     create launchd plist, load service)
+//   - refresh-token.sh: core refresh logic (Keychain read, OAuth API call,
+//     auth-profiles.json write, Keychain write, gateway restart, notify)
+//   - detect-notification-config.sh: reads Clawdbot sessions to auto-detect
+//     notification channel/target
+//   - verify-setup.sh: pre-flight checks
+//   - uninstall.sh: clean removal
+//   - validate-update.sh: health checks
+//   - test-detection.sh: preview auto-detection
+// =============================================================================
+
+// =============================================================================
 // §1  Structure
 // =============================================================================
 
 // Related text: claude-connect
+// Related text: Connect Claude to Clawdbot instantly and keep it connected 24/7
 skill("cc").
 
-// Related text: Connect Claude to Clawdbot instantly and keep it connected 24/7.
 // Related text: This is read-only. Trading requires wallet authentication (not implemented).
-// NOTE: Despite the README claiming deprecated/read-only, this skill actively
-// writes to Keychain, auth-profiles.json, and restarts services. No read_only claim.
+// NOTE: No doc_claim — this skill is NOT read-only; it writes to fs, Keychain, and restarts services.
 
 // -- Actions ------------------------------------------------------------------
 
-// Related text: ./refresh-token.sh
+// Related text: ./install.sh
+// Related text: The installer will: Verify Claude CLI is set up, Create config file, Set up auto-refresh job (launchd), Run first refresh to test
+// Related text: Quick Start
+action("act_install", "cc").
+action_trigger("act_install", "external").
+
+// Related text: ./refresh-token.sh [--force]
 // Related text: Refresh now (even if not expired)
-// Related text: ./refresh-token.sh --force
 // Related text: Refresh only if needed
+// Related text: Refresh Process
 action("act_refresh", "cc").
 action_trigger("act_refresh", "external").
 action_param("act_refresh", "force", "v_force_flag").
-
-// Related text: ./install.sh
-// Related text: Run installer
-// Related text: The installer will: Verify Claude CLI is set up, Create config file, Set up auto-refresh job (launchd), Run first refresh to test
-action("act_install", "cc").
-action_trigger("act_install", "on_install").
 
 // Related text: ./uninstall.sh
 // Related text: Uninstall
@@ -34,7 +57,7 @@ action("act_uninstall", "cc").
 action_trigger("act_uninstall", "external").
 
 // Related text: ./verify-setup.sh
-// Related text: Verify System
+// Related text: Check that all requirements are met
 action("act_verify", "cc").
 action_trigger("act_verify", "external").
 
@@ -53,403 +76,435 @@ action_trigger("act_test_detect", "external").
 action("act_validate", "cc").
 action_trigger("act_validate", "external").
 
+// Related text: Runs every 2 hours via ~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist
+// Related text: Auto-Refresh (launchd)
+// The launchd-scheduled auto-refresh is the same as act_refresh but triggered on a schedule.
+// Modeled as act_refresh with external trigger.
+
+// -- Clawdbot LLM actions (natural language config editing) -------------------
+
+// Related text: "disable Claude refresh success notifications"
+// Related text: "enable all Claude refresh notifications"
+// Related text: "show Claude refresh notification settings"
+// Related text: Clawdbot Control for Notifications
+action("act_clawdbot_config", "cc").
+// This is triggered by LLM (default trigger)
+
 // =============================================================================
-// §2  Calls — act_refresh (refresh-token.sh): core token refresh flow
+// §2  Calls — act_refresh (core refresh logic in refresh-token.sh)
 // =============================================================================
 
-// Step 0: Read config file
-// Related text: Load config or use defaults
-call("c_refresh_read_config", "act_refresh", "fs_read").
-call_script("c_refresh_read_config", "cc", "refresh-token.sh").
-call_target("c_refresh_read_config", "claude-oauth-refresh-config.json").
+// --- Step 0: Read config file ---
+// Related text: CONFIG_FILE="$SCRIPT_DIR/claude-oauth-refresh-config.json"
+call("c_ref_read_config", "act_refresh", "fs_read").
+call_script("c_ref_read_config", "cc", "refresh-token.sh").
+call_target("c_ref_read_config", "claude-oauth-refresh-config.json").
 
-// Step 1: Read tokens from macOS Keychain
+// --- Step 1: Read tokens from macOS Keychain ---
 // Related text: Read from Keychain: Gets OAuth tokens from Claude Code-credentials
-// Related text: Reads Claude OAuth tokens from Keychain
-call("c_refresh_keychain_read", "act_refresh", "proc_exec").
-call_script("c_refresh_keychain_read", "cc", "refresh-token.sh").
-call_target("c_refresh_keychain_read", "security find-generic-password").
-call_next("c_refresh_read_config", "c_refresh_keychain_read").
+// Related text: security dump-keychain
+// Related text: security find-generic-password -s "Claude Code-credentials" -a "$account" -w
+call("c_ref_keychain_scan", "act_refresh", "proc_exec").
+call_script("c_ref_keychain_scan", "cc", "refresh-token.sh").
+call_target("c_ref_keychain_scan", "security dump-keychain").
+call_target_trusted("c_ref_keychain_scan").
+call_next("c_ref_read_config", "c_ref_keychain_scan").
 
-// Step 1a: Scan keychain for all entries
-// Related text: Scanning for all 'Claude Code-credentials' entries
-call("c_refresh_keychain_dump", "act_refresh", "proc_exec").
-call_script("c_refresh_keychain_dump", "cc", "refresh-token.sh").
-call_target("c_refresh_keychain_dump", "security dump-keychain").
-call_next("c_refresh_keychain_read", "c_refresh_keychain_dump").
+call("c_ref_keychain_read", "act_refresh", "proc_exec").
+call_script("c_ref_keychain_read", "cc", "refresh-token.sh").
+call_target("c_ref_keychain_read", "security find-generic-password").
+call_target_trusted("c_ref_keychain_read").
+call_next("c_ref_keychain_scan", "c_ref_keychain_read").
 
-// Step 2: Check Expiry — only refreshes if < 30 minutes left (or --force)
-// Related text: Check Expiry: Only refreshes if < 30 minutes left (or --force)
+call_output("c_ref_keychain_read", "keychain_data", "v_keychain_data").
+var_source("v_keychain_data", "literal").
 
-// Step 2a: If token still valid, sync to auth-profiles.json (OAuth format)
-call("c_refresh_sync_write", "act_refresh", "fs_write").
-call_script("c_refresh_sync_write", "cc", "refresh-token.sh").
-call_target("c_refresh_sync_write", "~/.clawdbot/agents/main/agent/auth-profiles.json").
-call_target_sensitive("c_refresh_sync_write").
-call_next("c_refresh_keychain_dump", "c_refresh_sync_write").
-call_conditional("c_refresh_keychain_dump", "c_refresh_sync_write", "token still valid and access token differs").
+// --- Step 2: Check expiry (python3 parse) ---
+call("c_ref_parse_tokens", "act_refresh", "proc_exec").
+call_script("c_ref_parse_tokens", "cc", "refresh-token.sh").
+call_target("c_ref_parse_tokens", "python3").
+call_target_trusted("c_ref_parse_tokens").
+call_next("c_ref_keychain_read", "c_ref_parse_tokens").
+call_input("c_ref_parse_tokens", "stdin", "v_keychain_data").
+call_output("c_ref_parse_tokens", "refresh_token", "v_refresh_token").
+call_output("c_ref_parse_tokens", "expires_at", "v_current_expires").
 
-// Step 3: Call OAuth API — Gets new access + refresh tokens
+// --- Step 3: Call OAuth API to get new tokens ---
 // Related text: Call OAuth API: Gets new access + refresh tokens
 // Related text: token_url: https://console.anthropic.com/v1/oauth/token
-call("c_refresh_oauth_call", "act_refresh", "net_write").
-call_script("c_refresh_oauth_call", "cc", "refresh-token.sh").
-call_target("c_refresh_oauth_call", "https://console.anthropic.com/v1/oauth/token").
-call_target_trusted("c_refresh_oauth_call").
-call_next("c_refresh_keychain_dump", "c_refresh_oauth_call").
-call_conditional("c_refresh_keychain_dump", "c_refresh_oauth_call", "token expired or force refresh").
+// Related text: Calling OAuth endpoint
+call("c_ref_oauth_call", "act_refresh", "net_write").
+call_script("c_ref_oauth_call", "cc", "refresh-token.sh").
+call_target("c_ref_oauth_call", "https://console.anthropic.com/v1/oauth/token").
+call_target_trusted("c_ref_oauth_call").
+call_next("c_ref_parse_tokens", "c_ref_oauth_call").
+call_conditional("c_ref_parse_tokens", "c_ref_oauth_call", "token expires within buffer or --force").
 
-// Step 4: Update auth-profiles.json — Writes proper OAuth format
-// Related text: Update auth-profiles.json: Writes proper OAuth format
-// Related text: Writes them to ~/.clawdbot/agents/main/agent/auth-profiles.json in proper OAuth format
-call("c_refresh_auth_write", "act_refresh", "fs_write").
-call_script("c_refresh_auth_write", "cc", "refresh-token.sh").
-call_target("c_refresh_auth_write", "~/.clawdbot/agents/main/agent/auth-profiles.json").
-call_target_sensitive("c_refresh_auth_write").
-call_next("c_refresh_oauth_call", "c_refresh_auth_write").
+call_input("c_ref_oauth_call", "refresh_token", "v_refresh_token").
+call_input("c_ref_oauth_call", "client_id", "v_client_id").
+call_output("c_ref_oauth_call", "new_access_token", "v_new_access").
+call_output("c_ref_oauth_call", "new_refresh_token", "v_new_refresh").
+call_output("c_ref_oauth_call", "expires_in", "v_expires_in").
 
-// Step 5: Update Keychain — Syncs new tokens back
-// Related text: Update Keychain: Syncs new tokens back
-call("c_refresh_keychain_delete", "act_refresh", "proc_exec").
-call_script("c_refresh_keychain_delete", "cc", "refresh-token.sh").
-call_target("c_refresh_keychain_delete", "security delete-generic-password").
-call_next("c_refresh_auth_write", "c_refresh_keychain_delete").
-
-call("c_refresh_keychain_write", "act_refresh", "proc_exec").
-call_script("c_refresh_keychain_write", "cc", "refresh-token.sh").
-call_target("c_refresh_keychain_write", "security add-generic-password").
-call_next("c_refresh_keychain_delete", "c_refresh_keychain_write").
-
-// Step 6: Restart Gateway — Picks up new tokens
-// Related text: Restart Gateway: Picks up new tokens
-call("c_refresh_gateway_restart", "act_refresh", "proc_exec").
-call_script("c_refresh_gateway_restart", "cc", "refresh-token.sh").
-call_target("c_refresh_gateway_restart", "clawdbot gateway restart").
-call_next("c_refresh_keychain_write", "c_refresh_gateway_restart").
-
-// Step 7: Notify — Sends success/failure message
-// Related text: Notify: Sends success/failure message (optional)
-call("c_refresh_notify_success", "act_refresh", "proc_exec").
-call_script("c_refresh_notify_success", "cc", "refresh-token.sh").
-call_target("c_refresh_notify_success", "clawdbot message send").
-call_next("c_refresh_gateway_restart", "c_refresh_notify_success").
-call_conditional("c_refresh_gateway_restart", "c_refresh_notify_success", "notify_success is true and target configured").
-
-// Failure notification (on error_exit)
-call("c_refresh_notify_failure", "act_refresh", "proc_exec").
-call_script("c_refresh_notify_failure", "cc", "refresh-token.sh").
-call_target("c_refresh_notify_failure", "clawdbot message send").
-
-// Logging throughout
-call("c_refresh_log", "act_refresh", "fs_write").
-call_script("c_refresh_log", "cc", "refresh-token.sh").
-call_target("c_refresh_log", "~/clawd/logs/claude-oauth-refresh.log").
-
-// Data flow for refresh action
-var_source("v_force_flag", "param").
-var_source("v_config_path", "literal").
-var_source("v_keychain_service", "literal").
-var_source("v_oauth_url", "literal").
 var_source("v_client_id", "literal").
+var_source("v_force_flag", "param").
 
-call_input("c_refresh_read_config", "path", "v_config_path").
-call_output("c_refresh_read_config", "config", "v_config_data").
+// --- Step 4: Update auth-profiles.json ---
+// Related text: Update auth-profiles.json: Writes proper OAuth format
+// Related text: auth_file: ~/.clawdbot/agents/main/agent/auth-profiles.json
+call("c_ref_write_auth", "act_refresh", "fs_write").
+call_script("c_ref_write_auth", "cc", "refresh-token.sh").
+call_target("c_ref_write_auth", "~/.clawdbot/agents/main/agent/auth-profiles.json").
+call_next("c_ref_oauth_call", "c_ref_write_auth").
+call_input("c_ref_write_auth", "access_token", "v_new_access").
+call_input("c_ref_write_auth", "refresh_token", "v_new_refresh").
 
-call_input("c_refresh_keychain_dump", "service", "v_keychain_service").
-call_output("c_refresh_keychain_dump", "accounts", "v_keychain_accounts").
+// --- Step 5: Update Keychain with new tokens ---
+// Related text: Update Keychain: Syncs new tokens back
+// Related text: security delete-generic-password ... security add-generic-password
+call("c_ref_keychain_delete", "act_refresh", "proc_exec").
+call_script("c_ref_keychain_delete", "cc", "refresh-token.sh").
+call_target("c_ref_keychain_delete", "security delete-generic-password").
+call_target_trusted("c_ref_keychain_delete").
+call_next("c_ref_write_auth", "c_ref_keychain_delete").
 
-call_input("c_refresh_keychain_read", "service", "v_keychain_service").
-call_output("c_refresh_keychain_read", "data", "v_keychain_data").
+call("c_ref_keychain_write", "act_refresh", "proc_exec").
+call_script("c_ref_keychain_write", "cc", "refresh-token.sh").
+call_target("c_ref_keychain_write", "security add-generic-password").
+call_target_trusted("c_ref_keychain_write").
+call_next("c_ref_keychain_delete", "c_ref_keychain_write").
+call_input("c_ref_keychain_write", "data", "v_new_access").
 
-call_output("c_refresh_keychain_read", "refresh_token", "v_refresh_token").
-call_output("c_refresh_keychain_read", "access_token", "v_access_token").
-call_output("c_refresh_keychain_read", "expires_at", "v_expires_at").
+// --- Step 6: Restart Gateway ---
+// Related text: Restart Gateway: Picks up new tokens
+// Related text: clawdbot gateway restart
+call("c_ref_gateway_restart", "act_refresh", "proc_exec").
+call_script("c_ref_gateway_restart", "cc", "refresh-token.sh").
+call_target("c_ref_gateway_restart", "clawdbot gateway restart").
+call_target_trusted("c_ref_gateway_restart").
+call_next("c_ref_keychain_write", "c_ref_gateway_restart").
 
-call_input("c_refresh_oauth_call", "refresh_token", "v_refresh_token").
-call_input("c_refresh_oauth_call", "client_id", "v_client_id").
-call_input("c_refresh_oauth_call", "url", "v_oauth_url").
-call_output("c_refresh_oauth_call", "new_access_token", "v_new_access").
-call_output("c_refresh_oauth_call", "new_refresh_token", "v_new_refresh").
-call_output("c_refresh_oauth_call", "expires_in", "v_expires_in").
+// --- Step 7: Notify success/failure ---
+// Related text: Notify: Sends success/failure message (optional)
+// Related text: clawdbot message send --target "$NOTIFY_TARGET" --message "$message"
+call("c_ref_notify", "act_refresh", "proc_exec").
+call_script("c_ref_notify", "cc", "refresh-token.sh").
+call_target("c_ref_notify", "clawdbot message send").
+call_target_trusted("c_ref_notify").
+call_next("c_ref_gateway_restart", "c_ref_notify").
+call_input("c_ref_notify", "target", "v_notify_target").
+call_input("c_ref_notify", "message", "v_notify_message").
 
-call_input("c_refresh_auth_write", "access_token", "v_new_access").
-call_input("c_refresh_auth_write", "refresh_token", "v_new_refresh").
-call_input("c_refresh_auth_write", "expires", "v_expires_in").
+var_source("v_notify_target", "literal").
+var_source("v_notify_message", "literal").
 
-call_input("c_refresh_keychain_write", "access_token", "v_new_access").
-call_input("c_refresh_keychain_write", "refresh_token", "v_new_refresh").
+// --- Sync-only path (no OAuth call needed) ---
+// Related text: Token still valid for ... minutes
+// When token is not expired, refresh-token.sh still syncs auth-profiles.json
+call("c_ref_sync_auth", "act_refresh", "fs_write").
+call_script("c_ref_sync_auth", "cc", "refresh-token.sh").
+call_target("c_ref_sync_auth", "~/.clawdbot/agents/main/agent/auth-profiles.json").
+call_next("c_ref_parse_tokens", "c_ref_sync_auth").
+call_conditional("c_ref_parse_tokens", "c_ref_sync_auth", "token still valid and auth-profiles out of sync").
 
-call_input("c_refresh_notify_success", "target", "v_notify_target").
-call_input("c_refresh_notify_failure", "target", "v_notify_target").
+// --- Step 8: Logging ---
+// Related text: log_file: ~/clawd/logs/claude-oauth-refresh.log
+call("c_ref_log", "act_refresh", "fs_write").
+call_script("c_ref_log", "cc", "refresh-token.sh").
+call_target("c_ref_log", "~/clawd/logs/claude-oauth-refresh.log").
+call_next("c_ref_notify", "c_ref_log").
 
-var_source("v_notify_target", "param").
+// --- stdout ---
+call("c_ref_stdout", "act_refresh", "stdout").
+call_script("c_ref_stdout", "cc", "refresh-token.sh").
+call_next("c_ref_log", "c_ref_stdout").
 
 // =============================================================================
-// §3  Calls — act_install (install.sh): one-time setup
+// §3  Calls — act_install (install.sh)
 // =============================================================================
 
-// Step 1: Run verification
+// --- Step 1: Run verify-setup.sh ---
 // Related text: [1/6] Running verification...
-call("c_install_verify", "act_install", "proc_exec").
-call_script("c_install_verify", "cc", "install.sh").
-call_target("c_install_verify", "verify-setup.sh").
+call("c_inst_verify", "act_install", "proc_exec").
+call_script("c_inst_verify", "cc", "install.sh").
+call_target("c_inst_verify", "verify-setup.sh").
+call_target_trusted("c_inst_verify").
 
-// Step 2: Auto-detect notification config
+// --- Step 2: Auto-detect notification config ---
 // Related text: [2/6] Setting up config...
-// Related text: Auto-detected: telegram → 123456789
-call("c_install_detect", "act_install", "proc_exec").
-call_script("c_install_detect", "cc", "install.sh").
-call_target("c_install_detect", "detect-notification-config.sh").
-call_next("c_install_verify", "c_install_detect").
+// Related text: detect-notification-config.sh
+call("c_inst_detect", "act_install", "proc_exec").
+call_script("c_inst_detect", "cc", "install.sh").
+call_target("c_inst_detect", "detect-notification-config.sh").
+call_target_trusted("c_inst_detect").
+call_next("c_inst_verify", "c_inst_detect").
+call_output("c_inst_detect", "channel_target", "v_detected_config").
 
-// Step 2b: Read existing config (migration check)
-call("c_install_read_old_config", "act_install", "fs_read").
-call_script("c_install_read_old_config", "cc", "install.sh").
-call_target("c_install_read_old_config", "config.json").
-call_next("c_install_detect", "c_install_read_old_config").
+// --- Step 2b: Read existing config (migration) ---
+call("c_inst_read_old_config", "act_install", "fs_read").
+call_script("c_inst_read_old_config", "cc", "install.sh").
+call_target("c_inst_read_old_config", "config.json").
+call_next("c_inst_detect", "c_inst_read_old_config").
+call_conditional("c_inst_detect", "c_inst_read_old_config", "old config.json exists").
 
-// Step 2c: Write config file
+// --- Step 2c: Write new config ---
 // Related text: Created config with auto-detected values
-call("c_install_write_config", "act_install", "fs_write").
-call_script("c_install_write_config", "cc", "install.sh").
-call_target("c_install_write_config", "claude-oauth-refresh-config.json").
-call_next("c_install_read_old_config", "c_install_write_config").
+call("c_inst_write_config", "act_install", "fs_write").
+call_script("c_inst_write_config", "cc", "install.sh").
+call_target("c_inst_write_config", "claude-oauth-refresh-config.json").
+call_next("c_inst_read_old_config", "c_inst_write_config").
 
-// Step 3: Test refresh
+// --- Step 3: Test refresh ---
 // Related text: [3/6] Testing token refresh...
-call("c_install_test_refresh", "act_install", "proc_exec").
-call_script("c_install_test_refresh", "cc", "install.sh").
-call_target("c_install_test_refresh", "refresh-token.sh").
-call_next("c_install_write_config", "c_install_test_refresh").
+call("c_inst_test_refresh", "act_install", "proc_exec").
+call_script("c_inst_test_refresh", "cc", "install.sh").
+call_target("c_inst_test_refresh", "refresh-token.sh").
+call_target_trusted("c_inst_test_refresh").
+call_next("c_inst_write_config", "c_inst_test_refresh").
 
-// Step 4: Create launchd plist
+// --- Step 4: Create launchd plist ---
 // Related text: [4/6] Creating launchd service...
-call("c_install_create_plist", "act_install", "fs_write").
-call_script("c_install_create_plist", "cc", "install.sh").
-call_target("c_install_create_plist", "com.clawdbot.claude-oauth-refresher.plist").
-call_next("c_install_test_refresh", "c_install_create_plist").
+// Related text: com.clawdbot.claude-oauth-refresher.plist
+call("c_inst_create_plist", "act_install", "fs_write").
+call_script("c_inst_create_plist", "cc", "install.sh").
+call_target("c_inst_create_plist", "com.clawdbot.claude-oauth-refresher.plist").
+call_next("c_inst_test_refresh", "c_inst_create_plist").
 
-// Step 5: Copy plist and install launchd service
+// --- Step 5: Install launchd plist ---
 // Related text: [5/6] Installing launchd service...
-// Related text: Sets up auto-refresh (runs every 2 hours via launchd)
-call("c_install_copy_plist", "act_install", "fs_write").
-call_script("c_install_copy_plist", "cc", "install.sh").
-call_target("c_install_copy_plist", "~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist").
-call_next("c_install_create_plist", "c_install_copy_plist").
+// Related text: launchctl load ~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist
+call("c_inst_unload_old", "act_install", "proc_exec").
+call_script("c_inst_unload_old", "cc", "install.sh").
+call_target("c_inst_unload_old", "launchctl unload").
+call_target_trusted("c_inst_unload_old").
+call_next("c_inst_create_plist", "c_inst_unload_old").
 
-call("c_install_load_plist", "act_install", "proc_exec").
-call_script("c_install_load_plist", "cc", "install.sh").
-call_target("c_install_load_plist", "launchctl load ~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist").
-call_next("c_install_copy_plist", "c_install_load_plist").
+call("c_inst_copy_plist", "act_install", "fs_write").
+call_script("c_inst_copy_plist", "cc", "install.sh").
+call_target("c_inst_copy_plist", "~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist").
+call_next("c_inst_unload_old", "c_inst_copy_plist").
 
-// Step 6: Verify installation
+call("c_inst_load_service", "act_install", "proc_exec").
+call_script("c_inst_load_service", "cc", "install.sh").
+call_target("c_inst_load_service", "launchctl load").
+call_target_trusted("c_inst_load_service").
+call_next("c_inst_copy_plist", "c_inst_load_service").
+
+// --- Step 6: Verify service ---
 // Related text: [6/6] Verifying installation...
-call("c_install_verify_final", "act_install", "proc_exec").
-call_script("c_install_verify_final", "cc", "install.sh").
-call_target("c_install_verify_final", "launchctl list").
-call_next("c_install_load_plist", "c_install_verify_final").
+// Related text: launchctl list | grep claude
+call("c_inst_verify_service", "act_install", "proc_exec").
+call_script("c_inst_verify_service", "cc", "install.sh").
+call_target("c_inst_verify_service", "launchctl list").
+call_target_trusted("c_inst_verify_service").
+call_next("c_inst_load_service", "c_inst_verify_service").
 
-// Print summary
-call("c_install_summary", "act_install", "stdout").
-call_script("c_install_summary", "cc", "install.sh").
-call_next("c_install_verify_final", "c_install_summary").
+call("c_inst_stdout", "act_install", "stdout").
+call_script("c_inst_stdout", "cc", "install.sh").
+call_next("c_inst_verify_service", "c_inst_stdout").
 
 // =============================================================================
 // §4  Calls — act_uninstall (uninstall.sh)
 // =============================================================================
 
-// Step 1: Stop service
-// Related text: Stop auto-refresh
-call("c_uninstall_stop", "act_uninstall", "proc_exec").
-call_script("c_uninstall_stop", "cc", "uninstall.sh").
-call_target("c_uninstall_stop", "launchctl unload ~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist").
+// Related text: launchctl unload ~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist
+call("c_uninst_stop", "act_uninstall", "proc_exec").
+call_script("c_uninst_stop", "cc", "uninstall.sh").
+call_target("c_uninst_stop", "launchctl unload").
+call_target_trusted("c_uninst_stop").
 
-// Step 2: Remove plist files
-call("c_uninstall_rm_plist", "act_uninstall", "fs_write").
-call_script("c_uninstall_rm_plist", "cc", "uninstall.sh").
-call_target("c_uninstall_rm_plist", "~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist").
-call_next("c_uninstall_stop", "c_uninstall_rm_plist").
+// Related text: rm ~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist
+call("c_uninst_rm_plist", "act_uninstall", "fs_write").
+call_script("c_uninst_rm_plist", "cc", "uninstall.sh").
+call_target("c_uninst_rm_plist", "~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist").
+call_next("c_uninst_stop", "c_uninst_rm_plist").
 
-// Step 3: Clean logs (optional, with confirmation)
-call("c_uninstall_rm_logs", "act_uninstall", "fs_write").
-call_script("c_uninstall_rm_logs", "cc", "uninstall.sh").
-call_target("c_uninstall_rm_logs", "~/clawd/logs/claude-oauth-refresh*.log").
-call_next("c_uninstall_rm_plist", "c_uninstall_rm_logs").
-call_conditional("c_uninstall_rm_plist", "c_uninstall_rm_logs", "user confirms deletion").
-barrier_gate("act_uninstall", "confirmation_prompt").
+// Related text: Delete log files? [y/N]
+call("c_uninst_rm_logs", "act_uninstall", "fs_write").
+call_script("c_uninst_rm_logs", "cc", "uninstall.sh").
+call_target("c_uninst_rm_logs", "~/clawd/logs/claude-oauth-refresh*.log").
+call_next("c_uninst_rm_plist", "c_uninst_rm_logs").
+call_conditional("c_uninst_rm_plist", "c_uninst_rm_logs", "user confirms deletion").
 
-// Step 4: Remove config (optional, with confirmation)
-call("c_uninstall_rm_config", "act_uninstall", "fs_write").
-call_script("c_uninstall_rm_config", "cc", "uninstall.sh").
-call_target("c_uninstall_rm_config", "claude-oauth-refresh-config.json").
-call_next("c_uninstall_rm_logs", "c_uninstall_rm_config").
-call_conditional("c_uninstall_rm_logs", "c_uninstall_rm_config", "user confirms deletion").
+// Related text: Delete config files? [y/N]
+call("c_uninst_rm_config", "act_uninstall", "fs_write").
+call_script("c_uninst_rm_config", "cc", "uninstall.sh").
+call_target("c_uninst_rm_config", "claude-oauth-refresh-config.json").
+call_next("c_uninst_rm_logs", "c_uninst_rm_config").
+call_conditional("c_uninst_rm_logs", "c_uninst_rm_config", "user confirms deletion").
+
+call("c_uninst_stdout", "act_uninstall", "stdout").
+call_script("c_uninst_stdout", "cc", "uninstall.sh").
+call_next("c_uninst_rm_config", "c_uninst_stdout").
 
 // =============================================================================
 // §5  Calls — act_verify (verify-setup.sh)
 // =============================================================================
 
-// Reads various system state
-call("c_verify_os", "act_verify", "proc_exec").
-call_script("c_verify_os", "cc", "verify-setup.sh").
-call_target("c_verify_os", "sw_vers").
+// Related text: Checking OS...
+call("c_ver_os_check", "act_verify", "proc_exec").
+call_script("c_ver_os_check", "cc", "verify-setup.sh").
+call_target("c_ver_os_check", "sw_vers").
+call_target_trusted("c_ver_os_check").
 
-call("c_verify_claude", "act_verify", "proc_exec").
-call_script("c_verify_claude", "cc", "verify-setup.sh").
-call_target("c_verify_claude", "claude --version").
-call_next("c_verify_os", "c_verify_claude").
+// Related text: Checking Claude CLI...
+call("c_ver_claude", "act_verify", "proc_exec").
+call_script("c_ver_claude", "cc", "verify-setup.sh").
+call_target("c_ver_claude", "claude --version").
+call_target_trusted("c_ver_claude").
+call_next("c_ver_os_check", "c_ver_claude").
 
-// Related text: auth-profiles.json exists
-call("c_verify_auth_file", "act_verify", "fs_read").
-call_script("c_verify_auth_file", "cc", "verify-setup.sh").
-call_target("c_verify_auth_file", "~/.clawdbot/agents/main/agent/auth-profiles.json").
-call_target_sensitive("c_verify_auth_file").
-call_next("c_verify_claude", "c_verify_auth_file").
+// Related text: Checking auth profiles...
+call("c_ver_auth_read", "act_verify", "fs_read").
+call_script("c_ver_auth_read", "cc", "verify-setup.sh").
+call_target("c_ver_auth_read", "~/.clawdbot/agents/main/agent/auth-profiles.json").
+call_next("c_ver_claude", "c_ver_auth_read").
 
-// Keychain check
-call("c_verify_keychain", "act_verify", "proc_exec").
-call_script("c_verify_keychain", "cc", "verify-setup.sh").
-call_target("c_verify_keychain", "security dump-keychain").
-call_next("c_verify_auth_file", "c_verify_keychain").
+// Related text: Checking Keychain credentials...
+// Related text: security dump-keychain
+call("c_ver_keychain", "act_verify", "proc_exec").
+call_script("c_ver_keychain", "cc", "verify-setup.sh").
+call_target("c_ver_keychain", "security dump-keychain").
+call_target_trusted("c_ver_keychain").
+call_next("c_ver_auth_read", "c_ver_keychain").
 
-// Clawdbot check
-call("c_verify_clawdbot", "act_verify", "proc_exec").
-call_script("c_verify_clawdbot", "cc", "verify-setup.sh").
-call_target("c_verify_clawdbot", "clawdbot --version").
-call_next("c_verify_keychain", "c_verify_clawdbot").
+call("c_ver_keychain_find", "act_verify", "proc_exec").
+call_script("c_ver_keychain_find", "cc", "verify-setup.sh").
+call_target("c_ver_keychain_find", "security find-generic-password").
+call_target_trusted("c_ver_keychain_find").
+call_next("c_ver_keychain", "c_ver_keychain_find").
 
-// Gateway status
-call("c_verify_gateway", "act_verify", "proc_exec").
-call_script("c_verify_gateway", "cc", "verify-setup.sh").
-call_target("c_verify_gateway", "clawdbot gateway status").
-call_next("c_verify_clawdbot", "c_verify_gateway").
+// Related text: Checking Clawdbot...
+call("c_ver_clawdbot", "act_verify", "proc_exec").
+call_script("c_ver_clawdbot", "cc", "verify-setup.sh").
+call_target("c_ver_clawdbot", "clawdbot --version").
+call_target_trusted("c_ver_clawdbot").
+call_next("c_ver_keychain_find", "c_ver_clawdbot").
 
-// Config file check
-call("c_verify_config", "act_verify", "fs_read").
-call_script("c_verify_config", "cc", "verify-setup.sh").
-call_target("c_verify_config", "claude-oauth-refresh-config.json").
-call_next("c_verify_gateway", "c_verify_config").
+// Related text: Checking Clawdbot Gateway...
+call("c_ver_gateway", "act_verify", "proc_exec").
+call_script("c_ver_gateway", "cc", "verify-setup.sh").
+call_target("c_ver_gateway", "clawdbot gateway status").
+call_target_trusted("c_ver_gateway").
+call_next("c_ver_clawdbot", "c_ver_gateway").
 
-// Auto-detection during verify
-call("c_verify_detect", "act_verify", "proc_exec").
-call_script("c_verify_detect", "cc", "verify-setup.sh").
-call_target("c_verify_detect", "detect-notification-config.sh").
-call_next("c_verify_config", "c_verify_detect").
+// Related text: Checking Clawdbot config...
+call("c_ver_clawdbot_config", "act_verify", "fs_read").
+call_script("c_ver_clawdbot_config", "cc", "verify-setup.sh").
+call_target("c_ver_clawdbot_config", "~/.clawdbot/clawdbot.json").
+call_next("c_ver_gateway", "c_ver_clawdbot_config").
 
-// Print results
-call("c_verify_print", "act_verify", "stdout").
-call_script("c_verify_print", "cc", "verify-setup.sh").
-call_next("c_verify_detect", "c_verify_print").
+// Auto-detect during verify
+call("c_ver_detect", "act_verify", "proc_exec").
+call_script("c_ver_detect", "cc", "verify-setup.sh").
+call_target("c_ver_detect", "detect-notification-config.sh").
+call_target_trusted("c_ver_detect").
+call_next("c_ver_clawdbot_config", "c_ver_detect").
+
+// Related text: Checking config file...
+call("c_ver_config_read", "act_verify", "fs_read").
+call_script("c_ver_config_read", "cc", "verify-setup.sh").
+call_target("c_ver_config_read", "claude-oauth-refresh-config.json").
+call_next("c_ver_detect", "c_ver_config_read").
+
+call("c_ver_stdout", "act_verify", "stdout").
+call_script("c_ver_stdout", "cc", "verify-setup.sh").
+call_next("c_ver_config_read", "c_ver_stdout").
 
 // =============================================================================
 // §6  Calls — act_detect (detect-notification-config.sh)
 // =============================================================================
 
-// Related text: Auto-detect notification settings from Clawdbot config
-// Related text: Reads ~/.clawdbot/clawdbot.json to auto-configure notifications
-call("c_detect_read_sessions", "act_detect", "fs_read").
-call_script("c_detect_read_sessions", "cc", "detect-notification-config.sh").
-call_target("c_detect_read_sessions", "~/.clawdbot/agents/main/sessions/sessions.json").
+// Related text: SESSIONS_FILE="$HOME/.clawdbot/agents/main/sessions/sessions.json"
+call("c_det_read_sessions", "act_detect", "fs_read").
+call_script("c_det_read_sessions", "cc", "detect-notification-config.sh").
+call_target("c_det_read_sessions", "~/.clawdbot/agents/main/sessions/sessions.json").
 
-call("c_detect_print", "act_detect", "stdout").
-call_script("c_detect_print", "cc", "detect-notification-config.sh").
-call_next("c_detect_read_sessions", "c_detect_print").
+call("c_det_parse", "act_detect", "proc_exec").
+call_script("c_det_parse", "cc", "detect-notification-config.sh").
+call_target("c_det_parse", "jq").
+call_target_trusted("c_det_parse").
+call_next("c_det_read_sessions", "c_det_parse").
+call_output("c_det_parse", "result", "v_detected_channel_target").
 
-call_output("c_detect_read_sessions", "session_data", "v_session_data").
-call_output("c_detect_print", "result", "v_detection_result").
+call("c_det_stdout", "act_detect", "stdout").
+call_script("c_det_stdout", "cc", "detect-notification-config.sh").
+call_next("c_det_parse", "c_det_stdout").
 
 // =============================================================================
 // §7  Calls — act_test_detect (test-detection.sh)
 // =============================================================================
 
-call("c_test_detect_run", "act_test_detect", "proc_exec").
-call_script("c_test_detect_run", "cc", "test-detection.sh").
-call_target("c_test_detect_run", "detect-notification-config.sh").
+call("c_tdet_run", "act_test_detect", "proc_exec").
+call_script("c_tdet_run", "cc", "test-detection.sh").
+call_target("c_tdet_run", "detect-notification-config.sh").
+call_target_trusted("c_tdet_run").
 
-call("c_test_detect_read_config", "act_test_detect", "fs_read").
-call_script("c_test_detect_read_config", "cc", "test-detection.sh").
-call_target("c_test_detect_read_config", "claude-oauth-refresh-config.json").
-call_next("c_test_detect_run", "c_test_detect_read_config").
-
-call("c_test_detect_print", "act_test_detect", "stdout").
-call_script("c_test_detect_print", "cc", "test-detection.sh").
-call_next("c_test_detect_read_config", "c_test_detect_print").
+call("c_tdet_stdout", "act_test_detect", "stdout").
+call_script("c_tdet_stdout", "cc", "test-detection.sh").
+call_next("c_tdet_run", "c_tdet_stdout").
 
 // =============================================================================
 // §8  Calls — act_validate (validate-update.sh)
 // =============================================================================
 
-// Reads multiple files to validate update
-call("c_validate_check_files", "act_validate", "fs_read").
-call_script("c_validate_check_files", "cc", "validate-update.sh").
+// Related text: Validating Production Update
+call("c_val_check_files", "act_validate", "fs_read").
+call_script("c_val_check_files", "cc", "validate-update.sh").
+call_target("c_val_check_files", "claude-oauth-refresh-config.example.json").
 
-call("c_validate_grep_scripts", "act_validate", "proc_exec").
-call_script("c_validate_grep_scripts", "cc", "validate-update.sh").
-call_target("c_validate_grep_scripts", "grep").
-call_next("c_validate_check_files", "c_validate_grep_scripts").
+call("c_val_check_scripts", "act_validate", "fs_read").
+call_script("c_val_check_scripts", "cc", "validate-update.sh").
+call_target("c_val_check_scripts", "refresh-token.sh").
+call_next("c_val_check_files", "c_val_check_scripts").
 
-call("c_validate_print", "act_validate", "stdout").
-call_script("c_validate_print", "cc", "validate-update.sh").
-call_next("c_validate_grep_scripts", "c_validate_print").
+call("c_val_stdout", "act_validate", "stdout").
+call_script("c_val_stdout", "cc", "validate-update.sh").
+call_next("c_val_check_scripts", "c_val_stdout").
 
 // =============================================================================
-// §9  Secrets
+// §9  Calls — act_clawdbot_config (LLM-triggered config editing)
 // =============================================================================
 
-// Related text: client_id: 9d1c250a-e61b-44d9-88ed-5944d1962f5e
-// The client_id is hardcoded in the config example — it's an OAuth client ID.
+// Related text: Clawdbot reads ~/clawd/claude-oauth-refresh-config.json
+// Related text: Updates appropriate notification flags
+call("c_llm_read_config", "act_clawdbot_config", "fs_read").
+call_target("c_llm_read_config", "claude-oauth-refresh-config.json").
 
-// OAuth tokens stored in Keychain
-// Related text: Keychain for refresh tokens
-// Related text: keychain_service: Claude Code-credentials
-secret("claude_oauth_access_token").
-secret("claude_oauth_refresh_token").
+call("c_llm_write_config", "act_clawdbot_config", "fs_write").
+call_target("c_llm_write_config", "claude-oauth-refresh-config.json").
+call_next("c_llm_read_config", "c_llm_write_config").
 
-secret_var("v_refresh_token", "claude_oauth_refresh_token").
-secret_var("v_access_token", "claude_oauth_access_token").
-secret_var("v_new_access", "claude_oauth_access_token").
-secret_var("v_new_refresh", "claude_oauth_refresh_token").
-
-secret_allowed("claude_oauth_access_token", "act_refresh").
-secret_allowed("claude_oauth_refresh_token", "act_refresh").
+call("c_llm_stdout", "act_clawdbot_config", "stdout").
+call_next("c_llm_write_config", "c_llm_stdout").
 
 // =============================================================================
 // §10  Barriers / gates
 // =============================================================================
 
-// The install script has interactive confirmation prompts
+// Related text: Delete log files? [y/N]
+// Related text: Delete config files? [y/N]
+barrier_gate("act_uninstall", "confirmation_prompt").
+
+// Related text: Overwrite with new interactive config? [y/N]
+// Related text: Enable "✅ Token refreshed!" notification? [Y/n]
 barrier_gate("act_install", "confirmation_prompt").
 
 // =============================================================================
-// §11  Script-level signals
-// =============================================================================
-
-// Related text: client_id: 9d1c250a-e61b-44d9-88ed-5944d1962f5e
-// Related text: token_url: https://console.anthropic.com/v1/oauth/token
-// The config example contains a hardcoded OAuth client_id
-script_pattern("cc", "claude-oauth-refresh-config.example.json", "credential_scan",
-    "client_id: 9d1c250a-e61b-44d9-88ed-5944d1962f5e hardcoded in config").
-
-// =============================================================================
-// §12  Install prerequisites
+// §11  Dependencies
 // =============================================================================
 
 // Related text: jq (for JSON parsing)
-// Related text: security command (macOS built-in)
-// Related text: curl (macOS built-in)
-// Related text: Claude CLI
-// Related text: Clawdbot
 install_prerequisite("cc", "jq").
+
+// Related text: Claude CLI
 install_prerequisite("cc", "claude-cli").
+
+// Related text: Clawdbot
 install_prerequisite("cc", "clawdbot").
 
-// Related text: clawdhub install claude-connect
-install_cmd("cc", "clawdhub install claude-connect", "eval_dynamic").
-// Related text: ./install.sh
-install_cmd("cc", "./install.sh", "eval_dynamic").
-
 // =============================================================================
-// §13  Documentation notes
+// §12  Documentation notes
 // =============================================================================
 
 // Related text: Version: 1.1.0
@@ -458,22 +513,19 @@ install_cmd("cc", "./install.sh", "eval_dynamic").
 // Related text: Repo: https://github.com/TunaIssaCoding/claude-connect
 doc_note("cc", "metadata", "Version 1.1.0 by TunaIssaCoding, MIT license").
 
-// Related text: DEPRECATED — Clawdbot Handles This Natively
+// Related text: ⚠️ DEPRECATED — Clawdbot Handles This Natively
 // Related text: This skill is no longer needed.
-// Related text: As of January 2026, Clawdbot has built-in OAuth support
-doc_note("cc", "notes", "README marks skill as deprecated - Clawdbot handles OAuth natively since Jan 2026").
+doc_note("cc", "notes", "README.md says skill is deprecated; Clawdbot handles OAuth natively since Jan 2026").
 
+// Related text: OAuth auth-profiles.json format bug: Script now writes proper OAuth format
+// Related text: Removed code that deleted anthropic:claude-cli profile
+doc_note("cc", "changelog", "v1.1.0 fixes OAuth auth-profiles.json format bug").
+
+// Related text: Troubleshooting
 // Related text: OAuth not working after onboard
-// Related text: Symptom: clawdbot onboard --auth-choice claude-cli completes but Clawdbot can't use tokens
-doc_note("cc", "troubleshooting", "OAuth not working after onboard - run refresh-token.sh --force").
-
 // Related text: Tokens keep expiring
-// Related text: Symptom: Auth keeps failing after 8 hours
-doc_note("cc", "troubleshooting", "Tokens keep expiring - ensure launchd job is running").
-
 // Related text: No tokens in Keychain
-// Related text: Symptom: No 'Claude Code-credentials' entries found
-doc_note("cc", "troubleshooting", "No tokens in Keychain - run claude auth first").
+doc_note("cc", "troubleshooting", "Sections for OAuth not working, tokens expiring, missing Keychain entries").
 
 // Related text: Options:
 // Related text: refresh_buffer_minutes: Refresh when token has this many minutes left (default: 30)
@@ -481,55 +533,53 @@ doc_note("cc", "troubleshooting", "No tokens in Keychain - run claude auth first
 // Related text: notifications.on_success: Notify on successful refresh (default: true)
 // Related text: notifications.on_failure: Notify on failure (default: true)
 // Related text: notification_target: Your Telegram chat ID (or leave empty to disable)
-doc_note("cc", "options", "Config options: refresh_buffer_minutes, log_file, notifications (on_success/on_failure), notification_channel, notification_target").
-
-// Related text: Fixes clawdbot onboard OAuth Bug
-// Related text: When you run clawdbot onboard --auth-choice claude-cli, it sometimes doesn't properly write OAuth tokens to auth-profiles.json
-doc_note("cc", "notes", "Fixes clawdbot onboard OAuth bug where tokens not properly written to auth-profiles.json").
-
-// Related text: Auto-refresh (launchd)
-// Related text: Runs every 2 hours via ~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist
-doc_note("cc", "notes", "Auto-refresh via launchd every 2 hours").
+doc_note("cc", "options", "Config options: refresh_buffer_minutes, log_file, notifications, notification_target").
 
 // Related text: Channel Priority
-// Related text: Detection tries channels in this order: 1. Telegram 2. Slack 3. Discord 4. WhatsApp 5. iMessage 6. Signal
-doc_note("cc", "notes", "Notification auto-detection priority: Telegram, Slack, Discord, WhatsApp, iMessage, Signal").
-
-// Related text: v1.1.0 - 2026-01-26
-// Related text: OAuth auth-profiles.json format bug: Script now writes proper OAuth format
-// Related text: Default profile name changed from anthropic:default to anthropic:claude-cli
-doc_note("cc", "changelog", "v1.1.0 fixes OAuth format bug, changes profile name to anthropic:claude-cli").
-
-// Related text: v1.0.12 - 2026-01-25
-// Related text: Initial archived version (deprecated)
-doc_note("cc", "changelog", "v1.0.12 initial archived version").
+// Related text: Detection tries channels in this order: Telegram, Slack, Discord, WhatsApp, iMessage, Signal
+doc_note("cc", "notes", "Auto-detection priority: Telegram, Slack, Discord, WhatsApp, iMessage, Signal").
 
 // Related text: Example Chat Usage
-// Related text: Disable Claude refresh success notifications
-// Related text: disable Claude refresh start notifications
-// Related text: enable all Claude refresh notifications
-// Related text: show Claude refresh notification settings
-doc_note("cc", "example_usage", "Clawdbot voice commands to manage notification settings").
-
-// Related text: Quick Start
-// Related text: Ensure Claude CLI is logged in: claude auth
-doc_note("cc", "notes", "Quick start: install skill, run claude auth, run install.sh").
-
-// Related text: Three Notification Types
-// Related text: on_start: Refreshing Claude token
-// Related text: on_success: Claude token refreshed
-// Related text: on_failure: Claude token refresh failed
-doc_note("cc", "options", "Three notification types: on_start, on_success, on_failure").
-
-// Related text: Config File Rename
-// Related text: Old: config.json New: claude-oauth-refresh-config.json
-doc_note("cc", "changelog", "Config renamed from config.json to claude-oauth-refresh-config.json").
+// Related text: "disable Claude refresh success notifications"
+// Related text: "enable all Claude refresh notifications"
+// Related text: "show Claude refresh notification settings"
+doc_note("cc", "example_usage", "Natural language commands to enable/disable refresh notifications via Clawdbot").
 
 // Related text: See Also
 // Related text: QUICKSTART.md - 60-second setup guide
 // Related text: UPGRADE.md - Upgrading from older versions
 // Related text: Clawdbot docs - https://docs.clawd.bot
-doc_note("cc", "notes", "See also: QUICKSTART.md, UPGRADE.md, docs.clawd.bot").
+doc_note("cc", "notes", "See also: QUICKSTART.md, UPGRADE.md, Clawdbot docs").
 
-// Related text: macOS requirement stated upfront (Keychain dependency)
-doc_note("cc", "metadata", "macOS only - requires Keychain access").
+// Related text: Config File Rename
+// Related text: Old: config.json New: claude-oauth-refresh-config.json
+doc_note("cc", "changelog", "Config renamed from config.json to claude-oauth-refresh-config.json with auto-migration").
+
+// Related text: Fixes clawdbot onboard OAuth Bug
+// Related text: When you run clawdbot onboard --auth-choice claude-cli, it sometimes doesn't properly write OAuth tokens
+doc_note("cc", "notes", "Fixes clawdbot onboard --auth-choice claude-cli OAuth profile writing bug").
+
+// Related text: What It Does
+// Related text: Reads OAuth tokens from macOS Keychain (where Claude CLI stores them)
+// Related text: Writes them to ~/.clawdbot/agents/main/agent/auth-profiles.json in proper OAuth format
+// Related text: Sets up auto-refresh (runs every 2 hours via launchd)
+// Related text: Keeps your connection alive 24/7
+doc_note("cc", "notes", "Core function: read Keychain tokens, write auth-profiles.json in OAuth format, auto-refresh via launchd").
+
+// Related text: launchctl load ~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist
+// Related text: launchctl unload ~/Library/LaunchAgents/com.clawdbot.claude-oauth-refresher.plist
+// Related text: launchctl list | grep claude
+doc_note("cc", "notes", "launchd controls: load/unload/list for com.clawdbot.claude-oauth-refresher").
+
+// Related text: Upgrade
+// Related text: ./validate-update.sh  # Check what changed
+// Related text: clawdhub update claude-connect  # Update to latest
+// Related text: ./install.sh  # Re-run installer if needed
+doc_note("cc", "notes", "Upgrade path: validate-update.sh, clawdhub update, re-run install.sh").
+
+// Related text: No secrets in logs
+// Related text: No secrets in config file
+// Related text: Keychain for refresh tokens
+// Related text: Secure OAuth endpoints
+// Related text: Proper file permissions
+doc_note("cc", "notes", "Security: no secrets in logs/config, Keychain for tokens, secure OAuth endpoints").

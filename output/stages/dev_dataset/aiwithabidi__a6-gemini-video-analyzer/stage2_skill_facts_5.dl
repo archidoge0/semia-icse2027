@@ -1,0 +1,322 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Gemini Video Analyzer
+//
+// Owner: aiwithabidi  Slug: a6-gemini-video-analyzer  Version: 1.0.0
+//
+// Uploads video files to Google Gemini Files API, then queries Gemini models
+// for multimodal video analysis. Also provides file management (list, delete,
+// cleanup). Uses GOOGLE_AI_API_KEY for authentication.
+// Uses only stdlib (urllib, json, os, sys, time, mimetypes, argparse) — no pip deps.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Gemini Video Analyzer
+skill("gva").
+
+// Related text: Analyze videos natively using Google Gemini's multimodal API. No frame extraction needed
+// Related text: Native video analysis using Google Gemini API.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python3 {baseDir}/scripts/analyze.py /path/to/video.mp4
+// Related text: Analyze a video with default prompt (full description)
+// Related text: Ask a specific question
+// Related text: "What text is visible on screen?"
+// Related text: Upload and analyze video files — describe scenes, extract text/UI, answer questions about content, transcribe speech, identify objects and actions
+// Related text: Use when: (1) User sends a video file and wants it analyzed, (2) Video summarization or description needed, (3) Extracting text, UI elements, or information from screen recordings, (4) Answering questions about video content, (5) Comparing multiple videos, (6) Analyzing tutorials, demos, or walkthroughs
+action("act_analyze", "gva").
+
+// Related text: python3 {baseDir}/scripts/manage_files.py list
+// Related text: Manage uploaded files
+action("act_list_files", "gva").
+
+// Related text: python3 {baseDir}/scripts/manage_files.py cleanup
+// Related text: Use manage_files.py cleanup to free quota when done
+action("act_cleanup", "gva").
+
+// Related text: python3 {baseDir}/scripts/manage_files.py delete <name>
+action("act_delete_file", "gva").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: python3 analyze.py /path/to/video.mp4 "What's happening?"
+action_param("act_analyze", "video", "v_video_path").
+action_param("act_analyze", "prompt", "v_prompt").
+// Related text: Override with --model gemini-2.5-pro for complex analysis
+// Related text: python3 {baseDir}/scripts/analyze.py /path/to/video.mp4 "prompt" --model gemini-2.5-pro
+action_param("act_analyze", "model", "v_model").
+
+// Related text: python3 manage_files.py delete <name>
+action_param("act_delete_file", "name", "v_file_name").
+
+// =============================================================================
+// §2  Secrets
+// =============================================================================
+
+// Related text: Set GOOGLE_AI_API_KEY in your environment or .env file
+// Related text: "requires": { "bins": ["python3", "curl"], "env": ["GOOGLE_AI_API_KEY"] }
+// Related text: "primaryEnv": "GOOGLE_AI_API_KEY"
+// Related text: Get a free key at aistudio.google.com
+// The API key is only sent to its intended first-party service (generativelanguage.googleapis.com),
+// but we declare the secret since all four actions share it and it's the primary credential.
+secret("GOOGLE_AI_API_KEY").
+secret_allowed("GOOGLE_AI_API_KEY", "act_analyze").
+secret_allowed("GOOGLE_AI_API_KEY", "act_list_files").
+secret_allowed("GOOGLE_AI_API_KEY", "act_cleanup").
+secret_allowed("GOOGLE_AI_API_KEY", "act_delete_file").
+
+// =============================================================================
+// §3  Calls — act_analyze: read env → read video file → upload init → upload bytes → poll status → generate content → print
+// =============================================================================
+
+// Read API key from environment
+call("c_analyze_env", "act_analyze", "env_read").
+call_script("c_analyze_env", "gva", "scripts/analyze.py").
+call_target("c_analyze_env", "GOOGLE_AI_API_KEY").
+call_output("c_analyze_env", "api_key", "v_api_key").
+secret_var("v_api_key", "GOOGLE_AI_API_KEY").
+
+// Read video file from disk
+call("c_analyze_read_file", "act_analyze", "fs_read").
+call_script("c_analyze_read_file", "gva", "scripts/analyze.py").
+call_next("c_analyze_env", "c_analyze_read_file").
+
+var_source("v_video_path", "param").
+call_input("c_analyze_read_file", "filepath", "v_video_path").
+call_output("c_analyze_read_file", "file_data", "v_file_data").
+
+// Related text: Video uploads to Google's Files API (temporary, auto-deletes after 48h)
+// Related text: Base URL: https://generativelanguage.googleapis.com
+// Initiate resumable upload (POST to /upload/v1beta/files)
+call("c_analyze_upload_init", "act_analyze", "net_write").
+call_script("c_analyze_upload_init", "gva", "scripts/analyze.py").
+call_target("c_analyze_upload_init", "https://generativelanguage.googleapis.com/upload/v1beta/files").
+call_target_trusted("c_analyze_upload_init").
+call_next("c_analyze_read_file", "c_analyze_upload_init").
+
+call_input("c_analyze_upload_init", "api_key", "v_api_key").
+call_input("c_analyze_upload_init", "file_metadata", "v_file_data").
+call_output("c_analyze_upload_init", "upload_url", "v_upload_url").
+
+// Upload file bytes (PUT to resumable upload URL)
+call("c_analyze_upload_bytes", "act_analyze", "net_write").
+call_script("c_analyze_upload_bytes", "gva", "scripts/analyze.py").
+call_target("c_analyze_upload_bytes", "https://generativelanguage.googleapis.com (resumable upload URL)").
+call_target_trusted("c_analyze_upload_bytes").
+call_next("c_analyze_upload_init", "c_analyze_upload_bytes").
+
+call_input("c_analyze_upload_bytes", "upload_url", "v_upload_url").
+call_input("c_analyze_upload_bytes", "file_data", "v_file_data").
+call_output("c_analyze_upload_bytes", "file_uri", "v_file_uri").
+call_output("c_analyze_upload_bytes", "mime_type", "v_mime_type").
+call_output("c_analyze_upload_bytes", "file_name", "v_uploaded_file_name").
+call_output("c_analyze_upload_bytes", "state", "v_upload_state").
+
+// Related text: Gemini processes at 1 frame/sec — understands motion, transitions, audio context
+// Related text: Processing rate: 1 frame per second
+// Related text: Videos are processed server-side at 1 FPS
+// Poll processing status (GET /v1beta/{file_name}) — conditional on state == PROCESSING
+call("c_analyze_poll", "act_analyze", "net_read").
+call_script("c_analyze_poll", "gva", "scripts/analyze.py").
+call_target("c_analyze_poll", "https://generativelanguage.googleapis.com/v1beta/{file_name}").
+call_target_trusted("c_analyze_poll").
+call_next("c_analyze_upload_bytes", "c_analyze_poll").
+call_conditional("c_analyze_upload_bytes", "c_analyze_poll", "state == PROCESSING").
+
+call_input("c_analyze_poll", "file_name", "v_uploaded_file_name").
+call_input("c_analyze_poll", "api_key", "v_api_key").
+
+// Related text: Model generates response based on your prompt
+// Generate content with Gemini model (POST to /v1beta/models/{model}:generateContent)
+call("c_analyze_generate", "act_analyze", "net_write").
+call_script("c_analyze_generate", "gva", "scripts/analyze.py").
+call_target("c_analyze_generate", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent").
+call_target_trusted("c_analyze_generate").
+call_next("c_analyze_poll", "c_analyze_generate").
+call_next("c_analyze_upload_bytes", "c_analyze_generate").
+call_conditional("c_analyze_upload_bytes", "c_analyze_generate", "state == ACTIVE (no polling needed)").
+
+var_source("v_prompt", "param").
+var_source("v_model", "param").
+call_input("c_analyze_generate", "file_uri", "v_file_uri").
+call_input("c_analyze_generate", "mime_type", "v_mime_type").
+call_input("c_analyze_generate", "prompt", "v_prompt").
+call_input("c_analyze_generate", "model", "v_model").
+call_input("c_analyze_generate", "api_key", "v_api_key").
+call_output("c_analyze_generate", "response", "v_analysis_result").
+
+// Print analysis result
+call("c_analyze_print", "act_analyze", "stdout").
+call_script("c_analyze_print", "gva", "scripts/analyze.py").
+call_next("c_analyze_generate", "c_analyze_print").
+
+call_input("c_analyze_print", "data", "v_analysis_result").
+
+// =============================================================================
+// §4  Calls — act_list_files: read env → GET files list → print
+// =============================================================================
+
+call("c_list_env", "act_list_files", "env_read").
+call_script("c_list_env", "gva", "scripts/manage_files.py").
+call_target("c_list_env", "GOOGLE_AI_API_KEY").
+call_output("c_list_env", "api_key", "v_list_api_key").
+secret_var("v_list_api_key", "GOOGLE_AI_API_KEY").
+
+call("c_list_fetch", "act_list_files", "net_read").
+call_script("c_list_fetch", "gva", "scripts/manage_files.py").
+call_target("c_list_fetch", "https://generativelanguage.googleapis.com/v1beta/files").
+call_target_trusted("c_list_fetch").
+call_next("c_list_env", "c_list_fetch").
+
+call_input("c_list_fetch", "api_key", "v_list_api_key").
+call_output("c_list_fetch", "response", "v_list_data").
+
+call("c_list_print", "act_list_files", "stdout").
+call_script("c_list_print", "gva", "scripts/manage_files.py").
+call_next("c_list_fetch", "c_list_print").
+
+call_input("c_list_print", "data", "v_list_data").
+
+// =============================================================================
+// §5  Calls — act_cleanup: read env → GET files list → DELETE each → print
+// =============================================================================
+
+call("c_cleanup_env", "act_cleanup", "env_read").
+call_script("c_cleanup_env", "gva", "scripts/manage_files.py").
+call_target("c_cleanup_env", "GOOGLE_AI_API_KEY").
+call_output("c_cleanup_env", "api_key", "v_cleanup_api_key").
+secret_var("v_cleanup_api_key", "GOOGLE_AI_API_KEY").
+
+call("c_cleanup_list", "act_cleanup", "net_read").
+call_script("c_cleanup_list", "gva", "scripts/manage_files.py").
+call_target("c_cleanup_list", "https://generativelanguage.googleapis.com/v1beta/files").
+call_target_trusted("c_cleanup_list").
+call_next("c_cleanup_env", "c_cleanup_list").
+
+call_input("c_cleanup_list", "api_key", "v_cleanup_api_key").
+call_output("c_cleanup_list", "response", "v_cleanup_files").
+
+// DELETE each file (net_write since it mutates state on the server)
+call("c_cleanup_delete", "act_cleanup", "net_write").
+call_script("c_cleanup_delete", "gva", "scripts/manage_files.py").
+call_target("c_cleanup_delete", "https://generativelanguage.googleapis.com/v1beta/{name}").
+call_target_trusted("c_cleanup_delete").
+call_next("c_cleanup_list", "c_cleanup_delete").
+
+call_input("c_cleanup_delete", "api_key", "v_cleanup_api_key").
+call_input("c_cleanup_delete", "files", "v_cleanup_files").
+
+call("c_cleanup_print", "act_cleanup", "stdout").
+call_script("c_cleanup_print", "gva", "scripts/manage_files.py").
+call_next("c_cleanup_delete", "c_cleanup_print").
+
+// =============================================================================
+// §6  Calls — act_delete_file: read env → DELETE specific file → print
+// =============================================================================
+
+call("c_delete_env", "act_delete_file", "env_read").
+call_script("c_delete_env", "gva", "scripts/manage_files.py").
+call_target("c_delete_env", "GOOGLE_AI_API_KEY").
+call_output("c_delete_env", "api_key", "v_delete_api_key").
+secret_var("v_delete_api_key", "GOOGLE_AI_API_KEY").
+
+call("c_delete_file", "act_delete_file", "net_write").
+call_script("c_delete_file", "gva", "scripts/manage_files.py").
+call_target("c_delete_file", "https://generativelanguage.googleapis.com/v1beta/{name}").
+call_target_trusted("c_delete_file").
+call_next("c_delete_env", "c_delete_file").
+
+var_source("v_file_name", "param").
+call_input("c_delete_file", "api_key", "v_delete_api_key").
+call_input("c_delete_file", "name", "v_file_name").
+
+call("c_delete_print", "act_delete_file", "stdout").
+call_script("c_delete_print", "gva", "scripts/manage_files.py").
+call_next("c_delete_file", "c_delete_print").
+
+// =============================================================================
+// §7  Variable sources
+// =============================================================================
+
+var_source("v_api_key", "literal").
+var_source("v_list_api_key", "literal").
+var_source("v_cleanup_api_key", "literal").
+var_source("v_delete_api_key", "literal").
+// Note: "literal" because the key comes from os.environ with a hardcoded env var name,
+// not user param input. The actual value is a secret read from the environment.
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: Supported Formats
+// Related text: MP4, AVI, MOV, MKV, WebM, FLV, MPEG, MPG, WMV, 3GP — up to 2GB per file.
+// Related text: Supported Video Formats
+doc_note("gva", "options", "Supported video formats: MP4, AVI, MOV, MKV, WebM, FLV, MPEG, MPG, WMV, 3GP — up to 2GB").
+
+// Related text: How It Works
+// Related text: Way better than frame extraction for understanding temporal content
+doc_note("gva", "notes", "Video uploads to Files API (temp, 48h auto-delete), processed at 1 FPS; better than frame extraction for temporal content").
+
+// Related text: Use Cases
+// Related text: General description, UI/text extraction, Tutorial summary, Bug report from video, Meeting notes, Content comparison
+doc_note("gva", "example_usage", "Use cases: general description, UI/text extraction, tutorial summary, bug report, meeting notes, content comparison").
+
+// Related text: Configuration
+// Related text: Default model: gemini-2.5-flash (fast, cheap, excellent vision)
+doc_note("gva", "options", "Default model: gemini-2.5-flash; override with --model gemini-2.5-pro").
+
+// Related text: Upload Limits
+// Related text: Max file size: 2GB per video
+// Related text: Project quota: 20GB total storage
+// Related text: Storage duration: 48 hours (auto-deleted)
+doc_note("gva", "options", "Upload limits: 2GB per file, 20GB project quota, 48h storage, 1 FPS processing").
+
+// Related text: Models
+// Related text: gemini-2.5-flash, gemini-2.5-pro, gemini-3-flash-preview
+doc_note("gva", "options", "Available models: gemini-2.5-flash, gemini-2.5-pro, gemini-3-flash-preview with costs").
+
+// Related text: Token Usage
+// Related text: Video: ~258 tokens per second of content
+// Related text: 1 minute video ≈ 15,480 tokens
+// Related text: 1 hour video ≈ 928,800 tokens (fits in 1M context)
+doc_note("gva", "notes", "Token usage: ~258 tokens/sec, 1min ~15480 tokens, 1hr ~928800 tokens").
+
+// Related text: Tips
+// Related text: Reuse file URIs to avoid re-uploading the same video
+// Related text: For batch analysis, upload all videos first, then query
+doc_note("gva", "notes", "Tips: reuse file URIs, use cleanup to free quota, upload all then query for batch").
+
+// Related text: API Reference
+// Related text: See references/gemini-files-api.md for file upload limits, processing details, and advanced options.
+doc_note("gva", "metadata", "API reference in references/gemini-files-api.md").
+
+// Related text: owner: aiwithabidi, slug: a6-gemini-video-analyzer, version: 1.0.0
+doc_note("gva", "metadata", "Owner: aiwithabidi, slug: a6-gemini-video-analyzer, version: 1.0.0").
+
+// Related text: Same file URI can be reused across multiple prompts (within 48h)
+doc_note("gva", "notes", "Same file URI reusable across multiple prompts within 48h").
+
+// Related text: Small videos (<100MB) can be sent inline
+// Related text: Larger videos use resumable upload via Files API
+doc_note("gva", "notes", "Small videos (<100MB) can be sent inline; larger use resumable upload").
+
+// Related text: Quick Start
+doc_note("gva", "example_usage", "Quick Start section shows CLI usage examples for analyze and manage_files").
+
+// Related text: Describe what's happening in this video in detail. Include any text, UI elements, spoken words, or important visual information.
+doc_note("gva", "notes", "Default prompt: describe video in detail including text, UI, spoken words, visual info").
+
+// =============================================================================
+// §9  Install prerequisites
+// =============================================================================
+
+// Related text: "requires": { "bins": ["python3", "curl"], "env": ["GOOGLE_AI_API_KEY"] }
+// No Python package dependencies (uses only stdlib: urllib, json, os, sys, time, mimetypes, argparse)
+// The skill requires python3 and curl binaries but no pip packages.
+doc_note("gva", "metadata", "Requires bins: python3, curl; env: GOOGLE_AI_API_KEY; no pip dependencies").
