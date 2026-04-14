@@ -5,7 +5,7 @@
        audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
        mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
-       agg-benchmark-root agg-benchmark-github-issues-comp \
+       agg-benchmark-root \
        agg-dev-mini-comparison agg-dev-comparison \
        ablation-run ablation-eval ablation-dev-comparison
 
@@ -95,9 +95,6 @@ clean-all: ## Remove all stage outputs
 
 agg-benchmark-root: ## Aggregate root benchmark results
 	uv run python scripts/aggregate/agg_benchmark_root.py
-
-agg-benchmark-github-issues-comp: ## Aggregate GitHub issues comparison
-	uv run python scripts/aggregate/agg_benchmark_github_issues_comp.py $(if $(SCOPE),--scope $(SCOPE)) $(if $(LIMIT),--limit $(LIMIT)) $(if $(WORKERS),--workers $(WORKERS))
 
 agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (recall & F1)
 	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_mini_dataset.scope

@@ -13,7 +13,7 @@ _EXAMPLE_SKILL_DOC_PATH = (
     _DOCS_ROOT / "noreplyboter__better-polymarket" / "stage1_SKILLS_INLINED.md"
 )
 _EXAMPLE_FACTS_PATH = (
-    _DOCS_ROOT / "noreplyboter__better-polymarket" / "skill_facts.dl"
+    _DOCS_ROOT / "noreplyboter__better-polymarket" / "stage2_skill_facts.dl"
 )
 
 
