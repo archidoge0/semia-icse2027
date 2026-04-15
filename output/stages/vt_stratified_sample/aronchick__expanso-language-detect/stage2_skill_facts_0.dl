@@ -1,0 +1,166 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: language-detect
+// Related text: Detect the language of text using AI
+skill("ld").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: echo '<input>' | expanso-edge run pipeline-cli.yaml
+// Related text: # Run standalone
+// Related text: Standalone CLI pipeline
+action("act_cli_detect", "ld").
+
+// Related text: # Start as MCP server
+// Related text: expanso-edge run pipeline-mcp.yaml
+// Related text: MCP server pipeline
+action("act_mcp_detect", "ld").
+action_trigger("act_mcp_detect", "external").
+
+// Related text: expanso-cli job deploy https://skills.expanso.io/language-detect/pipeline-cli.yaml
+// Related text: Deploy to Expanso Cloud
+action("act_deploy", "ld").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: inputs: - name: text type: string required: true description: Text to analyze
+action_param("act_cli_detect", "text", "v_cli_text").
+action_param("act_mcp_detect", "text", "v_mcp_text").
+
+// =============================================================================
+// §2  Calls — act_cli_detect: read stdin → call OpenAI → print JSON
+// =============================================================================
+
+// Related text: input: stdin: codec: all max_buffer: 102400
+call("c_cli_read_stdin", "act_cli_detect", "net_read").
+call_script("c_cli_read_stdin", "ld", "pipeline-cli.yaml").
+// stdin is local I/O; modeled as the entry point for user text
+call_output("c_cli_read_stdin", "text", "v_cli_text").
+var_source("v_cli_text", "param").
+
+// Related text: openai_chat_completion: api_key: "${OPENAI_API_KEY}" model: gpt-4o-mini
+// Related text: backends: - name: openai type: remote requires: [OPENAI_API_KEY] description: OpenAI GPT-4o-mini
+call("c_cli_openai", "act_cli_detect", "net_write").
+call_script("c_cli_openai", "ld", "pipeline-cli.yaml").
+call_target("c_cli_openai", "https://api.openai.com/v1/chat/completions").
+call_target_trusted("c_cli_openai").
+call_next("c_cli_read_stdin", "c_cli_openai").
+
+call_input("c_cli_openai", "user_content", "v_cli_text").
+call_input("c_cli_openai", "api_key", "v_openai_key").
+call_output("c_cli_openai", "response", "v_cli_openai_resp").
+
+// Related text: output: stdout: codec: json_object
+// Related text: Output
+// Related text: {"language": "French", "code": "fr", "confidence": 0.98}
+call("c_cli_print", "act_cli_detect", "stdout").
+call_script("c_cli_print", "ld", "pipeline-cli.yaml").
+call_next("c_cli_openai", "c_cli_print").
+
+call_input("c_cli_print", "data", "v_cli_openai_resp").
+
+// =============================================================================
+// §3  Calls — act_mcp_detect: HTTP POST → call OpenAI → sync response
+// =============================================================================
+
+// Related text: http_server: path: /detect allowed_verbs: [POST] timeout: 60s
+// Related text: http: enabled: true address: "0.0.0.0:${PORT:-8080}"
+call("c_mcp_http_recv", "act_mcp_detect", "net_read").
+call_script("c_mcp_http_recv", "ld", "pipeline-mcp.yaml").
+call_target("c_mcp_http_recv", "0.0.0.0:${PORT:-8080}/detect").
+call_output("c_mcp_http_recv", "text", "v_mcp_text").
+var_source("v_mcp_text", "param").
+
+call("c_mcp_openai", "act_mcp_detect", "net_write").
+call_script("c_mcp_openai", "ld", "pipeline-mcp.yaml").
+call_target("c_mcp_openai", "https://api.openai.com/v1/chat/completions").
+call_target_trusted("c_mcp_openai").
+call_next("c_mcp_http_recv", "c_mcp_openai").
+
+call_input("c_mcp_openai", "user_content", "v_mcp_text").
+call_input("c_mcp_openai", "api_key", "v_openai_key").
+call_output("c_mcp_openai", "response", "v_mcp_openai_resp").
+
+// Related text: output: sync_response: {}
+call("c_mcp_respond", "act_mcp_detect", "net_write").
+call_script("c_mcp_respond", "ld", "pipeline-mcp.yaml").
+call_target("c_mcp_respond", "0.0.0.0:${PORT:-8080}/detect").
+call_next("c_mcp_openai", "c_mcp_respond").
+
+call_input("c_mcp_respond", "data", "v_mcp_openai_resp").
+
+// =============================================================================
+// §4  Calls — act_deploy: deploy pipeline to Expanso Cloud
+// =============================================================================
+
+// Related text: expanso-cli job deploy https://skills.expanso.io/language-detect/pipeline-cli.yaml
+call("c_deploy_exec", "act_deploy", "proc_exec").
+call_target("c_deploy_exec", "expanso-cli").
+call_target_trusted("c_deploy_exec").
+
+var_source("v_deploy_url", "literal").
+call_input("c_deploy_exec", "url", "v_deploy_url").
+
+// =============================================================================
+// §5  Secrets
+// =============================================================================
+
+// Related text: export OPENAI_API_KEY=sk-...
+// Related text: credentials: - name: OPENAI_API_KEY required: false description: OpenAI API key
+// Related text: api_key: "${OPENAI_API_KEY}"
+// The OPENAI_API_KEY is used exclusively with its intended first-party service
+// (api.openai.com), so it is a normal credential. We track the env read.
+call("c_read_env_key", "act_cli_detect", "env_read").
+call_target("c_read_env_key", "OPENAI_API_KEY").
+call_output("c_read_env_key", "value", "v_openai_key").
+var_source("v_openai_key", "literal").
+
+call("c_mcp_read_env_key", "act_mcp_detect", "env_read").
+call_target("c_mcp_read_env_key", "OPENAI_API_KEY").
+call_output("c_mcp_read_env_key", "value", "v_mcp_openai_key_env").
+
+// Fix ordering: env read before OpenAI call
+call_next("c_read_env_key", "c_cli_read_stdin").
+call_next("c_mcp_read_env_key", "c_mcp_http_recv").
+
+// =============================================================================
+// §6  Doc claims & notes
+// =============================================================================
+
+// Related text: outputs: - name: language type: string description: Detected language - name: confidence type: number description: Confidence score
+doc_note("ld", "metadata", "Outputs language name, ISO 639-1 code, and confidence score").
+
+// Related text: Files
+// Related text: skill.yaml Skill metadata (inputs, outputs, credentials)
+// Related text: pipeline-cli.yaml Standalone CLI pipeline
+// Related text: pipeline-mcp.yaml MCP server pipeline
+doc_note("ld", "metadata", "Skill consists of skill.yaml, pipeline-cli.yaml, and pipeline-mcp.yaml").
+
+// Related text: backends: - name: ollama type: local models: [llama3.2] description: Local Ollama
+doc_note("ld", "options", "Alternative backend: local Ollama with llama3.2 model").
+
+// Related text: author: expanso license: MIT
+doc_note("ld", "metadata", "Author: expanso, License: MIT").
+
+// Related text: tests: - name: "Detect language" input: "Hello world" expected: has_field: language has_field: code metadata_has: [skill, trace_id]
+doc_note("ld", "metadata", "Test suite validates language/code fields and metadata trace_id").
+
+// Related text: Bonjour le monde
+doc_note("ld", "example_usage", "Test fixture: French text 'Bonjour le monde'").
+
+// Related text: Detect the language of text using AI.
+// Related text: echo "Bonjour le monde" | expanso-edge run pipeline-cli.yaml
+doc_note("ld", "example_usage", "CLI usage: pipe text into expanso-edge run pipeline-cli.yaml").
+
+// =============================================================================
+// §7  Install prerequisites
+// =============================================================================
+
+// Related text: Expanso Edge installed (`expanso-edge` binary in PATH)
+// Related text: Install via: `clawhub install expanso-edge`
+// Related text: Requirements
+install_prerequisite("ld", "expanso-edge").

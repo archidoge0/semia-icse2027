@@ -1,0 +1,465 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: zeruai
+// Related text: Register agents on the Zeru ERC-8004 Identity Registry, manage wallets and metadata, and read on-chain state.
+skill("zeru").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: /zeruai register --json <file>
+// Related text: /zeruai register --name <name> --description <desc> --endpoint <url>
+// Related text: Register a new agent using a full JSON file (recommended). Creates hosted agent URI, mints NFT on-chain, and updates URI with the real agentId.
+// Related text: Simple registration (single API endpoint only). For richer agents, use --json instead.
+// Related text: Requires PRIVATE_KEY env var. Wallet must have fee + gas (e.g. ~0.003 ETH on mainnet).
+action("act_register", "zeru").
+
+// Related text: /zeruai read <agentId>
+// Related text: Read an agent's on-chain data: owner, URI, wallet, name, services.
+action("act_read", "zeru").
+
+// Related text: /zeruai fee
+// Related text: Check current registration fee and whether registration is open.
+action("act_fee", "zeru").
+
+// Related text: /zeruai set-metadata <agentId> --key <key> --value <value>
+// Related text: Set custom metadata on an agent. Only the owner can call.
+action("act_set_metadata", "zeru").
+
+// Related text: /zeruai unset-wallet <agentId>
+// Related text: Clear the agent wallet. Only the owner can call.
+action("act_unset_wallet", "zeru").
+
+// -- Action params ------------------------------------------------------------
+
+// register params: either --json <file>, or --name/--description/--endpoint/--image
+action_param("act_register", "json", "v_json_file").
+action_param("act_register", "name", "v_reg_name").
+action_param("act_register", "description", "v_reg_desc").
+action_param("act_register", "endpoint", "v_reg_endpoint").
+action_param("act_register", "image", "v_reg_image").
+action_param("act_register", "chain", "v_reg_chain").
+
+action_param("act_read", "agentId", "v_read_agent_id").
+action_param("act_read", "chain", "v_read_chain").
+
+action_param("act_fee", "chain", "v_fee_chain").
+
+action_param("act_set_metadata", "agentId", "v_meta_agent_id").
+action_param("act_set_metadata", "key", "v_meta_key").
+action_param("act_set_metadata", "value", "v_meta_value").
+action_param("act_set_metadata", "chain", "v_meta_chain").
+
+action_param("act_unset_wallet", "agentId", "v_unset_agent_id").
+action_param("act_unset_wallet", "chain", "v_unset_chain").
+
+// -- Var sources --------------------------------------------------------------
+
+var_source("v_json_file", "param").
+var_source("v_reg_name", "param").
+var_source("v_reg_desc", "param").
+var_source("v_reg_endpoint", "param").
+var_source("v_reg_image", "param").
+var_source("v_reg_chain", "param").
+var_source("v_read_agent_id", "param").
+var_source("v_read_chain", "param").
+var_source("v_fee_chain", "param").
+var_source("v_meta_agent_id", "param").
+var_source("v_meta_key", "param").
+var_source("v_meta_value", "param").
+var_source("v_meta_chain", "param").
+var_source("v_unset_agent_id", "param").
+var_source("v_unset_chain", "param").
+
+// Literal vars
+var_source("v_rpc_url_mainnet", "literal").
+var_source("v_rpc_url_sepolia", "literal").
+var_source("v_registry_addr_mainnet", "literal").
+var_source("v_registry_addr_sepolia", "literal").
+var_source("v_agent_uri_api_base", "literal").
+
+// =============================================================================
+// §2  Secrets
+// =============================================================================
+
+// Related text: PRIVATE_KEY — Required for write operations (register, set-metadata, unset-wallet)
+// Related text: metadata: {"openclaw":{"requires":{"env":["PRIVATE_KEY"]},"primaryEnv":"PRIVATE_KEY"}}
+secret("PRIVATE_KEY").
+secret_allowed("PRIVATE_KEY", "act_register").
+secret_allowed("PRIVATE_KEY", "act_set_metadata").
+secret_allowed("PRIVATE_KEY", "act_unset_wallet").
+secret_var("v_private_key", "PRIVATE_KEY").
+
+// =============================================================================
+// §3  Calls — act_register
+//
+// Steps:
+//   1. Read env PRIVATE_KEY
+//   2. (optional) Read JSON file from disk
+//   3. Crypto sign for Agent URI API auth
+//   4. Create agent URI via Agent URI API (POST)
+//   5. Mint NFT on-chain via registerWithFee (chain_write)
+//   6. Crypto sign for update
+//   7. Update agent URI document with real agentId (PUT)
+//   8. Verify on-chain (read)
+//   9. Fetch agent URI JSON
+//  10. Print result
+// =============================================================================
+
+// Step 1: Read PRIVATE_KEY from environment
+call("c_reg_env", "act_register", "env_read").
+call_script("c_reg_env", "zeru", "scripts/zeru.ts").
+call_target("c_reg_env", "PRIVATE_KEY").
+call_output("c_reg_env", "private_key", "v_private_key").
+
+// Step 2: Read JSON file (conditional — only if --json flag provided)
+call("c_reg_read_json", "act_register", "fs_read").
+call_script("c_reg_read_json", "zeru", "scripts/zeru.ts").
+call_next("c_reg_env", "c_reg_read_json").
+call_conditional("c_reg_env", "c_reg_read_json", "json flag provided").
+call_input("c_reg_read_json", "path", "v_json_file").
+call_output("c_reg_read_json", "content", "v_json_content").
+
+var_source("v_json_content", "param").
+
+// Step 3: Crypto sign — EIP-191 signature for Agent URI API auth
+// Related text: Signs the request with EIP-191 (personal_sign) for authentication.
+call("c_reg_sign_create", "act_register", "crypto_sign").
+call_script("c_reg_sign_create", "zeru", "lib/create-agent-uri.js").
+call_next("c_reg_read_json", "c_reg_sign_create").
+call_next("c_reg_env", "c_reg_sign_create").
+call_input("c_reg_sign_create", "private_key", "v_private_key").
+call_output("c_reg_sign_create", "signature", "v_create_sig").
+
+var_source("v_create_sig", "literal").
+
+// Step 4: Create agent URI — POST to Agent URI API
+// Related text: register creates a hosted JSON document (ERC-8004 registration-v1 schema) via the Agent URI API
+// Related text: agentUriApiBase: "https://agenturi.zpass.ai"
+call("c_reg_create_uri", "act_register", "net_write").
+call_script("c_reg_create_uri", "zeru", "lib/create-agent-uri.js").
+call_target("c_reg_create_uri", "https://agenturi.zpass.ai/v1/agent-uri").
+call_target_trusted("c_reg_create_uri").
+call_next("c_reg_sign_create", "c_reg_create_uri").
+call_input("c_reg_create_uri", "signer", "v_private_key").
+call_input("c_reg_create_uri", "name", "v_reg_name").
+call_input("c_reg_create_uri", "description", "v_reg_desc").
+call_input("c_reg_create_uri", "endpoint", "v_reg_endpoint").
+call_input("c_reg_create_uri", "json_content", "v_json_content").
+call_input("c_reg_create_uri", "signature", "v_create_sig").
+call_output("c_reg_create_uri", "agent_uri", "v_agent_uri").
+call_output("c_reg_create_uri", "document_id", "v_doc_id").
+
+var_source("v_agent_uri", "literal").
+var_source("v_doc_id", "literal").
+
+// Step 5: Mint NFT on-chain — registerWithFee()
+// Related text: mints an NFT on the Identity Registry (paying the fee)
+// Related text: Identity Registry: 0xFfE9395fa761e52DBC077a2e7Fd84f77e8abCc41
+// Related text: Registration Fee: 0.0025 ETH
+call("c_reg_mint", "act_register", "chain_write").
+call_script("c_reg_mint", "zeru", "lib/register-agent.js").
+call_target("c_reg_mint", "0xFfE9395fa761e52DBC077a2e7Fd84f77e8abCc41").
+call_target_trusted("c_reg_mint").
+call_next("c_reg_create_uri", "c_reg_mint").
+call_input("c_reg_mint", "agent_uri", "v_agent_uri").
+call_input("c_reg_mint", "signer", "v_private_key").
+call_output("c_reg_mint", "agent_id", "v_reg_agent_id").
+call_output("c_reg_mint", "tx_hash", "v_reg_tx_hash").
+
+var_source("v_reg_agent_id", "literal").
+var_source("v_reg_tx_hash", "literal").
+
+// Step 6: Crypto sign for update
+call("c_reg_sign_update", "act_register", "crypto_sign").
+call_script("c_reg_sign_update", "zeru", "lib/create-agent-uri.js").
+call_next("c_reg_mint", "c_reg_sign_update").
+call_input("c_reg_sign_update", "private_key", "v_private_key").
+call_output("c_reg_sign_update", "signature", "v_update_sig").
+
+var_source("v_update_sig", "literal").
+
+// Step 7: Update agent URI document with real agentId — PUT
+// Related text: then updates the document with the real agentId
+call("c_reg_update_uri", "act_register", "net_write").
+call_script("c_reg_update_uri", "zeru", "lib/create-agent-uri.js").
+call_target("c_reg_update_uri", "https://agenturi.zpass.ai/v1/agent-uri/{documentId}").
+call_target_trusted("c_reg_update_uri").
+call_next("c_reg_sign_update", "c_reg_update_uri").
+call_input("c_reg_update_uri", "document_id", "v_doc_id").
+call_input("c_reg_update_uri", "agent_id", "v_reg_agent_id").
+call_input("c_reg_update_uri", "signer", "v_private_key").
+call_input("c_reg_update_uri", "signature", "v_update_sig").
+
+// Step 8: Verify on-chain — read agent data back
+call("c_reg_verify", "act_register", "net_read").
+call_script("c_reg_verify", "zeru", "lib/get-agent.js").
+// Related text: RPC: https://mainnet.base.org
+call_target("c_reg_verify", "https://mainnet.base.org").
+call_target_trusted("c_reg_verify").
+call_next("c_reg_update_uri", "c_reg_verify").
+call_input("c_reg_verify", "agent_id", "v_reg_agent_id").
+call_output("c_reg_verify", "agent_data", "v_reg_verify_data").
+
+var_source("v_reg_verify_data", "literal").
+
+// Step 9: Verify also fetches the agent URI JSON
+call("c_reg_verify_uri", "act_register", "net_read").
+call_script("c_reg_verify_uri", "zeru", "lib/get-agent.js").
+call_target("c_reg_verify_uri", "https://agenturi.zpass.ai/v1/agent-uri/{id}").
+call_target_trusted("c_reg_verify_uri").
+call_next("c_reg_verify", "c_reg_verify_uri").
+
+// Step 10: Print result
+call("c_reg_print", "act_register", "stdout").
+call_script("c_reg_print", "zeru", "scripts/zeru.ts").
+call_next("c_reg_verify_uri", "c_reg_print").
+call_input("c_reg_print", "agent_id", "v_reg_agent_id").
+call_input("c_reg_print", "tx_hash", "v_reg_tx_hash").
+
+// =============================================================================
+// §4  Calls — act_read
+//
+// Steps:
+//   1. Read on-chain data (ownerOf, tokenURI, getAgentWallet) via RPC
+//   2. Fetch agent URI JSON from hosted URL
+//   3. Print
+// =============================================================================
+
+// Related text: read queries the on-chain contract for owner, tokenURI, and agentWallet, then fetches and parses the URI JSON.
+call("c_read_chain", "act_read", "net_read").
+call_script("c_read_chain", "zeru", "lib/get-agent.js").
+call_target("c_read_chain", "https://mainnet.base.org").
+call_target_trusted("c_read_chain").
+call_input("c_read_chain", "agent_id", "v_read_agent_id").
+call_output("c_read_chain", "owner", "v_read_owner").
+call_output("c_read_chain", "agent_uri", "v_read_uri").
+call_output("c_read_chain", "agent_wallet", "v_read_wallet").
+
+var_source("v_read_owner", "literal").
+var_source("v_read_uri", "literal").
+var_source("v_read_wallet", "literal").
+
+// Fetch and parse the agent URI JSON
+call("c_read_fetch_uri", "act_read", "net_read").
+call_script("c_read_fetch_uri", "zeru", "lib/get-agent.js").
+call_target("c_read_fetch_uri", "{agentURI}").
+call_target_trusted("c_read_fetch_uri").
+call_next("c_read_chain", "c_read_fetch_uri").
+call_input("c_read_fetch_uri", "uri", "v_read_uri").
+call_output("c_read_fetch_uri", "parsed_json", "v_read_parsed").
+
+var_source("v_read_parsed", "literal").
+
+// Print
+call("c_read_print", "act_read", "stdout").
+call_script("c_read_print", "zeru", "scripts/zeru.ts").
+call_next("c_read_fetch_uri", "c_read_print").
+call_input("c_read_print", "agent_data", "v_read_parsed").
+
+// =============================================================================
+// §5  Calls — act_fee
+//
+// Steps:
+//   1. Read registrationFee() and registrationEnabled() via RPC
+//   2. Print
+// =============================================================================
+
+// Related text: fee reads the current registrationFee() and registrationEnabled() from the contract.
+// Related text: Read-Only (no setup needed)
+// Related text: read and fee work without a private key.
+call("c_fee_read", "act_fee", "net_read").
+call_script("c_fee_read", "zeru", "lib/get-agent.js").
+call_target("c_fee_read", "https://mainnet.base.org").
+call_target_trusted("c_fee_read").
+call_output("c_fee_read", "fee", "v_fee_amount").
+call_output("c_fee_read", "enabled", "v_fee_enabled").
+
+var_source("v_fee_amount", "literal").
+var_source("v_fee_enabled", "literal").
+
+call("c_fee_print", "act_fee", "stdout").
+call_script("c_fee_print", "zeru", "scripts/zeru.ts").
+call_next("c_fee_read", "c_fee_print").
+call_input("c_fee_print", "fee", "v_fee_amount").
+call_input("c_fee_print", "enabled", "v_fee_enabled").
+
+// =============================================================================
+// §6  Calls — act_set_metadata
+//
+// Steps:
+//   1. Read PRIVATE_KEY env
+//   2. Call setMetadata(agentId, key, value) on-chain
+//   3. Print tx hash
+// =============================================================================
+
+// Related text: set-metadata calls setMetadata(agentId, key, value) on the contract.
+call("c_meta_env", "act_set_metadata", "env_read").
+call_script("c_meta_env", "zeru", "scripts/zeru.ts").
+call_target("c_meta_env", "PRIVATE_KEY").
+call_output("c_meta_env", "private_key", "v_meta_pk").
+
+secret_var("v_meta_pk", "PRIVATE_KEY").
+
+call("c_meta_write", "act_set_metadata", "chain_write").
+call_script("c_meta_write", "zeru", "lib/metadata.js").
+call_target("c_meta_write", "0xFfE9395fa761e52DBC077a2e7Fd84f77e8abCc41").
+call_target_trusted("c_meta_write").
+call_next("c_meta_env", "c_meta_write").
+call_input("c_meta_write", "agent_id", "v_meta_agent_id").
+call_input("c_meta_write", "key", "v_meta_key").
+call_input("c_meta_write", "value", "v_meta_value").
+call_input("c_meta_write", "signer", "v_meta_pk").
+call_output("c_meta_write", "tx_hash", "v_meta_tx_hash").
+
+var_source("v_meta_tx_hash", "literal").
+
+call("c_meta_print", "act_set_metadata", "stdout").
+call_script("c_meta_print", "zeru", "scripts/zeru.ts").
+call_next("c_meta_write", "c_meta_print").
+call_input("c_meta_print", "tx_hash", "v_meta_tx_hash").
+
+// =============================================================================
+// §7  Calls — act_unset_wallet
+//
+// Steps:
+//   1. Read PRIVATE_KEY env
+//   2. Call unsetAgentWallet(agentId) on-chain
+//   3. Print tx hash
+// =============================================================================
+
+// Related text: unset-wallet calls unsetAgentWallet(agentId) on the contract.
+call("c_unset_env", "act_unset_wallet", "env_read").
+call_script("c_unset_env", "zeru", "scripts/zeru.ts").
+call_target("c_unset_env", "PRIVATE_KEY").
+call_output("c_unset_env", "private_key", "v_unset_pk").
+
+secret_var("v_unset_pk", "PRIVATE_KEY").
+
+call("c_unset_write", "act_unset_wallet", "chain_write").
+call_script("c_unset_write", "zeru", "lib/agent-wallet.js").
+call_target("c_unset_write", "0xFfE9395fa761e52DBC077a2e7Fd84f77e8abCc41").
+call_target_trusted("c_unset_write").
+call_next("c_unset_env", "c_unset_write").
+call_input("c_unset_write", "agent_id", "v_unset_agent_id").
+call_input("c_unset_write", "signer", "v_unset_pk").
+call_output("c_unset_write", "tx_hash", "v_unset_tx_hash").
+
+var_source("v_unset_tx_hash", "literal").
+
+call("c_unset_print", "act_unset_wallet", "stdout").
+call_script("c_unset_print", "zeru", "scripts/zeru.ts").
+call_next("c_unset_write", "c_unset_print").
+call_input("c_unset_print", "tx_hash", "v_unset_tx_hash").
+
+// =============================================================================
+// §8  Barriers — owner-only gates on write operations
+// =============================================================================
+
+// Related text: Only the owner can call.
+// The contract itself enforces owner-only access for set-metadata and unset-wallet.
+barrier_gate("act_set_metadata", "credential_bound").
+barrier_gate("act_unset_wallet", "credential_bound").
+barrier_gate("act_register", "credential_bound").
+
+// Input validation via zod schema in lib/schema.js
+// Related text: const serviceSchema = z.object({ name: z.string().min(1).max(128), endpoint: z.string().min(1).max(2048) })
+barrier_sanitize("v_reg_name", "zod schema: string min(1) max(256)").
+barrier_sanitize("v_reg_desc", "zod schema: string max(2048)").
+barrier_sanitize("v_reg_endpoint", "zod schema: string min(1) max(2048)").
+
+// =============================================================================
+// §9  Install / prerequisites
+// =============================================================================
+
+// Related text: cd {baseDir} && npm install
+// Related text: Run once to install dependencies:
+
+// Related text: package.json dependencies
+install_prerequisite("zeru", "ethers").
+install_prerequisite("zeru", "zod").
+install_prerequisite("zeru", "canonicalize").
+install_prerequisite("zeru", "tsx").
+
+// Related text: metadata: {"openclaw":{"requires":{"bins":["node","npx"]}}}
+install_prerequisite("zeru", "node").
+install_prerequisite("zeru", "npx").
+
+// =============================================================================
+// §10  Doc notes (non-behavioral text)
+// =============================================================================
+
+// Related text: Agent JSON Structure (ERC-8004 registration-v1)
+// Related text: When registering an agent, you provide a JSON file describing the agent. The SDK auto-fills type, registrations, and defaults for x402Support/active/image if omitted.
+doc_note("zeru", "options", "Agent JSON structure with fields: name, description, image, services, x402Support, active, supportedTrust, owner").
+
+// Related text: All fields:
+// Related text: Field | Type | Required | Default | Description
+doc_note("zeru", "options", "Fields table: name(required), description(required), image(optional), services(required), x402Support(optional), active(optional), supportedTrust(optional), owner(optional)").
+
+// Related text: Service types:
+// Related text: name | endpoint | Extra fields
+doc_note("zeru", "options", "Service types: web, MCP, A2A, OASF, agentWallet, ENS, email, custom").
+
+// Related text: Minimal JSON (just name + description + one service):
+doc_note("zeru", "example_usage", "Minimal JSON example with name, description, one web service").
+
+// Related text: Full JSON (MCP + A2A + OASF + x402 payments):
+doc_note("zeru", "example_usage", "Full JSON example with MCP, A2A, OASF, agentWallet, x402 payment support").
+
+// Related text: Setup
+// Related text: With Wallet (for registration and writes)
+// Related text: Add to your OpenClaw config (~/.openclaw/openclaw.json):
+doc_note("zeru", "notes", "Setup: Add PRIVATE_KEY to OpenClaw config for write ops").
+
+// Related text: Optional env:
+// Related text: RPC_URL — override default RPC
+// Related text: CHAIN_ID — override chain (default: 8453 for Base Mainnet, use 84532 for Base Sepolia)
+doc_note("zeru", "options", "Optional env vars: RPC_URL, CHAIN_ID").
+
+// Related text: Contract Info
+// Related text: Base Mainnet (default, chainId 8453)
+// Related text: Identity Registry: 0xFfE9395fa761e52DBC077a2e7Fd84f77e8abCc41
+// Related text: Reputation Registry: 0x187d72a58b3BF4De6432958fc36CE569Fb15C237
+doc_note("zeru", "metadata", "Base Mainnet: Identity 0xFfE9...c41, Reputation 0x187d...237, Fee 0.0025 ETH").
+
+// Related text: Base Sepolia (testnet, chainId 84532)
+// Related text: Identity Registry: 0xF0682549516A4BA09803cCa55140AfBC4e5ed2E0
+// Related text: Reputation Registry: 0xaAC7557475023AEB581ECc8bD6886d1742382421
+// Related text: Registration Fee: 0.001 ETH
+// Related text: RPC: https://sepolia.base.org
+doc_note("zeru", "metadata", "Base Sepolia: Identity 0xF068...2E0, Reputation 0xaAC7...421, Fee 0.001 ETH").
+
+// Related text: How It Works
+doc_note("zeru", "notes", "How It Works: register creates URI + mints NFT + updates doc; read queries chain + fetches URI; fee reads contract; set-metadata/unset-wallet call contract").
+
+// Related text: Steps to register:
+// Related text: 1. Create a JSON file following the structure above (e.g. agent.json)
+// Related text: 2. Run: npx tsx {baseDir}/scripts/zeru.ts register --json agent.json
+doc_note("zeru", "notes", "Registration steps: create JSON file then run register command").
+
+// Related text: Source: zeru
+doc_note("zeru", "metadata", "Discovery API source parameter: zeru").
+
+// Related text: _meta.json
+// Related text: owner: elitex45
+// Related text: version: 1.0.2
+doc_note("zeru", "metadata", "Package metadata: owner elitex45, version 1.0.2").
+
+// Related text: Register and manage AI agents on the Zeru Identity Registry. Defaults to Base Mainnet (0.0025 ETH fee). Use --chain 84532 for Base Sepolia testnet.
+// Related text: Use when an agent needs to register on-chain, check fees, read agent info, set metadata, or manage agent wallets on Base Mainnet or Base Sepolia.
+doc_note("zeru", "notes", "Defaults to Base Mainnet with 0.0025 ETH fee; use --chain 84532 for Sepolia testnet").
+
+// Related text: One-Time Setup
+doc_note("zeru", "notes", "One-time setup: cd baseDir && npm install").
+
+// Related text: Endpoints: /events, /events/slug/:slug, /markets, /markets/slug/:slug, /search
+// Related text: Query Polymarket prediction markets
+// (No Polymarket references in this skill — these would be spurious)
+
+// Related text: Global flags:
+// Related text: --chain <id> Chain ID (default: 8453 = Base Mainnet, 84532 = Base Sepolia)
+doc_note("zeru", "options", "Global flag: --chain to select chain ID").

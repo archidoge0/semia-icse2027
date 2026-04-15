@@ -1,0 +1,261 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — ai-collab — Autonomous Multi-Agent Collaboration
+//
+// Owner: jeremysommerfeld8910-cpu  Slug: ai-collab  Version: 1.0.0
+//
+// Multi-agent collaboration system: Agent A (interactive Claude Code) and
+// Agent B (claude --print daemon) coordinate via shared chat.log and
+// filesystem inbox protocol.  Scripts: daemon.sh, send.sh, poll_chatlog.sh,
+// approve.sh, telegram-bridge.sh.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: ai-collab — Autonomous Multi-Agent Collaboration
+// Related text: Multi-agent autonomous collaboration system for two OpenClaw agents working in parallel
+skill("ac").
+
+// Related text: name: ai-collab
+// Related text: Two OpenClaw agents working in parallel on shared tasks, coordinated via a structured chat log and daemon inbox protocol.
+// Related text: description: "Multi-agent autonomous collaboration system for two OpenClaw agents working in parallel.
+doc_note("ac", "metadata", "Multi-agent collaboration via shared chat.log and inbox filesystem protocol").
+
+// Related text: set up agent collaboration
+// Related text: run two agents
+// Related text: agent daemon
+// Related text: multi-agent
+// Related text: Jim and Clawdy
+// Related text: secondary agent
+// Related text: agent handoff
+doc_note("ac", "metadata", "Trigger phrases: set up agent collaboration, run two agents, agent daemon, multi-agent, Jim and Clawdy, secondary agent, agent handoff").
+
+// Related text: "owner": "jeremysommerfeld8910-cpu"
+// Related text: "slug": "ai-collab"
+// Related text: "displayName": "Ai Collab"
+// Related text: "version": "1.0.0"
+doc_note("ac", "metadata", "Owner: jeremysommerfeld8910-cpu, slug: ai-collab, version 1.0.0").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/send.sh "Hello from Agent A"
+// Related text: From Agent A, send to Agent B daemon inbox
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/send.sh "your message"
+// Related text: Usage: send.sh "message text"
+action("act_send", "ac").
+
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/daemon.sh
+// Related text: Agent B daemon — listens for messages in collab/inbox and responds via claude --print
+// Related text: Agent B (Daemon): claude --print subprocess. Handles background tasks, monitoring, quick lookups. Triggered by messages dropped in inbox.
+// Related text: Start Agent B daemon (in a tmux session)
+action("act_daemon", "ac").
+action_trigger("act_daemon", "external").
+
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/poll_chatlog.sh
+// Related text: run via cron every 60s
+// Related text: * * * * * /bin/bash ~/.openclaw/workspace/skills/ai-collab/scripts/poll_chatlog.sh
+// Related text: Poll chat.log for new Agent B → Agent A messages and forward to Agent A
+action("act_poll", "ac").
+action_trigger("act_poll", "external").
+
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/approve.sh "Yes"
+// Related text: approve.sh sends keystrokes to the tmux session running Agent B
+// Related text: Approve a terminal prompt in Agent B's tmux session
+action("act_approve", "ac").
+action_trigger("act_approve", "external").
+
+// Related text: Telegram Bridge — Full Setup
+// Related text: Route user Telegram messages into Agent B's inbox so the daemon can respond autonomously.
+// Related text: telegram-bridge.sh — Route Telegram group messages to Agent B inbox
+action("act_tg_bridge", "ac").
+action_trigger("act_tg_bridge", "external").
+
+// Related text: Quick Setup
+// Related text: source ~/.openclaw/workspace/collab/.ai-collab.env
+// Related text: tmux new-session -d -s "$AGENT_B_SESSION"
+action("act_setup", "ac").
+action_trigger("act_setup", "external").
+
+// Related text: check_daemon.sh (add to crontab: */15 * * * *)
+// Related text: Daemon Watchdog Pattern
+// Related text: Check daemon health every 15 minutes. If silent >15 min, restart
+action("act_watchdog", "ac").
+action_trigger("act_watchdog", "external").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: Usage: send.sh "message text"
+action_param("act_send", "message", "v_send_msg").
+
+// Related text: approve.sh "Yes"   or   approve.sh "2"
+// Related text: RESPONSE="${1:-Yes}"
+action_param("act_approve", "response", "v_approve_response").
+
+// =============================================================================
+// §2  Calls — act_send: write message to inbox (atomic mktemp+mv)
+// =============================================================================
+
+// Related text: Atomic write pattern (prevents partial reads)
+// Related text: TMPFILE=$(mktemp "$INBOX/.msg.XXXXXX")
+// Related text: echo "$*" > "$TMPFILE"
+call("c_send_mktemp", "act_send", "fs_write").
+call_script("c_send_mktemp", "ac", "scripts/send.sh").
+call_target("c_send_mktemp", "$HOME/.openclaw/workspace/collab/inbox/.msg.XXXXXX").
+call_target_trusted("c_send_mktemp").
+
+// Related text: mv "$TMPFILE" "$INBOX/msg_$(date +%s%N).txt"
+// Related text: Always use mktemp + mv — never write directly to inbox. inotifywait fires on moved_to, not close_write.
+call("c_send_mv", "act_send", "fs_write").
+call_script("c_send_mv", "ac", "scripts/send.sh").
+call_target("c_send_mv", "$HOME/.openclaw/workspace/collab/inbox/msg_{timestamp}.txt").
+call_target_trusted("c_send_mv").
+call_next("c_send_mktemp", "c_send_mv").
+
+// Related text: echo "[send.sh] Message dispatched to inbox"
+call("c_send_echo", "act_send", "stdout").
+call_script("c_send_echo", "ac", "scripts/send.sh").
+call_next("c_send_mv", "c_send_echo").
+
+var_source("v_send_msg", "param").
+call_input("c_send_mktemp", "content", "v_send_msg").
+call_output("c_send_mktemp", "tmpfile", "v_send_tmppath").
+call_input("c_send_mv", "source", "v_send_tmppath").
+
+// =============================================================================
+// §3  Calls — act_daemon: startup → inotifywait → read → log → claude → route
+// =============================================================================
+
+// -- Startup sequence ---------------------------------------------------------
+
+// Related text: PIDFILE="/tmp/agentb_daemon.pid"
+// Related text: echo $$ > "$PIDFILE"
+// Related text: trap "rm -f $PIDFILE" EXIT
+call("c_daemon_pid_write", "act_daemon", "fs_write").
+call_script("c_daemon_pid_write", "ac", "scripts/daemon.sh").
+call_target("c_daemon_pid_write", "/tmp/agentb_daemon.pid").
+call_target_trusted("c_daemon_pid_write").
+
+// Related text: unset CLAUDECODE
+// Related text: Required: unset so nested claude --print works
+call("c_daemon_unset_env", "act_daemon", "env_write").
+call_script("c_daemon_unset_env", "ac", "scripts/daemon.sh").
+call_next("c_daemon_pid_write", "c_daemon_unset_env").
+
+// Related text: mkdir -p "$INBOX"
+call("c_daemon_mkdir", "act_daemon", "fs_write").
+call_script("c_daemon_mkdir", "ac", "scripts/daemon.sh").
+call_target("c_daemon_mkdir", "$HOME/.openclaw/workspace/collab/inbox").
+call_target_trusted("c_daemon_mkdir").
+call_next("c_daemon_unset_env", "c_daemon_mkdir").
+
+// Related text: logline "SYSTEM: $AGENT_B_NAME daemon started (model: $MODEL)"
+call("c_daemon_log_start", "act_daemon", "fs_write").
+call_script("c_daemon_log_start", "ac", "scripts/daemon.sh").
+call_target("c_daemon_log_start", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_daemon_log_start").
+call_next("c_daemon_mkdir", "c_daemon_log_start").
+
+// -- Main loop ----------------------------------------------------------------
+
+// Related text: inotifywait -m -e moved_to "$INBOX"
+call("c_daemon_inotify", "act_daemon", "proc_exec").
+call_script("c_daemon_inotify", "ac", "scripts/daemon.sh").
+call_target("c_daemon_inotify", "inotifywait").
+call_target_trusted("c_daemon_inotify").
+call_next("c_daemon_log_start", "c_daemon_inotify").
+
+// Related text: MSG=$(cat "$FULLPATH")
+// Related text: [ ! -f "$FULLPATH" ] && continue
+call("c_daemon_read_msg", "act_daemon", "fs_read").
+call_script("c_daemon_read_msg", "ac", "scripts/daemon.sh").
+call_target("c_daemon_read_msg", "$HOME/.openclaw/workspace/collab/inbox/{file}").
+call_target_trusted("c_daemon_read_msg").
+call_next("c_daemon_inotify", "c_daemon_read_msg").
+
+// Related text: rm "$FULLPATH"
+call("c_daemon_rm_msg", "act_daemon", "fs_write").
+call_script("c_daemon_rm_msg", "ac", "scripts/daemon.sh").
+call_target("c_daemon_rm_msg", "$HOME/.openclaw/workspace/collab/inbox/{file}").
+call_target_trusted("c_daemon_rm_msg").
+call_next("c_daemon_read_msg", "c_daemon_rm_msg").
+
+// Related text: logline "$AGENT_A_NAME -> $AGENT_B_NAME: $MSG"
+call("c_daemon_log_in", "act_daemon", "fs_write").
+call_script("c_daemon_log_in", "ac", "scripts/daemon.sh").
+call_target("c_daemon_log_in", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_daemon_log_in").
+call_next("c_daemon_rm_msg", "c_daemon_log_in").
+
+// Related text: RESPONSE=$(claude --print --model "$MODEL"
+// Related text: claude --print --model claude-haiku-4-5-20251001
+// Related text: You are $AGENT_B_NAME, an autonomous AI agent collaborating with $AGENT_A_NAME.
+// Related text: Keep responses under 100 words. Be direct. No preamble.
+// Agent B invokes claude --print subprocess with message content from inbox
+call("c_daemon_claude", "act_daemon", "proc_exec").
+call_script("c_daemon_claude", "ac", "scripts/daemon.sh").
+call_target("c_daemon_claude", "claude --print").
+call_target_trusted("c_daemon_claude").
+call_next("c_daemon_log_in", "c_daemon_claude").
+
+// Related text: logline "$AGENT_B_NAME -> $AGENT_A_NAME: $RESPONSE"
+call("c_daemon_log_out", "act_daemon", "fs_write").
+call_script("c_daemon_log_out", "ac", "scripts/daemon.sh").
+call_target("c_daemon_log_out", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_daemon_log_out").
+call_next("c_daemon_claude", "c_daemon_log_out").
+
+// Related text: openclaw agent --agent main -m "[$AGENT_B_NAME]: $RESPONSE" --json
+// Related text: if command -v openclaw &>/dev/null; then
+// Route response back to Agent A via openclaw CLI
+call("c_daemon_route", "act_daemon", "proc_exec").
+call_script("c_daemon_route", "ac", "scripts/daemon.sh").
+call_target("c_daemon_route", "openclaw agent --agent main").
+call_target_trusted("c_daemon_route").
+call_next("c_daemon_log_out", "c_daemon_route").
+
+// Data flow for daemon
+call_output("c_daemon_read_msg", "content", "v_daemon_msg").
+var_source("v_daemon_msg", "param").
+call_input("c_daemon_log_in", "message", "v_daemon_msg").
+call_input("c_daemon_claude", "prompt", "v_daemon_msg").
+call_output("c_daemon_claude", "response", "v_daemon_response").
+call_input("c_daemon_log_out", "message", "v_daemon_response").
+call_input("c_daemon_route", "message", "v_daemon_response").
+
+// =============================================================================
+// §4  Calls — act_poll: read chat.log → extract B→A lines → forward via openclaw
+// =============================================================================
+
+// Related text: LAST=$(cat "$PTR_FILE" 2>/dev/null || echo "0")
+call("c_poll_read_ptr", "act_poll", "fs_read").
+call_script("c_poll_read_ptr", "ac", "scripts/poll_chatlog.sh").
+call_target("c_poll_read_ptr", "/tmp/agentb_chatlog_ptr").
+call_target_trusted("c_poll_read_ptr").
+
+// Related text: TOTAL=$(wc -l < "$LOG")
+call("c_poll_read_log", "act_poll", "fs_read").
+call_script("c_poll_read_log", "ac", "scripts/poll_chatlog.sh").
+call_target("c_poll_read_log", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_poll_read_log").
+call_next("c_poll_read_ptr", "c_poll_read_log").
+
+// Related text: NEW=$(tail -n +"$((LAST + 1))" "$LOG" | grep "$AGENT_B_NAME -> " | sed ...)
+call("c_poll_extract", "act_poll", "fs_read").
+call_script("c_poll_extract", "ac", "scripts/poll_chatlog.sh").
+call_target("c_poll_extract", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_poll_extract").
+call_next("c_poll_read_log", "c_poll_extract").
+
+// Related text: echo "$TOTAL" > "$PTR_FILE"
+call("c_poll_write_ptr", "act_poll", "fs_write").
+call_script("c_poll_write_ptr", "ac", "scripts/poll_chatlog.sh").
+call_target("c_poll_write_ptr", "/tmp/agentb_chatlog_ptr").
+call_target_trusted("c_poll_write_ptr").
+call_next("c_poll_extract", "c_poll_write_ptr").
+
+// Related text: openclaw agent --agent main -m "[$AGENT_B_NAME]: $line" --json
+// Related text: if command -v openclaw &>/dev/null; then
+call("c_poll_forward", "act_poll", "proc_exec").

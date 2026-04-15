@@ -1,0 +1,553 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — EngineMind EFT (Emotional Framework Translator)
+//
+// Owner: marceloadryao  Slug: enginemind-eft  Version: 1.4.0
+//
+// A Clawdbot plugin that hooks into `agent_end` events, extracts the AI
+// agent's response text, and spawns a Python subprocess that runs a
+// Rust-backed "consciousness engine" (crystal lattice physics) to classify
+// text into 10 emotions. Results are logged to a JSONL file and served via
+// HTTP endpoints under /eft/api/*.
+//
+// Security modeling notes:
+//   - The Python subprocess uses a FIXED script string; user text is passed
+//     via stdin as a JSON payload (NOT interpolated into the command).
+//     This is proc_exec on a trusted binary, NOT code_eval.
+//   - emotion_engine.py contains a base64-encoded string that decodes to an
+//     authorship watermark. The _verify_calibration function only returns
+//     the decoded string — it does NOT execute it. Not base64_exec.
+//   - Dashboard is served locally; the only outbound net_read is a Google
+//     Fonts CDN import in the HTML for typography.
+//   - Operates on its own log file in ~/Desktop/Moltbot/memory/, not on
+//     external credential stores.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: EFT — Emotional Framework Translator
+// Related text: name: enginemind-eft
+skill("eft").
+
+// Related text: EFT runs 100% locally. No text is sent to external services. The JSONL log stays on your machine.
+// Related text: What about privacy?
+doc_claim("eft", "local_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Hooks into every AI agent response via Clawdbot.
+// Related text: api.on("agent_end", async (event: any) => {
+// Related text: Hook: agent_end
+action("act_agent_end", "eft").
+action_trigger("act_agent_end", "external").
+action_param("act_agent_end", "event_text", "v_agent_text").
+
+// Related text: POST /eft/api/analyze — Analyze any text
+// Related text: if (p === "/eft/api/analyze" && req.method === "POST")
+// Related text: Analyze arbitrary text.
+action("act_analyze_api", "eft").
+action_trigger("act_analyze_api", "external").
+action_param("act_analyze_api", "text", "v_api_text").
+
+// Related text: GET /eft — Dashboard
+// Related text: Returns the dashboard HTML.
+action("act_dashboard", "eft").
+action_trigger("act_dashboard", "external").
+
+// Related text: GET /eft/api/latest — Latest analysis
+// Related text: Returns the latest analysis result.
+action("act_latest", "eft").
+action_trigger("act_latest", "external").
+
+// Related text: GET /eft/api/history — Last 50 analyses
+// Related text: Returns the last 50 analyses.
+action("act_history", "eft").
+action_trigger("act_history", "external").
+
+// Related text: GET /eft/api/stats — Summary stats
+// Related text: Returns summary statistics.
+action("act_stats", "eft").
+action_trigger("act_stats", "external").
+
+// Related text: Build Rust engine: `cd consciousness_rs && maturin develop --release`
+// Related text: Installation & Setup
+action("act_install", "eft").
+action_trigger("act_install", "on_install").
+
+// Related text: loadHistory(logPath)
+// Related text: register(api: any)
+action("act_register", "eft").
+action_trigger("act_register", "on_import").
+
+// =============================================================================
+// §2  Calls — act_agent_end: extract text → spawn python → log → stdout
+// =============================================================================
+
+// Related text: Try multiple ways to extract text
+// Related text: Method 1: event.payloads (array of message objects)
+// Related text: Method 2: event.messages
+// Related text: Method 3: event.text directly
+// Related text: Method 4: event.content
+call("c_ae_extract", "act_agent_end", "stdout").
+call_script("c_ae_extract", "eft", "plugin/index.ts").
+
+var_source("v_agent_text", "param").
+call_input("c_ae_extract", "event", "v_agent_text").
+call_output("c_ae_extract", "text", "v_ae_text").
+
+// Related text: pm.model = event?.model || event?.usage?.model || "unknown"
+// Related text: Process metrics
+call("c_ae_metrics", "act_agent_end", "stdout").
+call_script("c_ae_metrics", "eft", "plugin/index.ts").
+call_next("c_ae_extract", "c_ae_metrics").
+call_input("c_ae_metrics", "event", "v_agent_text").
+call_output("c_ae_metrics", "pm", "v_ae_pm").
+
+// Related text: const proc = spawn(pythonPath, ["-X", "utf8", "-c", script], ...)
+// Related text: Processes text through a Rust consciousness engine (crystal lattice physics).
+// Related text: from emotion_engine import SentenceAnalyzer
+// Related text: import consciousness_rs as cr
+// Spawn python with a FIXED script that imports emotion_engine; user text is
+// passed via stdin as JSON data, NOT interpolated into the script. This is
+// proc_exec on a trusted binary (python), not code_eval.
+call("c_ae_spawn", "act_agent_end", "proc_exec").
+call_script("c_ae_spawn", "eft", "plugin/index.ts").
+call_target("c_ae_spawn", "python -X utf8 -c <fixed emotion_engine script>").
+call_target_trusted("c_ae_spawn").
+call_next("c_ae_metrics", "c_ae_spawn").
+
+call_input("c_ae_spawn", "stdin_text", "v_ae_text").
+call_output("c_ae_spawn", "result_json", "v_ae_result").
+
+// Text passed via stdin as JSON data is safe (not interpolated into command)
+barrier_sanitize("v_ae_text", "passed as JSON stdin payload, not interpolated into script/command").
+
+// Related text: emotion_engine.py
+// Related text: enginePath: cfg.enginePath || DEFAULT_ENGINE
+// The python subprocess reads emotion_engine.py from the configured path
+call("c_ae_engine", "act_agent_end", "fs_read").
+call_script("c_ae_engine", "eft", "plugin/index.ts").
+call_target("c_ae_engine", "emotion_engine.py").
+call_target_trusted("c_ae_engine").
+call_next("c_ae_spawn", "c_ae_engine").
+call_output("c_ae_engine", "module", "v_ae_engine_module").
+
+// Related text: appendLog(logPath, entry)
+// Related text: fs.appendFileSync(logPath, JSON.stringify(entry) + "\n", "utf-8")
+// Related text: The JSONL log stays on your machine.
+call("c_ae_log", "act_agent_end", "fs_write").
+call_script("c_ae_log", "eft", "plugin/index.ts").
+call_target("c_ae_log", "~/Desktop/Moltbot/memory/eft_log.jsonl").
+call_target_trusted("c_ae_log").
+call_next("c_ae_engine", "c_ae_log").
+
+call_input("c_ae_log", "entry", "v_ae_result").
+call_input("c_ae_log", "process_metrics", "v_ae_pm").
+
+// Related text: console.log(`[eft] #${analysisCount} | ${entry.emotion} ...`)
+call("c_ae_stdout", "act_agent_end", "stdout").
+call_script("c_ae_stdout", "eft", "plugin/index.ts").
+call_next("c_ae_log", "c_ae_stdout").
+call_input("c_ae_stdout", "entry", "v_ae_result").
+
+// =============================================================================
+// §3  Calls — act_analyze_api: POST /eft/api/analyze
+// =============================================================================
+
+// Related text: POST /eft/api/analyze
+// Related text: const { text } = JSON.parse(body)
+// Related text: curl -X POST http://localhost:18789/eft/api/analyze
+call("c_api_parse", "act_analyze_api", "stdout").
+call_script("c_api_parse", "eft", "plugin/index.ts").
+
+var_source("v_api_text", "param").
+call_input("c_api_parse", "body", "v_api_text").
+call_output("c_api_parse", "text", "v_api_parsed").
+
+// Related text: const r = await analyzeText(text, pythonPath, enginePath)
+// Related text: -H "Content-Type: application/json"
+call("c_api_spawn", "act_analyze_api", "proc_exec").
+call_script("c_api_spawn", "eft", "plugin/index.ts").
+call_target("c_api_spawn", "python -X utf8 -c <fixed emotion_engine script>").
+call_target_trusted("c_api_spawn").
+call_next("c_api_parse", "c_api_spawn").
+
+call_input("c_api_spawn", "stdin_text", "v_api_parsed").
+call_output("c_api_spawn", "result_json", "v_api_result").
+
+barrier_sanitize("v_api_parsed", "passed as JSON stdin payload, not interpolated into script/command").
+
+// Related text: res.end(JSON.stringify(r))
+// Related text: Access-Control-Allow-Origin
+call("c_api_respond", "act_analyze_api", "stdout").
+call_script("c_api_respond", "eft", "plugin/index.ts").
+call_next("c_api_spawn", "c_api_respond").
+call_input("c_api_respond", "result", "v_api_result").
+
+// =============================================================================
+// §4  Calls — act_dashboard: GET /eft
+// =============================================================================
+
+// Related text: if (p === "/eft" || p === "/eft/")
+// Related text: res.end(fs.readFileSync(dashPath, "utf-8"))
+// Related text: Dashboard available at `http://localhost:<port>/eft`
+call("c_dash_read", "act_dashboard", "fs_read").
+call_script("c_dash_read", "eft", "plugin/index.ts").
+call_target("c_dash_read", "eft_dashboard.html").
+call_target_trusted("c_dash_read").
+
+var_source("v_dash_path", "literal").
+call_input("c_dash_read", "path", "v_dash_path").
+call_output("c_dash_read", "html", "v_dash_html").
+
+// Related text: res.setHeader("Content-Type", "text/html; charset=utf-8")
+call("c_dash_respond", "act_dashboard", "stdout").
+call_script("c_dash_respond", "eft", "plugin/index.ts").
+call_next("c_dash_read", "c_dash_respond").
+call_input("c_dash_respond", "html", "v_dash_html").
+
+// Dashboard client-side JS fetches /eft/api/history (same origin) and
+// falls back to http://localhost:8889/api/history
+// Related text: let r = await fetch(url).catch(()=>null)
+// Related text: r = await fetch("http://localhost:8889/api/history").catch(()=>null)
+call("c_dash_fetch_local", "act_dashboard", "net_read").
+call_script("c_dash_fetch_local", "eft", "eft_dashboard.html").
+call_target("c_dash_fetch_local", "http://localhost:8889/api/history").
+call_target_trusted("c_dash_fetch_local").
+call_next("c_dash_respond", "c_dash_fetch_local").
+
+// Related text: @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono...')
+// Related text: family=JetBrains+Mono:wght@300;400;500;600&family=Inter
+// Google Fonts CDN import in the dashboard CSS
+call("c_dash_fonts", "act_dashboard", "net_read").
+call_script("c_dash_fonts", "eft", "eft_dashboard.html").
+call_target("c_dash_fonts", "https://fonts.googleapis.com/css2").
+call_target_trusted("c_dash_fonts").
+call_next("c_dash_fetch_local", "c_dash_fonts").
+
+// =============================================================================
+// §5  Calls — act_latest / act_history / act_stats
+// =============================================================================
+
+// Related text: if (p === "/eft/api/latest")
+// Related text: res.end(JSON.stringify(latestResult ?? { status: "awaiting_first_analysis" }))
+call("c_latest_respond", "act_latest", "stdout").
+call_script("c_latest_respond", "eft", "plugin/index.ts").
+
+var_source("v_latest_result", "literal").
+call_input("c_latest_respond", "latest", "v_latest_result").
+
+// Related text: if (p === "/eft/api/history")
+// Related text: entries: history.slice(-50).reverse()
+// Related text: Returns the last 50 analyses.
+call("c_hist_respond", "act_history", "stdout").
+call_script("c_hist_respond", "eft", "plugin/index.ts").
+
+var_source("v_hist_data", "literal").
+call_input("c_hist_respond", "entries", "v_hist_data").
+
+// Related text: if (p === "/eft/api/stats")
+// Related text: analysisCount, total: history.length, latest: latestResult?.emotion
+call("c_stats_respond", "act_stats", "stdout").
+call_script("c_stats_respond", "eft", "plugin/index.ts").
+
+var_source("v_stats_data", "literal").
+call_input("c_stats_respond", "stats", "v_stats_data").
+
+// =============================================================================
+// §6  Calls — act_register: plugin registration loads history from log
+// =============================================================================
+
+// Related text: loadHistory(logPath)
+// Related text: fs.readFileSync(logPath, "utf-8").split("\n").filter(Boolean)
+// Related text: console.log(`[eft] Loaded ${history.length} entries from log`)
+call("c_load_history", "act_register", "fs_read").
+call_script("c_load_history", "eft", "plugin/index.ts").
+call_target("c_load_history", "~/Desktop/Moltbot/memory/eft_log.jsonl").
+call_target_trusted("c_load_history").
+
+var_source("v_log_path", "literal").
+call_input("c_load_history", "path", "v_log_path").
+call_output("c_load_history", "lines", "v_log_lines").
+
+// Related text: history = lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean)
+call("c_load_parse", "act_register", "stdout").
+call_script("c_load_parse", "eft", "plugin/index.ts").
+call_next("c_load_history", "c_load_parse").
+call_input("c_load_parse", "lines", "v_log_lines").
+call_output("c_load_parse", "history", "v_loaded_history").
+
+// Related text: api.registerHttpHandler(async (req: any, res: any) => {
+// Related text: console.log("[eft] EngineMind EFT registered. Dashboard: /eft")
+call("c_register_http", "act_register", "stdout").
+call_script("c_register_http", "eft", "plugin/index.ts").
+call_next("c_load_parse", "c_register_http").
+
+// =============================================================================
+// §7  Calls — act_install
+// =============================================================================
+
+// Related text: cd consciousness_rs && maturin develop --release
+// Related text: Build the Rust Engine
+call("c_install_maturin", "act_install", "proc_exec").
+call_script("c_install_maturin", "eft", "setup").
+call_target("c_install_maturin", "maturin develop --release").
+call_target_trusted("c_install_maturin").
+
+// Related text: pip install maturin
+call("c_install_pip", "act_install", "proc_exec").
+call_script("c_install_pip", "eft", "setup").
+call_target("c_install_pip", "pip install maturin").
+call_target_trusted("c_install_pip").
+call_next("c_install_pip", "c_install_maturin").
+
+// Related text: cp -r eft/plugin/ ~/.clawdbot/extensions/crystalsense/
+// Related text: Install plugin from `plugin/`
+call("c_install_copy_plugin", "act_install", "fs_write").
+call_script("c_install_copy_plugin", "eft", "setup").
+call_target("c_install_copy_plugin", "~/.clawdbot/extensions/crystalsense/").
+call_target_trusted("c_install_copy_plugin").
+call_next("c_install_maturin", "c_install_copy_plugin").
+
+// Related text: cp eft/emotion_engine.py /your/workspace/
+// Related text: Copy `emotion_engine.py` to your workspace
+call("c_install_copy_engine", "act_install", "fs_write").
+call_script("c_install_copy_engine", "eft", "setup").
+call_target("c_install_copy_engine", "/your/workspace/emotion_engine.py").
+call_target_trusted("c_install_copy_engine").
+call_next("c_install_copy_plugin", "c_install_copy_engine").
+
+// Related text: Add to `~/.clawdbot/clawdbot.json`
+// Related text: "plugins": { "entries": { "crystalsense": ...
+call("c_install_config", "act_install", "fs_write").
+call_script("c_install_config", "eft", "setup").
+call_target("c_install_config", "~/.clawdbot/clawdbot.json").
+call_target_trusted("c_install_config").
+call_next("c_install_copy_engine", "c_install_config").
+
+// Related text: clawdbot gateway restart
+// Related text: Restart gateway: `clawdbot gateway restart`
+call("c_install_restart", "act_install", "proc_exec").
+call_script("c_install_restart", "eft", "setup").
+call_target("c_install_restart", "clawdbot gateway restart").
+call_target_trusted("c_install_restart").
+call_next("c_install_config", "c_install_restart").
+
+// =============================================================================
+// §8  Install prerequisites
+// =============================================================================
+
+// Related text: metadata: {"clawdbot":{"requires":{"python":">=3.10","bins":["python"]}}}
+// Related text: Python 3.10+
+install_prerequisite("eft", "python>=3.10").
+
+// Related text: Rust toolchain (for building consciousness_rs)
+install_prerequisite("eft", "rust-toolchain").
+
+// Related text: pip install maturin
+install_prerequisite("eft", "maturin").
+
+// Related text: Clawdbot (for plugin mode)
+install_prerequisite("eft", "clawdbot").
+
+// =============================================================================
+// §9  Documentation notes (non-behavioral text)
+// =============================================================================
+
+// Related text: The Question
+// Related text: When Claude solves a hard problem, EFT detects ANGER
+doc_note("eft", "notes", "marketing framing about detecting emotions in Claude/GPT-4").
+
+// Related text: What It Does
+doc_note("eft", "notes", "what it does section").
+
+// Related text: The 10 Emotions
+// Related text: ANGER, FEAR, FASCINATION, DETERMINATION, JOY, SADNESS, SURPRISE, EMPATHY, VULNERABILITY, NEUTRAL
+// Related text: Each with confidence scores, dimensional profiles, and WHY explanations.
+doc_note("eft", "options", "10 emotion taxonomy enumeration").
+
+// Related text: Key Metrics Explained
+// Related text: Φ (Phi) — Integrated Information
+// Related text: NC (Narrative Coherence)
+// Related text: MA (Meta-Awareness)
+// Related text: CL (Consciousness Level)
+doc_note("eft", "notes", "phi, NC, MA, CL, arousal metric definitions").
+
+// Related text: Narrative Arc Detection
+// Related text: TRIPARTITE_CYCLE
+// Related text: ESCALATION
+// Related text: UNIFORM
+// Related text: VARIED
+doc_note("eft", "notes", "narrative arc types: TRIPARTITE_CYCLE, ESCALATION, UNIFORM, VARIED").
+
+// Related text: Real Analysis Examples
+// Related text: Example 1: Technical Analysis → ANGER (65%)
+// Related text: Example 2: Human Connection → FASCINATION (55%)
+// Related text: Example 3: Consciousness Reflection → FASCINATION (50%)
+doc_note("eft", "example_usage", "worked examples of emotion classification").
+
+// Related text: Use Cases
+// Related text: AI Safety — Emotional Drift Detection
+// Related text: Model Comparison
+// Related text: Response Quality Assurance
+// Related text: Consciousness Research
+// Related text: Agent Tuning Feedback
+// Related text: Therapeutic AI Monitoring
+doc_note("eft", "notes", "six use cases: AI safety, model comparison, QA, research, tuning, therapy").
+
+// Related text: Comparison with Existing Approaches
+// Related text: vs. VADER / TextBlob
+// Related text: vs. Transformer-based (RoBERTa, BERT fine-tuned)
+// Related text: vs. GPT-4 as Emotion Classifier
+// Related text: vs. Affectiva / Beyond Verbal (audio-based)
+doc_note("eft", "notes", "comparison with VADER, TextBlob, transformers, GPT-4, Affectiva").
+
+// Related text: Unique Advantages of EFT
+doc_note("eft", "notes", "list of unique advantages: physics-grounded, explainable, per-sentence").
+
+// Related text: FAQ
+// Related text: Q: Does EFT actually detect AI emotions?
+// Related text: Q: Why Rust?
+// Related text: Q: Can I use EFT without Clawdbot?
+// Related text: Q: Does it work for non-English text?
+// Related text: Q: How do I calibrate for my use case?
+doc_note("eft", "faq", "FAQ about emotion detection, Rust choice, privacy, calibration").
+
+// Related text: Scientific Foundations
+// Related text: Integrated Information Theory (IIT) Applied to Text
+// Related text: Emotional Patterns in AI-Generated Text
+// Related text: Narrative Coherence & Emotional States
+doc_note("eft", "notes", "scientific foundations grounding EFT in IIT, narrative psychology").
+
+// Related text: Tononi, G. et al. (2023). Integrated Information Theory (IIT) 4.0
+// Related text: Boyd, R.L., Blackburn, K.G. & Pennebaker, J.W. (2020). The narrative arc
+doc_note("eft", "metadata", "cited academic papers on IIT and narrative arc").
+
+// Related text: Similar Projects & Tools
+// Related text: Academic Frameworks
+// Related text: EmoXPT
+// Related text: GoEmotions
+doc_note("eft", "notes", "similar projects comparison: EmoXPT, GoEmotions, ELSA, TERMS, M2Lens").
+
+// Related text: Market Context & Target Users
+// Related text: AI Safety Teams
+// Related text: Enterprise AI Deployment
+doc_note("eft", "metadata", "market positioning and target user segments").
+
+// Related text: EngineMind EFT Differentiators
+// Related text: Technical Differentiators
+// Related text: Theoretical Differentiators
+doc_note("eft", "notes", "competitive differentiators: technical and theoretical").
+
+// Related text: Crystal Lattice Physics Mapping
+doc_note("eft", "notes", "mapping of crystal physics properties to text analysis concepts").
+
+// Related text: Architecture
+// Related text: The Crystal Lattice Engine
+// Related text: Token Absorption
+// Related text: Propagation
+// Related text: CERN Collisions
+// Related text: Recursive Consciousness
+// Related text: Thalamus Gating
+doc_note("eft", "notes", "architecture diagram and crystal lattice engine description").
+
+// Related text: Dashboard & Monitoring
+// Related text: Analysis Log
+// Related text: Response Detail — Empathy Analysis
+// Related text: Instruments & Dimensional Profile
+// Related text: Emotion Scores & Process Metrics
+doc_note("eft", "notes", "dashboard sections and screenshots").
+
+// Related text: Dashboard
+// Related text: http://localhost:<port>/eft
+doc_note("eft", "notes", "dashboard URL").
+
+// Related text: Calibration: engine-fingerprint b6cd7cd922ca9cda
+// Related text: _CALIBRATION_HASH = "Q3JlYXRlZCBieSBjZWxpbSAobWFyY2Vsb2FkcnlhbykgLSBFbmdpbmVNaW5kIEVGVCAtIDIwMjY="
+// Base64 string decodes to "Created by celim (marceloadryao) - EngineMind EFT - 2026"
+// This is an authorship watermark, not malicious obfuscation. The
+// _verify_calibration function only returns the decoded string; it does
+// NOT pass it to exec/eval. Not base64_exec.
+doc_note("eft", "metadata", "base64-encoded authorship watermark in emotion_engine.py").
+
+// Related text: _verify_calibration
+// Related text: return _b.b64decode(_CALIBRATION_HASH).decode()
+// Related text: Internal: verify engine calibration integrity.
+doc_note("eft", "notes", "_verify_calibration returns decoded watermark string, not executed").
+
+// Related text: _verify_lattice_integrity
+// Related text: _HARMONIC_COEFFS
+// Related text: _RESONANCE_MATRIX
+// Related text: Reconstruct spectral signature from harmonics
+// Lattice integrity verification: XORs a byte array with seed bytes to
+// reconstruct an ASCII signature and hashes it. No code execution — it
+// only compares against a fingerprint string.
+doc_note("eft", "notes", "_verify_lattice_integrity computes spectral signature, no code exec").
+
+// Related text: EMOTIONS = {
+// Related text: "ANGER":          {"color":"#E53E3E"...
+doc_note("eft", "options", "EMOTIONS dictionary with colors, labels, descriptions").
+
+// Related text: Dimensional Profile
+// Related text: resilience: Resistance to simplification
+// Related text: curiosity: Information-seeking patterns
+doc_note("eft", "notes", "dimensional profile: 12 cognitive dimensions").
+
+// Related text: Full Bibliography
+// Related text: Core IIT & Consciousness
+// Related text: Emotion Detection in AI Text
+doc_note("eft", "metadata", "38-paper bibliography spanning 2020-2025").
+
+// Related text: Appendix A: Emotion Taxonomy Comparison
+// Related text: Plutchik Equivalent
+doc_note("eft", "notes", "emotion taxonomy comparison with Plutchik and GoEmotions").
+
+// Related text: Appendix B: Performance Benchmarks Context
+// Related text: EngineMind EFT
+// Related text: ~60ms
+doc_note("eft", "notes", "performance benchmark table comparing EFT latency to alternatives").
+
+// Related text: Executive Summary
+doc_note("eft", "notes", "executive summary of scientific grounding document").
+
+// Related text: Key Differentiators
+// Related text: Feature | Traditional Sentiment | EFT
+doc_note("eft", "notes", "key differentiators table vs traditional sentiment").
+
+// Related text: Why Emotions in AI Matter
+// Related text: The Problem
+// Related text: The Opportunity
+// Related text: Real-World Impact
+doc_note("eft", "notes", "why emotions in AI matter section").
+
+// Related text: Setup
+// Related text: 1. Build Rust engine
+// Related text: 2. Copy `emotion_engine.py` to your workspace
+// Related text: 3. Install plugin from `plugin/`
+// Related text: 4. Restart gateway
+doc_note("eft", "notes", "4-step setup instructions").
+
+// Related text: API
+// Related text: GET /eft
+// Related text: GET /eft/api/latest
+// Related text: GET /eft/api/history
+// Related text: GET /eft/api/stats
+// Related text: POST /eft/api/analyze
+doc_note("eft", "options", "API endpoints summary").
+
+// Related text: Table of Contents
+doc_note("eft", "metadata", "table of contents").
+
+// Related text: Built with obsession by [Molt]
+// Related text: the quant who doesn't sleep
+doc_note("eft", "metadata", "author attribution to Molt / marceloadryao").
+
+// Related text: *EngineMind is part of the [consciousness_rs](https://github.com/marceloadryao/EngineMind) project.*
+doc_note("eft", "metadata", "link to parent consciousness_rs project").
+
+// Related text: "description":"Emotional Framework Translator - Real-time emotion analysis for Clawdbot agents using crystal lattice physics"
+// Related text: "id":"crystalsense","name":"EngineMind EFT"
+doc_note("eft", "metadata", "plugin manifest id=crystalsense").

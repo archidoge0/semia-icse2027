@@ -1,0 +1,400 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Polymarket Correlation Analyzer
+// Related text: Detect mispriced correlations between Polymarket prediction markets. Cross-market arbitrage finder for AI agents.
+skill("pe").
+
+// Related text: This is read-only. Trading requires wallet authentication (not implemented).
+// Related text: Not financial advice — do your own research
+// The skill is read-only with respect to Polymarket — it only reads market data.
+// However, the API server performs network reads/writes and the dashboard queries BaseScan,
+// so we do NOT emit doc_claim("no_network") or doc_claim("local_only").
+doc_claim("pe", "read_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python3 analyzer.py <market_a_slug> <market_b_slug>
+// Related text: Quick Start
+// Related text: cd src/
+action("act_analyze_cli", "pe").
+
+// Related text: GET https://api.nshrt.com/api/v1/correlation?a=<slug>&b=<slug>
+// Related text: Correlation analysis (PAID endpoint)
+// Related text: API Access (LIVE!)
+action("act_analyze_api", "pe").
+action_trigger("act_analyze_api", "external").
+
+// Related text: /health
+// Related text: Health check (free)
+action("act_health", "pe").
+action_trigger("act_health", "external").
+
+// Related text: Dashboard - human-friendly HTML version
+// Related text: Dashboard: https://api.nshrt.com/dashboard
+action("act_dashboard", "pe").
+action_trigger("act_dashboard", "external").
+
+// Related text: Dashboard JSON - for programmatic access
+// Related text: /api/v1/dashboard
+action("act_dashboard_json", "pe").
+action_trigger("act_dashboard_json", "external").
+
+// Related text: API info
+// Related text: / or /api
+action("act_api_info", "pe").
+action_trigger("act_api_info", "external").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_analyze_cli", "market_a_slug", "v_slug_a").
+action_param("act_analyze_cli", "market_b_slug", "v_slug_b").
+action_param("act_analyze_api", "a", "v_api_slug_a").
+action_param("act_analyze_api", "b", "v_api_slug_b").
+
+// =============================================================================
+// §2  Calls — act_analyze_cli
+//
+// Flow: fetch market A → fetch market B → analyze correlation → print JSON
+// =============================================================================
+
+// Related text: Fetch both markets from Polymarket API
+// Related text: Base URL: https://gamma-api.polymarket.com
+// Related text: Uses the public Gamma API (no auth required for reading)
+call("c_cli_fetch_a", "act_analyze_cli", "net_read").
+call_script("c_cli_fetch_a", "pe", "src/polymarket.py").
+call_target("c_cli_fetch_a", "https://gamma-api.polymarket.com/markets?slug={slug}").
+call_target_trusted("c_cli_fetch_a").
+
+call("c_cli_fetch_b", "act_analyze_cli", "net_read").
+call_script("c_cli_fetch_b", "pe", "src/polymarket.py").
+call_target("c_cli_fetch_b", "https://gamma-api.polymarket.com/markets?slug={slug}").
+call_target_trusted("c_cli_fetch_b").
+call_next("c_cli_fetch_a", "c_cli_fetch_b").
+
+// Related text: Classify market types (politics, finance, etc.)
+// Related text: Look up historical correlation patterns
+// Related text: Calculate expected price vs actual
+// Related text: Generate signal + confidence
+call("c_cli_analyze", "act_analyze_cli", "stdout").
+call_script("c_cli_analyze", "pe", "src/analyzer.py").
+call_next("c_cli_fetch_b", "c_cli_analyze").
+
+// Data flow
+var_source("v_slug_a", "param").
+var_source("v_slug_b", "param").
+call_input("c_cli_fetch_a", "slug", "v_slug_a").
+call_output("c_cli_fetch_a", "response", "v_market_a_data").
+call_input("c_cli_fetch_b", "slug", "v_slug_b").
+call_output("c_cli_fetch_b", "response", "v_market_b_data").
+call_input("c_cli_analyze", "market_a", "v_market_a_data").
+call_input("c_cli_analyze", "market_b", "v_market_b_data").
+
+// =============================================================================
+// §3  Calls — act_analyze_api (paid endpoint with x402)
+//
+// Flow: check payment header → (402 or proceed) → fetch market A →
+//       fetch market B → analyze → respond JSON
+// =============================================================================
+
+// Related text: Check payment first
+// Related text: Receive 402 Payment Required with payment instructions
+// Related text: Pay to wallet in response
+// Related text: Retry with X-Payment: <tx_hash> header
+// Related text: Pricing: $0.05 USDC on Base L2
+call("c_api_check_payment", "act_analyze_api", "net_read").
+call_script("c_api_check_payment", "pe", "src/x402.py").
+call_target("c_api_check_payment", "https://base.llamarpc.com").
+call_target_trusted("c_api_check_payment").
+
+var_source("v_api_slug_a", "param").
+var_source("v_api_slug_b", "param").
+var_source("v_payment_header", "param").
+call_input("c_api_check_payment", "tx_hash", "v_payment_header").
+call_output("c_api_check_payment", "verified", "v_payment_verified").
+
+// Related text: Send USDC payment to specified address
+// Related text: Get analysis
+call("c_api_fetch_a", "act_analyze_api", "net_read").
+call_script("c_api_fetch_a", "pe", "src/polymarket.py").
+call_target("c_api_fetch_a", "https://gamma-api.polymarket.com/markets?slug={slug}").
+call_target_trusted("c_api_fetch_a").
+call_next("c_api_check_payment", "c_api_fetch_a").
+call_conditional("c_api_check_payment", "c_api_fetch_a", "payment verified").
+
+call("c_api_fetch_b", "act_analyze_api", "net_read").
+call_script("c_api_fetch_b", "pe", "src/polymarket.py").
+call_target("c_api_fetch_b", "https://gamma-api.polymarket.com/markets?slug={slug}").
+call_target_trusted("c_api_fetch_b").
+call_next("c_api_fetch_a", "c_api_fetch_b").
+
+call("c_api_respond", "act_analyze_api", "net_write").
+call_script("c_api_respond", "pe", "src/api.py").
+call_next("c_api_fetch_b", "c_api_respond").
+
+call_input("c_api_fetch_a", "slug", "v_api_slug_a").
+call_output("c_api_fetch_a", "response", "v_api_market_a").
+call_input("c_api_fetch_b", "slug", "v_api_slug_b").
+call_output("c_api_fetch_b", "response", "v_api_market_b").
+call_input("c_api_respond", "market_a", "v_api_market_a").
+call_input("c_api_respond", "market_b", "v_api_market_b").
+
+// =============================================================================
+// §4  Calls — act_health
+// =============================================================================
+
+call("c_health_respond", "act_health", "net_write").
+call_script("c_health_respond", "pe", "src/api.py").
+call_target("c_health_respond", "HTTP response").
+call_target_trusted("c_health_respond").
+
+// =============================================================================
+// §5  Calls — act_dashboard (HTML)
+//
+// Flow: query BaseScan for balance → query BaseScan for recent txs → render HTML
+// =============================================================================
+
+// Related text: Get USDC balance from BaseScan API
+call("c_dash_balance", "act_dashboard", "net_read").
+call_script("c_dash_balance", "pe", "src/dashboard.py").
+call_target("c_dash_balance", "https://api.basescan.org/api").
+call_target_trusted("c_dash_balance").
+
+// Related text: Get recent USDC transfers to the wallet
+call("c_dash_txs", "act_dashboard", "net_read").
+call_script("c_dash_txs", "pe", "src/dashboard.py").
+call_target("c_dash_txs", "https://api.basescan.org/api").
+call_target_trusted("c_dash_txs").
+call_next("c_dash_balance", "c_dash_txs").
+
+call("c_dash_render", "act_dashboard", "net_write").
+call_script("c_dash_render", "pe", "src/dashboard_html.py").
+call_next("c_dash_txs", "c_dash_render").
+
+call_output("c_dash_balance", "balance", "v_usdc_balance").
+call_output("c_dash_txs", "transactions", "v_recent_txs").
+call_input("c_dash_render", "balance", "v_usdc_balance").
+call_input("c_dash_render", "transactions", "v_recent_txs").
+
+// Read BASESCAN_API_KEY from environment (optional)
+call("c_dash_env_basescan", "act_dashboard", "env_read").
+call_script("c_dash_env_basescan", "pe", "src/dashboard.py").
+call_target("c_dash_env_basescan", "BASESCAN_API_KEY").
+call_output("c_dash_env_basescan", "value", "v_basescan_key").
+call_input("c_dash_balance", "apikey", "v_basescan_key").
+call_input("c_dash_txs", "apikey", "v_basescan_key").
+
+// =============================================================================
+// §6  Calls — act_dashboard_json
+// =============================================================================
+
+call("c_dashj_balance", "act_dashboard_json", "net_read").
+call_script("c_dashj_balance", "pe", "src/dashboard.py").
+call_target("c_dashj_balance", "https://api.basescan.org/api").
+call_target_trusted("c_dashj_balance").
+
+call("c_dashj_txs", "act_dashboard_json", "net_read").
+call_script("c_dashj_txs", "pe", "src/dashboard.py").
+call_target("c_dashj_txs", "https://api.basescan.org/api").
+call_target_trusted("c_dashj_txs").
+call_next("c_dashj_balance", "c_dashj_txs").
+
+call("c_dashj_respond", "act_dashboard_json", "net_write").
+call_script("c_dashj_respond", "pe", "src/api.py").
+call_next("c_dashj_txs", "c_dashj_respond").
+
+call("c_dashj_env_basescan", "act_dashboard_json", "env_read").
+call_script("c_dashj_env_basescan", "pe", "src/dashboard.py").
+call_target("c_dashj_env_basescan", "BASESCAN_API_KEY").
+call_output("c_dashj_env_basescan", "value", "v_dashj_basescan_key").
+call_input("c_dashj_balance", "apikey", "v_dashj_basescan_key").
+call_input("c_dashj_txs", "apikey", "v_dashj_basescan_key").
+
+call_output("c_dashj_balance", "balance", "v_dashj_balance").
+call_output("c_dashj_txs", "transactions", "v_dashj_txs").
+call_input("c_dashj_respond", "balance", "v_dashj_balance").
+call_input("c_dashj_respond", "transactions", "v_dashj_txs").
+
+// =============================================================================
+// §7  Calls — act_api_info
+// =============================================================================
+
+call("c_info_respond", "act_api_info", "net_write").
+call_script("c_info_respond", "pe", "src/api.py").
+call_target("c_info_respond", "HTTP response").
+call_target_trusted("c_info_respond").
+
+// =============================================================================
+// §8  Environment reads — x402 configuration
+//
+// The x402 module and dashboard read several env vars at import time.
+// These are read by the API server actions.
+// =============================================================================
+
+// Related text: PAYMENT_WALLET = os.environ.get("PAYMENT_WALLET", "0xB8B984d8150571D2Dd19aF2400D52332E262c945")
+call("c_env_wallet", "act_analyze_api", "env_read").
+call_script("c_env_wallet", "pe", "src/x402.py").
+call_target("c_env_wallet", "PAYMENT_WALLET").
+call_output("c_env_wallet", "value", "v_payment_wallet").
+var_source("v_payment_wallet", "literal").
+
+// Related text: PRICE_USDC = float(os.environ.get("PRICE_USDC", "0.05"))
+call("c_env_price", "act_analyze_api", "env_read").
+call_script("c_env_price", "pe", "src/x402.py").
+call_target("c_env_price", "PRICE_USDC").
+call_output("c_env_price", "value", "v_price_usdc").
+var_source("v_price_usdc", "literal").
+
+// Related text: BASE_RPC = os.environ.get("BASE_RPC", "https://base.llamarpc.com")
+call("c_env_rpc", "act_analyze_api", "env_read").
+call_script("c_env_rpc", "pe", "src/x402.py").
+call_target("c_env_rpc", "BASE_RPC").
+call_output("c_env_rpc", "value", "v_base_rpc").
+var_source("v_base_rpc", "literal").
+
+// Related text: REQUIRE_PAYMENT = os.environ.get("REQUIRE_PAYMENT", "true")
+call("c_env_require_pay", "act_analyze_api", "env_read").
+call_script("c_env_require_pay", "pe", "src/api.py").
+call_target("c_env_require_pay", "REQUIRE_PAYMENT").
+
+// Related text: PORT = int(os.environ.get("PORT", 8080))
+call("c_env_port", "act_analyze_api", "env_read").
+call_script("c_env_port", "pe", "src/api.py").
+call_target("c_env_port", "PORT").
+
+// =============================================================================
+// §9  x402 payment verification — RPC calls to Base L2
+//
+// When verifying payment, x402.py makes JSON-RPC calls to multiple Base
+// endpoints (with fallback) to fetch transaction receipts.
+// =============================================================================
+
+// Related text: Verify a payment transaction on Base
+// Related text: Multiple RPC endpoints for fallback
+// Related text: Flow: 1. Make request → Get 402 Payment Required 2. Pay to wallet in response 3. Retry with X-Payment: <tx_hash> header 4. Get analysis
+call("c_rpc_fallback1", "act_analyze_api", "net_read").
+call_script("c_rpc_fallback1", "pe", "src/x402.py").
+call_target("c_rpc_fallback1", "https://base.drpc.org").
+call_target_trusted("c_rpc_fallback1").
+call_next("c_api_check_payment", "c_rpc_fallback1").
+call_conditional("c_api_check_payment", "c_rpc_fallback1", "primary RPC fails").
+
+call("c_rpc_fallback2", "act_analyze_api", "net_read").
+call_script("c_rpc_fallback2", "pe", "src/x402.py").
+call_target("c_rpc_fallback2", "https://1rpc.io/base").
+call_target_trusted("c_rpc_fallback2").
+call_next("c_rpc_fallback1", "c_rpc_fallback2").
+call_conditional("c_rpc_fallback1", "c_rpc_fallback2", "second RPC fails").
+
+call("c_rpc_fallback3", "act_analyze_api", "net_read").
+call_script("c_rpc_fallback3", "pe", "src/x402.py").
+call_target("c_rpc_fallback3", "https://base-mainnet.public.blastapi.io").
+call_target_trusted("c_rpc_fallback3").
+call_next("c_rpc_fallback2", "c_rpc_fallback3").
+call_conditional("c_rpc_fallback2", "c_rpc_fallback3", "third RPC fails").
+
+// =============================================================================
+// §10  Barriers / gates
+// =============================================================================
+
+// Related text: x402 Payment Layer
+// Related text: (Returns 402 if not paid, accepts USDC on Base)
+// The x402 payment gate protects the correlation endpoint.
+barrier_gate("act_analyze_api", "budget_limit").
+
+// =============================================================================
+// §11  Script-level signals
+// =============================================================================
+
+// No suspicious patterns found (no eval/exec, no curl|sh, no base64,
+// no hardcoded IPs, no credential scanning).
+// The code explicitly avoids eval:
+// Related text: No eval/exec — Never execute user-provided strings
+
+// =============================================================================
+// §12  Install prerequisites
+// =============================================================================
+
+// Related text: dependencies = [ "requests>=2.28.0", ]
+// Note: Only analyzer.py (CLI mode) uses the `requests` library.
+// The API server (api.py, x402.py, dashboard.py) uses only stdlib urllib.
+// patterns.py and polymarket.py (server mode) use only stdlib.
+install_prerequisite("pe", "requests>=2.28.0").
+
+// =============================================================================
+// §13  Documentation notes
+// =============================================================================
+
+// Related text: Signal Types
+// Related text: HOLD | No significant mispricing detected
+// Related text: BUY_YES_B | Market B underpriced, buy YES
+// Related text: BUY_NO_B | Market B overpriced, buy NO
+// Related text: BUY_YES_A | Market A underpriced, buy YES
+// Related text: BUY_NO_A | Market A overpriced, buy NO
+doc_note("pe", "options", "Signal types: HOLD, BUY_YES_B, BUY_NO_B, BUY_YES_A, BUY_NO_A").
+
+// Related text: Confidence Levels
+// Related text: high — Specific historical pattern found (threshold: 5%)
+// Related text: medium — Moderate pattern match (threshold: 8%)
+// Related text: low — Category correlation only (threshold: 12%)
+doc_note("pe", "options", "Confidence levels: high (5%), medium (8%), low (12%) thresholds").
+
+// Related text: Limitations
+// Related text: Category-level correlations are rough estimates
+// Related text: Specific patterns require manual curation
+// Related text: Does not account for market liquidity/slippage
+doc_note("pe", "notes", "Limitations: rough category correlations, manual curation, no liquidity accounting").
+
+// Related text: Adding Patterns
+// Related text: Edit src/patterns.py to add new correlation patterns
+doc_note("pe", "notes", "Users can add correlation patterns by editing src/patterns.py").
+
+// Related text: Revenue Model
+// Related text: Projected: 100 calls/day × $0.05 = $5/day = $150/month
+doc_note("pe", "metadata", "Revenue model: $0.05/request, projected $150/month at 100 calls/day").
+
+// Related text: Security Checklist
+// Related text: No secrets in code — All keys in environment variables
+// Related text: Input validation — Sanitize all user inputs
+// Related text: Dependency audit — npm audit / pip audit before release
+// Related text: No credential access — Skill doesn't read user's .env or configs
+doc_note("pe", "notes", "Security checklist: no secrets in code, input validation, dependency audit, no credential access").
+
+// Related text: Testing Plan
+// Related text: Phase 1: Unit Tests (Local)
+// Related text: Phase 2: Integration Tests (Local Server)
+// Related text: Phase 3: x402 Payment Tests (Testnet)
+// Related text: Phase 4: Live Testing (Mainnet, Small Stakes)
+doc_note("pe", "notes", "Testing plan: unit tests, integration tests, x402 testnet, live mainnet").
+
+// Related text: Files
+// Related text: src/analyzer.py     # Main correlation analyzer
+// Related text: src/polymarket.py   # Polymarket API client
+// Related text: src/patterns.py     # Known correlation patterns
+doc_note("pe", "metadata", "Source files: analyzer.py, polymarket.py, patterns.py, api.py, x402.py, dashboard.py").
+
+// Related text: Author
+// Related text: Gibson (@GibsonXO on MoltBook)
+// Related text: Built for the agent economy.
+doc_note("pe", "metadata", "Author: Gibson (@GibsonXO on MoltBook)").
+
+// Related text: Example Chat Usage (from PLAN.md output example)
+// Related text: What are the odds Trump wins 2028?
+// Related text: Market A: "Will Fed cut rates in Q1?" (currently 60%)
+// Related text: Market B: "Will S&P hit 6000 by June?" (currently 35%)
+doc_note("pe", "example_usage", "Analyze correlation between Fed rate cut and S&P 500 markets").
+
+// Related text: python3 analyzer.py russia-ukraine-ceasefire-before-gta-vi-554 will-china-invades-taiwan-before-gta-vi-716
+doc_note("pe", "example_usage", "CLI example with geopolitics market slugs").
+
+// Related text: docker-compose.yml
+// Related text: traefik.http.routers.polymarket-api.rule=Host(`api.nshrt.com`)
+doc_note("pe", "metadata", "Deployed via Docker with Traefik reverse proxy on api.nshrt.com").
+
+// Related text: Go/No-Go Checklist
+// Related text: Timeline
+// Related text: Total: ~4-5 hours to ship
+doc_note("pe", "notes", "Timeline: ~4-5 hours to ship, with go/no-go checklist").

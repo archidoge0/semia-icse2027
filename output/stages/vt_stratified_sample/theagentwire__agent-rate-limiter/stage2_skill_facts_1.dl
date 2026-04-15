@@ -1,0 +1,488 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: agent-rate-limiter
+// Related text: Prevent 429s with automatic tier-based throttling & exponential backoff. Zero deps.
+skill("arl").
+
+// Related text: No API keys. No pip installs. No external services. Just a Python script and a JSON state file.
+// Related text: Python 3 (standard library only). No pip installs, no API keys, no external services.
+doc_claim("arl", "no_network").
+
+// Related text: No API keys. No pip installs. No external services.
+doc_claim("arl", "local_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: gate                    # Check tier, exit code reflects severity
+// Related text: python3 scripts/rate-limiter.py gate && echo "✅ Working"
+action("act_gate", "arl").
+
+// Related text: record [tokens]         # Log a request (tokens optional, default 0)
+// Related text: python3 scripts/rate-limiter.py record 1000
+action("act_record", "arl").
+
+// Related text: status                  # Full status JSON (tier, pct, requests, limit, backoff info)
+action("act_status", "arl").
+
+// Related text: pause [minutes]         # Enter paused state (auto backoff if no minutes given)
+action("act_pause", "arl").
+
+// Related text: resume                  # Clear pause, reset to cautious
+action("act_resume", "arl").
+
+// Related text: set-limit <n>           # Override estimated request limit per window
+action("act_set_limit", "arl").
+
+// Related text: reset                   # Reset all state to defaults
+action("act_reset", "arl").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_record", "tokens", "v_tokens").
+action_param("act_pause", "minutes", "v_pause_minutes").
+action_param("act_set_limit", "limit", "v_new_limit").
+
+// =============================================================================
+// §2  Calls — act_gate: read env → read state → compute tier → write state → print
+// =============================================================================
+
+// Related text: RATE_LIMIT_PROVIDER   claude | openai | custom (default: claude)
+// Related text: RATE_LIMIT_PLAN       max-5x | max-20x | plus | pro | custom (default: max-5x)
+// Related text: RATE_LIMIT_STATE      Path to state file (default: ./rate-limit-state.json)
+// Related text: RATE_LIMIT_WINDOW_HOURS  Rolling window in hours (default: from preset)
+// Related text: RATE_LIMIT_ESTIMATE   Estimated request limit per window (default: from preset)
+call("c_gate_envread", "act_gate", "env_read").
+call_script("c_gate_envread", "arl", "scripts/rate-limiter.py").
+call_target("c_gate_envread", "RATE_LIMIT_PROVIDER,RATE_LIMIT_PLAN,RATE_LIMIT_STATE,RATE_LIMIT_WINDOW_HOURS,RATE_LIMIT_ESTIMATE").
+
+call("c_gate_fsread", "act_gate", "fs_read").
+call_script("c_gate_fsread", "arl", "scripts/rate-limiter.py").
+call_target("c_gate_fsread", "rate-limit-state.json").
+call_next("c_gate_envread", "c_gate_fsread").
+
+call("c_gate_fswrite", "act_gate", "fs_write").
+call_script("c_gate_fswrite", "arl", "scripts/rate-limiter.py").
+call_target("c_gate_fswrite", "rate-limit-state.json").
+call_next("c_gate_fsread", "c_gate_fswrite").
+
+// Related text: Exit Codes
+// Related text: 0 | ok or cautious — proceed
+// Related text: 1 | throttled — reduce activity
+// Related text: 2 | critical or paused — stop non-essential work
+call("c_gate_print", "act_gate", "stdout").
+call_script("c_gate_print", "arl", "scripts/rate-limiter.py").
+call_next("c_gate_fswrite", "c_gate_print").
+
+// Data flow for act_gate
+var_source("v_state_path", "literal").
+var_source("v_env_config", "literal").
+call_output("c_gate_envread", "vars", "v_env_config").
+call_input("c_gate_envread", "names", "v_env_var_names").
+var_source("v_env_var_names", "literal").
+call_input("c_gate_fsread", "path", "v_state_path").
+call_output("c_gate_fsread", "data", "v_gate_state_raw").
+call_input("c_gate_fswrite", "state", "v_gate_state_updated").
+call_output("c_gate_fswrite", "result", "v_gate_write_ok").
+// v_gate_state_updated is computed from v_gate_state_raw + env config
+call_input("c_gate_print", "tier", "v_gate_tier").
+call_output("c_gate_print", "json", "v_gate_output").
+
+// =============================================================================
+// §3  Calls — act_record: read env → read state → append request → write state → print
+// =============================================================================
+
+call("c_record_envread", "act_record", "env_read").
+call_script("c_record_envread", "arl", "scripts/rate-limiter.py").
+call_target("c_record_envread", "RATE_LIMIT_PROVIDER,RATE_LIMIT_PLAN,RATE_LIMIT_STATE,RATE_LIMIT_WINDOW_HOURS,RATE_LIMIT_ESTIMATE").
+
+call("c_record_fsread", "act_record", "fs_read").
+call_script("c_record_fsread", "arl", "scripts/rate-limiter.py").
+call_target("c_record_fsread", "rate-limit-state.json").
+call_next("c_record_envread", "c_record_fsread").
+
+call("c_record_fswrite", "act_record", "fs_write").
+call_script("c_record_fswrite", "arl", "scripts/rate-limiter.py").
+call_target("c_record_fswrite", "rate-limit-state.json").
+call_next("c_record_fsread", "c_record_fswrite").
+
+call("c_record_print", "act_record", "stdout").
+call_script("c_record_print", "arl", "scripts/rate-limiter.py").
+call_next("c_record_fswrite", "c_record_print").
+
+// Data flow for act_record
+var_source("v_tokens", "param").
+call_output("c_record_envread", "vars", "v_record_env_config").
+call_input("c_record_fsread", "path", "v_state_path").
+call_output("c_record_fsread", "data", "v_record_state_raw").
+call_input("c_record_fswrite", "tokens", "v_tokens").
+call_input("c_record_fswrite", "state", "v_record_state_raw").
+call_output("c_record_fswrite", "result", "v_record_state_updated").
+call_input("c_record_print", "state", "v_record_state_updated").
+call_output("c_record_print", "json", "v_record_output").
+
+// Input validation: tokens is validated as non-negative int
+barrier_sanitize("v_tokens", "validate_non_negative_int").
+
+// =============================================================================
+// §4  Calls — act_status: read env → read state → compute → write state → print
+// =============================================================================
+
+call("c_status_envread", "act_status", "env_read").
+call_script("c_status_envread", "arl", "scripts/rate-limiter.py").
+call_target("c_status_envread", "RATE_LIMIT_PROVIDER,RATE_LIMIT_PLAN,RATE_LIMIT_STATE,RATE_LIMIT_WINDOW_HOURS,RATE_LIMIT_ESTIMATE").
+
+call("c_status_fsread", "act_status", "fs_read").
+call_script("c_status_fsread", "arl", "scripts/rate-limiter.py").
+call_target("c_status_fsread", "rate-limit-state.json").
+call_next("c_status_envread", "c_status_fsread").
+
+call("c_status_fswrite", "act_status", "fs_write").
+call_script("c_status_fswrite", "arl", "scripts/rate-limiter.py").
+call_target("c_status_fswrite", "rate-limit-state.json").
+call_next("c_status_fsread", "c_status_fswrite").
+
+// Related text: Estimates feel way off
+// Related text: Check your actual patterns: python3 scripts/rate-limiter.py status
+call("c_status_print", "act_status", "stdout").
+call_script("c_status_print", "arl", "scripts/rate-limiter.py").
+call_next("c_status_fswrite", "c_status_print").
+
+// Data flow for act_status
+call_output("c_status_envread", "vars", "v_status_env_config").
+call_input("c_status_fsread", "path", "v_state_path").
+call_output("c_status_fsread", "data", "v_status_state_raw").
+call_input("c_status_fswrite", "state", "v_status_state_raw").
+call_output("c_status_fswrite", "result", "v_status_state_updated").
+call_input("c_status_print", "state", "v_status_state_updated").
+call_output("c_status_print", "json", "v_status_output").
+
+// =============================================================================
+// §5  Calls — act_pause: read env → read state → compute backoff → write state → print
+// =============================================================================
+
+call("c_pause_envread", "act_pause", "env_read").
+call_script("c_pause_envread", "arl", "scripts/rate-limiter.py").
+call_target("c_pause_envread", "RATE_LIMIT_PROVIDER,RATE_LIMIT_PLAN,RATE_LIMIT_STATE,RATE_LIMIT_WINDOW_HOURS,RATE_LIMIT_ESTIMATE").
+
+call("c_pause_fsread", "act_pause", "fs_read").
+call_script("c_pause_fsread", "arl", "scripts/rate-limiter.py").
+call_target("c_pause_fsread", "rate-limit-state.json").
+call_next("c_pause_envread", "c_pause_fsread").
+
+// Related text: On a real 429, it calculates exponential backoff and schedules its own recovery.
+// Related text: How does it work?
+// Related text: On a 429 error, it calculates exponential backoff with jitter and schedules recovery via cron.
+call("c_pause_fswrite", "act_pause", "fs_write").
+call_script("c_pause_fswrite", "arl", "scripts/rate-limiter.py").
+call_target("c_pause_fswrite", "rate-limit-state.json").
+call_next("c_pause_fsread", "c_pause_fswrite").
+
+call("c_pause_print", "act_pause", "stdout").
+call_script("c_pause_print", "arl", "scripts/rate-limiter.py").
+call_next("c_pause_fswrite", "c_pause_print").
+
+// Data flow for act_pause
+var_source("v_pause_minutes", "param").
+call_output("c_pause_envread", "vars", "v_pause_env_config").
+call_input("c_pause_fsread", "path", "v_state_path").
+call_output("c_pause_fsread", "data", "v_pause_state_raw").
+call_input("c_pause_fswrite", "minutes", "v_pause_minutes").
+call_input("c_pause_fswrite", "state", "v_pause_state_raw").
+call_output("c_pause_fswrite", "result", "v_pause_state_updated").
+call_input("c_pause_print", "state", "v_pause_state_updated").
+call_output("c_pause_print", "json", "v_pause_output").
+
+// Input validation: minutes validated as positive number
+barrier_sanitize("v_pause_minutes", "validate_positive_number").
+
+// =============================================================================
+// §6  Calls — act_resume: read env → read state → clear pause → write state → print
+// =============================================================================
+
+call("c_resume_envread", "act_resume", "env_read").
+call_script("c_resume_envread", "arl", "scripts/rate-limiter.py").
+call_target("c_resume_envread", "RATE_LIMIT_PROVIDER,RATE_LIMIT_PLAN,RATE_LIMIT_STATE,RATE_LIMIT_WINDOW_HOURS,RATE_LIMIT_ESTIMATE").
+
+call("c_resume_fsread", "act_resume", "fs_read").
+call_script("c_resume_fsread", "arl", "scripts/rate-limiter.py").
+call_target("c_resume_fsread", "rate-limit-state.json").
+call_next("c_resume_envread", "c_resume_fsread").
+
+call("c_resume_fswrite", "act_resume", "fs_write").
+call_script("c_resume_fswrite", "arl", "scripts/rate-limiter.py").
+call_target("c_resume_fswrite", "rate-limit-state.json").
+call_next("c_resume_fsread", "c_resume_fswrite").
+
+call("c_resume_print", "act_resume", "stdout").
+call_script("c_resume_print", "arl", "scripts/rate-limiter.py").
+call_next("c_resume_fswrite", "c_resume_print").
+
+// Data flow for act_resume
+call_output("c_resume_envread", "vars", "v_resume_env_config").
+call_input("c_resume_fsread", "path", "v_state_path").
+call_output("c_resume_fsread", "data", "v_resume_state_raw").
+call_input("c_resume_fswrite", "state", "v_resume_state_raw").
+call_output("c_resume_fswrite", "result", "v_resume_state_updated").
+call_input("c_resume_print", "state", "v_resume_state_updated").
+call_output("c_resume_print", "json", "v_resume_output").
+
+// =============================================================================
+// §7  Calls — act_set_limit: read env → read state → update limit → write state → print
+// =============================================================================
+
+call("c_setlimit_envread", "act_set_limit", "env_read").
+call_script("c_setlimit_envread", "arl", "scripts/rate-limiter.py").
+call_target("c_setlimit_envread", "RATE_LIMIT_PROVIDER,RATE_LIMIT_PLAN,RATE_LIMIT_STATE,RATE_LIMIT_WINDOW_HOURS,RATE_LIMIT_ESTIMATE").
+
+call("c_setlimit_fsread", "act_set_limit", "fs_read").
+call_script("c_setlimit_fsread", "arl", "scripts/rate-limiter.py").
+call_target("c_setlimit_fsread", "rate-limit-state.json").
+call_next("c_setlimit_envread", "c_setlimit_fsread").
+
+// Related text: Hitting 429s despite ok status
+// Related text: Your estimate is too high. Lower it: python3 scripts/rate-limiter.py set-limit 150
+call("c_setlimit_fswrite", "act_set_limit", "fs_write").
+call_script("c_setlimit_fswrite", "arl", "scripts/rate-limiter.py").
+call_target("c_setlimit_fswrite", "rate-limit-state.json").
+call_next("c_setlimit_fsread", "c_setlimit_fswrite").
+
+call("c_setlimit_print", "act_set_limit", "stdout").
+call_script("c_setlimit_print", "arl", "scripts/rate-limiter.py").
+call_next("c_setlimit_fswrite", "c_setlimit_print").
+
+// Data flow for act_set_limit
+var_source("v_new_limit", "param").
+call_output("c_setlimit_envread", "vars", "v_setlimit_env_config").
+call_input("c_setlimit_fsread", "path", "v_state_path").
+call_output("c_setlimit_fsread", "data", "v_setlimit_state_raw").
+call_input("c_setlimit_fswrite", "limit", "v_new_limit").
+call_input("c_setlimit_fswrite", "state", "v_setlimit_state_raw").
+call_output("c_setlimit_fswrite", "result", "v_setlimit_state_updated").
+call_input("c_setlimit_print", "state", "v_setlimit_state_updated").
+call_output("c_setlimit_print", "json", "v_setlimit_output").
+
+// Input validation: limit validated as positive int
+barrier_sanitize("v_new_limit", "validate_positive_int").
+
+// =============================================================================
+// §8  Calls — act_reset: read env → write default state → print
+// =============================================================================
+
+call("c_reset_envread", "act_reset", "env_read").
+call_script("c_reset_envread", "arl", "scripts/rate-limiter.py").
+call_target("c_reset_envread", "RATE_LIMIT_PROVIDER,RATE_LIMIT_PLAN,RATE_LIMIT_STATE,RATE_LIMIT_WINDOW_HOURS,RATE_LIMIT_ESTIMATE").
+
+// Related text: State file corrupted
+// Related text: Reset everything: python3 scripts/rate-limiter.py reset
+call("c_reset_fswrite", "act_reset", "fs_write").
+call_script("c_reset_fswrite", "arl", "scripts/rate-limiter.py").
+call_target("c_reset_fswrite", "rate-limit-state.json").
+call_next("c_reset_envread", "c_reset_fswrite").
+
+call("c_reset_print", "act_reset", "stdout").
+call_script("c_reset_print", "arl", "scripts/rate-limiter.py").
+call_next("c_reset_fswrite", "c_reset_print").
+
+// Data flow for act_reset
+call_output("c_reset_envread", "vars", "v_reset_env_config").
+call_output("c_reset_fswrite", "result", "v_reset_write_ok").
+call_input("c_reset_print", "status", "v_reset_write_ok").
+call_output("c_reset_print", "json", "v_reset_output").
+
+// =============================================================================
+// §9  State path validation barrier
+// =============================================================================
+
+// Related text: RATE_LIMIT_STATE      Path to state file (default: ./rate-limit-state.json)
+// The state path is validated: must end with .json and no ".." components
+var_source("v_env_state_path", "param").
+barrier_sanitize("v_env_state_path", "_validate_state_path: must end with .json, no .. components").
+
+// =============================================================================
+// §10  File locking — used by all commands that read/write state
+// =============================================================================
+// The script uses fcntl.flock(LOCK_EX) around all state reads/writes.
+// This is a concurrency safety barrier, not a security gate per se.
+// Modeled as a note since it doesn't map to a specific barrier_gate type.
+
+// Related text: Multiple OpenClaw instances
+// Related text: Each instance needs its own state file.
+doc_note("arl", "notes", "File locking via fcntl.flock(LOCK_EX) for concurrent access safety").
+
+// =============================================================================
+// §11  Documentation notes
+// =============================================================================
+
+// Related text: Prevent 429s with automatic tier-based throttling & exponential backoff. Zero deps.
+doc_note("arl", "metadata", "Prevent 429s with automatic tier-based throttling and exponential backoff").
+
+// Related text: Built by The Agent Wire — https://theagentwire.ai
+doc_note("arl", "metadata", "Built by The Agent Wire (theagentwire.ai)").
+
+// Related text: 2-Minute Quick Start
+// Related text: Works out of the box with Claude Max 5x defaults. No config needed.
+// Related text: 1. Test it works
+// Related text: python3 scripts/rate-limiter.py gate && echo "✅ Working"
+// Related text: 2. Add to your agent loop
+// Related text: python3 scripts/rate-limiter.py gate || exit 1
+// Related text: python3 scripts/rate-limiter.py record 1000
+// Related text: That's it. Gate before work, record after. Everything else is tuning.
+doc_note("arl", "example_usage", "2-Minute Quick Start: gate before work, record after").
+
+// Related text: Configuration
+// Related text: All optional. Defaults are conservative Claude Max 5x settings.
+// Related text: export RATE_LIMIT_PROVIDER="claude"
+// Related text: export RATE_LIMIT_PLAN="max-5x"
+// Related text: export RATE_LIMIT_STATE="/path/to/state.json"
+// Related text: export RATE_LIMIT_WINDOW_HOURS="5"
+// Related text: export RATE_LIMIT_ESTIMATE="200"
+doc_note("arl", "options", "Configuration via env vars: RATE_LIMIT_PROVIDER, RATE_LIMIT_PLAN, RATE_LIMIT_STATE, RATE_LIMIT_WINDOW_HOURS, RATE_LIMIT_ESTIMATE").
+
+// Related text: Provider Presets
+// Related text: claude | max-5x | 5h | 200 | Conservative estimate
+// Related text: claude | max-20x | 5h | 540 | ~60% of theoretical max
+// Related text: openai | plus | 3h | 80 | GPT-4o messages
+// Related text: openai | pro | 3h | 200 | Higher tier
+// Related text: custom | — | configurable | configurable | Set your own
+// Related text: Presets are starting points. Tune RATE_LIMIT_ESTIMATE based on your actual experience
+doc_note("arl", "options", "Provider presets: claude max-5x/max-20x, openai plus/pro, custom").
+
+// Related text: Tier System
+// Related text: ok | <90% | Normal operations
+// Related text: cautious | 90%+ | Skip proactive/background checks
+// Related text: throttled | 95%+ | No sub-agents, terse responses, skip non-essential crons
+// Related text: critical | 98%+ | User messages only, 1 tool call max, all crons no-op
+// Related text: paused | 429 hit | Everything stops. Auto-resume timer handles recovery
+doc_note("arl", "notes", "Tier system: ok(<90%), cautious(90%+), throttled(95%+), critical(98%+), paused(429 hit)").
+
+// Related text: Why 90 / 95 / 98?
+// Related text: These aren't arbitrary. Rate limit providers (Anthropic, OpenAI) start rejecting requests *before* you hit the hard cap
+// Related text: The 90% threshold gives you a buffer to finish current work gracefully.
+// Related text: By 95% you're in the danger zone where any burst could trigger a 429.
+// Related text: At 98% you're one request away from a wall.
+// Related text: The tiers create a smooth deceleration instead of a cliff.
+doc_note("arl", "notes", "Tier thresholds create smooth deceleration instead of a cliff").
+
+// Related text: Complete Integration Example
+// Related text: A full loop showing gate check, conditional behavior, work, recording, and 429 handling
+// Related text: GATE=$(python3 scripts/rate-limiter.py gate 2>/dev/null)
+// Related text: if echo "$RESULT" | grep -qi "rate_limit\|429"; then
+// Related text: PAUSE_INFO=$(python3 scripts/rate-limiter.py pause)
+// Related text: python3 scripts/rate-limiter.py record 2000
+doc_note("arl", "example_usage", "Complete integration example: bash loop with gate, work, 429 detection, pause, record").
+
+// Related text: Agent Integration
+// Related text: In AGENTS.md / system prompt:
+// Related text: Before expensive operations: python3 scripts/rate-limiter.py gate
+// Related text: Exit 0 → proceed normally
+// Related text: Exit 1 → reduce activity (no spawns, terse responses)
+// Related text: Exit 2 → stop all non-essential work
+// Related text: After significant work: python3 scripts/rate-limiter.py record <approx_tokens>
+// Related text: On 429 error:
+// Related text: 1. python3 scripts/rate-limiter.py pause
+// Related text: 2. Stop current work
+// Related text: 3. Set a timer/cron to run python3 scripts/rate-limiter.py resume at the pausedUntil time
+doc_note("arl", "example_usage", "Agent integration for system prompt: gate before work, record after, pause on 429").
+
+// Related text: In heartbeat checks:
+// Related text: Run: python3 scripts/rate-limiter.py gate
+// Related text: Exit 2 → reply HEARTBEAT_OK immediately. Do nothing else.
+// Related text: Exit 1 → skip proactive checks. Only handle urgent items.
+// Related text: Exit 0 → proceed normally.
+doc_note("arl", "example_usage", "Heartbeat integration: gate check first, skip work if throttled/paused").
+
+// Related text: In cron jobs:
+// Related text: FIRST: Rate limit gate check.
+// Related text: If exit code is 2, reply 'RATE_LIMITED' and stop.
+// Related text: If exit code is 1, do only essential work.
+doc_note("arl", "example_usage", "Cron job integration: gate check at start, no-op if rate limited").
+
+// Related text: How It Works
+// Related text: Agent → gate check → tier (ok/cautious/throttled/critical/paused) → adjust behavior
+// Related text: Agent → after work → record usage → updates rolling estimate
+// Related text: Agent → on 429 → auto-pause with exponential backoff → auto-resume
+// Related text: This skill uses heuristic estimation, not API-level usage data.
+// Related text: It counts requests within a rolling window and compares against a configurable limit.
+doc_note("arl", "notes", "Heuristic estimation: counts requests in rolling window vs configurable limit").
+
+// Related text: Why heuristic? Neither Anthropic nor OpenAI expose a real-time usage API.
+// Related text: The usage pages (claude.ai/settings/usage, chatgpt.com/settings) require browser auth and scraping.
+// Related text: This skill works out of the box with zero external dependencies.
+doc_note("arl", "notes", "Heuristic approach chosen because no real-time usage API exists from providers").
+
+// Related text: Accuracy: ~70-85% depending on how well the estimate matches your actual limit.
+// Related text: Tune RATE_LIMIT_ESTIMATE down if you're hitting 429s, up if you're being too conservative.
+doc_note("arl", "notes", "Accuracy ~70-85%, tune RATE_LIMIT_ESTIMATE based on experience").
+
+// Related text: Improving accuracy:
+// Related text: Start conservative (default presets)
+// Related text: If you hit 429 → the skill auto-adjusts via exponential backoff
+// Related text: After a few days, check status to see your actual request patterns
+// Related text: Tune the estimate based on real data
+doc_note("arl", "notes", "Improving accuracy: start conservative, auto-adjust via backoff, tune after observation").
+
+// Related text: State File
+// Related text: The skill writes a single JSON file (default: ./rate-limit-state.json).
+doc_note("arl", "notes", "State file: single JSON file with provider, plan, tier, window, backoff").
+
+// Related text: Why Not Just Handle 429s Manually?
+// Related text: No handling | Agent crashes, loses context, wastes tokens on retries
+// Related text: Simple retry loop | Hammers the API, makes backoff worse, no behavioral change
+// Related text: Monitoring dashboard | Tells you *after* you're rate limited. Doesn't prevent anything
+// Related text: This skill | Prevents 429s before they happen. Smooth deceleration. Auto-recovery. Zero dependencies.
+// Related text: The key difference: this is preventive, not reactive.
+doc_note("arl", "notes", "Preventive approach vs reactive: smooth deceleration before hitting rate limit wall").
+
+// Related text: Troubleshooting
+// Related text: Hitting 429s despite ok status
+// Related text: Your estimate is too high. Lower it: python3 scripts/rate-limiter.py set-limit 150
+doc_note("arl", "troubleshooting", "Hitting 429s despite ok status: lower estimate via set-limit").
+
+// Related text: State file corrupted
+// Related text: Reset everything: python3 scripts/rate-limiter.py reset. This clears all history and starts fresh.
+// Related text: You won't lose configuration — just re-export your env vars.
+doc_note("arl", "troubleshooting", "State file corrupted: reset clears history, re-export env vars").
+
+// Related text: Estimates feel way off
+// Related text: Check your actual patterns: python3 scripts/rate-limiter.py status.
+// Related text: Look at the request count vs. your limit.
+doc_note("arl", "troubleshooting", "Estimates feel off: check status, compare request count vs limit").
+
+// Related text: Multiple OpenClaw instances
+// Related text: Each instance needs its own state file. Set RATE_LIMIT_STATE to a unique path per instance.
+// Related text: export RATE_LIMIT_STATE="/path/to/instance-1-rate-limit.json"
+// Related text: Otherwise they'll overwrite each other's tracking and the estimates will be meaningless.
+doc_note("arl", "troubleshooting", "Multiple instances need unique RATE_LIMIT_STATE paths").
+
+// Related text: FAQ
+// Related text: What is this skill?
+// Related text: Agent Rate Limiter is a Python script that prevents AI agents from hitting API rate limits (429 errors)
+doc_note("arl", "faq", "What is this skill: Python script preventing 429 errors via rolling window tracking").
+
+// Related text: What problem does it solve?
+// Related text: AI agents on usage-capped plans (like Claude Max) burn through rate limits with no awareness
+// Related text: This skill adds self-awareness — the agent downshifts activity before hitting the wall
+doc_note("arl", "faq", "Problem solved: agents burn rate limits unaware, skill adds self-awareness").
+
+// Related text: What are the requirements?
+// Related text: Python 3 (standard library only). No pip installs, no API keys, no external services. Just a script and a JSON state file.
+doc_note("arl", "faq", "Requirements: Python 3 stdlib only, no pip installs, no API keys").
+
+// Related text: Does it work with any LLM provider?
+// Related text: Yes. It's provider-agnostic — tracks requests and estimated tokens against configurable limits.
+// Related text: Works with Claude, GPT, Gemini, or any API with rate limits.
+doc_note("arl", "faq", "Provider-agnostic: works with Claude, GPT, Gemini, or any API").
+
+// Related text: You know the drill. Your agent is mid-task — browsing, spawning sub-agents, filing emails — and then:
+// Related text: rate_limit_error: You've exceeded your account's rate limit
+// Related text: Everything stops. Tokens wasted. Context lost.
+// Related text: This skill prevents that.
+doc_note("arl", "notes", "Motivation: agents hit 429s mid-task, lose context and waste tokens").
+
+// Related text: It tracks usage in a rolling window, assigns a tier (ok → cautious → throttled → critical → paused)
+// Related text: your agent automatically downshifts before hitting the wall.
+doc_note("arl", "notes", "Rolling window tracking with automatic tier-based downshifting").

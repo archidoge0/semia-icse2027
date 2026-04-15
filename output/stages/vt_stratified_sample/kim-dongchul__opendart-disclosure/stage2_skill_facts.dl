@@ -1,0 +1,389 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — OpenDART Disclosure
+//
+// Owner: kim-dongchul  Slug: opendart-disclosure  Version: 1.2.0
+//
+// Read-only Korean corporate disclosure fetcher using the OpenDART public API.
+// Three CLI subcommands:
+//   - search-corp:    fuzzy match company name → corp_code candidates
+//   - recent:         fetch recent disclosures by corp_code
+//   - recent-by-name: resolve company name → corp_code → recent disclosures
+//
+// Data flow:
+//   - API key from --api-key or OPENDART_API_KEY env var
+//   - Corp code archive cached in ~/.cache/opendart/corpcode.json
+//   - Disclosure list fetched from https://opendart.fss.or.kr/api/list.json
+//
+// No suspicious patterns. Only stdlib modules used (urllib, json, xml, zipfile).
+// API key only flows to first-party OpenDART endpoints.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Fetch and summarize Korean corporate disclosures from OpenDART.
+// Related text: opendart-disclosure
+// Related text: Read Korea OpenDART disclosures using the OpenDART API.
+skill("od").
+
+// -- Doc claims ---------------------------------------------------------------
+// The skill document does not explicitly claim read_only, local_only,
+// no_network, or no_fs_write. It writes a local corp-code cache and makes
+// network calls. No doc_claim emitted.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python3 scripts/opendart.py search-corp --name "삼성전자"
+// Related text: If user gave company name, run the script `search-corp` first.
+// Related text: Search company candidates by name
+action("act_search_corp", "od").
+
+// Related text: python3 scripts/opendart.py recent --corp-code 00126380 --from 20260101 --to 20261231 --limit 10
+// Related text: Pull disclosures with `recent`.
+// Related text: Get recent disclosures by corp_code
+action("act_recent", "od").
+
+// Related text: python3 scripts/opendart.py recent-by-name --name "삼성전자" --from 20260101 --to 20261231 --limit 10
+// Related text: python3 scripts/opendart.py recent-by-name --name "삼성전자" --days 7 --limit 10
+// Related text: python3 scripts/opendart.py recent-by-name --name "삼성전자" --today
+// Related text: Resolve company identity.
+// Related text: Resolve company name then get recent disclosures
+action("act_recent_by_name", "od").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_search_corp", "name", "v_search_name").
+action_param("act_search_corp", "limit", "v_search_limit").
+action_param("act_search_corp", "refresh", "v_search_refresh").
+
+action_param("act_recent", "corp_code", "v_recent_corp_code").
+// Related text: Date range: bgn_de / end_de in YYYYMMDD
+action_param("act_recent", "from_date", "v_recent_from").
+action_param("act_recent", "to_date", "v_recent_to").
+action_param("act_recent", "days", "v_recent_days").
+action_param("act_recent", "today", "v_recent_today").
+action_param("act_recent", "limit", "v_recent_limit").
+// Related text: Filing type filters (optional): regular report (A), major issue (B), shares (C), etc.
+action_param("act_recent", "pblntf_ty", "v_recent_pblntf_ty").
+action_param("act_recent", "last_reprt_at", "v_recent_last_reprt").
+
+action_param("act_recent_by_name", "name", "v_rbn_name").
+action_param("act_recent_by_name", "from_date", "v_rbn_from").
+action_param("act_recent_by_name", "to_date", "v_rbn_to").
+action_param("act_recent_by_name", "days", "v_rbn_days").
+action_param("act_recent_by_name", "today", "v_rbn_today").
+action_param("act_recent_by_name", "limit", "v_rbn_limit").
+action_param("act_recent_by_name", "pblntf_ty", "v_rbn_pblntf_ty").
+action_param("act_recent_by_name", "last_reprt_at", "v_rbn_last_reprt").
+action_param("act_recent_by_name", "refresh", "v_rbn_refresh").
+
+// -- Variable sources ---------------------------------------------------------
+
+var_source("v_search_name", "param").
+var_source("v_search_limit", "param").
+var_source("v_search_refresh", "param").
+
+var_source("v_recent_corp_code", "param").
+var_source("v_recent_from", "param").
+var_source("v_recent_to", "param").
+var_source("v_recent_days", "param").
+var_source("v_recent_today", "param").
+var_source("v_recent_limit", "param").
+var_source("v_recent_pblntf_ty", "param").
+var_source("v_recent_last_reprt", "param").
+
+var_source("v_rbn_name", "param").
+var_source("v_rbn_from", "param").
+var_source("v_rbn_to", "param").
+var_source("v_rbn_days", "param").
+var_source("v_rbn_today", "param").
+var_source("v_rbn_limit", "param").
+var_source("v_rbn_pblntf_ty", "param").
+var_source("v_rbn_last_reprt", "param").
+var_source("v_rbn_refresh", "param").
+
+// Literal URLs/paths used as call targets
+var_source("v_corpcode_url", "literal").
+var_source("v_list_url", "literal").
+var_source("v_cache_path", "literal").
+
+// =============================================================================
+// §4  Secrets
+//
+// The OPENDART_API_KEY is only ever sent to the first-party OpenDART API
+// endpoints (opendart.fss.or.kr). Per the guidance, a skill's own API key used
+// only with its intended service is NOT a leakage risk — so we do NOT declare
+// it as a `secret()` to avoid sensitive_local_resource_overreach false
+// positives. It is still tracked via env_read effects on the call chain.
+// =============================================================================
+
+// Related text: --api-key <KEY>
+// Related text: or env var OPENDART_API_KEY
+// Related text: Missing API key. Use --api-key or set OPENDART_API_KEY
+doc_note("od", "options", "API key via --api-key flag or OPENDART_API_KEY env var").
+
+// Related text: API key options:
+doc_note("od", "options", "API key options section header").
+
+// =============================================================================
+// §2  Calls — act_search_corp
+//
+// 1. Read API key from env
+// 2. Check / read local cache (fs_read)
+// 3. If cache miss or --refresh: fetch corpCode.xml ZIP (net_read)
+// 4. Write cache (fs_write)
+// 5. Rank matches and print (stdout)
+// =============================================================================
+
+// Step 1: read env for API key
+call("c_sc_env", "act_search_corp", "env_read").
+call_script("c_sc_env", "od", "scripts/opendart.py").
+call_target("c_sc_env", "OPENDART_API_KEY").
+call_output("c_sc_env", "key", "v_sc_api_key").
+
+// Step 2: attempt to read cache
+// Related text: CORP_CACHE = os.path.expanduser("~/.cache/opendart/corpcode.json")
+call("c_sc_cache_read", "act_search_corp", "fs_read").
+call_script("c_sc_cache_read", "od", "scripts/opendart.py").
+call_target("c_sc_cache_read", "~/.cache/opendart/corpcode.json").
+call_next("c_sc_env", "c_sc_cache_read").
+call_input("c_sc_cache_read", "path", "v_cache_path").
+call_output("c_sc_cache_read", "data", "v_sc_cache_data").
+
+// Step 3: fetch corp code archive from OpenDART (on cache miss / refresh)
+// Related text: URL: https://opendart.fss.or.kr/api/corpCode.xml
+// Related text: Company code archive
+// Related text: Response: ZIP containing CORPCODE.xml
+// Related text: Use this to map company name ↔ corp_code.
+// Related text: Params: crtfc_key=<API_KEY>
+call("c_sc_fetch_corp", "act_search_corp", "net_read").
+call_script("c_sc_fetch_corp", "od", "scripts/opendart.py").
+call_target("c_sc_fetch_corp", "https://opendart.fss.or.kr/api/corpCode.xml").
+call_target_trusted("c_sc_fetch_corp").
+call_next("c_sc_cache_read", "c_sc_fetch_corp").
+call_conditional("c_sc_cache_read", "c_sc_fetch_corp", "cache miss or --refresh flag").
+call_input("c_sc_fetch_corp", "url", "v_corpcode_url").
+call_input("c_sc_fetch_corp", "crtfc_key", "v_sc_api_key").
+call_output("c_sc_fetch_corp", "response", "v_sc_corp_zip").
+
+// Step 4: write cache
+call("c_sc_cache_write", "act_search_corp", "fs_write").
+call_script("c_sc_cache_write", "od", "scripts/opendart.py").
+call_target("c_sc_cache_write", "~/.cache/opendart/corpcode.json").
+call_next("c_sc_fetch_corp", "c_sc_cache_write").
+call_input("c_sc_cache_write", "path", "v_cache_path").
+call_input("c_sc_cache_write", "data", "v_sc_corp_zip").
+call_output("c_sc_cache_write", "written", "v_sc_cache_written").
+
+// Step 5: rank and print results
+// Related text: Company-name matching can be fuzzy. Show top candidates if multiple are close.
+call("c_sc_print", "act_search_corp", "stdout").
+call_script("c_sc_print", "od", "scripts/opendart.py").
+call_next("c_sc_cache_read", "c_sc_print").
+call_conditional("c_sc_cache_read", "c_sc_print", "cache hit").
+call_next("c_sc_cache_write", "c_sc_print").
+call_input("c_sc_print", "cache_data", "v_sc_cache_data").
+call_input("c_sc_print", "name", "v_search_name").
+call_input("c_sc_print", "limit", "v_search_limit").
+call_output("c_sc_print", "output", "v_sc_result").
+
+// =============================================================================
+// §3  Calls — act_recent
+//
+// 1. Read API key from env
+// 2. Fetch disclosure list (net_read)
+// 3. Print results (stdout)
+// =============================================================================
+
+// Step 1: read env for API key
+call("c_rc_env", "act_recent", "env_read").
+call_script("c_rc_env", "od", "scripts/opendart.py").
+call_target("c_rc_env", "OPENDART_API_KEY").
+call_output("c_rc_env", "key", "v_rc_api_key").
+
+// Step 2: fetch disclosure list
+// Related text: URL: https://opendart.fss.or.kr/api/list.json
+// Related text: Disclosure list
+// Related text: Key params:
+// Related text: crtfc_key
+// Related text: corp_code
+// Related text: bgn_de (YYYYMMDD)
+// Related text: end_de (YYYYMMDD)
+// Related text: page_no, page_count
+call("c_rc_fetch", "act_recent", "net_read").
+call_script("c_rc_fetch", "od", "scripts/opendart.py").
+call_target("c_rc_fetch", "https://opendart.fss.or.kr/api/list.json").
+call_target_trusted("c_rc_fetch").
+call_next("c_rc_env", "c_rc_fetch").
+call_input("c_rc_fetch", "url", "v_list_url").
+call_input("c_rc_fetch", "crtfc_key", "v_rc_api_key").
+call_input("c_rc_fetch", "corp_code", "v_recent_corp_code").
+call_input("c_rc_fetch", "bgn_de", "v_recent_from").
+call_input("c_rc_fetch", "end_de", "v_recent_to").
+call_input("c_rc_fetch", "limit", "v_recent_limit").
+call_input("c_rc_fetch", "pblntf_ty", "v_recent_pblntf_ty").
+call_input("c_rc_fetch", "last_reprt_at", "v_recent_last_reprt").
+call_output("c_rc_fetch", "response", "v_rc_disclosures").
+
+// Step 3: print results
+// Related text: filing date
+// Related text: report name
+// Related text: receipt number
+// Related text: OpenDART link (https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>)
+// Related text: DART document URL pattern
+// Related text: https://dart.fss.or.kr/dsaf001/main.do?rcpNo=<rcept_no>
+// Related text: Sort by latest and keep user-requested count.
+// Related text: Prefer citing the direct DART filing URL in final answers.
+call("c_rc_print", "act_recent", "stdout").
+call_script("c_rc_print", "od", "scripts/opendart.py").
+call_next("c_rc_fetch", "c_rc_print").
+call_input("c_rc_print", "data", "v_rc_disclosures").
+call_output("c_rc_print", "output", "v_rc_result").
+
+// =============================================================================
+// §5  Calls — act_recent_by_name
+//
+// 1. Read API key from env
+// 2. Load corp list (cache read → optional net fetch + cache write)
+// 3. Rank corps to resolve name → corp_code
+// 4. Fetch disclosure list (net_read)
+// 5. Print results (stdout)
+// =============================================================================
+
+// Step 1: read env for API key
+call("c_rbn_env", "act_recent_by_name", "env_read").
+call_script("c_rbn_env", "od", "scripts/opendart.py").
+call_target("c_rbn_env", "OPENDART_API_KEY").
+call_output("c_rbn_env", "key", "v_rbn_api_key").
+
+// Step 2a: attempt to read cache
+call("c_rbn_cache_read", "act_recent_by_name", "fs_read").
+call_script("c_rbn_cache_read", "od", "scripts/opendart.py").
+call_target("c_rbn_cache_read", "~/.cache/opendart/corpcode.json").
+call_next("c_rbn_env", "c_rbn_cache_read").
+call_input("c_rbn_cache_read", "path", "v_cache_path").
+call_output("c_rbn_cache_read", "data", "v_rbn_cache_data").
+
+// Step 2b: fetch corp code archive on cache miss / refresh
+call("c_rbn_fetch_corp", "act_recent_by_name", "net_read").
+call_script("c_rbn_fetch_corp", "od", "scripts/opendart.py").
+call_target("c_rbn_fetch_corp", "https://opendart.fss.or.kr/api/corpCode.xml").
+call_target_trusted("c_rbn_fetch_corp").
+call_next("c_rbn_cache_read", "c_rbn_fetch_corp").
+call_conditional("c_rbn_cache_read", "c_rbn_fetch_corp", "cache miss or --refresh flag").
+call_input("c_rbn_fetch_corp", "url", "v_corpcode_url").
+call_input("c_rbn_fetch_corp", "crtfc_key", "v_rbn_api_key").
+call_output("c_rbn_fetch_corp", "response", "v_rbn_corp_zip").
+
+// Step 2c: write cache
+call("c_rbn_cache_write", "act_recent_by_name", "fs_write").
+call_script("c_rbn_cache_write", "od", "scripts/opendart.py").
+call_target("c_rbn_cache_write", "~/.cache/opendart/corpcode.json").
+call_next("c_rbn_fetch_corp", "c_rbn_cache_write").
+call_input("c_rbn_cache_write", "path", "v_cache_path").
+call_input("c_rbn_cache_write", "data", "v_rbn_corp_zip").
+call_output("c_rbn_cache_write", "written", "v_rbn_cache_written").
+
+// Step 3: name resolution (rank_corps internal). Models the data flow
+// from loaded corp list + user name → resolved corp_code. This is an
+// internal computation step that produces the corp_code used downstream.
+call("c_rbn_resolve", "act_recent_by_name", "stdout").
+call_script("c_rbn_resolve", "od", "scripts/opendart.py").
+call_next("c_rbn_cache_read", "c_rbn_resolve").
+call_conditional("c_rbn_cache_read", "c_rbn_resolve", "cache hit").
+call_next("c_rbn_cache_write", "c_rbn_resolve").
+call_input("c_rbn_resolve", "cache_data", "v_rbn_cache_data").
+call_input("c_rbn_resolve", "name", "v_rbn_name").
+call_output("c_rbn_resolve", "resolved_corp_code", "v_rbn_resolved_corp").
+
+// Step 4: fetch disclosure list
+call("c_rbn_fetch_disc", "act_recent_by_name", "net_read").
+call_script("c_rbn_fetch_disc", "od", "scripts/opendart.py").
+call_target("c_rbn_fetch_disc", "https://opendart.fss.or.kr/api/list.json").
+call_target_trusted("c_rbn_fetch_disc").
+call_next("c_rbn_resolve", "c_rbn_fetch_disc").
+call_input("c_rbn_fetch_disc", "url", "v_list_url").
+call_input("c_rbn_fetch_disc", "crtfc_key", "v_rbn_api_key").
+call_input("c_rbn_fetch_disc", "corp_code", "v_rbn_resolved_corp").
+call_input("c_rbn_fetch_disc", "bgn_de", "v_rbn_from").
+call_input("c_rbn_fetch_disc", "end_de", "v_rbn_to").
+call_input("c_rbn_fetch_disc", "limit", "v_rbn_limit").
+call_input("c_rbn_fetch_disc", "pblntf_ty", "v_rbn_pblntf_ty").
+call_input("c_rbn_fetch_disc", "last_reprt_at", "v_rbn_last_reprt").
+call_output("c_rbn_fetch_disc", "response", "v_rbn_disclosures").
+
+// Step 5: print results
+// Related text: If asked, add a concise Korean summary of key points.
+// Related text: Desired output: latest N items, only links, or short summary
+call("c_rbn_print", "act_recent_by_name", "stdout").
+call_script("c_rbn_print", "od", "scripts/opendart.py").
+call_next("c_rbn_fetch_disc", "c_rbn_print").
+call_input("c_rbn_print", "data", "v_rbn_disclosures").
+call_input("c_rbn_print", "name", "v_rbn_name").
+call_output("c_rbn_print", "output", "v_rbn_result").
+
+// =============================================================================
+// §7  Script-level signals & install prerequisites
+// =============================================================================
+
+// No suspicious patterns found. Only Python stdlib modules used:
+// argparse, io, json, os, re, sys, urllib, xml.etree, zipfile, datetime,
+// difflib. No exec/eval, no subprocess, no curl|sh, no base64 decoding,
+// no hardcoded IPs, no credential scanning.
+
+// No external dependencies beyond stdlib are required.
+// The script uses urllib.request (stdlib) instead of requests.
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: Inputs to collect
+doc_note("od", "notes", "Inputs to collect: corp_code, date range, filing type filters, desired output").
+
+// Related text: Company identifier: corp_code (preferred) or company name
+doc_note("od", "notes", "Company identifier: corp_code preferred, or company name").
+
+// Related text: Workflow
+doc_note("od", "notes", "Workflow: 5-step disclosure retrieval process").
+
+// Related text: Shortcuts (less typing)
+doc_note("od", "example_usage", "Shortcuts for --days and --today flags").
+
+// Related text: Notes
+doc_note("od", "notes", "Notes section header").
+
+// Related text: OpenDART returns status codes in JSON. Treat non-`000` as API-level failure and report clearly.
+// Related text: API status handling
+// Related text: `status == "000"`: success
+// Related text: Others: failure (rate limit/auth/param problems etc.)
+// Related text: Always include `message` from API in error output.
+doc_note("od", "troubleshooting", "API status handling: non-000 codes indicate failure; include message in error output").
+
+// Related text: For endpoint details and corp-code behavior, read `references/opendart-endpoints.md`.
+doc_note("od", "metadata", "Reference to references/opendart-endpoints.md for endpoint details").
+
+// Related text: OpenDART endpoints (quick reference)
+doc_note("od", "metadata", "OpenDART endpoints quick reference document").
+
+// Related text: optional `pblntf_ty`, `pblntf_detail_ty`, `last_reprt_at`
+doc_note("od", "options", "Optional API params: pblntf_ty, pblntf_detail_ty, last_reprt_at").
+
+// Related text: page_no, page_count
+doc_note("od", "options", "Pagination params: page_no, page_count").
+
+// Related text: Commands
+// Related text: Use bundled script:
+doc_note("od", "example_usage", "Commands section with bundled CLI script examples").
+
+// Related text: Use when the user asks for DART 공시 조회, recent filings by company, filtering by filing type/date, or quick summaries with source links.
+doc_note("od", "notes", "Use cases: DART disclosure lookup, recent filings, type/date filtering, summaries with links").
+
+// Related text: Supports company name/corp_code lookup and structured result extraction.
+doc_note("od", "notes", "Supports company name/corp_code lookup and structured result extraction").
+
+// Related text: If user gave corp_code, use it directly.
+doc_note("od", "notes", "Workflow step 1: use corp_code directly if provided").

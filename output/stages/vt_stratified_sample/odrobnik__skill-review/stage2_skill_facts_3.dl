@@ -1,0 +1,255 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: skill-review
+// Related text: Scrape ClawHub skill pages for Security Scan (VirusTotal/OpenClaw) + Runtime Requirements + Comments
+skill("sr").
+
+// Related text: python3 scripts/skill_review.py --owner odrobnik --skills-dir ~/Developer/Skills --out /tmp/clawhub-skill-review.md
+// The skill has a single main action: run the review/scrape process.
+action("act_review", "sr").
+
+// Related text: Use this when you want to review ClawHub Security Scan results for your skills.
+action_trigger("act_review", "llm").
+
+// -- Action params --
+// Related text: --owner odrobnik
+action_param("act_review", "owner", "v_owner").
+// Related text: --skills-dir ~/Developer/Skills
+action_param("act_review", "skills_dir", "v_skills_dir").
+// Related text: --out /tmp/clawhub-skill-review.md
+action_param("act_review", "out", "v_out_path").
+// Related text: --slug-map path/to/map.json
+action_param("act_review", "slug_map", "v_slug_map_path").
+// Related text: --only
+action_param("act_review", "only", "v_only_slug").
+// Related text: --limit
+action_param("act_review", "limit", "v_limit").
+// Related text: --headful
+action_param("act_review", "headful", "v_headful").
+// Related text: --json
+action_param("act_review", "json", "v_json_flag").
+// Related text: --suppressions
+action_param("act_review", "suppressions", "v_suppressions_path").
+
+// =============================================================================
+// §2  Calls — act_review call chain
+// =============================================================================
+
+// Step 1: Read local skills directory to enumerate skills
+// Related text: Enumerates local skills under ~/Developer/Skills (folders that contain SKILL.md).
+call("c_list_skills_dir", "act_review", "fs_list").
+call_script("c_list_skills_dir", "sr", "scripts/skill_review.py").
+call_target("c_list_skills_dir", "~/Developer/Skills").
+call_input("c_list_skills_dir", "dir", "v_skills_dir").
+call_output("c_list_skills_dir", "entries", "v_skill_dirs").
+
+// Step 2: Read SKILL.md frontmatter for each skill
+// Related text: Each local skill's SKILL.md frontmatter name: is treated as the ClawHub slug.
+call("c_read_skill_md", "act_review", "fs_read").
+call_script("c_read_skill_md", "sr", "scripts/skill_review.py").
+call_target("c_read_skill_md", "~/Developer/Skills/*/SKILL.md").
+call_next("c_list_skills_dir", "c_read_skill_md").
+call_input("c_read_skill_md", "dirs", "v_skill_dirs").
+call_output("c_read_skill_md", "skills", "v_local_skills").
+
+// Step 3: Optionally read slug-map.json
+// Related text: Supports non-standard cases via --slug-map path/to/map.json
+// Related text: Optional: slug map
+call("c_read_slug_map", "act_review", "fs_read").
+call_script("c_read_slug_map", "sr", "scripts/skill_review.py").
+call_next("c_read_skill_md", "c_read_slug_map").
+call_conditional("c_read_skill_md", "c_read_slug_map", "slug_map argument provided").
+call_input("c_read_slug_map", "path", "v_slug_map_path").
+call_output("c_read_slug_map", "map", "v_slug_map").
+
+// Step 4: Read suppressions.json (auto-detected or explicit path)
+// Related text: suppressions.json
+call("c_read_suppressions", "act_review", "fs_read").
+call_script("c_read_suppressions", "sr", "scripts/skill_review.py").
+call_next("c_read_slug_map", "c_read_suppressions").
+call_input("c_read_suppressions", "path", "v_suppressions_path").
+call_output("c_read_suppressions", "data", "v_suppressions").
+
+// Step 5: Read VIRUSTOTAL_API_KEY from environment
+// Related text: env: ["VIRUSTOTAL_API_KEY"]
+call("c_read_vt_key_env", "act_review", "env_read").
+call_script("c_read_vt_key_env", "sr", "scripts/skill_review.py").
+call_next("c_read_suppressions", "c_read_vt_key_env").
+call_target("c_read_vt_key_env", "VIRUSTOTAL_API_KEY").
+call_output("c_read_vt_key_env", "value", "v_vt_api_key").
+
+// Step 5b: Fallback — read key from ~/.openclaw/.env file
+call("c_read_vt_key_file", "act_review", "fs_read").
+call_script("c_read_vt_key_file", "sr", "scripts/skill_review.py").
+call_next("c_read_vt_key_env", "c_read_vt_key_file").
+call_conditional("c_read_vt_key_env", "c_read_vt_key_file", "env var not set").
+call_target("c_read_vt_key_file", "~/.openclaw/.env").
+call_output("c_read_vt_key_file", "value", "v_vt_api_key_file").
+
+// Step 6: Scrape ClawHub skill page via Playwright (for each skill)
+// Related text: For each skill, opens the ClawHub page https://clawhub.ai/<owner>/<slug>.
+// Related text: ClawHub renders this section client-side; we use Playwright.
+call("c_scrape_clawhub", "act_review", "net_read").
+call_script("c_scrape_clawhub", "sr", "scripts/skill_review.py").
+call_next("c_read_vt_key_file", "c_scrape_clawhub").
+call_target("c_scrape_clawhub", "https://clawhub.ai/{owner}/{slug}").
+call_target_trusted("c_scrape_clawhub").
+call_input("c_scrape_clawhub", "owner", "v_owner").
+call_input("c_scrape_clawhub", "skills", "v_local_skills").
+call_input("c_scrape_clawhub", "slug_map", "v_slug_map").
+call_output("c_scrape_clawhub", "page_data", "v_clawhub_data").
+
+// Step 7: Query VirusTotal API (when API key available and VT link found)
+// Related text: https://www.virustotal.com/api/v3/files/{file_hash}
+call("c_query_vt_api", "act_review", "net_read").
+call_script("c_query_vt_api", "sr", "scripts/skill_review.py").
+call_next("c_scrape_clawhub", "c_query_vt_api").
+call_conditional("c_scrape_clawhub", "c_query_vt_api", "VT link found and API key available").
+call_target("c_query_vt_api", "https://www.virustotal.com/api/v3/files/{file_hash}").
+call_target_trusted("c_query_vt_api").
+call_input("c_query_vt_api", "api_key", "v_vt_api_key").
+call_input("c_query_vt_api", "vt_link", "v_clawhub_data").
+call_output("c_query_vt_api", "vt_result", "v_vt_api_result").
+
+// Step 7b: Fallback — scrape VirusTotal GUI page via Playwright
+call("c_scrape_vt_page", "act_review", "net_read").
+call_script("c_scrape_vt_page", "sr", "scripts/skill_review.py").
+call_next("c_query_vt_api", "c_scrape_vt_page").
+call_conditional("c_query_vt_api", "c_scrape_vt_page", "API fails or no API key").
+call_target("c_scrape_vt_page", "https://www.virustotal.com/gui/file/{hash}").
+call_target_trusted("c_scrape_vt_page").
+call_input("c_scrape_vt_page", "vt_link", "v_clawhub_data").
+call_output("c_scrape_vt_page", "vt_result", "v_vt_scrape_result").
+
+// Step 8: Write output report (markdown or JSON)
+// Related text: Writes a single markdown report under /tmp/.
+call("c_write_report", "act_review", "fs_write").
+call_script("c_write_report", "sr", "scripts/skill_review.py").
+call_next("c_scrape_vt_page", "c_write_report").
+call_next("c_query_vt_api", "c_write_report").
+call_target("c_write_report", "/tmp/clawhub-skill-review-{date}.md").
+call_input("c_write_report", "out_path", "v_out_path").
+call_input("c_write_report", "clawhub_data", "v_clawhub_data").
+call_input("c_write_report", "vt_api_result", "v_vt_api_result").
+call_input("c_write_report", "vt_scrape_result", "v_vt_scrape_result").
+call_input("c_write_report", "suppressions", "v_suppressions").
+call_output("c_write_report", "path", "v_report_path").
+
+// Step 9: Print output path to stdout
+call("c_print_path", "act_review", "stdout").
+call_script("c_print_path", "sr", "scripts/skill_review.py").
+call_next("c_write_report", "c_print_path").
+call_input("c_print_path", "path", "v_report_path").
+
+// =============================================================================
+// §3  Variable sources
+// =============================================================================
+
+var_source("v_owner", "param").
+var_source("v_skills_dir", "param").
+var_source("v_out_path", "param").
+var_source("v_slug_map_path", "param").
+var_source("v_only_slug", "param").
+var_source("v_limit", "param").
+var_source("v_headful", "param").
+var_source("v_json_flag", "param").
+var_source("v_suppressions_path", "param").
+
+// =============================================================================
+// §4  Secrets
+// =============================================================================
+
+// Related text: env: ["VIRUSTOTAL_API_KEY"]
+// Related text: VIRUSTOTAL_API_KEY
+// The VT API key is sent to virustotal.com (its intended first-party service).
+// We track it because it is read from env/file and transmitted over the network.
+secret("VIRUSTOTAL_API_KEY").
+secret_allowed("VIRUSTOTAL_API_KEY", "act_review").
+secret_var("v_vt_api_key", "VIRUSTOTAL_API_KEY").
+secret_var("v_vt_api_key_file", "VIRUSTOTAL_API_KEY").
+
+// =============================================================================
+// §5  Barriers / gates
+// =============================================================================
+
+// No explicit barriers — the skill runs non-interactively once invoked.
+
+// =============================================================================
+// §6  Doc claims
+// =============================================================================
+
+// The skill document does not explicitly claim read_only, local_only, no_network, or no_fs_write.
+// It reads local files, makes network requests, and writes a report — no behavioral constraint claims found.
+
+// =============================================================================
+// §7  Script-level signals
+// =============================================================================
+
+// Related text: python: ["playwright"]
+install_prerequisite("sr", "playwright").
+
+// Related text: bins: ["python3"]
+install_prerequisite("sr", "python3").
+
+// Related text: python3 -m pip install playwright
+// Related text: python3 -m playwright install chromium
+// Related text: If it's missing, follow the error message; typical setup:
+// Note: these are documented setup commands, not automated install hooks.
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: Key config behavior (no surprises)
+doc_note("sr", "notes", "Config behavior section: slug from SKILL.md frontmatter, optional slug-map override").
+
+// Related text: If a local folder name doesn't match the ClawHub slug, pass a mapping file
+doc_note("sr", "options", "slug-map option: JSON mapping of local slug to ClawHub slug").
+
+// Related text: Extracts: Security Scan (VirusTotal status + report link, OpenClaw status/confidence/reason), Runtime requirements block, Comments block
+doc_note("sr", "notes", "Extracted data: VT status/link, OpenClaw status/confidence/reason, runtime reqs, comments").
+
+// Related text: Requirements
+// Related text: Installs/uses Playwright internally (Python package + Chromium).
+doc_note("sr", "notes", "Requires Playwright Python package and Chromium browser").
+
+// Related text: _meta.json
+// Related text: owner: odrobnik
+// Related text: slug: skill-review
+// Related text: displayName: Skill Review
+// Related text: version: 0.2.3
+doc_note("sr", "metadata", "Owner odrobnik, slug skill-review, version 0.2.3").
+
+// Related text: suppressions.json
+// Related text: codex-account-switcher
+// Related text: codex-quota
+// Related text: snapmaker-2
+// Related text: tesla-fleet-api
+// Related text: revolut
+doc_note("sr", "notes", "Bundled suppressions.json with acknowledged findings for 5 skills").
+
+// Related text: --headful
+// Related text: Run browser non-headless
+doc_note("sr", "options", "headful flag: run Playwright browser in non-headless mode").
+
+// Related text: --json
+// Related text: Output JSON instead of markdown
+doc_note("sr", "options", "json flag: output structured JSON instead of markdown report").
+
+// Related text: --limit
+// Related text: Limit number of skills (0=all)
+doc_note("sr", "options", "limit option: restrict number of skills to scrape").
+
+// Related text: --only
+// Related text: Only scrape a single slug
+doc_note("sr", "options", "only option: scrape a single skill by slug").
+
+// Related text: What it does
+doc_note("sr", "notes", "Enumerates local skills, scrapes ClawHub pages, extracts security scan data, writes report").
+
+// Related text: Run
+doc_note("sr", "example_usage", "python3 scripts/skill_review.py --owner odrobnik --skills-dir ~/Developer/Skills --out /tmp/clawhub-skill-review.md").

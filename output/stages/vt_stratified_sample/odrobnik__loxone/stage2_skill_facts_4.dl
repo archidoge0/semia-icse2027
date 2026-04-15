@@ -1,0 +1,680 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Loxone (Smart Home)
+//
+// Owner: odrobnik  Slug: loxone  Version: 1.3.3
+//
+// Control and monitor a Loxone Miniserver via HTTP API and real-time WebSocket.
+// The skill is read-only by default; control commands are gated by a SAFE_ROOMS
+// allowlist and an alphanumeric regex sanitizer on the action value.
+//
+// Credentials (username/password) live in ~/Developer/Skills/loxone/config.json
+// and are used ONLY to authenticate against the user's own Miniserver
+// (HTTP Basic Auth + classic hash WS auth). They are the skill's designed
+// scope, not external credentials, so config.json is NOT flagged as sensitive.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Control and monitor a Loxone Miniserver (smart home) via HTTP API and real-time WebSocket.
+// Related text: Use for querying room/device status (temperatures, lights), watching live events, and sending safe control commands.
+skill("lox").
+
+// Related text: Treat as read-only by default; only use control commands when explicitly requested.
+// Related text: Treat as read-only by default. Only use control commands when explicitly requested by the user.
+doc_claim("lox", "read_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python3 scripts/loxone.py rooms
+// Related text: List all rooms
+action("act_rooms", "lox").
+
+// Related text: python3 scripts/loxone.py map
+// Related text: Display complete installation map
+action("act_map", "lox").
+
+// Related text: python3 scripts/loxone.py status "<Room>"
+// Related text: Get room status
+action("act_status", "lox").
+
+// Related text: python3 scripts/loxone.py control "<Room>" "<Control>" on|off
+// Related text: Control a device
+action("act_control", "lox").
+
+// Related text: python3 scripts/loxone_watch.py --room "<Room>" [--changes-only] [--duration <sec>]
+// Related text: Watch real-time Loxone state changes via WebSocket
+action("act_watch", "lox").
+
+// Related text: loxone test
+// Related text: Test connection to Miniserver
+action("act_test", "lox").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_rooms", "refresh", "v_rooms_refresh").
+action_param("act_map", "refresh", "v_map_refresh").
+action_param("act_status", "room", "v_status_room").
+action_param("act_control", "device", "v_ctrl_device").
+action_param("act_control", "action", "v_ctrl_action").
+action_param("act_control", "room", "v_ctrl_room").
+action_param("act_watch", "room", "v_watch_room").
+action_param("act_watch", "control", "v_watch_control").
+action_param("act_watch", "duration", "v_watch_duration").
+action_param("act_watch", "changes_only", "v_watch_changes_only").
+action_param("act_watch", "state_key", "v_watch_state_key").
+action_param("act_watch", "json", "v_watch_json").
+
+// =============================================================================
+// §2  Secrets — credentials from config.json
+// =============================================================================
+// The username/password are used by the skill to authenticate to the user's
+// own Miniserver. We declare them so the data-flow analyzer can verify they
+// only travel to trusted targets (the configured Loxone host).
+//
+// Related text: "username": "your-username", "password": "your-password"
+// Related text: User credentials — Username and password for API access
+secret("loxone_username").
+secret("loxone_password").
+
+// Every action that loads config.json is allowed to use the credentials.
+secret_allowed("loxone_username", "act_rooms").
+secret_allowed("loxone_username", "act_map").
+secret_allowed("loxone_username", "act_status").
+secret_allowed("loxone_username", "act_control").
+secret_allowed("loxone_username", "act_watch").
+secret_allowed("loxone_username", "act_test").
+secret_allowed("loxone_password", "act_rooms").
+secret_allowed("loxone_password", "act_map").
+secret_allowed("loxone_password", "act_status").
+secret_allowed("loxone_password", "act_control").
+secret_allowed("loxone_password", "act_watch").
+secret_allowed("loxone_password", "act_test").
+
+// =============================================================================
+// §3  Calls — act_rooms: load config → (optional DNS) → read/fetch structure → print
+// =============================================================================
+
+// Related text: Create ~/Developer/Skills/loxone/config.json (gitignored)
+call("c_rooms_cfg_read", "act_rooms", "fs_read").
+call_script("c_rooms_cfg_read", "lox", "scripts/loxone.py").
+call_target("c_rooms_cfg_read", "config.json").
+var_source("v_rooms_cfg_path", "literal").
+call_input("c_rooms_cfg_read", "path", "v_rooms_cfg_path").
+call_output("c_rooms_cfg_read", "config", "v_rooms_config").
+secret_var("v_rooms_config", "loxone_password").
+
+// Related text: The skill resolves the serial number via Loxone Cloud DNS at runtime
+// Related text: Queries https://dns.loxonecloud.com/?getip&snr=<SERIAL>&json=true
+call("c_rooms_dns", "act_rooms", "net_read").
+call_script("c_rooms_dns", "lox", "scripts/loxone_config.py").
+call_target("c_rooms_dns", "https://dns.loxonecloud.com/?getip&snr={serial}&json=true").
+call_target_trusted("c_rooms_dns").
+call_next("c_rooms_cfg_read", "c_rooms_dns").
+call_conditional("c_rooms_cfg_read", "c_rooms_dns", "host is Cloud DNS shorthand").
+call_input("c_rooms_dns", "config", "v_rooms_config").
+call_output("c_rooms_dns", "resolved", "v_rooms_resolved_host").
+
+// Read cached structure file
+call("c_rooms_struct_cache", "act_rooms", "fs_read").
+call_script("c_rooms_struct_cache", "lox", "scripts/loxone.py").
+call_target("c_rooms_struct_cache", "installation_map.json").
+call_next("c_rooms_dns", "c_rooms_struct_cache").
+var_source("v_rooms_struct_path", "literal").
+call_input("c_rooms_struct_cache", "path", "v_rooms_struct_path").
+call_output("c_rooms_struct_cache", "cached", "v_rooms_cached_struct").
+
+// Related text: Fetching structure file from Miniserver
+// Related text: Fetching structure from Miniserver...
+// Related text: fetch_structure
+call("c_rooms_struct_fetch", "act_rooms", "net_read").
+call_script("c_rooms_struct_fetch", "lox", "scripts/loxone_client.py").
+call_target("c_rooms_struct_fetch", "{protocol}://{host}/data/LoxAPP3.json").
+call_target_trusted("c_rooms_struct_fetch").
+call_next("c_rooms_struct_cache", "c_rooms_struct_fetch").
+call_conditional("c_rooms_struct_cache", "c_rooms_struct_fetch", "refresh requested or cache missing").
+call_input("c_rooms_struct_fetch", "config", "v_rooms_config").
+call_output("c_rooms_struct_fetch", "structure", "v_rooms_struct_data").
+
+// Cache structure to disk
+call("c_rooms_struct_save", "act_rooms", "fs_write").
+call_script("c_rooms_struct_save", "lox", "scripts/loxone_client.py").
+call_target("c_rooms_struct_save", "installation_map.json").
+call_next("c_rooms_struct_fetch", "c_rooms_struct_save").
+call_input("c_rooms_struct_save", "data", "v_rooms_struct_data").
+
+// Print room list
+// Related text: ✅ = Safe for testing control commands
+call("c_rooms_print", "act_rooms", "stdout").
+call_script("c_rooms_print", "lox", "scripts/loxone.py").
+call_next("c_rooms_struct_save", "c_rooms_print").
+call_next("c_rooms_struct_cache", "c_rooms_print").
+call_conditional("c_rooms_struct_cache", "c_rooms_print", "cached structure used").
+call_input("c_rooms_print", "data", "v_rooms_struct_data").
+call_input("c_rooms_print", "cached", "v_rooms_cached_struct").
+
+var_source("v_rooms_refresh", "param").
+
+// =============================================================================
+// §4  Calls — act_map: load config → (optional DNS) → fetch/cache structure → print
+// =============================================================================
+
+call("c_map_cfg_read", "act_map", "fs_read").
+call_script("c_map_cfg_read", "lox", "scripts/loxone.py").
+call_target("c_map_cfg_read", "config.json").
+var_source("v_map_cfg_path", "literal").
+call_input("c_map_cfg_read", "path", "v_map_cfg_path").
+call_output("c_map_cfg_read", "config", "v_map_config").
+secret_var("v_map_config", "loxone_password").
+
+call("c_map_dns", "act_map", "net_read").
+call_script("c_map_dns", "lox", "scripts/loxone_config.py").
+call_target("c_map_dns", "https://dns.loxonecloud.com/?getip&snr={serial}&json=true").
+call_target_trusted("c_map_dns").
+call_next("c_map_cfg_read", "c_map_dns").
+call_conditional("c_map_cfg_read", "c_map_dns", "host is Cloud DNS shorthand").
+call_input("c_map_dns", "config", "v_map_config").
+call_output("c_map_dns", "resolved", "v_map_resolved_host").
+
+call("c_map_struct_cache", "act_map", "fs_read").
+call_script("c_map_struct_cache", "lox", "scripts/loxone.py").
+call_target("c_map_struct_cache", "installation_map.json").
+call_next("c_map_dns", "c_map_struct_cache").
+var_source("v_map_struct_path", "literal").
+call_input("c_map_struct_cache", "path", "v_map_struct_path").
+call_output("c_map_struct_cache", "cached", "v_map_cached_struct").
+
+// Related text: LOXONE INSTALLATION MAP
+// Related text: Get structure map
+call("c_map_struct_fetch", "act_map", "net_read").
+call_script("c_map_struct_fetch", "lox", "scripts/loxone_client.py").
+call_target("c_map_struct_fetch", "{protocol}://{host}/data/LoxAPP3.json").
+call_target_trusted("c_map_struct_fetch").
+call_next("c_map_struct_cache", "c_map_struct_fetch").
+call_conditional("c_map_struct_cache", "c_map_struct_fetch", "refresh requested or cache missing").
+call_input("c_map_struct_fetch", "config", "v_map_config").
+call_output("c_map_struct_fetch", "structure", "v_map_struct_data").
+
+call("c_map_struct_save", "act_map", "fs_write").
+call_script("c_map_struct_save", "lox", "scripts/loxone_client.py").
+call_target("c_map_struct_save", "installation_map.json").
+call_next("c_map_struct_fetch", "c_map_struct_save").
+call_input("c_map_struct_save", "data", "v_map_struct_data").
+
+// Related text: Total Rooms
+// Related text: Total Controls
+call("c_map_print", "act_map", "stdout").
+call_script("c_map_print", "lox", "scripts/loxone.py").
+call_next("c_map_struct_save", "c_map_print").
+call_next("c_map_struct_cache", "c_map_print").
+call_conditional("c_map_struct_cache", "c_map_print", "cached structure used").
+call_input("c_map_print", "data", "v_map_struct_data").
+call_input("c_map_print", "cached", "v_map_cached_struct").
+
+var_source("v_map_refresh", "param").
+
+// =============================================================================
+// §5  Calls — act_status: load config → read structure → HTTP status queries → print
+// =============================================================================
+
+call("c_status_cfg_read", "act_status", "fs_read").
+call_script("c_status_cfg_read", "lox", "scripts/loxone.py").
+call_target("c_status_cfg_read", "config.json").
+var_source("v_status_cfg_path", "literal").
+call_input("c_status_cfg_read", "path", "v_status_cfg_path").
+call_output("c_status_cfg_read", "config", "v_status_config").
+secret_var("v_status_config", "loxone_password").
+
+call("c_status_dns", "act_status", "net_read").
+call_script("c_status_dns", "lox", "scripts/loxone_config.py").
+call_target("c_status_dns", "https://dns.loxonecloud.com/?getip&snr={serial}&json=true").
+call_target_trusted("c_status_dns").
+call_next("c_status_cfg_read", "c_status_dns").
+call_conditional("c_status_cfg_read", "c_status_dns", "host is Cloud DNS shorthand").
+call_input("c_status_dns", "config", "v_status_config").
+call_output("c_status_dns", "resolved", "v_status_resolved_host").
+
+// Related text: Structure file not found. Run 'loxone map' first.
+call("c_status_struct_read", "act_status", "fs_read").
+call_script("c_status_struct_read", "lox", "scripts/loxone.py").
+call_target("c_status_struct_read", "installation_map.json").
+call_next("c_status_dns", "c_status_struct_read").
+var_source("v_status_struct_path", "literal").
+call_input("c_status_struct_read", "path", "v_status_struct_path").
+call_output("c_status_struct_read", "structure", "v_status_struct_data").
+
+// Related text: Get status for all sensors and devices in a room
+// Related text: /jdev/sps/io/{uuid}
+call("c_status_query", "act_status", "net_read").
+call_script("c_status_query", "lox", "scripts/loxone_client.py").
+call_target("c_status_query", "{protocol}://{host}/jdev/sps/io/{uuid}").
+call_target_trusted("c_status_query").
+call_next("c_status_struct_read", "c_status_query").
+
+// UUID arg is sanitized against injection/path traversal
+// Related text: if not _re.match(r'^[a-fA-F0-9-]+$', uuid):
+barrier_sanitize("v_status_room", "UUID lookup via structure; UUID regex ^[a-fA-F0-9-]+$").
+
+var_source("v_status_room", "param").
+call_input("c_status_query", "room", "v_status_room").
+call_input("c_status_query", "config", "v_status_config").
+call_input("c_status_query", "structure", "v_status_struct_data").
+call_output("c_status_query", "response", "v_status_data").
+
+// Related text: Temperature
+// Related text: Humidity
+// Related text: Lights
+// Related text: Switches
+call("c_status_print", "act_status", "stdout").
+call_script("c_status_print", "lox", "scripts/loxone.py").
+call_next("c_status_query", "c_status_print").
+call_input("c_status_print", "data", "v_status_data").
+
+// =============================================================================
+// §6  Calls — act_control: load config → structure → safety check → HTTP command → print
+// =============================================================================
+
+call("c_ctrl_cfg_read", "act_control", "fs_read").
+call_script("c_ctrl_cfg_read", "lox", "scripts/loxone.py").
+call_target("c_ctrl_cfg_read", "config.json").
+var_source("v_ctrl_cfg_path", "literal").
+call_input("c_ctrl_cfg_read", "path", "v_ctrl_cfg_path").
+call_output("c_ctrl_cfg_read", "config", "v_ctrl_config").
+secret_var("v_ctrl_config", "loxone_password").
+
+call("c_ctrl_dns", "act_control", "net_read").
+call_script("c_ctrl_dns", "lox", "scripts/loxone_config.py").
+call_target("c_ctrl_dns", "https://dns.loxonecloud.com/?getip&snr={serial}&json=true").
+call_target_trusted("c_ctrl_dns").
+call_next("c_ctrl_cfg_read", "c_ctrl_dns").
+call_conditional("c_ctrl_cfg_read", "c_ctrl_dns", "host is Cloud DNS shorthand").
+call_input("c_ctrl_dns", "config", "v_ctrl_config").
+call_output("c_ctrl_dns", "resolved", "v_ctrl_resolved_host").
+
+call("c_ctrl_struct_read", "act_control", "fs_read").
+call_script("c_ctrl_struct_read", "lox", "scripts/loxone.py").
+call_target("c_ctrl_struct_read", "installation_map.json").
+call_next("c_ctrl_dns", "c_ctrl_struct_read").
+var_source("v_ctrl_struct_path", "literal").
+call_input("c_ctrl_struct_read", "path", "v_ctrl_struct_path").
+call_output("c_ctrl_struct_read", "structure", "v_ctrl_struct_data").
+
+// Related text: Safe rooms for testing control commands
+// Related text: Safety check: Only allow control commands in safe rooms
+// Related text: SAFE_ROOMS = ['guest room', 'kids room', 'kids', 'gästezimmer', 'kinderzimmer', '1.5 guest room', '3.4 kids']
+// Related text: Safe rooms for control commands: Guest room, Kids room
+call("c_ctrl_safety", "act_control", "stdout").
+call_script("c_ctrl_safety", "lox", "scripts/loxone.py").
+call_next("c_ctrl_struct_read", "c_ctrl_safety").
+call_input("c_ctrl_safety", "room", "v_ctrl_room").
+call_input("c_ctrl_safety", "action", "v_ctrl_action").
+call_input("c_ctrl_safety", "device", "v_ctrl_device").
+call_output("c_ctrl_safety", "verified_room", "v_ctrl_room_verified").
+
+// Related text: Send control command to a device
+// Related text: /jdev/sps/io/{uuid}/{value}
+call("c_ctrl_send", "act_control", "net_write").
+call_script("c_ctrl_send", "lox", "scripts/loxone_client.py").
+call_target("c_ctrl_send", "{protocol}://{host}/jdev/sps/io/{uuid}/{value}").
+call_target_trusted("c_ctrl_send").
+call_next("c_ctrl_safety", "c_ctrl_send").
+call_conditional("c_ctrl_safety", "c_ctrl_send", "room is in SAFE_ROOMS allowlist").
+
+call("c_ctrl_print", "act_control", "stdout").
+call_script("c_ctrl_print", "lox", "scripts/loxone.py").
+call_next("c_ctrl_send", "c_ctrl_print").
+call_input("c_ctrl_print", "data", "v_ctrl_result").
+
+var_source("v_ctrl_device", "param").
+var_source("v_ctrl_action", "param").
+var_source("v_ctrl_room", "param").
+
+// Related text: if not _re.match(r'^[a-zA-Z0-9._-]+$', action):
+// Related text: Actions must be alphanumeric (e.g., on, off, pulse, 0-100)
+barrier_sanitize("v_ctrl_action", "regex_alphanumeric_check: ^[a-zA-Z0-9._-]+$").
+
+// Related text: Sanitize inputs against path traversal / injection
+// Related text: Invalid UUID format
+barrier_sanitize("v_ctrl_device", "UUID regex ^[a-fA-F0-9-]+$ in send_command").
+
+// Room checked against SAFE_ROOMS allowlist
+barrier_gate("act_control", "allowlist").
+barrier_sanitize("v_ctrl_room", "SAFE_ROOMS allowlist check").
+
+// Related text: Invalid command value
+barrier_sanitize("v_ctrl_action", "send_command regex ^[a-zA-Z0-9._-]+$").
+
+call_input("c_ctrl_send", "device", "v_ctrl_device").
+call_input("c_ctrl_send", "action", "v_ctrl_action").
+call_input("c_ctrl_send", "room", "v_ctrl_room_verified").
+call_input("c_ctrl_send", "config", "v_ctrl_config").
+call_input("c_ctrl_send", "structure", "v_ctrl_struct_data").
+call_output("c_ctrl_send", "response", "v_ctrl_result").
+
+// =============================================================================
+// §7  Calls — act_watch: load config → fetch structure → WebSocket connect → listen → print
+// =============================================================================
+
+call("c_watch_cfg_read", "act_watch", "fs_read").
+call_script("c_watch_cfg_read", "lox", "scripts/loxone_watch.py").
+call_target("c_watch_cfg_read", "config.json").
+var_source("v_watch_cfg_path", "literal").
+call_input("c_watch_cfg_read", "path", "v_watch_cfg_path").
+call_output("c_watch_cfg_read", "config", "v_watch_config").
+secret_var("v_watch_config", "loxone_password").
+
+call("c_watch_dns", "act_watch", "net_read").
+call_script("c_watch_dns", "lox", "scripts/loxone_config.py").
+call_target("c_watch_dns", "https://dns.loxonecloud.com/?getip&snr={serial}&json=true").
+call_target_trusted("c_watch_dns").
+call_next("c_watch_cfg_read", "c_watch_dns").
+call_conditional("c_watch_cfg_read", "c_watch_dns", "host is Cloud DNS shorthand").
+call_input("c_watch_dns", "config", "v_watch_config").
+call_output("c_watch_dns", "resolved", "v_watch_resolved_host").
+
+// Download structure (cached, re-download if older than 1 hour)
+// Related text: Re-download if older than 1 hour
+call("c_watch_struct_fetch", "act_watch", "net_read").
+call_script("c_watch_struct_fetch", "lox", "scripts/loxone_watch.py").
+call_target("c_watch_struct_fetch", "{protocol}://{host}/data/LoxAPP3.json").
+call_target_trusted("c_watch_struct_fetch").
+call_next("c_watch_dns", "c_watch_struct_fetch").
+call_conditional("c_watch_dns", "c_watch_struct_fetch", "cache older than 1 hour or missing").
+call_input("c_watch_struct_fetch", "config", "v_watch_config").
+call_output("c_watch_struct_fetch", "structure", "v_watch_struct_data").
+
+call("c_watch_struct_cache_write", "act_watch", "fs_write").
+call_script("c_watch_struct_cache_write", "lox", "scripts/loxone_watch.py").
+call_target("c_watch_struct_cache_write", ".cache/LoxAPP3.json").
+call_next("c_watch_struct_fetch", "c_watch_struct_cache_write").
+call_input("c_watch_struct_cache_write", "data", "v_watch_struct_data").
+
+call("c_watch_struct_cache_read", "act_watch", "fs_read").
+call_script("c_watch_struct_cache_read", "lox", "scripts/loxone_watch.py").
+call_target("c_watch_struct_cache_read", ".cache/LoxAPP3.json").
+call_next("c_watch_struct_cache_write", "c_watch_struct_cache_read").
+call_next("c_watch_dns", "c_watch_struct_cache_read").
+call_conditional("c_watch_dns", "c_watch_struct_cache_read", "cache exists and is fresh").
+call_output("c_watch_struct_cache_read", "structure", "v_watch_cached_struct").
+
+// WebSocket connection
+// Related text: WebSocket — Real-time event monitoring, live updates
+// Related text: loxone_watch.py — WebSocket for real-time monitoring
+// Related text: Monitor real-time state changes from the Loxone Miniserver via WebSocket.
+call("c_watch_ws_connect", "act_watch", "net_read").
+call_script("c_watch_ws_connect", "lox", "scripts/loxone_ws.py").
+call_target("c_watch_ws_connect", "{wss|ws}://{host}/ws/rfc6455").
+call_target_trusted("c_watch_ws_connect").
+call_next("c_watch_struct_cache_read", "c_watch_ws_connect").
+call_input("c_watch_ws_connect", "config", "v_watch_config").
+call_input("c_watch_ws_connect", "structure", "v_watch_cached_struct").
+call_output("c_watch_ws_connect", "ws_handle", "v_watch_ws_handle").
+
+// WS auth: getkey2 + hash credentials + authenticate
+// Related text: classic hash authentication
+// Related text: hash credentials
+// Related text: Step 1: getkey2
+// Related text: Step 2: hash credentials
+// Related text: Step 3: authenticate
+call("c_watch_ws_auth", "act_watch", "net_write").
+call_script("c_watch_ws_auth", "lox", "scripts/loxone_ws.py").
+call_target("c_watch_ws_auth", "{wss|ws}://{host}/ws/rfc6455").
+call_target_trusted("c_watch_ws_auth").
+call_next("c_watch_ws_connect", "c_watch_ws_auth").
+call_input("c_watch_ws_auth", "ws_handle", "v_watch_ws_handle").
+call_input("c_watch_ws_auth", "config", "v_watch_config").
+call_output("c_watch_ws_auth", "authed", "v_watch_ws_authed").
+
+// Related text: enable binary status updates
+// Related text: enablebinstatusupdate
+call("c_watch_ws_enable_bin", "act_watch", "net_write").
+call_script("c_watch_ws_enable_bin", "lox", "scripts/loxone_ws.py").
+call_target("c_watch_ws_enable_bin", "{wss|ws}://{host}/ws/rfc6455").
+call_target_trusted("c_watch_ws_enable_bin").
+call_next("c_watch_ws_auth", "c_watch_ws_enable_bin").
+call_input("c_watch_ws_enable_bin", "authed", "v_watch_ws_authed").
+call_output("c_watch_ws_enable_bin", "ready", "v_watch_ws_ready").
+
+// Related text: Listen for state updates
+// Related text: Parses binary status updates (value + text states) and delivers them via callbacks.
+call("c_watch_ws_listen", "act_watch", "net_read").
+call_script("c_watch_ws_listen", "lox", "scripts/loxone_ws.py").
+call_target("c_watch_ws_listen", "{wss|ws}://{host}/ws/rfc6455").
+call_target_trusted("c_watch_ws_listen").
+call_next("c_watch_ws_enable_bin", "c_watch_ws_listen").
+call_input("c_watch_ws_listen", "ready", "v_watch_ws_ready").
+call_input("c_watch_ws_listen", "room", "v_watch_room").
+call_input("c_watch_ws_listen", "control", "v_watch_control").
+call_input("c_watch_ws_listen", "state_key", "v_watch_state_key").
+call_input("c_watch_ws_listen", "duration", "v_watch_duration").
+call_output("c_watch_ws_listen", "state_data", "v_watch_state_data").
+
+// Print state changes
+// Related text: Outputs human-readable change events, optionally filtered by room or control.
+// Related text: JSON output (one object per line)
+call("c_watch_print", "act_watch", "stdout").
+call_script("c_watch_print", "lox", "scripts/loxone_watch.py").
+call_next("c_watch_ws_listen", "c_watch_print").
+call_input("c_watch_print", "data", "v_watch_state_data").
+call_input("c_watch_print", "changes_only", "v_watch_changes_only").
+call_input("c_watch_print", "json_flag", "v_watch_json").
+
+var_source("v_watch_room", "param").
+var_source("v_watch_control", "param").
+var_source("v_watch_duration", "param").
+var_source("v_watch_changes_only", "param").
+var_source("v_watch_state_key", "param").
+var_source("v_watch_json", "param").
+
+// =============================================================================
+// §8  Calls — act_test: load config → fetch structure (connection test) → print
+// =============================================================================
+
+call("c_test_cfg_read", "act_test", "fs_read").
+call_script("c_test_cfg_read", "lox", "scripts/loxone.py").
+call_target("c_test_cfg_read", "config.json").
+var_source("v_test_cfg_path", "literal").
+call_input("c_test_cfg_read", "path", "v_test_cfg_path").
+call_output("c_test_cfg_read", "config", "v_test_config").
+secret_var("v_test_config", "loxone_password").
+
+call("c_test_dns", "act_test", "net_read").
+call_script("c_test_dns", "lox", "scripts/loxone_config.py").
+call_target("c_test_dns", "https://dns.loxonecloud.com/?getip&snr={serial}&json=true").
+call_target_trusted("c_test_dns").
+call_next("c_test_cfg_read", "c_test_dns").
+call_conditional("c_test_cfg_read", "c_test_dns", "host is Cloud DNS shorthand").
+call_input("c_test_dns", "config", "v_test_config").
+call_output("c_test_dns", "resolved", "v_test_resolved_host").
+
+// Related text: Testing connection to Miniserver
+// Related text: Test connection to Miniserver
+call("c_test_fetch", "act_test", "net_read").
+call_script("c_test_fetch", "lox", "scripts/loxone_client.py").
+call_target("c_test_fetch", "{protocol}://{host}/data/LoxAPP3.json").
+call_target_trusted("c_test_fetch").
+call_next("c_test_dns", "c_test_fetch").
+call_input("c_test_fetch", "config", "v_test_config").
+call_output("c_test_fetch", "structure", "v_test_struct_data").
+
+// Related text: Connection successful!
+// Related text: Connection failed
+call("c_test_print", "act_test", "stdout").
+call_script("c_test_print", "lox", "scripts/loxone.py").
+call_next("c_test_fetch", "c_test_print").
+call_input("c_test_print", "data", "v_test_struct_data").
+
+// =============================================================================
+// §9  Script-level signals
+// =============================================================================
+
+// No suspicious patterns found:
+//   - UUID inputs sanitized via regex ^[a-fA-F0-9-]+$ (loxone_client.py)
+//   - Action values sanitized via regex ^[a-zA-Z0-9._-]+$ (loxone.py)
+//   - Control commands restricted to SAFE_ROOMS allowlist
+//   - All network targets are the user's own Miniserver or Loxone Cloud DNS
+//   - No shell execution, no eval/exec, no dynamic code loading
+
+// =============================================================================
+// §10  Install prerequisites
+// =============================================================================
+
+// Related text: requires: bins: ["python3"]
+// Related text: requires: python: ["requests", "websockets"]
+// Related text: Required Software
+// Related text: Python 3 — For running the Loxone control scripts
+install_prerequisite("lox", "python3").
+install_prerequisite("lox", "requests").
+install_prerequisite("lox", "websockets").
+
+// =============================================================================
+// §11  Documentation notes
+// =============================================================================
+
+// Related text: See SETUP.md for prerequisites and setup instructions.
+// Related text: Setup
+doc_note("lox", "metadata", "Setup instructions reference SETUP.md").
+
+// Related text: Create ~/Developer/Skills/loxone/config.json (gitignored)
+// Related text: Config file should be readable only by you: chmod 600
+// Related text: File Permissions
+doc_note("lox", "notes", "Config file at ~/Developer/Skills/loxone/config.json with chmod 600").
+
+// Related text: Host Configuration
+// Related text: The host value can be configured in multiple ways
+// Related text: 1. Local IP/Hostname (LAN)
+// Related text: 2. Custom Hostname with SSL
+// Related text: 3. Loxone Cloud DNS (Recommended for Remote Access)
+doc_note("lox", "options", "Three host config modes: local IP, custom hostname+SSL, Cloud DNS").
+
+// Related text: HTTPS + certificate verification is enabled by default when use_https: true
+// Related text: When use_https is true, SSL certificates are always verified
+// Related text: Security
+// Related text: Install a proper certificate on your Miniserver, or
+doc_note("lox", "notes", "SSL certificate verification enabled by default with use_https").
+
+// Related text: WebSocket auth can be finicky; if WS fails, fall back to HTTP status queries.
+// Related text: WebSocket authentication can be finicky. If WebSocket fails, HTTP queries still work.
+// Related text: If WebSocket fails, the skill falls back to HTTP for status queries.
+doc_note("lox", "troubleshooting", "WebSocket auth can be finicky; fall back to HTTP if WS fails").
+
+// Related text: Smart home automation can have real-world consequences.
+// Related text: Safety Note
+doc_note("lox", "notes", "Smart home control has real-world consequences; treat as read-only by default").
+
+// Related text: No additional Python packages required. Uses only Python standard library (WebSocket, HTTP).
+doc_note("lox", "notes", "SETUP.md claims stdlib-only but skill metadata requires requests and websockets").
+
+// Related text: Loxone Cloud DNS Setup
+// Related text: Find your Miniserver serial number
+// Related text: Enable Cloud DNS in Loxone Config
+// Related text: Loxone Config → Miniserver → Properties → Serial Number
+// Related text: Example: 504F94A22C29
+doc_note("lox", "notes", "Cloud DNS setup requires Miniserver serial and enabled Cloud DNS").
+
+// Related text: Verification
+// Related text: Test your configuration
+// Related text: List all rooms
+// Related text: Check room status
+doc_note("lox", "notes", "Verification section: test with rooms, map, status commands").
+
+// Related text: WebSocket vs HTTP
+// Related text: loxone.py — HTTP API for queries and control
+// Related text: loxone_watch.py — WebSocket for real-time monitoring
+// Related text: The skill uses both protocols
+doc_note("lox", "notes", "Two protocols: HTTP for queries/control, WebSocket for real-time monitoring").
+
+// Related text: metadata: openclaw: emoji: "🏠"
+// Related text: name: loxone
+// Related text: version: 1.3.3
+// Related text: homepage: https://github.com/odrobnik/loxone-skill
+doc_note("lox", "metadata", "Emoji 🏠, owner odrobnik, slug loxone, version 1.3.3").
+
+// Related text: Loxone Miniserver — Must be accessible on your network or via Loxone Cloud DNS
+doc_note("lox", "notes", "Miniserver must be accessible on LAN or via Cloud DNS").
+
+// Related text: For LAN access without SSL, set "use_https": false
+doc_note("lox", "options", "LAN mode disables HTTPS via use_https:false").
+
+// Related text: Examples: loxone map, loxone rooms, loxone status "Office"
+// Related text: loxone control "Ceiling Light" on --room "Guest room"
+doc_note("lox", "example_usage", "CLI examples: map, rooms, status, control, test").
+
+// Related text: Or shorthand:
+// Related text: host: "504F94A22C29"
+doc_note("lox", "options", "Cloud DNS shorthand: just the serial number as host value").
+
+// Related text: Resolves to current IP + port
+// Related text: Uses certificate-matching *.dyndns.loxonecloud.com hostname
+// Related text: Connects with SSL verification
+// Related text: The skill automatically:
+doc_note("lox", "notes", "Cloud DNS auto-resolves to dyndns hostname with SSL verification").
+
+// Related text: Requires valid SSL certificate for the hostname.
+doc_note("lox", "notes", "Custom hostname mode requires valid SSL certificate").
+
+// Related text: Use the Loxone Cloud DNS tunnel (recommended)
+doc_note("lox", "notes", "Cloud DNS tunnel is recommended for remote access").
+
+// Related text: Miniserver → Network → Cloud DNS → Enable
+doc_note("lox", "notes", "Cloud DNS must be enabled in Loxone Config").
+
+// Related text: Loxone Token Authentication
+// Related text: Implements the token-based authentication flow as per the official API documentation
+// Related text: getkey2
+// Related text: getjwt
+// Related text: Full authentication flow: key -> hash -> JWT token
+doc_note("lox", "notes", "Token auth module implements getkey2 + hash + getjwt JWT flow").
+
+// Related text: Miniserver v11.2+ allows unencrypted getjwt
+doc_note("lox", "notes", "Miniserver v11.2+ allows unencrypted getjwt endpoint").
+
+// Related text: Weak password detected
+doc_note("lox", "notes", "Auth warns on unsecurePass flag from Miniserver").
+
+// Related text: Loading cached structure
+// Related text: Structure file cached to
+doc_note("lox", "notes", "Structure file is cached to installation_map.json").
+
+// Related text: Watch everything (all rooms, all controls)
+// Related text: Watch a specific room
+// Related text: Watch a specific control
+// Related text: Watch multiple rooms
+// Related text: Limit duration (seconds, default=0=forever)
+// Related text: Filter by state key (e.g., only temperature changes)
+// Related text: Quiet mode: only show changes, no initial state dump
+doc_note("lox", "example_usage", "loxone_watch.py supports room/control/state-key filters, duration, JSON, changes-only").
+
+// Related text: Notify me when someone changes the office lights
+// Related text: Monitor temperatures in the whole house
+// Related text: Watch motion in the kids room
+// Related text: Track all activity in Guest Room and Office
+doc_note("lox", "example_usage", "Watch examples: office lights, house temps, kids room motion, multi-room").
+
+// Related text: description: Control and monitor a Loxone Miniserver (smart home) via HTTP API and real-time WebSocket.
+doc_note("lox", "metadata", "Description: control and monitor Loxone Miniserver via HTTP API and WebSocket").
+
+// Related text: Parsed structure: rooms, controls
+doc_note("lox", "notes", "Structure parsing extracts rooms and controls from LoxAPP3.json").
+
+// Related text: host: "192.168.0.222"
+// Related text: Edit config.json
+// Related text: config.json.example
+// Related text: Configuration
+// Related text: Config File
+doc_note("lox", "options", "Config file uses host, username, password, use_https fields").
+
+// Related text: host: "loxone.example.com"
+doc_note("lox", "options", "Custom hostname with SSL example: loxone.example.com").
+
+// Related text: host: "dns.loxonecloud.com/504F94A22C29"
+doc_note("lox", "options", "Cloud DNS example: dns.loxonecloud.com/504F94A22C29").
+
+// Related text: Notes
+doc_note("lox", "notes", "Notes section in main doc with read-only and WS fallback guidance").
+
+// Related text: Commands
+doc_note("lox", "notes", "Commands section lists all CLI invocations").

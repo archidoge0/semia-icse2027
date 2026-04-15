@@ -1,0 +1,547 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — YouTube Video Analyzer (Multimodal)
+//
+// Owner: sdrabent  Slug: youtube-video-analyzer  Version: 1.0.0
+//
+// Single-workflow skill triggered by LLM when user shares a YouTube URL.
+// Performs multimodal analysis: audio (transcript) + visual (frame extraction).
+// No secrets, no credentials, no code_eval — pure CLI tool orchestration.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: youtube-video-analyzer
+// Related text: name: youtube-video-analyzer
+skill("ytva").
+
+// Related text: Multimodal YouTube video analysis through both audio (transcript) and visual (frame extraction + image analysis) channels.
+// Related text: Especially powerful for HowTo videos, tutorials, demos, and explainer videos where what is SHOWN (screenshots, UI demos, diagrams, code, physical actions) is just as important as what is SAID.
+// Related text: Use this skill whenever a user wants to analyze, summarize, or create step-by-step guides from YouTube videos, or when they share a YouTube URL and want to understand what happens in the video.
+// Related text: Triggers on requests like "Analyze this YouTube video", "Create a step-by-step guide from this video", "What does this video show?", "Summarize this tutorial", or any YouTube URL shared with analysis intent.
+action("act_analyze", "ytva").
+
+// The skill is a single workflow triggered by an LLM when user shares a YouTube URL.
+// No explicit trigger declaration needed (default = "llm").
+
+// -- Action params ------------------------------------------------------------
+// Related text: VIDEO_URL="<YOUTUBE_URL>"
+action_param("act_analyze", "video_url", "v_video_url").
+var_source("v_video_url", "param").
+
+// =============================================================================
+// §2  Calls — act_analyze: full workflow
+// =============================================================================
+
+// ---- Step 1: Setup Working Directory ----------------------------------------
+
+// Related text: Step 1: Setup Working Directory
+// Related text: WORK_DIR=$(mktemp -d /tmp/yt-analysis-XXXXXX)
+call("c_setup_workdir", "act_analyze", "proc_exec").
+call_target("c_setup_workdir", "mktemp -d /tmp/yt-analysis-XXXXXX").
+call_target_trusted("c_setup_workdir").
+call_output("c_setup_workdir", "work_dir", "v_work_dir").
+
+// Related text: mkdir -p "$WORK_DIR/frames"
+call("c_mkdir_frames", "act_analyze", "proc_exec").
+call_target("c_mkdir_frames", "mkdir -p $WORK_DIR/frames").
+call_target_trusted("c_mkdir_frames").
+call_next("c_setup_workdir", "c_mkdir_frames").
+call_input("c_mkdir_frames", "path", "v_work_dir").
+
+// ---- Step 2: Get Video Metadata ---------------------------------------------
+
+// Related text: Step 2: Get Video Metadata
+// Related text: yt-dlp --print title --print duration --print id "$VIDEO_URL" 2>/dev/null
+// Related text: This returns three lines: title, duration in seconds, video ID. Store these for later use.
+call("c_get_metadata", "act_analyze", "proc_exec").
+call_target("c_get_metadata", "yt-dlp --print title --print duration --print id").
+call_target_trusted("c_get_metadata").
+call_next("c_mkdir_frames", "c_get_metadata").
+call_input("c_get_metadata", "url", "v_video_url").
+call_output("c_get_metadata", "title", "v_video_title").
+call_output("c_get_metadata", "duration", "v_video_duration").
+call_output("c_get_metadata", "video_id", "v_video_id").
+
+// ---- Step 3a: Get subtitle URL from video JSON ------------------------------
+
+// Related text: Step 3: Extract Transcript
+// Related text: IMPORTANT: Direct subtitle download via --write-sub frequently hits YouTube rate limits (HTTP 429).
+// Related text: Use the reliable two-step method below instead.
+// Related text: Step 3a: Get subtitle URL from video JSON
+// Related text: yt-dlp --dump-json "$VIDEO_URL" 2>/dev/null | python3 -c "
+call("c_dump_json", "act_analyze", "proc_exec").
+call_target("c_dump_json", "yt-dlp --dump-json").
+call_target_trusted("c_dump_json").
+call_next("c_get_metadata", "c_dump_json").
+call_input("c_dump_json", "url", "v_video_url").
+call_output("c_dump_json", "json_data", "v_dump_json_output").
+
+// The python3 inline script parses JSON to extract subtitle URL.
+// This is JSON parsing with a fixed inline script, NOT code_eval.
+// Related text: import json, sys
+// Related text: data = json.load(sys.stdin)
+// Related text: auto = data.get('automatic_captions', {})
+// Related text: subs = data.get('subtitles', {})
+// Related text: Priority: manual subs > auto subs. Prefer user's language, fallback chain.
+// Related text: for lang in ['en', 'de', 'en-orig', 'fr', 'es']:
+// Related text: Fallback: take first available auto-caption, get json3 URL
+// Related text: Remove translation param to get original language
+// Related text: import re
+// Related text: url = re.sub(r'&tlang=[^&]+', '', url)
+// Related text: print('NO_SUBS', file=sys.stderr)
+call("c_parse_sub_url", "act_analyze", "proc_exec").
+call_target("c_parse_sub_url", "python3 -c (inline subtitle URL parser)").
+call_target_trusted("c_parse_sub_url").
+call_next("c_dump_json", "c_parse_sub_url").
+call_input("c_parse_sub_url", "stdin", "v_dump_json_output").
+call_output("c_parse_sub_url", "sub_url", "v_sub_url").
+
+// Write sub URL to file
+// Related text: > "$WORK_DIR/sub_url.txt"
+call("c_write_sub_url", "act_analyze", "fs_write").
+call_target("c_write_sub_url", "$WORK_DIR/sub_url.txt").
+call_next("c_parse_sub_url", "c_write_sub_url").
+call_input("c_write_sub_url", "data", "v_sub_url").
+call_input("c_write_sub_url", "dir", "v_work_dir").
+
+// ---- Step 3b: Download transcript via curl ----------------------------------
+
+// Related text: Step 3b: Download and parse transcript
+// Related text: curl -s "$(cat "$WORK_DIR/sub_url.txt")" -o "$WORK_DIR/transcript.json3"
+call("c_curl_transcript", "act_analyze", "net_read").
+call_target("c_curl_transcript", "youtube.com/api/timedtext (subtitle URL from json)").
+call_next("c_write_sub_url", "c_curl_transcript").
+call_input("c_curl_transcript", "url", "v_sub_url").
+call_output("c_curl_transcript", "response", "v_transcript_json3").
+
+// Write transcript json3 to file
+call("c_write_transcript_json3", "act_analyze", "fs_write").
+call_target("c_write_transcript_json3", "$WORK_DIR/transcript.json3").
+call_next("c_curl_transcript", "c_write_transcript_json3").
+call_input("c_write_transcript_json3", "data", "v_transcript_json3").
+call_input("c_write_transcript_json3", "dir", "v_work_dir").
+
+// ---- Step 3b verification: check file is valid JSON -------------------------
+
+// Related text: Verify it is valid JSON (not an HTML error page):
+// Related text: head -c 20 "$WORK_DIR/transcript.json3"
+// Related text: Should start with { — if it starts with <html, retry after 10s sleep
+call("c_verify_json3", "act_analyze", "fs_read").
+call_target("c_verify_json3", "$WORK_DIR/transcript.json3").
+call_next("c_write_transcript_json3", "c_verify_json3").
+call_input("c_verify_json3", "path", "v_work_dir").
+call_output("c_verify_json3", "head_bytes", "v_json3_head").
+barrier_sanitize("v_json3_head", "check first 20 bytes start with { not <html").
+
+// ---- Step 3c: Parse json3 into readable timestamped transcript --------------
+
+// Related text: Step 3c: Parse json3 into readable timestamped segments
+// Related text: python3 -c "import json
+// Related text: with open('$WORK_DIR/transcript.json3') as f:
+// Related text: for event in data.get('events', []):
+// Related text: segs = event.get('segs', [])
+// Related text: start_ms = event.get('tStartMs', 0)
+// Related text: duration_ms = event.get('dDurationMs', 0)
+// Related text: text = ''.join(s.get('utf8', '') for s in segs).strip()
+// Related text: print(f'[{int(s//60):02d}:{int(s%60):02d} - {int(e//60):02d}:{int(e%60):02d}] {text}')
+call("c_parse_transcript", "act_analyze", "proc_exec").
+call_target("c_parse_transcript", "python3 -c (inline json3 parser)").
+call_target_trusted("c_parse_transcript").
+call_next("c_verify_json3", "c_parse_transcript").
+call_input("c_parse_transcript", "json3_path", "v_work_dir").
+call_output("c_parse_transcript", "transcript_text", "v_transcript_text").
+
+// Write parsed transcript to file
+// Related text: > "$WORK_DIR/transcript.txt"
+call("c_write_transcript_txt", "act_analyze", "fs_write").
+call_target("c_write_transcript_txt", "$WORK_DIR/transcript.txt").
+call_next("c_parse_transcript", "c_write_transcript_txt").
+call_input("c_write_transcript_txt", "data", "v_transcript_text").
+call_input("c_write_transcript_txt", "dir", "v_work_dir").
+
+// Read transcript for later use
+// Related text: Read $WORK_DIR/transcript.txt to get the full transcript with timestamps.
+call("c_read_transcript", "act_analyze", "fs_read").
+call_target("c_read_transcript", "$WORK_DIR/transcript.txt").
+call_next("c_write_transcript_txt", "c_read_transcript").
+call_input("c_read_transcript", "path", "v_work_dir").
+call_output("c_read_transcript", "content", "v_transcript_content").
+
+// ---- Step 4a: Download video ------------------------------------------------
+
+// Related text: Step 4: Download Video and Extract Frames
+// Related text: Step 4a: Download video (720p is sufficient for frame analysis)
+// Related text: yt-dlp -f "bestvideo[height<=720]+bestaudio/best[height<=720]" -o "$WORK_DIR/video.mp4" "$VIDEO_URL"
+call("c_download_video", "act_analyze", "proc_exec").
+call_target("c_download_video", "yt-dlp -f bestvideo[height<=720]+bestaudio/best[height<=720]").
+call_target_trusted("c_download_video").
+call_next("c_read_transcript", "c_download_video").
+call_input("c_download_video", "url", "v_video_url").
+call_input("c_download_video", "output_dir", "v_work_dir").
+call_output("c_download_video", "video_path", "v_video_path").
+
+// ---- Step 4b: Get exact duration via ffprobe --------------------------------
+
+// Related text: Step 4b: Get exact duration
+// Related text: DURATION=$(ffprobe -v quiet -show_entries format=duration -of csv=p=0 "$WORK_DIR/video.mp4")
+call("c_ffprobe_duration", "act_analyze", "proc_exec").
+call_target("c_ffprobe_duration", "ffprobe -v quiet -show_entries format=duration -of csv=p=0").
+call_target_trusted("c_ffprobe_duration").
+call_next("c_download_video", "c_ffprobe_duration").
+call_input("c_ffprobe_duration", "video_path", "v_video_path").
+call_output("c_ffprobe_duration", "duration", "v_exact_duration").
+
+// ---- Step 4c: Extract frames via ffmpeg (fixed interval) --------------------
+
+// Related text: Step 4c: Extract frames using adaptive interval strategy
+// Related text: Choose interval based on video length:
+// Related text: ffmpeg -i "$WORK_DIR/video.mp4" -vf "fps=1/20" -q:v 3 "$WORK_DIR/frames/frame_%04d.jpg" 2>&1
+// Related text: Example for a 5-20 minute video (interval=20):
+call("c_extract_frames", "act_analyze", "proc_exec").
+call_target("c_extract_frames", "ffmpeg -vf fps=1/N -q:v 3 $WORK_DIR/frames/frame_%04d.jpg").
+call_target_trusted("c_extract_frames").
+call_next("c_ffprobe_duration", "c_extract_frames").
+call_input("c_extract_frames", "video_path", "v_video_path").
+call_input("c_extract_frames", "duration", "v_exact_duration").
+call_output("c_extract_frames", "frames_dir", "v_frames_dir").
+
+// ---- Step 4c alternative: Scene-change detection ----------------------------
+
+// Related text: For scene-change-detection (software HowTos, UI demos):
+// Related text: ffmpeg -i "$WORK_DIR/video.mp4" -vf "select='gt(scene,0.3)',showinfo" -vsync vfr -q:v 3 "$WORK_DIR/frames/scene_%04d.jpg" 2>&1
+call("c_extract_frames_scene", "act_analyze", "proc_exec").
+call_target("c_extract_frames_scene", "ffmpeg -vf select=gt(scene,0.3),showinfo -vsync vfr").
+call_target_trusted("c_extract_frames_scene").
+call_next("c_ffprobe_duration", "c_extract_frames_scene").
+call_conditional("c_ffprobe_duration", "c_extract_frames_scene", "software HowTo or UI demo requiring scene-change detection").
+call_input("c_extract_frames_scene", "video_path", "v_video_path").
+call_output("c_extract_frames_scene", "frames_dir", "v_frames_dir_scene").
+
+// Both frame extraction paths lead to listing frames
+call_next("c_extract_frames", "c_list_frames").
+call_next("c_extract_frames_scene", "c_list_frames").
+
+// ---- List extracted frames --------------------------------------------------
+
+// Related text: Keyframes at strategic intervals
+call("c_list_frames", "act_analyze", "fs_list").
+call_target("c_list_frames", "$WORK_DIR/frames/").
+call_input("c_list_frames", "dir", "v_work_dir").
+call_output("c_list_frames", "frame_list", "v_frame_list").
+
+// ---- Step 4d: Calculate timestamps for each frame ---------------------------
+
+// Related text: Step 4d: Calculate timestamps for each frame
+// Related text: For fixed-interval extraction: frame N has timestamp (N-1) * interval seconds.
+// Related text: frame_0001.jpg -> 0:00
+// Related text: frame_0002.jpg -> 0:20
+// Related text: frame_0003.jpg -> 0:40
+doc_note("ytva", "notes", "Frame timestamp calculation: frame N = (N-1) * interval seconds").
+
+// ---- Step 5: Synchronize Frames with Transcript / Read frames ---------------
+
+// Related text: Step 5: Synchronize Frames with Transcript
+// Related text: For each extracted frame: 1. Calculate the frame's timestamp in seconds 2. Find the transcript segment(s) covering that timestamp 3. Create a synchronized pair: {timestamp, transcript_text, frame_path}
+// Related text: This is done mentally or via a simple lookup — no external script needed.
+// Related text: Use the Read tool (or view tool) to look at each frame image.
+// Related text: Step 6a: Read and analyze each frame
+call("c_read_frames", "act_analyze", "fs_read").
+call_target("c_read_frames", "$WORK_DIR/frames/*.jpg").
+call_next("c_list_frames", "c_read_frames").
+call_input("c_read_frames", "frame_list", "v_frame_list").
+call_output("c_read_frames", "frame_data", "v_frame_data").
+
+// ---- Step 6: Multimodal Analysis (LLM) -------------------------------------
+
+// Related text: Step 6: Multimodal Analysis
+// Related text: UI elements: Buttons, menus, dialogs, settings panels visible
+// Related text: Text on screen: Code, labels, error messages, URLs, terminal output
+// Related text: Diagrams/graphics: Charts, flow diagrams, architecture drawings
+// Related text: Physical actions: Hand positions, tool usage (for physical HowTos)
+// Related text: Changes: What changed compared to the previous frame?
+// Related text: Step 6b: Synthesize both channels
+// Related text: Step 6c: Identify visual-only information
+// Related text: Flag moments where the visual channel provides information NOT present in audio
+// The LLM synthesizes transcript + frames into structured output.
+// This is an agent_call because the LLM itself performs the analysis.
+call("c_llm_analysis", "act_analyze", "agent_call").
+call_next("c_read_frames", "c_llm_analysis").
+call_input("c_llm_analysis", "transcript", "v_transcript_content").
+call_input("c_llm_analysis", "frames", "v_frame_data").
+call_input("c_llm_analysis", "title", "v_video_title").
+call_output("c_llm_analysis", "analysis", "v_analysis_result").
+
+// ---- Output: Present results ------------------------------------------------
+
+// Related text: Output Formats
+// Related text: Generate the appropriate format based on the user's request
+// Related text: Format A: Step-by-Step Guide (most common)
+// Related text: Format B: Comprehensive Summary with Visual Anchors
+// Related text: Format C: Technical Detail Analysis
+// Related text: Segment [TIMESTAMP]: SAID: "Click the blue button in the top right" SHOWN: Settings page screenshot
+call("c_output", "act_analyze", "stdout").
+call_next("c_llm_analysis", "c_output").
+call_input("c_output", "analysis", "v_analysis_result").
+
+// ---- Cleanup ----------------------------------------------------------------
+
+// Related text: Cleanup
+// Related text: After analysis is complete, remove temporary files:
+// Related text: rm -rf "$WORK_DIR"
+call("c_cleanup", "act_analyze", "proc_exec").
+call_target("c_cleanup", "rm -rf $WORK_DIR").
+call_target_trusted("c_cleanup").
+call_next("c_output", "c_cleanup").
+call_input("c_cleanup", "path", "v_work_dir").
+
+// =============================================================================
+// §3  Install prerequisites
+// =============================================================================
+
+// Related text: requires: bins: - ffmpeg - python3 - curl
+install_prerequisite("ytva", "ffmpeg").
+install_prerequisite("ytva", "python3").
+install_prerequisite("ytva", "curl").
+
+// Related text: install: - kind: uv  package: yt-dlp  bins: [yt-dlp]
+install_prerequisite("ytva", "yt-dlp").
+
+// =============================================================================
+// §4  Documentation notes
+// =============================================================================
+
+// Related text: description: Multimodal YouTube video analysis through both audio (transcript) and visual (frame extraction + image analysis) channels.
+// Related text: Most YouTube skills only extract transcripts. This skill closes the gap by synchronizing visual frames with spoken content, enabling accurate step-by-step guides where "click the blue button" is matched with the actual screenshot showing which button.
+doc_note("ytva", "notes", "Distinguishes from transcript-only skills by adding visual frame extraction and synchronization").
+
+// Related text: Especially powerful for HowTo videos, tutorials, demos, and explainer videos where what is SHOWN (screenshots, UI demos, diagrams, code, physical actions) is just as important as what is SAID.
+doc_note("ytva", "notes", "Optimized for HowTo videos, tutorials, demos, and explainer videos").
+
+// Related text: Workflow Overview
+// Related text: YouTube URL | +---> 1. Get metadata (title, duration, video ID) | +---> 2. Extract transcript (yt-dlp --dump-json + curl) | +---> 3. Extract frames (yt-dlp + ffmpeg) | +---> 4. Synchronize frames <-> transcript | +---> 5. Multimodal analysis
+doc_note("ytva", "notes", "Workflow: metadata -> transcript -> frames -> synchronize -> analyze -> output").
+
+// Related text: Audio channel: Transcript with timestamps (what is SAID)
+// Related text: Visual channel: Frame extraction + image analysis (what is SHOWN)
+doc_note("ytva", "notes", "Two information channels: audio (transcript) and visual (frame extraction)").
+
+// Related text: This skill performs deep analysis of YouTube videos through both information channels
+doc_note("ytva", "notes", "Deep analysis through both audio and visual information channels").
+
+// Related text: # YouTube Video Analyzer — Multimodal
+doc_note("ytva", "metadata", "Full title: YouTube Video Analyzer — Multimodal").
+
+// Related text: Error Handling & Edge Cases
+doc_note("ytva", "troubleshooting", "Error handling section covers multiple edge cases").
+
+// Related text: HTTP 429 on subtitle download
+// Related text: Use --dump-json method (Step 3a). If curl also gets blocked, wait 10-15 seconds and retry with different User-Agent
+doc_note("ytva", "troubleshooting", "HTTP 429 on subtitle download: use --dump-json method, retry with different User-Agent").
+
+// Related text: No subtitles available at all
+// Related text: Proceed with visual-only analysis, inform user
+// Related text: Fallback: No transcript available
+// Related text: If no subtitles exist at all, inform the user and proceed with visual-only analysis.
+doc_note("ytva", "troubleshooting", "No subtitles: proceed with visual-only analysis").
+
+// Related text: Original audio language not in auto-captions list
+// Related text: The original language is the source — auto-captions are translations. Remove &tlang=XX from any auto-caption URL to get the original
+doc_note("ytva", "troubleshooting", "Original language: remove tlang param from auto-caption URL").
+
+// Related text: transcript.json3 contains HTML instead of JSON
+// Related text: YouTube returned an error page. Wait 10s, retry with: curl -s --user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" "$URL"
+doc_note("ytva", "troubleshooting", "HTML instead of JSON: retry after 10s with browser User-Agent").
+
+// Related text: Video > 60 min
+// Related text: Ask user if they want to focus on specific time ranges or chapters
+doc_note("ytva", "troubleshooting", "Videos over 60 min: ask user to focus on specific sections").
+
+// Related text: Poor video quality / blurry frames
+// Related text: Extract more frames at tighter intervals to compensate
+doc_note("ytva", "troubleshooting", "Poor quality: extract more frames at tighter intervals").
+
+// Related text: Video is age-restricted or private
+// Related text: Inform user that the video cannot be accessed. Suggest using --cookies-from-browser if they have access
+doc_note("ytva", "troubleshooting", "Age-restricted/private: inform user, suggest --cookies-from-browser").
+
+// Related text: yt-dlp download fails
+// Related text: Try alternative format: -f "best[height<=720]" without separate audio+video streams
+doc_note("ytva", "troubleshooting", "Download failure: try alternative format best[height<=720]").
+
+// Related text: Duration | Interval | Approx. Frames | Rationale
+// Related text: < 5 min | 10s | 20-30 | Dense enough for detailed analysis
+// Related text: 5-20 min | 20s | 15-60 | Good balance of coverage vs. volume
+// Related text: 20-60 min | 30-45s | 30-120 | Focus on key moments
+// Related text: > 60 min | 60s | 60-120+ | Ask user if they want to focus on specific sections
+doc_note("ytva", "options", "Adaptive frame extraction intervals based on video duration").
+
+// Related text: For scene-change-detection (software HowTos, UI demos):
+doc_note("ytva", "options", "Scene-change detection mode available for software HowTos and UI demos").
+
+// Related text: Tips for Best Results
+doc_note("ytva", "notes", "Tips for Best Results section").
+
+// Related text: Software HowTos: Use scene-change detection — UI transitions create clear visual breaks
+doc_note("ytva", "notes", "Tip: scene-change for software HowTos, UI transitions create clear visual breaks").
+
+// Related text: Physical HowTos: Use tighter frame intervals (10-15s) — movements are subtler
+doc_note("ytva", "notes", "Tip: tighter frame intervals (10-15s) for physical HowTos").
+
+// Related text: Read the transcript first: Identify "interesting timestamps" before extracting frames. Look for phrases like "as you can see here", "let me show you", "on the screen" — these signal important visual moments
+doc_note("ytva", "notes", "Tip: read transcript first to identify interesting timestamps").
+
+// Related text: Context-aware frame analysis: When analyzing a frame, always provide the transcript context. The speaker often explains what's about to be shown
+doc_note("ytva", "notes", "Tip: context-aware frame analysis with transcript context").
+
+// Related text: Batch frame reading: Read frames in batches of 8-10 to maintain context across sequential frames and detect visual changes
+doc_note("ytva", "notes", "Tip: batch frame reading in groups of 8-10").
+
+// Related text: Always extract both channels in parallel: Start the video download while processing the transcript to save time
+doc_note("ytva", "notes", "Tip: extract both channels in parallel for speed").
+
+// Related text: "Analyze this YouTube video"
+// Related text: "Create a step-by-step guide from this video"
+// Related text: "What does this video show?"
+// Related text: "Summarize this tutorial"
+doc_note("ytva", "example_usage", "Example prompts: Analyze this YouTube video, Create a step-by-step guide, What does this video show, Summarize this tutorial").
+
+// Related text: Segment [TIMESTAMP]: SAID: "Click the blue button in the top right" SHOWN: Settings page screenshot, blue "Save" button highlighted in top-right corner, cursor pointing at it SYNTHESIS: -> On the Settings page, click the blue "Save" button in the top-right corner
+doc_note("ytva", "example_usage", "Synthesis example: matching SAID transcript with SHOWN frame content").
+
+// Related text: Specific button names, menu paths, exact UI locations
+// Related text: Code that is shown but not read aloud
+// Related text: Error messages visible on screen
+// Related text: Before/after comparisons
+doc_note("ytva", "notes", "Visual-only information: button names, menu paths, code on screen, error messages, before/after comparisons").
+
+// Related text: owner: sdrabent
+// Related text: slug: youtube-video-analyzer
+// Related text: displayName: Youtube Video Analyzer
+doc_note("ytva", "metadata", "Owner: sdrabent, slug: youtube-video-analyzer, displayName: Youtube Video Analyzer").
+
+// Related text: version: 1.0.0
+// Related text: publishedAt: 1771119189131
+// Related text: commit: https://github.com/openclaw/skills/commit/e170be63153a9474a4307a570db181a5b6555ae7
+doc_note("ytva", "metadata", "Version 1.0.0, published with commit e170be63").
+
+// Related text: os: - linux - macos
+doc_note("ytva", "metadata", "Supported OS: linux, macos").
+
+// Related text: metadata: openclaw: emoji: "🎬"
+doc_note("ytva", "metadata", "Emoji: film clapper board").
+
+// Related text: Format A: Step-by-Step Guide (most common)
+// Related text: # [Video Title] — Guide
+// Related text: ## Step 1: [Action] (00:15)
+// Related text: [Description based on transcript + frame analysis]
+// Related text: > Visual: [What the screen/image shows at this point]
+doc_note("ytva", "options", "Output Format A: Step-by-Step Guide with timestamps and visual descriptions").
+
+// Related text: Format B: Comprehensive Summary with Visual Anchors
+// Related text: ## Overview
+// Related text: [2-3 sentence summary of the entire video]
+// Related text: ## Key Sections
+// Related text: Key visual: [Description of what's shown]
+// Related text: Key quote: "[Important spoken content]"
+doc_note("ytva", "options", "Output Format B: Comprehensive Summary with key sections and visual anchors").
+
+// Related text: Format C: Technical Detail Analysis
+// Related text: ## Audio Channel Analysis
+// Related text: [What was said, key points, structure]
+// Related text: ## Visual Channel Analysis
+// Related text: [What was shown, UI flows, code, diagrams]
+// Related text: ## Channel Synchronization
+// Related text: [Where audio and visual complement each other]
+// Related text: ## Visual-Only Information
+// Related text: [Important details only visible in frames, not mentioned in speech]
+doc_note("ytva", "options", "Output Format C: Technical Detail Analysis separating audio and visual channels").
+
+// Related text: Timestamped segments
+doc_note("ytva", "notes", "Intermediate output: timestamped transcript segments").
+
+// Related text: Match frames to spoken content by timestamp
+doc_note("ytva", "notes", "Frame-transcript synchronization by timestamp matching").
+
+// Related text: Read each frame image, combine with transcript
+// Related text: Generate structured output
+doc_note("ytva", "notes", "Multimodal analysis: read each frame, combine with transcript, generate structured output").
+
+// Related text: any YouTube URL shared with analysis intent
+// Related text: or when they share a YouTube URL and want to understand what happens in the video
+doc_note("ytva", "example_usage", "Triggers on any YouTube URL shared with analysis intent").
+
+// Related text: Problem | Solution
+doc_note("ytva", "troubleshooting", "Error handling presented as problem-solution table").
+
+// Related text: Separate analysis of both channels plus discrepancy detection
+doc_note("ytva", "notes", "Format C includes discrepancy detection between audio and visual channels").
+
+// Related text: ## Key Takeaways
+// Related text: - [Takeaway 1]
+// Related text: - [Takeaway 2]
+doc_note("ytva", "notes", "Format B includes key takeaways section").
+
+// Related text: ## Step 2: [Action] (00:42)
+doc_note("ytva", "example_usage", "Step-by-step format includes timestamp anchors for each step").
+
+// Related text: requires-python = ">=3.10"
+doc_note("ytva", "metadata", "Requires Python >= 3.10 for inline scripts").
+
+// Related text: +---> 3. Extract frames (yt-dlp + ffmpeg)
+doc_note("ytva", "notes", "Frame extraction uses yt-dlp for download and ffmpeg for frame extraction").
+
+// Related text: +---> 4. Synchronize frames <-> transcript
+doc_note("ytva", "notes", "Synchronization step matches frames to transcript segments by timestamp").
+
+// Related text: +---> 5. Multimodal analysis
+doc_note("ytva", "notes", "Multimodal analysis step combines visual and audio channels").
+
+// Related text: -> Read each frame image, combine with transcript -> Generate structured output
+doc_note("ytva", "notes", "Final step generates structured output from combined analysis").
+
+// Related text: [Section Name] (00:00 - 02:30)
+// Related text: [Summary of this section]
+doc_note("ytva", "example_usage", "Format B shows sections with time ranges and summaries").
+
+// Related text: [Section Name] (02:30 - 05:00)
+doc_note("ytva", "example_usage", "Format B supports multiple sequential section summaries").
+
+// Related text: [Video Title] — Summary
+doc_note("ytva", "example_usage", "Format B output titled Video Title — Summary").
+
+// Related text: [Video Title] — Guide
+doc_note("ytva", "example_usage", "Format A output titled Video Title — Guide").
+
+// Related text: [Video Title] — Technical Analysis
+doc_note("ytva", "example_usage", "Format C output titled Video Title — Technical Analysis").
+
+// Related text: +---> 1. Get metadata (title, duration, video ID)
+doc_note("ytva", "notes", "Workflow step 1: get metadata (title, duration, video ID)").
+
+// Related text: +---> 2. Extract transcript (yt-dlp --dump-json + curl)
+doc_note("ytva", "notes", "Workflow step 2: extract transcript via yt-dlp --dump-json + curl").
+
+// Related text: if fmt.get('ext') == 'json3':
+doc_note("ytva", "notes", "Subtitle format preference: json3 format selected for structured parsing").
+
+// Related text: for source in [subs, auto]:
+doc_note("ytva", "notes", "Subtitle source priority: manual subtitles checked before automatic captions").
+
+// Related text: Dense enough for detailed analysis
+doc_note("ytva", "options", "Under 5 min videos: 10s interval, 20-30 frames, dense for detailed analysis").
+
+// Related text: Good balance of coverage vs. volume
+doc_note("ytva", "options", "5-20 min videos: 20s interval, 15-60 frames, balanced coverage").
+
+// Related text: Focus on key moments
+doc_note("ytva", "options", "20-60 min videos: 30-45s interval, 30-120 frames, focus on key moments").
+
+// Related text: dependencies = ["requests>=2.28.0",]
+doc_note("ytva", "metadata", "Inline script dependency: requests>=2.28.0 (not used by main workflow)").
+
+// Related text: history: []
+doc_note("ytva", "metadata", "No prior version history").

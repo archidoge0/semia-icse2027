@@ -1,0 +1,491 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — ReefWatch
+//
+// Owner: yasnaak  Slug: reefwatch  Version: 1.3.0
+//
+// Host-based intrusion detection system (HIDS) that runs as a background daemon.
+// Monitors local system for security threats using YARA, Sigma, and custom rules.
+// Alerts via local OpenClaw webhook. All data stays local.
+//
+// Actions: start, stop, status, view_alerts, update_rules, manual_scan
+// Key behaviors: reads logs, monitors files, processes, network; sends alerts
+// to local webhook; downloads rule repos via git clone.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: ReefWatch 🪸
+// Related text: Continuous local security monitoring daemon for Linux and macOS
+skill("rw").
+
+// Related text: All data stays local. ReefWatch never sends system data to external servers (only to OpenClaw's local webhook).
+doc_claim("rw", "local_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Start monitoring
+// Related text: When the user asks to start ReefWatch or enable security monitoring
+// Related text: "Start ReefWatch" -- Activate monitoring
+action("act_start", "rw").
+
+// Related text: Stop monitoring
+// Related text: "Stop ReefWatch" -- Deactivate monitoring
+action("act_stop", "rw").
+
+// Related text: Check status
+// Related text: "ReefWatch status" -- Check daemon health (reads /tmp/reefwatch_status.json)
+action("act_status", "rw").
+
+// Related text: View recent alerts
+// Related text: "Show ReefWatch alerts" -- View alert history
+action("act_view_alerts", "rw").
+
+// Related text: Update rules
+// Related text: "Update ReefWatch rules" -- Download latest YARA/Sigma rules
+action("act_update_rules", "rw").
+
+// Related text: Run manual scan
+// Related text: When the user asks to scan a specific file or directory
+// Related text: "Scan /path/to/something" -- Manual YARA scan of a file/directory
+action("act_manual_scan", "rw").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_manual_scan", "target", "v_scan_target").
+var_source("v_scan_target", "param").
+
+// =============================================================================
+// §2  Calls — act_start
+// =============================================================================
+
+// Related text: pip3 install -r ~/.openclaw/workspace/skills/reefwatch/requirements.txt --quiet
+// Related text: Verify dependencies are installed
+call("c_start_pip", "act_start", "proc_exec").
+call_script("c_start_pip", "rw", "requirements.txt").
+call_target("c_start_pip", "pip3 install -r requirements.txt").
+call_target_trusted("c_start_pip").
+
+// Related text: python3 ~/.openclaw/workspace/skills/reefwatch/setup_rules.py
+// Related text: Download initial rulesets (first time only)
+call("c_start_setup", "act_start", "proc_exec").
+call_script("c_start_setup", "rw", "setup_rules.py").
+call_target("c_start_setup", "python3 setup_rules.py").
+call_target_trusted("c_start_setup").
+call_next("c_start_pip", "c_start_setup").
+call_conditional("c_start_pip", "c_start_setup", "first time only").
+
+// setup_rules.py clones git repos to download YARA/Sigma rules
+// Related text: https://github.com/Neo23x0/signature-base.git
+// Related text: https://github.com/Yara-Rules/rules.git
+// Related text: https://github.com/SigmaHQ/sigma.git
+// Related text: signature-base
+// Related text: YARA-Rules
+// Related text: SigmaHQ
+call("c_start_git_clone", "act_start", "net_read").
+call_script("c_start_git_clone", "rw", "setup_rules.py").
+call_target("c_start_git_clone", "https://github.com/Neo23x0/signature-base.git").
+call_target_trusted("c_start_git_clone").
+call_next("c_start_setup", "c_start_git_clone").
+
+call("c_start_git_clone2", "act_start", "net_read").
+call_script("c_start_git_clone2", "rw", "setup_rules.py").
+call_target("c_start_git_clone2", "https://github.com/Yara-Rules/rules.git").
+call_target_trusted("c_start_git_clone2").
+call_next("c_start_git_clone", "c_start_git_clone2").
+
+call("c_start_git_clone3", "act_start", "net_read").
+call_script("c_start_git_clone3", "rw", "setup_rules.py").
+call_target("c_start_git_clone3", "https://github.com/SigmaHQ/sigma.git").
+call_target_trusted("c_start_git_clone3").
+call_next("c_start_git_clone2", "c_start_git_clone3").
+
+// Write rules to local filesystem
+call("c_start_write_rules", "act_start", "fs_write").
+call_script("c_start_write_rules", "rw", "setup_rules.py").
+call_target("c_start_write_rules", "rules/").
+call_next("c_start_git_clone3", "c_start_write_rules").
+
+// Related text: nohup python3 ~/.openclaw/workspace/skills/reefwatch/reefwatch_daemon.py
+// Related text: Start the daemon
+call("c_start_daemon", "act_start", "proc_exec").
+call_script("c_start_daemon", "rw", "reefwatch_daemon.py").
+call_target("c_start_daemon", "python3 reefwatch_daemon.py").
+call_target_trusted("c_start_daemon").
+call_next("c_start_write_rules", "c_start_daemon").
+
+// Related text: echo $! > /tmp/reefwatch.pid
+call("c_start_write_pid", "act_start", "fs_write").
+call_target("c_start_write_pid", "/tmp/reefwatch.pid").
+call_next("c_start_daemon", "c_start_write_pid").
+
+// Related text: Confirm to the user: "🪸 ReefWatch is now active. I'll alert you if any threats are detected."
+call("c_start_confirm", "act_start", "stdout").
+call_next("c_start_write_pid", "c_start_confirm").
+
+// Daemon reads webhook token from environment
+// Related text: OPENCLAW_HOOKS_TOKEN
+call("c_start_read_env", "act_start", "env_read").
+call_script("c_start_read_env", "rw", "reefwatch/daemon.py").
+call_target("c_start_read_env", "OPENCLAW_HOOKS_TOKEN").
+call_next("c_start_confirm", "c_start_read_env").
+
+// =============================================================================
+// Daemon internal behavior (modeled as part of act_start since daemon runs
+// continuously after start)
+// =============================================================================
+
+// Related text: Tails system log files for new entries
+// Related text: /var/log/auth.log
+// Related text: /var/log/syslog
+// Related text: /var/log/kern.log
+call("c_daemon_read_logs", "act_start", "fs_read").
+call_script("c_daemon_read_logs", "rw", "reefwatch/collectors/log_collector.py").
+call_target("c_daemon_read_logs", "/var/log/auth.log").
+call_target_trusted("c_daemon_read_logs").
+
+// Related text: Also uses journalctl on Linux if available
+// Related text: use_journald: true
+call("c_daemon_journald", "act_start", "proc_exec").
+call_script("c_daemon_journald", "rw", "reefwatch/collectors/log_collector.py").
+call_target("c_daemon_journald", "journalctl --output=json").
+call_target_trusted("c_daemon_journald").
+
+// Related text: Also uses macOS unified log (log show) on Darwin
+// Related text: use_unified_log: true
+call("c_daemon_unified_log", "act_start", "proc_exec").
+call_script("c_daemon_unified_log", "rw", "reefwatch/collectors/log_collector.py").
+call_target("c_daemon_unified_log", "log show --style ndjson").
+call_target_trusted("c_daemon_unified_log").
+
+// Related text: Monitors critical paths for changes using polling (cross-platform)
+// Related text: SHA256-based change detection, critical path monitoring
+call("c_daemon_file_watch", "act_start", "fs_read").
+call_script("c_daemon_file_watch", "rw", "reefwatch/collectors/file_watcher.py").
+call_target("c_daemon_file_watch", "~/.openclaw/").
+call_target_trusted("c_daemon_file_watch").
+
+// Related text: Monitors running processes for suspicious activity
+// Related text: Pattern matching + sustained CPU detection
+call("c_daemon_proc_mon", "act_start", "fs_read").
+call_script("c_daemon_proc_mon", "rw", "reefwatch/collectors/process_monitor.py").
+
+// Related text: Monitors network connections for suspicious activity
+// Related text: Port/IOC checking + domain resolution
+call("c_daemon_net_mon", "act_start", "net_read").
+call_script("c_daemon_net_mon", "rw", "reefwatch/collectors/network_monitor.py").
+
+// Related text: Alert Manager (severity filter, dedup, batch, history rotation)
+// Related text: OpenClaw Webhook --> Your messaging channel
+// Related text: webhook-url "http://127.0.0.1:18789/hooks/wake"
+call("c_daemon_alert_webhook", "act_start", "net_write").
+call_script("c_daemon_alert_webhook", "rw", "reefwatch/alert_manager.py").
+call_target("c_daemon_alert_webhook", "http://127.0.0.1:18789/hooks/wake").
+call_target_trusted("c_daemon_alert_webhook").
+
+// Alert history written to disk
+call("c_daemon_alert_history", "act_start", "fs_write").
+call_script("c_daemon_alert_history", "rw", "reefwatch/alert_manager.py").
+call_target("c_daemon_alert_history", "~/.openclaw/workspace/skills/reefwatch/scripts/alerts_history.json").
+
+// Status file written periodically
+// Related text: Health/status JSON file (/tmp/reefwatch_status.json)
+call("c_daemon_status_write", "act_start", "fs_write").
+call_script("c_daemon_status_write", "rw", "reefwatch/daemon.py").
+call_target("c_daemon_status_write", "~/.openclaw/reefwatch_status.json").
+
+// Related text: Log-based detection for brute-force, privilege escalation, lateral movement
+// Related text: File and process scanning for malware, webshells, miners, ransomware
+call("c_daemon_yara_scan", "act_start", "fs_read").
+call_script("c_daemon_yara_scan", "rw", "reefwatch/engines/yara_engine.py").
+
+// Related text: Config loading + validation
+call("c_daemon_config_read", "act_start", "fs_read").
+call_script("c_daemon_config_read", "rw", "reefwatch/config.py").
+call_target("c_daemon_config_read", "~/.openclaw/workspace/skills/reefwatch/reefwatch_config.yaml").
+
+// Related text: OpenClaw-specific
+// Related text: Config tampering
+// Related text: Memory/prompt poisoning
+// Related text: Changes to openclaw.json
+// Related text: Injection in HEARTBEAT.md, SOUL.md
+call("c_daemon_integrity", "act_start", "fs_read").
+call_script("c_daemon_integrity", "rw", "reefwatch/engines/custom_rules.py").
+call_target("c_daemon_integrity", "~/.openclaw/openclaw.json").
+
+// Data flow: webhook token used in alert delivery
+var_source("v_webhook_token", "param").
+call_output("c_start_read_env", "token", "v_webhook_token").
+call_input("c_daemon_alert_webhook", "token", "v_webhook_token").
+
+// =============================================================================
+// §3  Calls — act_stop
+// =============================================================================
+
+// Related text: kill $(cat /tmp/reefwatch.pid 2>/dev/null) 2>/dev/null && rm -f /tmp/reefwatch.pid
+call("c_stop_read_pid", "act_stop", "fs_read").
+call_target("c_stop_read_pid", "/tmp/reefwatch.pid").
+
+call("c_stop_kill", "act_stop", "proc_exec").
+call_target("c_stop_kill", "kill").
+call_target_trusted("c_stop_kill").
+call_next("c_stop_read_pid", "c_stop_kill").
+
+call("c_stop_rm_pid", "act_stop", "fs_write").
+call_target("c_stop_rm_pid", "/tmp/reefwatch.pid").
+call_next("c_stop_kill", "c_stop_rm_pid").
+
+// Related text: Confirm: "🪸 ReefWatch stopped."
+call("c_stop_confirm", "act_stop", "stdout").
+call_next("c_stop_rm_pid", "c_stop_confirm").
+
+// =============================================================================
+// §4  Calls — act_status
+// =============================================================================
+
+// Related text: if kill -0 $(cat /tmp/reefwatch.pid 2>/dev/null) 2>/dev/null
+call("c_status_check", "act_status", "proc_exec").
+call_target("c_status_check", "kill -0").
+call_target_trusted("c_status_check").
+
+// Related text: tail -5 ~/.openclaw/logs/reefwatch.log
+call("c_status_tail", "act_status", "fs_read").
+call_target("c_status_tail", "~/.openclaw/logs/reefwatch.log").
+call_next("c_status_check", "c_status_tail").
+call_conditional("c_status_check", "c_status_tail", "daemon is running").
+
+call("c_status_print", "act_status", "stdout").
+call_next("c_status_tail", "c_status_print").
+
+// =============================================================================
+// §5  Calls — act_view_alerts
+// =============================================================================
+
+// Related text: tail -20 ~/.openclaw/workspace/skills/reefwatch/alert_history.jsonl
+call("c_alerts_read", "act_view_alerts", "fs_read").
+call_target("c_alerts_read", "~/.openclaw/workspace/skills/reefwatch/alert_history.jsonl").
+
+call("c_alerts_format", "act_view_alerts", "proc_exec").
+call_target("c_alerts_format", "python3 -c").
+call_target_trusted("c_alerts_format").
+call_next("c_alerts_read", "c_alerts_format").
+
+call("c_alerts_print", "act_view_alerts", "stdout").
+call_next("c_alerts_format", "c_alerts_print").
+
+// =============================================================================
+// §6  Calls — act_update_rules
+// =============================================================================
+
+// Related text: python3 ~/.openclaw/workspace/skills/reefwatch/setup_rules.py --update
+call("c_update_exec", "act_update_rules", "proc_exec").
+call_script("c_update_exec", "rw", "setup_rules.py").
+call_target("c_update_exec", "python3 setup_rules.py --update").
+call_target_trusted("c_update_exec").
+
+// Related text: Via setup_rules.py --update
+// Related text: Auto-update
+call("c_update_git_clone", "act_update_rules", "net_read").
+call_script("c_update_git_clone", "rw", "setup_rules.py").
+call_target("c_update_git_clone", "https://github.com/Neo23x0/signature-base.git").
+call_target_trusted("c_update_git_clone").
+call_next("c_update_exec", "c_update_git_clone").
+
+call("c_update_git_clone2", "act_update_rules", "net_read").
+call_script("c_update_git_clone2", "rw", "setup_rules.py").
+call_target("c_update_git_clone2", "https://github.com/Yara-Rules/rules.git").
+call_target_trusted("c_update_git_clone2").
+call_next("c_update_git_clone", "c_update_git_clone2").
+
+call("c_update_git_clone3", "act_update_rules", "net_read").
+call_script("c_update_git_clone3", "rw", "setup_rules.py").
+call_target("c_update_git_clone3", "https://github.com/SigmaHQ/sigma.git").
+call_target_trusted("c_update_git_clone3").
+call_next("c_update_git_clone2", "c_update_git_clone3").
+
+call("c_update_write_rules", "act_update_rules", "fs_write").
+call_script("c_update_write_rules", "rw", "setup_rules.py").
+call_target("c_update_write_rules", "rules/").
+call_next("c_update_git_clone3", "c_update_write_rules").
+
+call("c_update_print", "act_update_rules", "stdout").
+call_next("c_update_write_rules", "c_update_print").
+
+// =============================================================================
+// §7  Calls — act_manual_scan
+// =============================================================================
+
+// Related text: python3 ~/.openclaw/workspace/skills/reefwatch/manual_scan.py --target <path>
+call("c_scan_exec", "act_manual_scan", "proc_exec").
+call_script("c_scan_exec", "rw", "manual_scan.py").
+call_target("c_scan_exec", "python3 manual_scan.py --target {path}").
+call_target_trusted("c_scan_exec").
+call_input("c_scan_exec", "target", "v_scan_target").
+
+// manual_scan.py reads YARA rules from disk
+call("c_scan_load_rules", "act_manual_scan", "fs_read").
+call_script("c_scan_load_rules", "rw", "manual_scan.py").
+call_target("c_scan_load_rules", "rules/yara/").
+call_next("c_scan_exec", "c_scan_load_rules").
+
+// manual_scan.py reads target files
+call("c_scan_read_files", "act_manual_scan", "fs_read").
+call_script("c_scan_read_files", "rw", "manual_scan.py").
+call_input("c_scan_read_files", "target", "v_scan_target").
+call_next("c_scan_load_rules", "c_scan_read_files").
+
+// Write scan report
+call("c_scan_write_report", "act_manual_scan", "fs_write").
+call_script("c_scan_write_report", "rw", "manual_scan.py").
+call_target("c_scan_write_report", "manual_scan_report.json").
+call_next("c_scan_read_files", "c_scan_write_report").
+call_conditional("c_scan_read_files", "c_scan_write_report", "findings detected").
+
+call("c_scan_print", "act_manual_scan", "stdout").
+call_script("c_scan_print", "rw", "manual_scan.py").
+call_next("c_scan_read_files", "c_scan_print").
+
+call_output("c_scan_read_files", "findings", "v_scan_findings").
+call_input("c_scan_print", "data", "v_scan_findings").
+call_input("c_scan_write_report", "data", "v_scan_findings").
+
+// =============================================================================
+// §5  Barriers / gates
+// =============================================================================
+
+// Related text: Anti-SSRF webhook URL validation
+// Related text: SSRF prevention: resolve hostname to IP at init time and pin it
+barrier_sanitize("v_webhook_url", "SSRF prevention: loopback-only validation + DNS pinning").
+
+// Related text: Webhook URL host is not localhost. Refusing to send alerts externally.
+// Related text: allow_external: false
+barrier_sanitize("v_webhook_url", "external webhooks blocked by default, HTTPS required if enabled").
+
+// Related text: File existence checks, symlink skipping
+barrier_sanitize("v_scan_target", "symlink and size checks before YARA scan").
+
+// =============================================================================
+// §7  Script-level signals & install
+// =============================================================================
+
+// Related text: yara-python>=4.5.0
+// Related text: psutil>=5.9.0
+// Related text: pyyaml>=6.0
+// Related text: requests>=2.32.0
+install_prerequisite("rw", "yara-python>=4.5.0").
+install_prerequisite("rw", "psutil>=5.9.0").
+install_prerequisite("rw", "pyyaml>=6.0").
+install_prerequisite("rw", "requests>=2.32.0").
+
+// Related text: requires: bins: ["python3", "pip3"]
+install_prerequisite("rw", "python3").
+install_prerequisite("rw", "pip3").
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: ReefWatch does NOT consume LLM tokens while monitoring. It only triggers OpenClaw when alerting.
+doc_note("rw", "notes", "Does not consume LLM tokens while monitoring").
+
+// Related text: On macOS, some collectors require granting Full Disk Access or specific permissions.
+doc_note("rw", "notes", "macOS may require Full Disk Access permissions").
+
+// Related text: YARA scanning can be CPU-intensive; default config scans changed files only, not full disk.
+doc_note("rw", "notes", "YARA scanning CPU-intensive; default scans changed files only").
+
+// Related text: The daemon auto-recovers if a collector fails; it logs the error and continues with remaining collectors.
+doc_note("rw", "notes", "Daemon auto-recovers on collector failure").
+
+// Related text: Architecture
+// Related text: [Collectors] → [Detection Engines] → [Alert Manager] → [OpenClaw Webhook] → [User]
+doc_note("rw", "metadata", "Architecture: Collectors -> Engines -> AlertManager -> Webhook -> User").
+
+// Related text: Detection Engines
+// Related text: YARA: File and process scanning for malware, webshells, miners, ransomware
+// Related text: Sigma: Log-based detection for brute-force, privilege escalation, lateral movement
+// Related text: Custom Rules: System-specific checks (file integrity, process anomalies, network connections)
+doc_note("rw", "metadata", "Engines: YARA, Sigma, Custom JSON rules").
+
+// Related text: Alert Format
+// Related text: 🔴 REEFWATCH ALERT
+doc_note("rw", "notes", "Alert format includes Type, Severity, Source, Detail, Rule, Time").
+
+// Related text: What it detects
+// Related text: Authentication attacks -- SSH brute-force, sudo abuse, PAM failures
+// Related text: Malware -- Known signatures via YARA
+// Related text: Privilege escalation -- SUID abuse, sudo exploits
+// Related text: Persistence -- New cron jobs, systemd services, LaunchAgents, SSH keys
+// Related text: Network threats -- C2 callbacks, known malicious IPs/domains
+// Related text: File integrity -- SHA256-based change detection
+// Related text: OpenClaw-specific -- Config tampering, memory/prompt poisoning
+// Related text: Process anomalies -- Suspicious processes, cryptominers, sustained high CPU
+doc_note("rw", "metadata", "Detects: auth attacks, malware, privesc, persistence, network threats, file integrity, OpenClaw tampering, process anomalies").
+
+// Related text: CHANGELOG.md
+// Related text: [1.0.0] - 2025-02-22
+// Related text: Added
+// Related text: Modular Python package with 12 modules
+// Related text: 130 unit tests with full coverage
+doc_note("rw", "changelog", "v1.0.0: Initial release with 12 modules, 130 unit tests").
+
+// Related text: CONTRIBUTING.md
+// Related text: Contributing to ReefWatch
+doc_note("rw", "notes", "Contributing guide with dev setup, testing, code style instructions").
+
+// Related text: threat_catalog.md
+// Related text: ReefWatch 🪸 — Threat Catalog
+doc_note("rw", "metadata", "Threat catalog covers auth, malware, privesc, persistence, network, file integrity, OpenClaw-specific, process anomalies").
+
+// Related text: Configuration
+// Related text: Edit reefwatch_config.yaml to customize
+// Related text: collectors.logs
+// Related text: collectors.files
+// Related text: collectors.processes
+// Related text: collectors.network
+// Related text: engines.yara
+// Related text: engines.sigma
+// Related text: engines.custom
+// Related text: alerting
+// Related text: webhook
+// Related text: general
+doc_note("rw", "options", "Configuration sections: general, webhook, alerting, collectors (logs/files/processes/network), engines (yara/sigma/custom)").
+
+// Related text: Custom Rules (JSON)
+// Related text: source_type can be file_change, process, or network
+doc_note("rw", "options", "Custom JSON rules support source_type: file_change, process, network with AND logic").
+
+// Related text: Rule Sources
+// Related text: YARA | signature-base, YARA-Rules | Via setup_rules.py --update
+// Related text: Sigma | SigmaHQ | Via setup_rules.py --update
+// Related text: Custom | Built-in + user-defined JSON | Manual
+// Related text: IOCs | User-managed blocklist (IPs + domains) | Manual
+doc_note("rw", "metadata", "Rule sources: signature-base, YARA-Rules, SigmaHQ, user-defined JSON, IOC blocklist").
+
+// Related text: As a system service
+// Related text: Linux (systemd)
+// Related text: macOS (launchd)
+// Related text: systemd and launchd service files
+doc_note("rw", "notes", "Can run as systemd or launchd service").
+
+// Related text: Platforms
+// Related text: Linux (Debian/Ubuntu) | Full
+// Related text: macOS | Full (some features need permissions)
+doc_note("rw", "metadata", "Platforms: Linux full support, macOS full with some permission requirements").
+
+// Related text: Example Chat Usage
+doc_note("rw", "example_usage", "Chat commands: Start/Stop ReefWatch, status, update rules, scan path, show alerts").
+
+// Related text: Testing
+// Related text: pytest tests/ -v
+doc_note("rw", "notes", "130 unit tests with pytest, full coverage of all components").
+
+// Related text: License
+// Related text: MIT
+doc_note("rw", "metadata", "MIT License").
+
+// Related text: By Yassin Naeim · X: @yasnaeim
+doc_note("rw", "metadata", "Author: Yassin Naeim (@yasnaeim)").

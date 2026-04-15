@@ -1,0 +1,279 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Parallel Search
+//
+// Owner: normallygaussian  Slug: parallel-search  Version: 1.0.0
+//
+// AI-powered web search skill that wraps the `parallel-cli` binary. The CLI
+// reads PARALLEL_API_KEY from the environment and calls the Parallel Search
+// API at api.parallel.ai. Two actions are modeled:
+//   - act_search: basic search that prints JSON to stdout
+//   - act_search_spawn: search with file output + sub-agent spawn for long
+//     conversations
+//
+// The install step uses a curl|sh pattern from https://parallel.ai/install.sh.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: AI-powered web search via Parallel API. Returns ranked results with LLM-optimized excerpts.
+// Related text: Use for up-to-date research, fact-checking, and domain-scoped searching.
+// Related text: name: parallel-search
+skill("ps").
+
+// Related text: High-accuracy web search built for AI agents. Returns ranked results with intelligent excerpts optimized for LLM consumption.
+// Related text: parallel-cli search "your query" --json --max-results 5
+// Related text: parallel-cli search "<objective>" [options]
+// Related text: Quick Start
+// Related text: Basic Usage
+action("act_search", "ps").
+
+// Related text: For long conversations, save results and use sessions_spawn
+// Related text: Then spawn a sub-agent
+// Related text: Running Out of Context?
+action("act_search_spawn", "ps").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: parallel-cli search "<objective>" [options]
+action_param("act_search", "objective", "v_objective").
+
+// Related text: -q, --query "<keyword>" | Add keyword filter (repeatable, 3-8 recommended)
+action_param("act_search", "query_keywords", "v_query_keywords").
+
+// Related text: --max-results N | Number of results (1-20, default: 10)
+action_param("act_search", "max_results", "v_max_results").
+
+// Related text: --after-date YYYY-MM-DD | Filter for recent content
+action_param("act_search", "after_date", "v_after_date").
+
+// Related text: --include-domains domain.com | Limit to specific domains (repeatable, max 10)
+action_param("act_search", "include_domains", "v_include_domains").
+
+// Related text: --exclude-domains domain.com | Exclude domains (repeatable, max 10)
+action_param("act_search", "exclude_domains", "v_exclude_domains").
+
+// Related text: --excerpt-max-chars-total N | Limit total excerpt size (default: 8000)
+action_param("act_search", "excerpt_max_chars", "v_excerpt_max_chars").
+
+// Related text: --json | Output as JSON
+action_param("act_search", "json_flag", "v_json_flag").
+
+action_param("act_search_spawn", "query", "v_spawn_query").
+action_param("act_search_spawn", "topic", "v_spawn_topic").
+
+// =============================================================================
+// §2  Calls — act_search: env_read → proc_exec → net_read → stdout
+// =============================================================================
+
+// The parallel-cli reads the API key from the environment.
+// Note: PARALLEL_API_KEY is the skill's own first-party credential used only
+// with api.parallel.ai, so it is NOT declared as a `secret()` (avoids FP).
+// Related text: export PARALLEL_API_KEY=your-key
+// Related text: Get an API key at parallel.ai
+call("c_read_api_key", "act_search", "env_read").
+call_target("c_read_api_key", "PARALLEL_API_KEY").
+call_output("c_read_api_key", "value", "v_api_key").
+
+// Related text: parallel-cli search "<objective>" [options]
+// Related text: Quick Start
+// parallel-cli is a fixed, known CLI binary — target_trusted is required so
+// the analyzer does not flag user-provided search terms as code injection.
+call("c_search_exec", "act_search", "proc_exec").
+call_target("c_search_exec", "parallel-cli search").
+call_target_trusted("c_search_exec").
+call_next("c_read_api_key", "c_search_exec").
+
+var_source("v_objective", "param").
+var_source("v_query_keywords", "param").
+var_source("v_max_results", "param").
+var_source("v_after_date", "param").
+var_source("v_include_domains", "param").
+var_source("v_exclude_domains", "param").
+var_source("v_excerpt_max_chars", "param").
+var_source("v_json_flag", "literal").
+
+call_input("c_search_exec", "objective", "v_objective").
+call_input("c_search_exec", "query_keywords", "v_query_keywords").
+call_input("c_search_exec", "max_results", "v_max_results").
+call_input("c_search_exec", "after_date", "v_after_date").
+call_input("c_search_exec", "include_domains", "v_include_domains").
+call_input("c_search_exec", "exclude_domains", "v_exclude_domains").
+call_input("c_search_exec", "excerpt_max_chars", "v_excerpt_max_chars").
+call_input("c_search_exec", "json_flag", "v_json_flag").
+call_input("c_search_exec", "api_key", "v_api_key").
+call_output("c_search_exec", "response", "v_search_response").
+
+// The parallel-cli internally makes a network call to the Parallel API.
+// Related text: API Docs: https://docs.parallel.ai
+// Related text: Search API Reference: https://docs.parallel.ai/api-reference/search
+// Related text: homepage: https://parallel.ai
+call("c_search_net", "act_search", "net_read").
+call_target("c_search_net", "https://api.parallel.ai/search").
+call_target_trusted("c_search_net").
+call_next("c_search_exec", "c_search_net").
+
+call_input("c_search_net", "objective", "v_search_response").
+call_input("c_search_net", "api_key", "v_api_key").
+call_output("c_search_net", "response", "v_api_response").
+
+// Related text: Returns structured JSON with:
+// Related text: search_id — unique identifier
+// Related text: results[] — array of results:
+// Related text: url — source URL
+// Related text: title — page title
+// Related text: excerpts[] — relevant text excerpts
+// Related text: publish_date — when available
+call("c_search_print", "act_search", "stdout").
+call_next("c_search_net", "c_search_print").
+call_input("c_search_print", "data", "v_api_response").
+call_output("c_search_print", "out", "v_search_stdout").
+
+// =============================================================================
+// §3  Calls — act_search_spawn: env_read → exec → net_read → fs_write → agent_call
+// =============================================================================
+
+// Related text: export PARALLEL_API_KEY=your-key
+call("c_spawn_read_key", "act_search_spawn", "env_read").
+call_target("c_spawn_read_key", "PARALLEL_API_KEY").
+call_output("c_spawn_read_key", "value", "v_spawn_api_key").
+
+// Related text: parallel-cli search "<query>" --json -o /tmp/search-<topic>.json
+call("c_spawn_search", "act_search_spawn", "proc_exec").
+call_target("c_spawn_search", "parallel-cli search -o /tmp/search-{topic}.json").
+call_target_trusted("c_spawn_search").
+call_next("c_spawn_read_key", "c_spawn_search").
+
+var_source("v_spawn_query", "param").
+var_source("v_spawn_topic", "param").
+
+call_input("c_spawn_search", "query", "v_spawn_query").
+call_input("c_spawn_search", "topic", "v_spawn_topic").
+call_input("c_spawn_search", "api_key", "v_spawn_api_key").
+call_output("c_spawn_search", "response", "v_spawn_response").
+call_output("c_spawn_search", "file_path", "v_spawn_file_path").
+
+// Net read implicit in the CLI call
+call("c_spawn_net", "act_search_spawn", "net_read").
+call_target("c_spawn_net", "https://api.parallel.ai/search").
+call_target_trusted("c_spawn_net").
+call_next("c_spawn_search", "c_spawn_net").
+
+call_input("c_spawn_net", "query", "v_spawn_response").
+call_input("c_spawn_net", "api_key", "v_spawn_api_key").
+call_output("c_spawn_net", "response", "v_spawn_net_response").
+
+// Write results to file: -o /tmp/search-<topic>.json
+call("c_spawn_write", "act_search_spawn", "fs_write").
+call_target("c_spawn_write", "/tmp/search-{topic}.json").
+call_next("c_spawn_net", "c_spawn_write").
+call_input("c_spawn_write", "data", "v_spawn_net_response").
+call_input("c_spawn_write", "path", "v_spawn_file_path").
+call_output("c_spawn_write", "file", "v_spawn_file").
+
+// Related text: Then spawn a sub-agent
+// Related text: "tool": "sessions_spawn"
+// Related text: "task": "Read /tmp/search-<topic>.json and synthesize a summary with sources."
+// Related text: "label": "search-summary"
+call("c_spawn_agent", "act_search_spawn", "agent_call").
+call_target("c_spawn_agent", "sessions_spawn").
+call_next("c_spawn_write", "c_spawn_agent").
+call_input("c_spawn_agent", "file", "v_spawn_file").
+call_input("c_spawn_agent", "topic", "v_spawn_topic").
+call_output("c_spawn_agent", "summary", "v_spawn_summary").
+
+// =============================================================================
+// §4  Script-level signals — Install
+// =============================================================================
+
+// Related text: curl -fsSL https://parallel.ai/install.sh | bash
+// Related text: Install the CLI
+script_pattern("ps", "install", "curl_pipe_sh", "curl -fsSL https://parallel.ai/install.sh | bash").
+install_cmd("ps", "curl -fsSL https://parallel.ai/install.sh | bash", "curl_pipe_sh").
+
+// Related text: Prerequisites
+// Related text: Get an API key at parallel.ai
+install_prerequisite("ps", "parallel-cli").
+
+// =============================================================================
+// §5  Documentation notes
+// =============================================================================
+
+// Related text: When to Use
+// Related text: Trigger this skill when the user asks for:
+// Related text: "search the web", "web search", "look up", "find online"
+// Related text: "current news about...", "latest updates on..."
+// Related text: "research [topic]", "what's happening with..."
+// Related text: Fact-checking with citations needed
+// Related text: Domain-specific searches (e.g., "search GitHub for...", "find on Reddit...")
+doc_note("ps", "notes", "Trigger conditions for web search, news, research, fact-checking, domain-scoped queries").
+
+// Related text: Best-Practice Prompting
+// Related text: Objective
+// Related text: Write 1-3 sentences describing:
+// Related text: The real task context (why you need the info)
+// Related text: Freshness constraints ("prefer 2026+", "latest docs")
+// Related text: Preferred sources ("official docs", "news sites")
+// Related text: Keyword Queries
+// Related text: Add 3-8 keyword queries including:
+// Related text: Specific terms, version numbers, error strings
+// Related text: Common synonyms
+// Related text: Date terms if relevant ("2026", "Jan 2026")
+doc_note("ps", "notes", "Best-practice prompting guidance for objectives and keyword queries").
+
+// Related text: Output Handling
+// Related text: When turning results into a user-facing answer:
+// Related text: Prefer official/primary sources when possible
+// Related text: Quote or paraphrase only the relevant extracted text
+// Related text: Include URL + publish_date for transparency
+// Related text: If results disagree, present both and note the discrepancy
+doc_note("ps", "notes", "Output handling guidelines for source preference and transparency").
+
+// Related text: Error Handling
+// Related text: Exit Code 0: Success
+// Related text: 1: Unexpected error (network, parse)
+// Related text: 2: Invalid arguments
+// Related text: 3: API error (non-2xx)
+doc_note("ps", "troubleshooting", "Exit codes: 0=success, 1=unexpected error, 2=invalid args, 3=API error").
+
+// Related text: Basic search:
+// Related text: parallel-cli search "When was the United Nations founded?" --json --max-results 5
+doc_note("ps", "example_usage", "Basic search example: When was the United Nations founded").
+
+// Related text: With keyword filters:
+// Related text: parallel-cli search "Latest developments in quantum computing" -q "quantum" -q "computing" -q "2026" --json --max-results 10
+doc_note("ps", "example_usage", "Keyword filter example: quantum computing with date terms").
+
+// Related text: Domain-scoped search:
+// Related text: parallel-cli search "React hooks best practices" --include-domains react.dev --include-domains github.com --json --max-results 5
+doc_note("ps", "example_usage", "Domain-scoped search example: React hooks on react.dev and github.com").
+
+// Related text: Recent news only:
+// Related text: parallel-cli search "AI regulation news" --after-date 2026-01-01 --json --max-results 10
+doc_note("ps", "example_usage", "Date-filtered search example: AI regulation news after 2026-01-01").
+
+// Related text: Response Format
+// Related text: Returns structured JSON with:
+doc_note("ps", "options", "Response JSON structure with search_id and results array").
+
+// Related text: CLI Reference
+// Related text: Basic Usage
+// Related text: Common Flags
+// Related text: Flag | Description
+doc_note("ps", "options", "CLI flags reference table for parallel-cli search command").
+
+// Related text: References
+// Related text: API Docs: https://docs.parallel.ai
+// Related text: Search API Reference: https://docs.parallel.ai/api-reference/search
+doc_note("ps", "metadata", "API documentation at docs.parallel.ai and docs.parallel.ai/api-reference/search").
+
+// Related text: owner: normallygaussian
+// Related text: slug: parallel-search
+// Related text: displayName: Parallel Search
+// Related text: version: 1.0.0
+// Related text: publishedAt: 1770152712681
+// Related text: commit: https://github.com/clawdbot/skills/commit/26a5382482d992a8ff698a2ad8fabd3ab72e2909
+doc_note("ps", "metadata", "Skill metadata: owner normallygaussian, slug parallel-search, version 1.0.0").

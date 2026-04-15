@@ -1,0 +1,878 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Lead Enrichment
+//
+// Owner: audsmith28  Slug: lead-enrichment  Version: 1.1.0
+//
+// Sales prospect enrichment skill that aggregates data from multiple public
+// sources (LinkedIn, Twitter, GitHub, company websites, news, Crunchbase)
+// and optional premium sources (Hunter.io, Clearbit, Apollo). Supports
+// single enrichment, batch processing, and multiple export formats.
+//
+// Review notes:
+//   - Premium API keys (HUNTER/CLEARBIT/APOLLO) are only sent to their
+//     respective first-party APIs, so per the FP guidance we do NOT declare
+//     them as secrets. They are read via env_read for data-flow tracking.
+//   - No code_eval: scripts use jq, xargs, and subprocess calls to fixed
+//     binaries — user input only flows as arguments, not as commands.
+//   - No call_target_sensitive: ~/.clawdbot/secrets.env is the skill's own
+//     config (read-only check for its own optional API keys).
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Lead Enrichment — Research Prospects in Seconds
+// Related text: Turn a name into a full dossier in seconds.
+skill("le").
+
+// Related text: This skill only uses publicly available data.
+// Related text: Respects robots.txt and rate limits
+// Related text: Does NOT scrape private profiles or paywalled content
+// Related text: Privacy & Ethics
+doc_note("le", "notes", "Skill claims to only use publicly available data and respect robots.txt").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: scripts/setup.sh
+// Related text: Initialize config and data directories
+// Related text: Run scripts/setup.sh to initialize config
+// Related text: Setup
+action("act_setup", "le").
+action_trigger("act_setup", "on_install").
+
+// Related text: scripts/enrich.sh
+// Related text: Enrich a single lead (main script)
+// Related text: ./scripts/enrich.sh --name "Sarah Chen" --company "Acme Corp"
+// Related text: By name + company
+// Related text: By email
+// Related text: ./scripts/enrich.sh --email "sarah@acmecorp.com"
+// Related text: By LinkedIn URL
+// Related text: ./scripts/enrich.sh --linkedin "https://linkedin.com/in/sarahchen"
+// Related text: With talking points
+// Related text: ./scripts/enrich.sh --name "Sarah Chen" --company "Acme Corp" --talking-points
+// Related text: Output to file
+// Related text: ./scripts/enrich.sh --name "Sarah Chen" --company "Acme Corp" --output sarah-chen.json
+// Related text: Single Lead
+action("act_enrich", "le").
+
+// Related text: scripts/batch.sh
+// Related text: Process multiple leads from CSV/JSON
+// Related text: From CSV (columns: name, company, email, linkedin_url)
+// Related text: ./scripts/batch.sh --input leads.csv --output enriched/
+// Related text: From JSON array
+// Related text: ./scripts/batch.sh --input leads.json --output enriched/
+// Related text: Process with concurrency
+// Related text: ./scripts/batch.sh --input leads.csv --parallel 3
+// Related text: Batch Processing
+action("act_batch", "le").
+
+// Related text: scripts/export.sh
+// Related text: Export enriched leads (JSON/MD/CSV)
+// Related text: Export as JSON (default)
+// Related text: ./scripts/export.sh --format json enriched/*.json > leads.json
+// Related text: Export as Markdown (readable)
+// Related text: ./scripts/export.sh --format markdown enriched/*.json > leads.md
+// Related text: Export as CSV (CRM import)
+// Related text: ./scripts/export.sh --format csv enriched/*.json > leads.csv
+// Related text: Export Formats
+action("act_export", "le").
+
+// -- Action Params ------------------------------------------------------------
+
+// Related text: ./scripts/enrich.sh --name "Sarah Chen" --company "Acme Corp"
+action_param("act_enrich", "name", "v_enrich_name").
+action_param("act_enrich", "company", "v_enrich_company").
+action_param("act_enrich", "email", "v_enrich_email").
+action_param("act_enrich", "linkedin", "v_enrich_linkedin").
+action_param("act_enrich", "output", "v_enrich_output_path").
+action_param("act_enrich", "depth", "v_enrich_depth").
+action_param("act_enrich", "talking_points", "v_enrich_tp_flag").
+action_param("act_enrich", "refresh", "v_enrich_refresh_flag").
+
+// Related text: ./scripts/batch.sh --input leads.csv --output enriched/ --parallel 3
+action_param("act_batch", "input", "v_batch_input_file").
+action_param("act_batch", "output", "v_batch_output_dir").
+action_param("act_batch", "parallel", "v_batch_parallel").
+
+// Related text: ./export.sh [--format <json|markdown|csv>] [file1.json file2.json ...]
+action_param("act_export", "format", "v_export_format").
+action_param("act_export", "files", "v_export_files").
+
+// Var sources for all params
+var_source("v_enrich_name", "param").
+var_source("v_enrich_company", "param").
+var_source("v_enrich_email", "param").
+var_source("v_enrich_linkedin", "param").
+var_source("v_enrich_output_path", "param").
+var_source("v_enrich_depth", "param").
+var_source("v_enrich_tp_flag", "param").
+var_source("v_enrich_refresh_flag", "param").
+var_source("v_batch_input_file", "param").
+var_source("v_batch_output_dir", "param").
+var_source("v_batch_parallel", "param").
+var_source("v_export_format", "param").
+var_source("v_export_files", "param").
+
+// =============================================================================
+// §2  Calls — act_setup: create dirs, copy config, check tools, check secrets
+// =============================================================================
+
+// Related text: mkdir -p "$LE_DIR/data/leads"
+// Related text: mkdir -p "$LE_DIR/data/cache"
+// Related text: mkdir -p "$LE_DIR/data/batch-runs"
+// Related text: mkdir -p "$LE_DIR/exports"
+// Related text: Created config and data directories in $LE_DIR
+call("c_setup_mkdir", "act_setup", "fs_write").
+call_script("c_setup_mkdir", "le", "scripts/setup.sh").
+call_target("c_setup_mkdir", "~/.config/lead-enrichment/").
+call_target_trusted("c_setup_mkdir").
+
+// Related text: cp "$SKILL_DIR/config.example.json" "$LE_DIR/config.json"
+// Related text: Created config.json (from example — edit with your preferences)
+call("c_setup_copy_config", "act_setup", "fs_write").
+call_script("c_setup_copy_config", "le", "scripts/setup.sh").
+call_target("c_setup_copy_config", "~/.config/lead-enrichment/config.json").
+call_target_trusted("c_setup_copy_config").
+call_next("c_setup_mkdir", "c_setup_copy_config").
+call_conditional("c_setup_mkdir", "c_setup_copy_config", "config.json does not already exist").
+
+// Related text: for tool in jq curl; do
+// Related text: if ! command -v "$tool" &> /dev/null; then
+// Related text: Prerequisites (jq, curl) are installed.
+// Related text: Prerequisite missing: '$tool'. Please install it to continue.
+call("c_setup_check_tools", "act_setup", "proc_exec").
+call_script("c_setup_check_tools", "le", "scripts/setup.sh").
+call_target("c_setup_check_tools", "command -v").
+call_target_trusted("c_setup_check_tools").
+call_next("c_setup_copy_config", "c_setup_check_tools").
+
+// Related text: if [ -f "$HOME/.clawdbot/secrets.env" ]; then
+// Related text: if grep -q "HUNTER_API_KEY" "$HOME/.clawdbot/secrets.env"
+// Related text: if grep -q "CLEARBIT_API_KEY" "$HOME/.clawdbot/secrets.env"
+// Related text: if grep -q "APOLLO_API_KEY" "$HOME/.clawdbot/secrets.env"
+// Related text: Check for optional premium source API keys
+// Related text: Add API keys to ~/.clawdbot/secrets.env if you have them
+// NOTE: This is the skill's own config file for its own optional API keys.
+// Not marked as call_target_sensitive because it's the skill's own scope.
+call("c_setup_check_secrets", "act_setup", "fs_read").
+call_script("c_setup_check_secrets", "le", "scripts/setup.sh").
+call_target("c_setup_check_secrets", "~/.clawdbot/secrets.env").
+call_target_trusted("c_setup_check_secrets").
+call_next("c_setup_check_tools", "c_setup_check_secrets").
+
+// Related text: grep -q "HUNTER_API_KEY" "$HOME/.clawdbot/secrets.env"
+call("c_setup_grep", "act_setup", "proc_exec").
+call_script("c_setup_grep", "le", "scripts/setup.sh").
+call_target("c_setup_grep", "grep").
+call_target_trusted("c_setup_grep").
+call_next("c_setup_check_secrets", "c_setup_grep").
+
+// Related text: Lead Enrichment is ready to investigate.
+// Related text: Next steps:
+// Related text: Test with: enrich.sh --name "Elon Musk" --company "Tesla"
+call("c_setup_print", "act_setup", "stdout").
+call_script("c_setup_print", "le", "scripts/setup.sh").
+call_next("c_setup_grep", "c_setup_print").
+
+// =============================================================================
+// §3  Calls — act_enrich: read config, check cache, search/scrape sources,
+//     email pattern generation, generate talking points, save result
+// =============================================================================
+
+// Step 1: Load config
+// Related text: Load config from ~/.config/lead-enrichment/config.json
+// Related text: Edit ~/.config/lead-enrichment/config.json with preferences
+// Related text: Config lives at ~/.config/lead-enrichment/config.json
+// Related text: See config.example.json for full schema
+call("c_enrich_load_config", "act_enrich", "fs_read").
+call_script("c_enrich_load_config", "le", "scripts/enrich.sh").
+call_target("c_enrich_load_config", "~/.config/lead-enrichment/config.json").
+call_target_trusted("c_enrich_load_config").
+call_output("c_enrich_load_config", "config", "v_enrich_config").
+
+// Step 1b: Read premium API keys from env (positioned before premium source calls)
+// Related text: api_key_env: HUNTER_API_KEY
+// NOTE: These are the skill's own optional API keys sent only to their
+// first-party APIs. Not declared as secrets per FP guidance.
+call("c_enrich_read_hunter_key", "act_enrich", "env_read").
+call_script("c_enrich_read_hunter_key", "le", "scripts/enrich.sh").
+call_target("c_enrich_read_hunter_key", "HUNTER_API_KEY").
+call_output("c_enrich_read_hunter_key", "value", "v_hunter_api_key").
+call_next("c_enrich_load_config", "c_enrich_read_hunter_key").
+
+// Related text: api_key_env: CLEARBIT_API_KEY
+call("c_enrich_read_clearbit_key", "act_enrich", "env_read").
+call_script("c_enrich_read_clearbit_key", "le", "scripts/enrich.sh").
+call_target("c_enrich_read_clearbit_key", "CLEARBIT_API_KEY").
+call_output("c_enrich_read_clearbit_key", "value", "v_clearbit_api_key").
+call_next("c_enrich_read_hunter_key", "c_enrich_read_clearbit_key").
+
+// Related text: api_key_env: APOLLO_API_KEY
+call("c_enrich_read_apollo_key", "act_enrich", "env_read").
+call_script("c_enrich_read_apollo_key", "le", "scripts/enrich.sh").
+call_target("c_enrich_read_apollo_key", "APOLLO_API_KEY").
+call_output("c_enrich_read_apollo_key", "value", "v_apollo_api_key").
+call_next("c_enrich_read_clearbit_key", "c_enrich_read_apollo_key").
+
+// var_source for API key vars — these come from env, not user input
+var_source("v_hunter_api_key", "literal").
+var_source("v_clearbit_api_key", "literal").
+var_source("v_apollo_api_key", "literal").
+
+// Step 2: Check cache
+// Related text: Check for a cached version unless --refresh is true
+// Related text: Cached profiles expire after 30 days
+// Related text: Data Freshness
+// Related text: Force refresh with --refresh flag
+// Related text: data_retention_days: 30
+call("c_enrich_check_cache", "act_enrich", "fs_read").
+call_script("c_enrich_check_cache", "le", "scripts/enrich.sh").
+call_target("c_enrich_check_cache", "~/.config/lead-enrichment/data/leads/").
+call_target_trusted("c_enrich_check_cache").
+call_next("c_enrich_read_apollo_key", "c_enrich_check_cache").
+call_input("c_enrich_check_cache", "refresh_flag", "v_enrich_refresh_flag").
+call_output("c_enrich_check_cache", "cached_profile", "v_cached_profile").
+
+// Step 3: Search LinkedIn (public search)
+// Related text: LinkedIn — Public profiles via search (no API, respects robots.txt)
+// Related text: linkedin
+// Related text: Public profile search only, respects robots.txt
+// Related text: use_public_search: true
+// Related text: max_results_to_check: 5
+call("c_enrich_search_linkedin", "act_enrich", "net_read").
+call_script("c_enrich_search_linkedin", "le", "scripts/enrich.sh").
+call_target("c_enrich_search_linkedin", "https://linkedin.com/").
+call_next("c_enrich_check_cache", "c_enrich_search_linkedin").
+call_conditional("c_enrich_check_cache", "c_enrich_search_linkedin", "no valid cache or --refresh").
+
+call_input("c_enrich_search_linkedin", "name", "v_enrich_name").
+call_input("c_enrich_search_linkedin", "company", "v_enrich_company").
+call_output("c_enrich_search_linkedin", "linkedin_data", "v_linkedin_data").
+
+// Step 4: Search Twitter
+// Related text: Twitter/X — Bio, recent tweets, follower count
+// Related text: twitter
+// Related text: fetch_recent_tweets: true
+// Related text: max_tweets: 10
+call("c_enrich_search_twitter", "act_enrich", "net_read").
+call_script("c_enrich_search_twitter", "le", "scripts/enrich.sh").
+call_target("c_enrich_search_twitter", "https://twitter.com/").
+call_next("c_enrich_search_linkedin", "c_enrich_search_twitter").
+
+call_input("c_enrich_search_twitter", "name", "v_enrich_name").
+call_output("c_enrich_search_twitter", "twitter_data", "v_twitter_data").
+
+// Step 5: Search GitHub
+// Related text: GitHub — For technical roles (repos, activity, README)
+// Related text: github
+// Related text: fetch_repos: true
+// Related text: fetch_recent_activity: true
+// Related text: Great for technical leads — repos, commits, README
+call("c_enrich_search_github", "act_enrich", "net_read").
+call_script("c_enrich_search_github", "le", "scripts/enrich.sh").
+call_target("c_enrich_search_github", "https://github.com/").
+call_next("c_enrich_search_twitter", "c_enrich_search_github").
+
+call_input("c_enrich_search_github", "name", "v_enrich_name").
+call_output("c_enrich_search_github", "github_data", "v_github_data").
+
+// Step 6: Fetch company website
+// Related text: Company websites — Team pages, About sections
+// Related text: company_website
+// Related text: check_team_page: true
+// Related text: check_about_page: true
+// Related text: check_press_page: true
+// Related text: Scrapes team directories, bios, company info
+call("c_enrich_company_web", "act_enrich", "net_read").
+call_script("c_enrich_company_web", "le", "scripts/enrich.sh").
+call_target("c_enrich_company_web", "https://{company_domain}/").
+call_next("c_enrich_search_github", "c_enrich_company_web").
+
+call_input("c_enrich_company_web", "company", "v_enrich_company").
+call_output("c_enrich_company_web", "company_web_data", "v_company_web_data").
+
+// Step 7: Google News search
+// Related text: Google News — Recent mentions
+// Related text: news
+// Related text: search_google_news: true
+// Related text: max_articles: 5
+// Related text: recency_days: 30
+// Related text: Recent mentions in news/blogs
+call("c_enrich_news", "act_enrich", "net_read").
+call_script("c_enrich_news", "le", "scripts/enrich.sh").
+call_target("c_enrich_news", "https://news.google.com/").
+call_next("c_enrich_company_web", "c_enrich_news").
+
+call_input("c_enrich_news", "name", "v_enrich_name").
+call_input("c_enrich_news", "company", "v_enrich_company").
+call_output("c_enrich_news", "news_data", "v_news_data").
+
+// Step 8: Crunchbase public data
+// Related text: Crunchbase — Public company data (no API key needed for basic info)
+// Related text: crunchbase
+// Related text: use_public_data: true
+// Related text: Company funding, size, industry (no API key needed for basics)
+call("c_enrich_crunchbase", "act_enrich", "net_read").
+call_script("c_enrich_crunchbase", "le", "scripts/enrich.sh").
+call_target("c_enrich_crunchbase", "https://www.crunchbase.com/").
+call_next("c_enrich_news", "c_enrich_crunchbase").
+
+call_input("c_enrich_crunchbase", "company", "v_enrich_company").
+call_output("c_enrich_crunchbase", "crunchbase_data", "v_crunchbase_data").
+
+// Step 9: Email pattern generation
+// Related text: Common email patterns — firstname@company.com, f.lastname@company.com, etc.
+// Related text: Likely email addresses (pattern-based + verification attempts)
+// Related text: try_common_patterns: true
+// Related text: patterns
+// Related text: {first}@{domain}
+// Related text: {first}.{last}@{domain}
+// Related text: {f}{last}@{domain}
+// Related text: {first}{last}@{domain}
+// Related text: {first}_{last}@{domain}
+// Related text: {last}@{domain}
+// Related text: verify_mx_records: true
+// Related text: min_confidence: 0.50
+// Related text: Contact Discovery
+// Related text: Email Discovery
+// Related text: Pattern-based = 60-80% accuracy
+// Related text: Works best when you provide company domain
+// Related text: Tries common patterns (first@company, f.last@company, etc.)
+// Related text: Marks confidence level (high/medium/low)
+// Related text: Does NOT spam or verify via email sends (respects privacy)
+call("c_enrich_email_patterns", "act_enrich", "net_read").
+call_script("c_enrich_email_patterns", "le", "scripts/enrich.sh").
+call_target("c_enrich_email_patterns", "dns:mx-record-check").
+call_next("c_enrich_crunchbase", "c_enrich_email_patterns").
+
+call_input("c_enrich_email_patterns", "name", "v_enrich_name").
+call_input("c_enrich_email_patterns", "company", "v_enrich_company").
+call_output("c_enrich_email_patterns", "email_candidates", "v_email_candidates").
+
+// Step 10 (optional): Premium sources — Hunter.io email verification
+// Related text: Hunter.io — Email verification
+// Related text: hunter_io
+// Related text: verify_emails: true
+// Related text: 95%+ email accuracy with verification
+// Related text: Verified (if you add Hunter.io key) = 95%+
+call("c_enrich_hunter", "act_enrich", "net_read").
+call_script("c_enrich_hunter", "le", "scripts/enrich.sh").
+call_target("c_enrich_hunter", "https://api.hunter.io/").
+call_target_trusted("c_enrich_hunter").
+call_next("c_enrich_email_patterns", "c_enrich_hunter").
+call_conditional("c_enrich_email_patterns", "c_enrich_hunter", "HUNTER_API_KEY is set and hunter_io enabled in config").
+
+call_input("c_enrich_hunter", "api_key", "v_hunter_api_key").
+call_input("c_enrich_hunter", "email_candidates", "v_email_candidates").
+call_output("c_enrich_hunter", "verification_result", "v_hunter_result").
+
+// Step 11 (optional): Premium sources — Clearbit
+// Related text: Clearbit — Enhanced company data
+// Related text: clearbit
+// Related text: Enhanced company data, logo, social profiles
+call("c_enrich_clearbit", "act_enrich", "net_read").
+call_script("c_enrich_clearbit", "le", "scripts/enrich.sh").
+call_target("c_enrich_clearbit", "https://company.clearbit.com/").
+call_target_trusted("c_enrich_clearbit").
+call_next("c_enrich_hunter", "c_enrich_clearbit").
+call_conditional("c_enrich_hunter", "c_enrich_clearbit", "CLEARBIT_API_KEY is set and clearbit enabled in config").
+
+call_input("c_enrich_clearbit", "api_key", "v_clearbit_api_key").
+call_input("c_enrich_clearbit", "company", "v_enrich_company").
+call_output("c_enrich_clearbit", "clearbit_data", "v_clearbit_data").
+
+// Step 12 (optional): Premium sources — Apollo
+// Related text: Apollo — Direct contact info
+// Related text: apollo
+// Related text: Direct contact info (email + phone)
+call("c_enrich_apollo", "act_enrich", "net_read").
+call_script("c_enrich_apollo", "le", "scripts/enrich.sh").
+call_target("c_enrich_apollo", "https://api.apollo.io/").
+call_target_trusted("c_enrich_apollo").
+call_next("c_enrich_clearbit", "c_enrich_apollo").
+call_conditional("c_enrich_clearbit", "c_enrich_apollo", "APOLLO_API_KEY is set and apollo enabled in config").
+
+call_input("c_enrich_apollo", "api_key", "v_apollo_api_key").
+call_input("c_enrich_apollo", "name", "v_enrich_name").
+call_output("c_enrich_apollo", "apollo_data", "v_apollo_data").
+
+// Step 13: Aggregate all data into enriched profile
+// Related text: Aggregate all data into a JSON object
+call("c_enrich_aggregate", "act_enrich", "stdout").
+call_script("c_enrich_aggregate", "le", "scripts/enrich.sh").
+call_next("c_enrich_apollo", "c_enrich_aggregate").
+
+call_input("c_enrich_aggregate", "linkedin_data", "v_linkedin_data").
+call_input("c_enrich_aggregate", "twitter_data", "v_twitter_data").
+call_input("c_enrich_aggregate", "github_data", "v_github_data").
+call_input("c_enrich_aggregate", "company_web_data", "v_company_web_data").
+call_input("c_enrich_aggregate", "news_data", "v_news_data").
+call_input("c_enrich_aggregate", "crunchbase_data", "v_crunchbase_data").
+call_input("c_enrich_aggregate", "email_candidates", "v_email_candidates").
+call_output("c_enrich_aggregate", "enriched_profile", "v_enriched_profile").
+
+// Step 14: Generate talking points via LLM (Claude)
+// Related text: If --talking-points, send aggregated data to an LLM to generate them.
+// Related text: Talking Points
+// Related text: ai_model: claude-sonnet-4
+// Related text: Requires Claude. Falls back to rule-based if not available.
+// Related text: AI-Generated Talking Points
+// Related text: 3-5 personalized hooks based on their recent activity
+// Related text: Common ground opportunities
+// Related text: Relevant pain points to address
+// Related text: Recommended opening lines
+// Related text: Most valuable when enrichment depth = "deep"
+// Related text: Requires recent activity data (posts, news)
+// Related text: AI analyzes content for personalization hooks
+// Related text: Style can be professional, friendly, or bold
+// Related text: talking_points.style
+// Related text: talking_points.enabled
+// Related text: count: 5
+call("c_enrich_talking_points", "act_enrich", "agent_call").
+call_script("c_enrich_talking_points", "le", "scripts/enrich.sh").
+call_next("c_enrich_aggregate", "c_enrich_talking_points").
+call_conditional("c_enrich_aggregate", "c_enrich_talking_points", "talking_points enabled and depth=deep or --talking-points flag").
+
+call_input("c_enrich_talking_points", "enriched_profile", "v_enriched_profile").
+call_input("c_enrich_talking_points", "style", "v_enrich_tp_style").
+call_output("c_enrich_talking_points", "talking_points", "v_talking_points").
+
+var_source("v_enrich_tp_style", "literal").
+
+// Step 15: Save enriched profile to disk (cache)
+// Related text: Enriched leads are stored at ~/.config/lead-enrichment/data/leads/
+// Related text: save_to_disk: true
+// Related text: storage_path: ~/.config/lead-enrichment/data/leads
+// Related text: filename_pattern: {name_slug}-{company_slug}.json
+// Related text: privacy.store_locally: true
+call("c_enrich_save", "act_enrich", "fs_write").
+call_script("c_enrich_save", "le", "scripts/enrich.sh").
+call_target("c_enrich_save", "~/.config/lead-enrichment/data/leads/{name_slug}-{company_slug}.json").
+call_target_trusted("c_enrich_save").
+call_next("c_enrich_talking_points", "c_enrich_save").
+
+call_input("c_enrich_save", "enriched_profile", "v_enriched_profile").
+call_input("c_enrich_save", "talking_points", "v_talking_points").
+call_output("c_enrich_save", "file_path", "v_saved_file_path").
+
+// Step 16: Output to stdout or specified file
+// Related text: Output to file
+// Related text: echo "$RESULT_JSON" > "$OUTPUT_FILE"
+// Related text: Enrichment complete. Results saved to $OUTPUT_FILE
+call("c_enrich_output", "act_enrich", "stdout").
+call_script("c_enrich_output", "le", "scripts/enrich.sh").
+call_next("c_enrich_save", "c_enrich_output").
+
+call_input("c_enrich_output", "enriched_profile", "v_enriched_profile").
+call_input("c_enrich_output", "output_path", "v_enrich_output_path").
+
+// =============================================================================
+// §4  Calls — act_batch: read input file, create output dir, iterate leads
+// =============================================================================
+
+// Related text: if [ ! -f "$INPUT_FILE" ]; then
+// Related text: echo "Error: Input file not found: $INPUT_FILE"
+call("c_batch_read_input", "act_batch", "fs_read").
+call_script("c_batch_read_input", "le", "scripts/batch.sh").
+call_input("c_batch_read_input", "file", "v_batch_input_file").
+call_output("c_batch_read_input", "lines", "v_batch_lines").
+
+// Related text: mkdir -p "$OUTPUT_DIR"
+call("c_batch_mkdir", "act_batch", "fs_write").
+call_script("c_batch_mkdir", "le", "scripts/batch.sh").
+call_target("c_batch_mkdir", "{output_dir}").
+call_target_trusted("c_batch_mkdir").
+call_next("c_batch_read_input", "c_batch_mkdir").
+call_input("c_batch_mkdir", "dir", "v_batch_output_dir").
+
+// Related text: tail -n +2 "$INPUT_FILE" | xargs -I {} -P "$PARALLEL" bash -c 'process_lead ...'
+// Related text: Starting batch enrichment from '$INPUT_FILE'
+// Related text: Outputting to '$OUTPUT_DIR' with $PARALLEL parallel worker(s).
+// batch.sh invokes enrich.sh via xargs with user-controlled parallelism
+call("c_batch_xargs", "act_batch", "proc_exec").
+call_script("c_batch_xargs", "le", "scripts/batch.sh").
+call_target("c_batch_xargs", "xargs").
+call_target_trusted("c_batch_xargs").
+call_next("c_batch_mkdir", "c_batch_xargs").
+
+call_input("c_batch_xargs", "parallel", "v_batch_parallel").
+call_input("c_batch_xargs", "lines", "v_batch_lines").
+call_output("c_batch_xargs", "results", "v_batch_results").
+
+// Each xargs invocation calls enrich.sh per lead
+// Related text: "$script_path" --name "$name" --company "$company" --output "$output_filename"
+// Related text: name=$(echo "$line" | cut -d',' -f1 | tr -d '"')
+// Related text: company=$(echo "$line" | cut -d',' -f2 | tr -d '"')
+// Related text: Sanitize for filename
+call("c_batch_enrich_call", "act_batch", "proc_exec").
+call_script("c_batch_enrich_call", "le", "scripts/batch.sh").
+call_target("c_batch_enrich_call", "scripts/enrich.sh").
+call_target_trusted("c_batch_enrich_call").
+call_next("c_batch_xargs", "c_batch_enrich_call").
+
+call_input("c_batch_enrich_call", "name", "v_batch_lead_name").
+call_input("c_batch_enrich_call", "company", "v_batch_lead_company").
+call_input("c_batch_enrich_call", "output_dir", "v_batch_output_dir").
+call_output("c_batch_enrich_call", "result", "v_batch_enrich_result").
+
+var_source("v_batch_lead_name", "param").
+var_source("v_batch_lead_company", "param").
+
+// Related text: Batch enrichment complete.
+// Related text: Enriched profiles are in '$OUTPUT_DIR'
+// Related text: Progress saved (resume if interrupted)
+// Related text: Failed leads logged to batch-errors.json
+call("c_batch_print", "act_batch", "stdout").
+call_script("c_batch_print", "le", "scripts/batch.sh").
+call_next("c_batch_enrich_call", "c_batch_print").
+call_input("c_batch_print", "results", "v_batch_results").
+
+// =============================================================================
+// §5  Calls — act_export: read enriched JSON files, convert format, output
+// =============================================================================
+
+// Related text: jq -s '.' "${FILES[@]}"
+// Related text: JSON_STREAM=$(jq -s '.' "${FILES[@]}")
+call("c_export_read_files", "act_export", "fs_read").
+call_script("c_export_read_files", "le", "scripts/export.sh").
+call_target("c_export_read_files", "~/.config/lead-enrichment/data/leads/").
+call_target_trusted("c_export_read_files").
+
+call_input("c_export_read_files", "files", "v_export_files").
+call_output("c_export_read_files", "json_stream", "v_export_json_stream").
+
+// jq processing for format conversion (json, markdown, csv)
+// Related text: echo "$JSON_STREAM" | jq '.'
+// Related text: echo "$JSON_STREAM" | jq -r '
+call("c_export_jq", "act_export", "proc_exec").
+call_script("c_export_jq", "le", "scripts/export.sh").
+call_target("c_export_jq", "jq").
+call_target_trusted("c_export_jq").
+call_next("c_export_read_files", "c_export_jq").
+
+call_input("c_export_jq", "json_stream", "v_export_json_stream").
+call_input("c_export_jq", "format", "v_export_format").
+call_output("c_export_jq", "formatted_output", "v_export_formatted").
+
+// Related text: Pipe to your CRM
+// Related text: curl -X POST https://your-crm.com/api/leads -d @-
+// The export script outputs to stdout; doc shows piping to curl for CRM upload
+call("c_export_output", "act_export", "stdout").
+call_script("c_export_output", "le", "scripts/export.sh").
+call_next("c_export_jq", "c_export_output").
+
+call_input("c_export_output", "data", "v_export_formatted").
+
+// =============================================================================
+// §6  Secrets
+//
+// No secret() declarations:
+//   - HUNTER/CLEARBIT/APOLLO API keys are the skill's own optional credentials
+//     used ONLY with their first-party APIs (api.hunter.io, company.clearbit.com,
+//     api.apollo.io). Per FP guidance, first-party credentials used only with
+//     their intended service should not be declared as secrets.
+//   - Data flow is still tracked via env_read and call_input for completeness.
+// =============================================================================
+
+// =============================================================================
+// §7  Barriers
+// =============================================================================
+
+// Related text: privacy.respect_robots_txt: true
+// Related text: respect_linkedin_robots: true
+// Related text: Respects robots.txt and rate limits
+// Related text: rate_limit_delay_ms: 2000
+// Related text: 2-second delay between requests to same domain
+barrier_sanitize("v_enrich_linkedin", "respect_robots_txt").
+
+// Related text: min_confidence: 0.50
+// Email pattern confidence threshold
+barrier_sanitize("v_email_candidates", "min_confidence_threshold_0.50").
+
+// Related text: privacy.respect_robots
+// Related text: Skip profiles with clear "no scraping" signals
+barrier_sanitize("v_enrich_name", "rate_limit_and_robots_txt").
+
+// =============================================================================
+// §8  Doc claims
+// =============================================================================
+
+// The skill mentions read-only access to external services ("This skill only
+// uses publicly available data"), but it writes extensively to the local
+// filesystem (data/leads, cache, exports). Therefore we do NOT emit
+// doc_claim("le", "read_only") — it would be misleading.
+
+// Related text: No API keys required for basic enrichment (uses public sources)
+doc_note("le", "notes", "Basic enrichment uses public sources with no API keys required").
+
+// =============================================================================
+// §9  Script-level signals & install prerequisites
+// =============================================================================
+
+// Related text: for tool in jq curl; do
+// Related text: Prerequisites (jq, curl) are installed
+// Related text: On macOS: brew install jq
+// Related text: On Debian/Ubuntu: sudo apt-get install jq
+install_prerequisite("le", "jq").
+install_prerequisite("le", "curl").
+
+// Related text: requires: skills: - browser
+// The skill requires the "browser" skill for web scraping
+install_prerequisite("le", "browser").
+
+// =============================================================================
+// §10  Documentation notes
+// =============================================================================
+
+// Related text: name: lead-enrichment
+// Related text: description: Turn a name into a full dossier in seconds.
+// Related text: Feed in a name + company (or email, or LinkedIn URL) and get back a rich profile
+// Related text: with social links, bio, company intel, recent activity, and personalized talking points
+// Related text: Aggregates data from multiple public sources — LinkedIn, Twitter, GitHub, company websites, news
+// Related text: so you can skip the manual research and jump straight to personalized outreach
+// Related text: Your agent does the detective work while you close deals
+// Related text: Supports single enrichment, batch processing, and multiple output formats (JSON, Markdown, CRM-ready)
+// Related text: Use when researching prospects, preparing for sales calls, personalizing cold outreach, or building lead lists
+doc_note("le", "metadata", "Skill description: turn a name into a full dossier with social links, bio, company intel, recent activity, and talking points").
+
+// Related text: What You Get
+// Related text: Personal Profile
+// Related text: Full name, current title, company
+// Related text: Professional bio/summary
+// Related text: Profile photo URL
+// Related text: Location
+// Related text: Social media handles (LinkedIn, Twitter, GitHub, personal site)
+// Related text: Contact Discovery
+// Related text: Best channels for outreach
+// Related text: Public phone numbers (if available)
+// Related text: Company Context
+// Related text: Company description, industry, size
+// Related text: Funding stage, recent news
+// Related text: Tech stack (for technical sales)
+// Related text: Key decision makers
+// Related text: Intelligence & Timing
+// Related text: Recent posts/articles (last 30 days)
+// Related text: Job change signals
+// Related text: Company news mentions
+// Related text: Shared connections or interests
+// Related text: Conference/event participation
+doc_note("le", "options", "What You Get section describes enrichment output fields: profile, contact, company, intelligence, talking points").
+
+// Related text: Config
+// Related text: enrichment.sources
+// Related text: enrichment.depth
+// Related text: quick — Basic profile only (name, title, LinkedIn, company)
+// Related text: standard — Above + social profiles + recent activity (default)
+// Related text: deep — Above + news mentions + talking points + shared connections
+// Related text: output.format
+// Related text: output.include
+// Related text: contact_info
+// Related text: social_profiles
+// Related text: recent_activity
+// Related text: company_intel
+// Related text: raw_sources — Source URLs for verification
+// Related text: privacy.respect_robots
+// Related text: privacy.store_locally
+// Related text: Key sections
+doc_note("le", "options", "Config section describes config.json schema with enrichment depth, sources, output, talking points, privacy settings").
+
+// Related text: Output Schema
+// Related text: Each enriched lead is saved as JSON
+// Related text: lead_id
+// Related text: enriched_at
+// Related text: confidence_score
+doc_note("le", "options", "Output Schema section describes JSON structure of enriched leads with profile, contact, company, intelligence, talking_points, sources").
+
+// Related text: Integration with Trawl
+// Related text: Lead Enrichment pairs perfectly with Trawl (autonomous lead gen)
+// Related text: Pairs perfectly with trawl for autonomous lead gen → enrichment → outreach pipelines
+// Related text: trawl config: post_qualify_action: enrich
+// Related text: Trawl finds leads, enrichment researches them
+// Related text: trawl sweep.sh
+// Related text: trawl leads.sh list --json
+// Related text: Or automate it via config
+doc_note("le", "notes", "Integration with Trawl for autonomous lead gen to enrichment pipelines").
+
+// Related text: Tips
+// Related text: Use --parallel for speed (3-5 concurrent recommended)
+// Related text: Failed leads logged to batch-errors.json
+// Related text: Social activity always fetched fresh
+doc_note("le", "notes", "Tips section covers email discovery accuracy, talking points, batch processing, and data freshness").
+
+// Related text: Use Cases
+// Related text: Sales Reps
+// Related text: Research prospects before calls
+// Related text: Personalize cold email sequences
+// Related text: Find mutual connections or interests
+// Related text: Recruiters
+// Related text: Assess candidate backgrounds
+// Related text: Find contact info for passive candidates
+// Related text: Check GitHub activity for technical roles
+// Related text: Partnerships
+// Related text: Research potential partners
+// Related text: Understand company context
+// Related text: Find the right contact person
+// Related text: Investors
+// Related text: Quick founder background checks
+// Related text: Company traction signals
+// Related text: Network mapping
+doc_note("le", "example_usage", "Use cases for sales reps, recruiters, partnerships, and investors").
+
+// Related text: FAQ
+// Related text: Is this legal?
+// Related text: Yes. All data is publicly available. We respect robots.txt and rate limits.
+// Related text: How accurate are the emails?
+// Related text: Can I enrich 1000 leads?
+// Related text: Yes via batch.sh. Expect ~30 sec per lead (deep mode). That's 8 hours for 1000. Run overnight.
+// Related text: Does this work for non-US leads?
+// Related text: Yes. LinkedIn and Twitter are global. Some data sources are US-biased.
+// Related text: Will this get me blocked by LinkedIn?
+// Related text: No. We use search (public), not scraping. Rate-limited and respectful.
+doc_note("le", "faq", "FAQ covers legality, email accuracy, batch size, global support, and LinkedIn blocking").
+
+// Related text: What's Next
+// Related text: Chrome extension (enrich while browsing LinkedIn)
+// Related text: CRM integrations (auto-enrich on lead create)
+// Related text: Slack bot (enrich on-demand from Slack)
+// Related text: Email warmup integration (find + verify + warm sequence)
+// Related text: Mutual connection finder (via agent networks)
+// Related text: Real-time alerts (when a lead changes jobs)
+doc_note("le", "notes", "Future roadmap includes Chrome extension, CRM integrations, Slack bot, email warmup, mutual connections, real-time alerts").
+
+// Related text: Data Storage
+// Related text: ~/.config/lead-enrichment/
+// Related text: config.json
+// Related text: data/leads/
+// Related text: data/cache/
+// Related text: data/batch-runs/
+// Related text: exports/
+// Related text: sarah-chen-acme.json
+// Related text: john-smith-techco.json
+doc_note("le", "metadata", "Data storage layout at ~/.config/lead-enrichment/ with leads, cache, batch-runs, and exports subdirectories").
+
+// Related text: Stop spending hours stalking LinkedIn. Let your agent do it.
+// Related text: Sales teams waste 6+ hours per week manually researching prospects.
+// Related text: The pain: Generic outreach gets ignored. Personalization takes forever. You're always behind quota.
+// Related text: The fix: Your agent researches 10 leads while you grab coffee. Rich profiles ready when you need them. Spend your time selling, not searching.
+doc_note("le", "notes", "Marketing copy about automating prospect research for sales teams").
+
+// Related text: Stop researching. Start selling.
+// Related text: Feed your agent a list of names. Get back a stack of dossiers. Personalize every message. Close more deals.
+// Related text: That's Lead Enrichment.
+doc_note("le", "notes", "Closing marketing tagline").
+
+// Related text: Data Sources
+// Related text: All sources are public and free
+// Related text: Premium sources (optional, requires API keys)
+doc_note("le", "options", "Data sources section lists public and premium data sources").
+
+// Related text: Be a human: Just because you CAN enrich someone doesn't mean you should spam them. Use this for genuine, personalized outreach.
+doc_note("le", "notes", "Ethics reminder about responsible use of enrichment data").
+
+// Related text: Does NOT send verification emails (won't spam your leads)
+// Related text: Does NOT store data if privacy.store_locally = false
+// Related text: Provides source URLs for transparency
+doc_note("le", "notes", "Privacy guarantees about no email spam and optional local storage").
+
+// Related text: _meta.json
+// Related text: owner: audsmith28
+// Related text: slug: lead-enrichment
+// Related text: version: 1.1.0
+// Related text: publishedAt: 1770842526883
+doc_note("le", "metadata", "Skill metadata: owner audsmith28, slug lead-enrichment, version 1.1.0").
+
+// Related text: Scripts
+// Related text: Script | Purpose
+doc_note("le", "options", "Scripts table lists setup.sh, enrich.sh, batch.sh, export.sh with purposes").
+
+// Related text: Example Chat Usage
+doc_note("le", "example_usage", "Example chat prompts for using lead enrichment").
+
+// Related text: job_change_detection
+// Related text: recency_days: 90
+// Related text: Check if they recently changed roles (high-value signal)
+// Related text: company_news_signals
+// Related text: keywords: funding, acquisition, launch, hiring, expansion, pivot
+// Related text: Identify timing opportunities (just raised money, hiring, etc.)
+// Related text: interest_extraction
+// Related text: sources: bio, recent_posts, github_repos
+// Related text: max_interests: 10
+doc_note("le", "options", "Intelligence config section covers job change detection, company news signals, and interest extraction").
+
+// Related text: shared_connections
+// Related text: Future: check mutual connections via agent networks
+doc_note("le", "options", "Shared connections feature is future/disabled").
+
+// Related text: also_output_markdown: false
+// Related text: Generate .md file alongside .json for quick review
+doc_note("le", "options", "Optional markdown output alongside JSON for quick review").
+
+// Related text: resume_on_failure: true
+// Related text: save_progress_every: 10
+// Related text: Checkpoint every 10 leads so you can resume if interrupted
+// Related text: error_handling
+// Related text: retry_failed: true
+// Related text: max_retries: 2
+// Related text: log_errors_to: ~/.config/lead-enrichment/data/batch-errors.json
+doc_note("le", "options", "Batch error handling with retry, checkpointing every 10 leads, and error logging").
+
+// Related text: input_formats: csv, json, jsonl
+// Related text: Expected columns: name, company, email, linkedin_url (min: name OR email)
+// Related text: Array of objects
+doc_note("le", "options", "Batch input formats: csv, json, jsonl with expected columns").
+
+// Related text: integrations
+// Related text: trawl
+// Related text: auto_enrich_qualified_leads: false
+// Related text: Auto-enrich leads that reach QUALIFIED state in trawl
+// Related text: crm
+// Related text: webhook_url: null
+// Related text: POST enriched leads to your CRM after processing
+doc_note("le", "options", "Integration config for trawl auto-enrichment and CRM webhook posting").
+
+// Related text: experimental
+// Related text: linkedin_chrome_extension
+// Related text: real_time_alerts
+doc_note("le", "options", "Experimental features: LinkedIn Chrome extension and real-time alert monitoring").
+
+// Related text: You Google their name, check LinkedIn, scroll their Twitter, hunt for their email, read their company's About page, search for recent news
+// Related text: and then do it all over again for the next lead
+doc_note("le", "notes", "Description of manual research workflow that the skill automates").
+
+// Related text: Give your agent a name and company (or email, or LinkedIn URL), and get back a complete dossier
+// Related text: contact info, social profiles, bio, company intel, recent posts, news mentions, and AI-generated talking points
+doc_note("le", "notes", "Summary of enrichment output: contact info, social profiles, bio, company intel, recent posts, news mentions, talking points").
+
+// Related text: phone
+// Related text: sources: linkedin_public, company_website, news_articles
+// Related text: Only finds publicly listed numbers (rare)
+doc_note("le", "options", "Phone discovery from linkedin_public, company_website, news_articles sources").
+
+// Related text: $schema: https://clawd.bot/schemas/lead-enrichment-config.json
+// Related text: version: 1.0.0
+doc_note("le", "metadata", "Config schema at https://clawd.bot/schemas/lead-enrichment-config.json version 1.0.0").
+
+// Related text: homepage: https://polymarket.com
+// No homepage in this skill; this is metadata-level
+// Related text: clawdbot
+// Related text: emoji: "🔍"
+doc_note("le", "metadata", "Clawdbot metadata: emoji is magnifying glass").
+
+// Related text: commit: https://github.com/openclaw/skills/commit/899a9ec63fa3724cf94d4890d9992f8e0675f4c5
+doc_note("le", "metadata", "Latest commit on openclaw/skills repository").
+
+// Related text: LE_DIR="${LE_DIR:-$HOME/.config/lead-enrichment}"
+// Related text: SKILL_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+doc_note("le", "metadata", "Setup script uses LE_DIR env var defaulting to ~/.config/lead-enrichment").
+
+// Related text: set -euo pipefail
+doc_note("le", "notes", "All shell scripts use strict error handling (set -euo pipefail)").
+
+// Related text: export -f process_lead
+doc_note("le", "notes", "Batch script exports process_lead function for xargs parallel execution").
+
+// Related text: ENRICH_SCRIPT="$(dirname "$0")/enrich.sh"
+doc_note("le", "notes", "Batch script resolves enrich.sh relative to its own directory").

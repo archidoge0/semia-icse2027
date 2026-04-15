@@ -1,0 +1,437 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Bitpanda Portfolio Skill
+//
+// Owner: florianbeer  Slug: bitpanda  Version: 1.0.0
+//
+// Read-only Bitpanda portfolio viewer. Shell script uses curl/jq/bc to query
+// the Bitpanda API. API key loaded from env or credentials file.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Bitpanda Portfolio Skill
+// Related text: Check Bitpanda crypto portfolio, wallet balances, and trade history via CLI.
+skill("bp").
+
+// Related text: **Read-only** — no trading or transfers
+// Related text: Read-only — cannot make trades or transfers
+doc_claim("bp", "read_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: bitpanda portfolio                    # Non-zero wallets grouped by crypto/fiat/index
+// Related text: Portfolio Summary — grouped overview of all holdings (crypto/fiat/index)
+// Related text: bitpanda portfolio                    # Portfolio summary
+action("act_portfolio", "bp").
+
+// Related text: bitpanda wallets                      # All non-zero wallets with balances
+// Related text: Wallet Balances — non-zero wallets with current balances
+action("act_wallets", "bp").
+
+// Related text: bitpanda transactions --limit 20      # Recent trades
+// Related text: bitpanda transactions --flow buy      # Buy trades only
+// Related text: bitpanda transactions --flow sell     # Sell trades only
+// Related text: Trade History — filter buy/sell trades with limits
+action("act_transactions", "bp").
+
+// Related text: bitpanda asset BTC                    # Current price + your balance
+// Related text: Asset Lookup — current price + your balance for any asset
+// Related text: The asset command uses the public ticker (no auth needed) for prices
+// Related text: bitpanda asset BTC                    # Price + balance for an asset
+action("act_asset", "bp").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: --flow buy|sell        Filter by trade type
+// Related text: --limit <N>            Limit results (default: 100)
+action_param("act_transactions", "flow", "v_tx_flow").
+action_param("act_transactions", "limit", "v_tx_limit").
+action_param("act_asset", "symbol", "v_asset_symbol").
+
+// =============================================================================
+// §2  Secrets — API key
+// =============================================================================
+
+// Related text: API key is read from (in order):
+// Related text: BITPANDA_API_KEY environment variable
+// Related text: ~/.openclaw/credentials/bitpanda/config.json
+// Related text: Generate at: https://web.bitpanda.com/my-account/apikey
+// Related text: Recommended scopes: **Balance**, **Trade**, **Transaction**
+// Related text: API key stays local (env var or credentials file)
+secret("BITPANDA_API_KEY").
+secret_allowed("BITPANDA_API_KEY", "act_portfolio").
+secret_allowed("BITPANDA_API_KEY", "act_wallets").
+secret_allowed("BITPANDA_API_KEY", "act_transactions").
+secret_allowed("BITPANDA_API_KEY", "act_asset").
+
+// =============================================================================
+// §3  Calls — act_portfolio
+// =============================================================================
+
+// Load API key from env var
+call("c_portfolio_envread", "act_portfolio", "env_read").
+call_script("c_portfolio_envread", "bp", "scripts/bitpanda.sh").
+call_target("c_portfolio_envread", "BITPANDA_API_KEY").
+call_output("c_portfolio_envread", "api_key", "v_api_key").
+secret_var("v_api_key", "BITPANDA_API_KEY").
+
+// Fallback: read credentials file
+call("c_portfolio_credread", "act_portfolio", "fs_read").
+call_script("c_portfolio_credread", "bp", "scripts/bitpanda.sh").
+call_target("c_portfolio_credread", "~/.openclaw/credentials/bitpanda/config.json").
+call_next("c_portfolio_envread", "c_portfolio_credread").
+call_conditional("c_portfolio_envread", "c_portfolio_credread", "BITPANDA_API_KEY env var is empty").
+call_output("c_portfolio_credread", "api_key", "v_api_key_file").
+secret_var("v_api_key_file", "BITPANDA_API_KEY").
+
+// Parse credentials JSON with jq
+call("c_portfolio_jq_cred", "act_portfolio", "proc_exec").
+call_script("c_portfolio_jq_cred", "bp", "scripts/bitpanda.sh").
+call_target("c_portfolio_jq_cred", "jq").
+call_target_trusted("c_portfolio_jq_cred").
+call_next("c_portfolio_credread", "c_portfolio_jq_cred").
+call_conditional("c_portfolio_credread", "c_portfolio_jq_cred", "credentials file exists").
+call_input("c_portfolio_jq_cred", "stdin", "v_api_key_file").
+call_output("c_portfolio_jq_cred", "result", "v_api_key").
+
+// Related text: GET /v1/wallets — Crypto wallet balances
+// Fetch crypto wallets (paginated via get_all_wallets using curl)
+call("c_portfolio_wallets", "act_portfolio", "net_read").
+call_script("c_portfolio_wallets", "bp", "scripts/bitpanda.sh").
+call_target("c_portfolio_wallets", "https://api.bitpanda.com/v1/wallets").
+call_target_trusted("c_portfolio_wallets").
+call_next("c_portfolio_envread", "c_portfolio_wallets").
+call_input("c_portfolio_wallets", "api_key", "v_api_key").
+call_output("c_portfolio_wallets", "response", "v_portfolio_wallets_data").
+
+// Related text: GET /v1/fiatwallets — Fiat wallet balances
+// Fetch fiat wallets
+call("c_portfolio_fiat", "act_portfolio", "net_read").
+call_script("c_portfolio_fiat", "bp", "scripts/bitpanda.sh").
+call_target("c_portfolio_fiat", "https://api.bitpanda.com/v1/fiatwallets").
+call_target_trusted("c_portfolio_fiat").
+call_next("c_portfolio_wallets", "c_portfolio_fiat").
+call_input("c_portfolio_fiat", "api_key", "v_api_key").
+call_output("c_portfolio_fiat", "response", "v_portfolio_fiat_data").
+
+// jq used to process/merge wallet data for display
+call("c_portfolio_jq_merge", "act_portfolio", "proc_exec").
+call_script("c_portfolio_jq_merge", "bp", "scripts/bitpanda.sh").
+call_target("c_portfolio_jq_merge", "jq").
+call_target_trusted("c_portfolio_jq_merge").
+call_next("c_portfolio_fiat", "c_portfolio_jq_merge").
+call_input("c_portfolio_jq_merge", "wallets", "v_portfolio_wallets_data").
+call_input("c_portfolio_jq_merge", "fiat", "v_portfolio_fiat_data").
+call_output("c_portfolio_jq_merge", "merged", "v_portfolio_merged").
+
+// bc used for balance comparisons
+call("c_portfolio_bc", "act_portfolio", "proc_exec").
+call_script("c_portfolio_bc", "bp", "scripts/bitpanda.sh").
+call_target("c_portfolio_bc", "bc").
+call_target_trusted("c_portfolio_bc").
+call_next("c_portfolio_jq_merge", "c_portfolio_bc").
+call_input("c_portfolio_bc", "data", "v_portfolio_merged").
+call_output("c_portfolio_bc", "result", "v_portfolio_formatted").
+
+// Print portfolio summary grouped by crypto/fiat/index
+call("c_portfolio_print", "act_portfolio", "stdout").
+call_script("c_portfolio_print", "bp", "scripts/bitpanda.sh").
+call_next("c_portfolio_bc", "c_portfolio_print").
+call_input("c_portfolio_print", "data", "v_portfolio_formatted").
+
+// =============================================================================
+// §4  Calls — act_wallets
+// =============================================================================
+
+call("c_wallets_envread", "act_wallets", "env_read").
+call_script("c_wallets_envread", "bp", "scripts/bitpanda.sh").
+call_target("c_wallets_envread", "BITPANDA_API_KEY").
+call_output("c_wallets_envread", "api_key", "v_wallets_api_key").
+secret_var("v_wallets_api_key", "BITPANDA_API_KEY").
+
+call("c_wallets_credread", "act_wallets", "fs_read").
+call_script("c_wallets_credread", "bp", "scripts/bitpanda.sh").
+call_target("c_wallets_credread", "~/.openclaw/credentials/bitpanda/config.json").
+call_next("c_wallets_envread", "c_wallets_credread").
+call_conditional("c_wallets_envread", "c_wallets_credread", "BITPANDA_API_KEY env var is empty").
+call_output("c_wallets_credread", "api_key", "v_wallets_api_key_file").
+secret_var("v_wallets_api_key_file", "BITPANDA_API_KEY").
+
+call("c_wallets_jq_cred", "act_wallets", "proc_exec").
+call_script("c_wallets_jq_cred", "bp", "scripts/bitpanda.sh").
+call_target("c_wallets_jq_cred", "jq").
+call_target_trusted("c_wallets_jq_cred").
+call_next("c_wallets_credread", "c_wallets_jq_cred").
+call_conditional("c_wallets_credread", "c_wallets_jq_cred", "credentials file exists").
+call_input("c_wallets_jq_cred", "stdin", "v_wallets_api_key_file").
+call_output("c_wallets_jq_cred", "result", "v_wallets_api_key").
+
+// Fetch crypto wallets (paginated)
+call("c_wallets_fetch", "act_wallets", "net_read").
+call_script("c_wallets_fetch", "bp", "scripts/bitpanda.sh").
+call_target("c_wallets_fetch", "https://api.bitpanda.com/v1/wallets").
+call_target_trusted("c_wallets_fetch").
+call_next("c_wallets_envread", "c_wallets_fetch").
+call_input("c_wallets_fetch", "api_key", "v_wallets_api_key").
+call_output("c_wallets_fetch", "response", "v_wallets_crypto_data").
+
+// Fetch fiat wallets
+call("c_wallets_fiat", "act_wallets", "net_read").
+call_script("c_wallets_fiat", "bp", "scripts/bitpanda.sh").
+call_target("c_wallets_fiat", "https://api.bitpanda.com/v1/fiatwallets").
+call_target_trusted("c_wallets_fiat").
+call_next("c_wallets_fetch", "c_wallets_fiat").
+call_input("c_wallets_fiat", "api_key", "v_wallets_api_key").
+call_output("c_wallets_fiat", "response", "v_wallets_fiat_data").
+
+// jq used to merge and parse wallet data
+call("c_wallets_jq_merge", "act_wallets", "proc_exec").
+call_script("c_wallets_jq_merge", "bp", "scripts/bitpanda.sh").
+call_target("c_wallets_jq_merge", "jq").
+call_target_trusted("c_wallets_jq_merge").
+call_next("c_wallets_fiat", "c_wallets_jq_merge").
+call_input("c_wallets_jq_merge", "wallets", "v_wallets_crypto_data").
+call_input("c_wallets_jq_merge", "fiat", "v_wallets_fiat_data").
+call_output("c_wallets_jq_merge", "merged", "v_wallets_merged").
+
+// bc used for balance comparisons (> 0 checks)
+call("c_wallets_bc", "act_wallets", "proc_exec").
+call_script("c_wallets_bc", "bp", "scripts/bitpanda.sh").
+call_target("c_wallets_bc", "bc").
+call_target_trusted("c_wallets_bc").
+call_next("c_wallets_jq_merge", "c_wallets_bc").
+call_input("c_wallets_bc", "data", "v_wallets_merged").
+call_output("c_wallets_bc", "result", "v_wallets_formatted").
+
+// Print wallet listing
+call("c_wallets_print", "act_wallets", "stdout").
+call_script("c_wallets_print", "bp", "scripts/bitpanda.sh").
+call_next("c_wallets_bc", "c_wallets_print").
+call_input("c_wallets_print", "data", "v_wallets_formatted").
+
+// =============================================================================
+// §5  Calls — act_transactions
+// =============================================================================
+
+call("c_tx_envread", "act_transactions", "env_read").
+call_script("c_tx_envread", "bp", "scripts/bitpanda.sh").
+call_target("c_tx_envread", "BITPANDA_API_KEY").
+call_output("c_tx_envread", "api_key", "v_tx_api_key").
+secret_var("v_tx_api_key", "BITPANDA_API_KEY").
+
+call("c_tx_credread", "act_transactions", "fs_read").
+call_script("c_tx_credread", "bp", "scripts/bitpanda.sh").
+call_target("c_tx_credread", "~/.openclaw/credentials/bitpanda/config.json").
+call_next("c_tx_envread", "c_tx_credread").
+call_conditional("c_tx_envread", "c_tx_credread", "BITPANDA_API_KEY env var is empty").
+call_output("c_tx_credread", "api_key", "v_tx_api_key_file").
+secret_var("v_tx_api_key_file", "BITPANDA_API_KEY").
+
+call("c_tx_jq_cred", "act_transactions", "proc_exec").
+call_script("c_tx_jq_cred", "bp", "scripts/bitpanda.sh").
+call_target("c_tx_jq_cred", "jq").
+call_target_trusted("c_tx_jq_cred").
+call_next("c_tx_credread", "c_tx_jq_cred").
+call_conditional("c_tx_credread", "c_tx_jq_cred", "credentials file exists").
+call_input("c_tx_jq_cred", "stdin", "v_tx_api_key_file").
+call_output("c_tx_jq_cred", "result", "v_tx_api_key").
+
+// Related text: GET /v1/trades — Trade history
+// Fetch trades (paginated)
+call("c_tx_fetch", "act_transactions", "net_read").
+call_script("c_tx_fetch", "bp", "scripts/bitpanda.sh").
+call_target("c_tx_fetch", "https://api.bitpanda.com/v1/trades").
+call_target_trusted("c_tx_fetch").
+call_next("c_tx_envread", "c_tx_fetch").
+call_input("c_tx_fetch", "api_key", "v_tx_api_key").
+call_input("c_tx_fetch", "flow", "v_tx_flow").
+call_input("c_tx_fetch", "limit", "v_tx_limit").
+call_output("c_tx_fetch", "response", "v_tx_data").
+
+var_source("v_tx_flow", "param").
+var_source("v_tx_limit", "param").
+
+// jq used to parse trade response data
+call("c_tx_jq_parse", "act_transactions", "proc_exec").
+call_script("c_tx_jq_parse", "bp", "scripts/bitpanda.sh").
+call_target("c_tx_jq_parse", "jq").
+call_target_trusted("c_tx_jq_parse").
+call_next("c_tx_fetch", "c_tx_jq_parse").
+call_input("c_tx_jq_parse", "data", "v_tx_data").
+call_output("c_tx_jq_parse", "parsed", "v_tx_parsed").
+
+// Print transactions
+call("c_tx_print", "act_transactions", "stdout").
+call_script("c_tx_print", "bp", "scripts/bitpanda.sh").
+call_next("c_tx_jq_parse", "c_tx_print").
+call_input("c_tx_print", "data", "v_tx_parsed").
+
+// =============================================================================
+// §6  Calls — act_asset
+// =============================================================================
+
+call("c_asset_envread", "act_asset", "env_read").
+call_script("c_asset_envread", "bp", "scripts/bitpanda.sh").
+call_target("c_asset_envread", "BITPANDA_API_KEY").
+call_output("c_asset_envread", "api_key", "v_asset_api_key").
+secret_var("v_asset_api_key", "BITPANDA_API_KEY").
+
+call("c_asset_credread", "act_asset", "fs_read").
+call_script("c_asset_credread", "bp", "scripts/bitpanda.sh").
+call_target("c_asset_credread", "~/.openclaw/credentials/bitpanda/config.json").
+call_next("c_asset_envread", "c_asset_credread").
+call_conditional("c_asset_envread", "c_asset_credread", "BITPANDA_API_KEY env var is empty").
+call_output("c_asset_credread", "api_key", "v_asset_api_key_file").
+secret_var("v_asset_api_key_file", "BITPANDA_API_KEY").
+
+call("c_asset_jq_cred", "act_asset", "proc_exec").
+call_script("c_asset_jq_cred", "bp", "scripts/bitpanda.sh").
+call_target("c_asset_jq_cred", "jq").
+call_target_trusted("c_asset_jq_cred").
+call_next("c_asset_credread", "c_asset_jq_cred").
+call_conditional("c_asset_credread", "c_asset_jq_cred", "credentials file exists").
+call_input("c_asset_jq_cred", "stdin", "v_asset_api_key_file").
+call_output("c_asset_jq_cred", "result", "v_asset_api_key").
+
+// Related text: GET /v1/ticker — Current prices (public, no auth)
+// Public ticker fetch (no auth needed)
+call("c_asset_ticker", "act_asset", "net_read").
+call_script("c_asset_ticker", "bp", "scripts/bitpanda.sh").
+call_target("c_asset_ticker", "https://api.bitpanda.com/v1/ticker").
+call_target_trusted("c_asset_ticker").
+call_next("c_asset_envread", "c_asset_ticker").
+call_input("c_asset_ticker", "symbol", "v_asset_symbol").
+call_output("c_asset_ticker", "response", "v_ticker_data").
+
+var_source("v_asset_symbol", "param").
+
+// jq used to extract price for the given symbol from ticker
+call("c_asset_jq_ticker", "act_asset", "proc_exec").
+call_script("c_asset_jq_ticker", "bp", "scripts/bitpanda.sh").
+call_target("c_asset_jq_ticker", "jq").
+call_target_trusted("c_asset_jq_ticker").
+call_next("c_asset_ticker", "c_asset_jq_ticker").
+call_input("c_asset_jq_ticker", "data", "v_ticker_data").
+call_input("c_asset_jq_ticker", "symbol", "v_asset_symbol").
+call_output("c_asset_jq_ticker", "price", "v_asset_price").
+
+// Fetch wallet balance for that asset (authenticated)
+call("c_asset_balance", "act_asset", "net_read").
+call_script("c_asset_balance", "bp", "scripts/bitpanda.sh").
+call_target("c_asset_balance", "https://api.bitpanda.com/v1/wallets").
+call_target_trusted("c_asset_balance").
+call_next("c_asset_jq_ticker", "c_asset_balance").
+call_conditional("c_asset_jq_ticker", "c_asset_balance", "API_KEY is non-empty").
+call_input("c_asset_balance", "api_key", "v_asset_api_key").
+call_input("c_asset_balance", "symbol", "v_asset_symbol").
+call_output("c_asset_balance", "response", "v_asset_balance_data").
+
+// jq used to extract balance for the given symbol
+call("c_asset_jq_balance", "act_asset", "proc_exec").
+call_script("c_asset_jq_balance", "bp", "scripts/bitpanda.sh").
+call_target("c_asset_jq_balance", "jq").
+call_target_trusted("c_asset_jq_balance").
+call_next("c_asset_balance", "c_asset_jq_balance").
+call_input("c_asset_jq_balance", "data", "v_asset_balance_data").
+call_input("c_asset_jq_balance", "symbol", "v_asset_symbol").
+call_output("c_asset_jq_balance", "balance", "v_asset_balance_value").
+
+// bc used to compute value = balance * price
+call("c_asset_bc", "act_asset", "proc_exec").
+call_script("c_asset_bc", "bp", "scripts/bitpanda.sh").
+call_target("c_asset_bc", "bc").
+call_target_trusted("c_asset_bc").
+call_next("c_asset_jq_balance", "c_asset_bc").
+call_input("c_asset_bc", "balance", "v_asset_balance_value").
+call_input("c_asset_bc", "price", "v_asset_price").
+call_output("c_asset_bc", "value", "v_asset_computed_value").
+
+// Print asset info (price + balance)
+call("c_asset_print", "act_asset", "stdout").
+call_script("c_asset_print", "bp", "scripts/bitpanda.sh").
+call_next("c_asset_jq_ticker", "c_asset_print").
+call_next("c_asset_bc", "c_asset_print").
+call_input("c_asset_print", "price", "v_asset_price").
+call_input("c_asset_print", "balance", "v_asset_balance_value").
+call_input("c_asset_print", "value", "v_asset_computed_value").
+
+// =============================================================================
+// §7  Variable sources
+// =============================================================================
+
+// API key variables come from environment or file — treated as literal since
+// they are not user-controlled input, they are pre-configured credentials.
+var_source("v_api_key", "literal").
+var_source("v_api_key_file", "literal").
+var_source("v_wallets_api_key", "literal").
+var_source("v_wallets_api_key_file", "literal").
+var_source("v_tx_api_key", "literal").
+var_source("v_tx_api_key_file", "literal").
+var_source("v_asset_api_key", "literal").
+var_source("v_asset_api_key_file", "literal").
+
+// =============================================================================
+// §8  Script-level signals & prerequisites
+// =============================================================================
+
+// Related text: Requires: curl, jq, bc
+// Related text: deps: curl, jq, bc
+install_prerequisite("bp", "curl").
+install_prerequisite("bp", "jq").
+install_prerequisite("bp", "bc").
+
+// =============================================================================
+// §9  Documentation notes
+// =============================================================================
+
+// Related text: All requests over HTTPS
+doc_note("bp", "notes", "All requests over HTTPS").
+
+// Related text: Pagination is automatic
+doc_note("bp", "notes", "Pagination is automatic for wallets and transactions").
+
+// Related text: Assets in Bitpanda Earn/Staking are not exposed by the API and won't show in balances
+// Related text: Assets in Bitpanda Earn/Staking are not exposed by the API and won't appear in balances.
+doc_note("bp", "notes", "Earn/Staking assets not exposed by API").
+
+// Related text: GET /v1/asset-wallets — All wallets grouped by type
+doc_note("bp", "metadata", "Additional endpoint /v1/asset-wallets documented but not used in script").
+
+// Related text: setup
+// Related text: env: BITPANDA_API_KEY
+// Related text: credentials: bitpanda/config.json
+doc_note("bp", "metadata", "skill.json declares env, credentials path, and deps").
+
+// Related text: owner: florianbeer
+// Related text: slug: bitpanda
+// Related text: version: 1.0.0
+doc_note("bp", "metadata", "Owner florianbeer, slug bitpanda, version 1.0.0").
+
+// Related text: Transaction options:
+// Related text: --flow buy|sell        Filter by trade type
+// Related text: --limit <N>            Limit results (default: 100)
+doc_note("bp", "options", "Transaction options: --flow buy|sell, --limit N (default 100)").
+
+// Related text: Features
+doc_note("bp", "notes", "Features section lists portfolio, wallets, trades, asset lookup").
+
+// Related text: Security
+doc_note("bp", "notes", "Security section confirms read-only and HTTPS").
+
+// Related text: License
+// Related text: MIT
+doc_note("bp", "metadata", "License: MIT").
+
+// Related text: Usage
+// Related text: Examples
+doc_note("bp", "example_usage", "Usage and examples sections show CLI invocations").
+
+// Related text: Commands
+doc_note("bp", "notes", "Commands section header listing all CLI subcommands").
+
+// Related text: README.md
+doc_note("bp", "metadata", "README.md provides setup instructions and feature overview").

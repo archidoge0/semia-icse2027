@@ -1,0 +1,508 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Olvid Channel for OpenClaw
+//
+// OpenClaw plugin that bridges the agent to the Olvid e2e-encrypted messenger
+// via a local Olvid daemon (default http://localhost:50051). The skill:
+//   - registers a channel on plugin load (index.ts)
+//   - opens a long-lived gRPC connection to the user's Olvid daemon
+//   - receives inbound messages, downloads attachments to /tmp/olvid-attachments
+//   - dispatches them to the agent and sends replies back via the daemon
+//
+// The clientKey is the credential to the user's OWN Olvid daemon (the skill's
+// designed scope). It only flows to the configured daemon URL — not external.
+// We do NOT declare secret() for it because it is used only with its intended
+// first-party endpoint (the user's Olvid daemon), matching the guideline that
+// a skill reading its own credential for its own API is normal operation.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Olvid Channel
+// Related text: This plugin adds a native Olvid channel in OpenClaw.
+skill("olvid").
+
+// Related text: Add a native Olvid channel in OpenClaw.
+doc_note("olvid", "metadata", "Skill description: Add a native Olvid channel in OpenClaw").
+
+// Related text: It allows to securely chat with your Agent within Olvid application.
+// Related text: With this channel you can use Olvid authenticated end-to-end encryption to exchange with your agent without exposing your OpenClaw instance on the web.
+doc_note("olvid", "notes", "Secure chat with agent via Olvid e2e encryption without exposing OpenClaw on web").
+
+// Related text: Olvid is available on every platform (Android/iOs, Linux/Windows/MacOs).
+doc_note("olvid", "metadata", "Available on Android/iOS, Linux/Windows/macOS").
+
+// Related text: Install
+// Related text: Follow our installation guide: https://doc.bot.olvid.io/openclaw.
+doc_note("olvid", "notes", "Installation guide at https://doc.bot.olvid.io/openclaw").
+
+// Related text: Documentation
+// Related text: Documentation to use this skill is available here: https://doc.bot.olvid.io/openclaw.
+// Related text: This skill code is hosted on GitHub: https://github.com/olvid-io/openclaw-channel-olvid.
+doc_note("olvid", "metadata", "Docs at doc.bot.olvid.io/openclaw, source at github.com/olvid-io/openclaw-channel-olvid").
+
+// Related text: Olvid Targets
+// Related text: Here are examples of expected Olvid targets:
+// Related text: olvid:discussion:42
+// Related text: olvid:contact:21
+// Related text: olvid:group:12
+doc_note("olvid", "example_usage", "Olvid targets: olvid:discussion:42, olvid:contact:21, olvid:group:12").
+
+// Related text: Contact
+// Related text: Feel free to open new issues or contact us at: bot@olvid.io
+doc_note("olvid", "metadata", "Contact: bot@olvid.io, issues on GitHub").
+
+// Related text: Publishing
+// Related text: The skill is ready for publication on the OpenClaw Hub.
+// Related text: openclaw hub publish
+// Related text: This will upload the package to the hub and make it discoverable by other OpenClaw users.
+doc_note("olvid", "notes", "Publish via: openclaw hub publish — uploads package to hub").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: register(api: OpenClawPluginApi)
+// Related text: api.registerChannel(olvidPlugin)
+action("act_register", "olvid").
+action_trigger("act_register", "on_import").
+
+// Related text: onMessageReceived
+// Related text: onMessageReceivedHandler
+// Related text: startRoutine
+action("act_receive_message", "olvid").
+action_trigger("act_receive_message", "external").
+
+// Related text: sendText
+// Related text: sendMedia
+// Related text: sendMessageOlvid
+action("act_send_message", "olvid").
+action_trigger("act_send_message", "llm").
+
+// Related text: startAccount
+// Related text: monitorOlvidProvider
+action("act_start_gateway", "olvid").
+action_trigger("act_start_gateway", "external").
+
+// Related text: configure
+// Related text: olvidOnboardingAdapter
+action("act_onboarding", "olvid").
+action_trigger("act_onboarding", "external").
+
+// Related text: validateInput
+// Related text: applyAccountConfig
+action("act_setup", "olvid").
+action_trigger("act_setup", "external").
+
+// -- Action params ------------------------------------------------------------
+action_param("act_receive_message", "message", "v_inbound_message").
+action_param("act_send_message", "to", "v_send_to").
+action_param("act_send_message", "text", "v_send_text").
+action_param("act_send_message", "mediaUrls", "v_send_media_urls").
+action_param("act_send_message", "replyToId", "v_send_reply_to").
+action_param("act_send_message", "accountId", "v_send_account_id").
+action_param("act_start_gateway", "accountId", "v_gw_account_id").
+action_param("act_onboarding", "cfg", "v_onboard_cfg").
+action_param("act_setup", "accountId", "v_setup_account_id").
+action_param("act_setup", "input", "v_setup_input").
+
+// =============================================================================
+// §2  Calls — act_register: plugin registration on import
+// =============================================================================
+
+// Related text: setOlvidRuntime(api.runtime)
+call("c_reg_set_runtime", "act_register", "agent_call").
+call_script("c_reg_set_runtime", "olvid", "index.ts").
+call_target("c_reg_set_runtime", "setOlvidRuntime").
+call_target_trusted("c_reg_set_runtime").
+call_output("c_reg_set_runtime", "runtime", "v_reg_runtime").
+
+// Related text: api.registerChannel(olvidPlugin)
+call("c_reg_register_channel", "act_register", "agent_call").
+call_script("c_reg_register_channel", "olvid", "index.ts").
+call_target("c_reg_register_channel", "api.registerChannel").
+call_target_trusted("c_reg_register_channel").
+call_next("c_reg_set_runtime", "c_reg_register_channel").
+call_input("c_reg_register_channel", "runtime", "v_reg_runtime").
+
+// =============================================================================
+// §3  Calls — act_start_gateway: connect to daemon, start monitoring
+// =============================================================================
+
+// Related text: const envClientKey = allowEnv ? process.env.OLVID_CLIENT_KEY?.trim() : undefined
+call("c_gw_read_env_key", "act_start_gateway", "env_read").
+call_script("c_gw_read_env_key", "olvid", "src/accounts.ts").
+call_target("c_gw_read_env_key", "OLVID_CLIENT_KEY").
+call_output("c_gw_read_env_key", "value", "v_env_client_key").
+
+// Related text: const envDaemonUrl = allowEnv ? process.env.OLVID_DAEMON_TARGET?.trim() : undefined
+call("c_gw_read_env_url", "act_start_gateway", "env_read").
+call_script("c_gw_read_env_url", "olvid", "src/accounts.ts").
+call_target("c_gw_read_env_url", "OLVID_DAEMON_TARGET").
+call_next("c_gw_read_env_key", "c_gw_read_env_url").
+call_output("c_gw_read_env_url", "value", "v_env_daemon_url").
+
+// Related text: resolveOlvidAccount
+// Resolve account: merge env + config
+call("c_gw_resolve_account", "act_start_gateway", "agent_call").
+call_script("c_gw_resolve_account", "olvid", "src/accounts.ts").
+call_target("c_gw_resolve_account", "resolveOlvidAccount").
+call_target_trusted("c_gw_resolve_account").
+call_next("c_gw_read_env_url", "c_gw_resolve_account").
+call_input("c_gw_resolve_account", "envKey", "v_env_client_key").
+call_input("c_gw_resolve_account", "envUrl", "v_env_daemon_url").
+call_input("c_gw_resolve_account", "accountId", "v_gw_account_id").
+call_output("c_gw_resolve_account", "clientKey", "v_resolved_client_key").
+call_output("c_gw_resolve_account", "daemonUrl", "v_resolved_daemon_url").
+
+// Related text: serverUrl: account.daemonUrl, clientKey: account.clientKey
+// Related text: new OpenClawBot(account, opts, cfg)
+// Related text: "daemonUrl": { "type": "string", "default": "http://localhost:50051" }
+call("c_gw_connect_daemon", "act_start_gateway", "net_write").
+call_script("c_gw_connect_daemon", "olvid", "src/monitor.ts").
+call_target("c_gw_connect_daemon", "http://localhost:50051").
+call_target_trusted("c_gw_connect_daemon").
+call_next("c_gw_resolve_account", "c_gw_connect_daemon").
+call_input("c_gw_connect_daemon", "serverUrl", "v_resolved_daemon_url").
+call_input("c_gw_connect_daemon", "clientKey", "v_resolved_client_key").
+call_output("c_gw_connect_daemon", "client", "v_olvid_client").
+
+// Related text: for await (let message of this.messageList({unread: true}))
+call("c_gw_unread_messages", "act_start_gateway", "net_read").
+call_script("c_gw_unread_messages", "olvid", "src/monitor.ts").
+call_target("c_gw_unread_messages", "http://localhost:50051/messageList").
+call_target_trusted("c_gw_unread_messages").
+call_next("c_gw_connect_daemon", "c_gw_unread_messages").
+call_input("c_gw_unread_messages", "client", "v_olvid_client").
+call_output("c_gw_unread_messages", "messages", "v_unread_messages").
+
+// Related text: await bot.waitForCallbacksEnd()
+call("c_gw_monitor_loop", "act_start_gateway", "net_read").
+call_script("c_gw_monitor_loop", "olvid", "src/monitor.ts").
+call_target("c_gw_monitor_loop", "http://localhost:50051").
+call_target_trusted("c_gw_monitor_loop").
+call_next("c_gw_unread_messages", "c_gw_monitor_loop").
+call_input("c_gw_monitor_loop", "client", "v_olvid_client").
+call_input("c_gw_monitor_loop", "unreadMessages", "v_unread_messages").
+call_output("c_gw_monitor_loop", "status", "v_gw_status").
+
+// =============================================================================
+// §4  Calls — act_receive_message: handle inbound Olvid message
+// =============================================================================
+
+// Read env for account resolution
+call("c_recv_env_key", "act_receive_message", "env_read").
+call_script("c_recv_env_key", "olvid", "src/accounts.ts").
+call_target("c_recv_env_key", "OLVID_CLIENT_KEY").
+call_output("c_recv_env_key", "value", "v_recv_env_key").
+
+call("c_recv_env_url", "act_receive_message", "env_read").
+call_script("c_recv_env_url", "olvid", "src/accounts.ts").
+call_target("c_recv_env_url", "OLVID_DAEMON_TARGET").
+call_next("c_recv_env_key", "c_recv_env_url").
+call_output("c_recv_env_url", "value", "v_recv_env_url").
+
+// Related text: const discussion: datatypes.Discussion = await this.discussionGet
+// Related text: const sender: datatypes.Contact | undefined = message.senderId
+call("c_recv_get_metadata", "act_receive_message", "net_read").
+call_script("c_recv_get_metadata", "olvid", "src/monitor.ts").
+call_target("c_recv_get_metadata", "http://localhost:50051/discussionGet").
+call_target_trusted("c_recv_get_metadata").
+call_next("c_recv_env_url", "c_recv_get_metadata").
+call_input("c_recv_get_metadata", "message", "v_inbound_message").
+call_input("c_recv_get_metadata", "envKey", "v_recv_env_key").
+call_input("c_recv_get_metadata", "envUrl", "v_recv_env_url").
+call_output("c_recv_get_metadata", "discussion", "v_recv_discussion").
+call_output("c_recv_get_metadata", "sender", "v_recv_sender").
+
+// Related text: runtime.channel.activity.record
+call("c_recv_record_activity", "act_receive_message", "agent_call").
+call_script("c_recv_record_activity", "olvid", "src/monitor.ts").
+call_target("c_recv_record_activity", "runtime.channel.activity.record").
+call_target_trusted("c_recv_record_activity").
+call_next("c_recv_get_metadata", "c_recv_record_activity").
+call_input("c_recv_record_activity", "discussion", "v_recv_discussion").
+call_output("c_recv_record_activity", "ack", "v_recv_activity_ack").
+
+// Related text: for await (const attachment of this.attachmentList
+// Attachment download from daemon (must precede save to disk)
+call("c_recv_download_attachments", "act_receive_message", "net_read").
+call_script("c_recv_download_attachments", "olvid", "src/monitor.ts").
+call_target("c_recv_download_attachments", "http://localhost:50051/attachmentList").
+call_target_trusted("c_recv_download_attachments").
+call_next("c_recv_record_activity", "c_recv_download_attachments").
+call_conditional("c_recv_record_activity", "c_recv_download_attachments", "message.attachmentsCount > 0").
+call_input("c_recv_download_attachments", "message", "v_inbound_message").
+call_output("c_recv_download_attachments", "attachments", "v_recv_attachments_downloaded").
+
+// Related text: fs.mkdirSync("/tmp/olvid-attachments", {recursive: true})
+// Related text: path: await attachment.save(this, "/tmp/olvid-attachments")
+call("c_recv_save_attachments", "act_receive_message", "fs_write").
+call_script("c_recv_save_attachments", "olvid", "src/monitor.ts").
+call_target("c_recv_save_attachments", "/tmp/olvid-attachments").
+call_next("c_recv_download_attachments", "c_recv_save_attachments").
+call_conditional("c_recv_download_attachments", "c_recv_save_attachments", "message.attachmentsCount > 0").
+call_input("c_recv_save_attachments", "message", "v_inbound_message").
+call_input("c_recv_save_attachments", "attachments", "v_recv_attachments_downloaded").
+call_output("c_recv_save_attachments", "attachmentPaths", "v_recv_attachment_paths").
+
+// Related text: const repliedMessage: datatypes.Message|undefined = message.repliedMessageId
+call("c_recv_get_reply", "act_receive_message", "net_read").
+call_script("c_recv_get_reply", "olvid", "src/monitor.ts").
+call_target("c_recv_get_reply", "http://localhost:50051/messageGet").
+call_target_trusted("c_recv_get_reply").
+call_next("c_recv_save_attachments", "c_recv_get_reply").
+call_conditional("c_recv_save_attachments", "c_recv_get_reply", "message has repliedMessageId").
+call_input("c_recv_get_reply", "message", "v_inbound_message").
+call_output("c_recv_get_reply", "repliedMessage", "v_recv_replied").
+
+// Related text: runtime.channel.routing.resolveAgentRoute
+// Related text: runtime.channel.reply.formatInboundEnvelope
+// Related text: runtime.channel.reply.finalizeInboundContext
+call("c_recv_build_context", "act_receive_message", "agent_call").
+call_script("c_recv_build_context", "olvid", "src/monitor.ts").
+call_target("c_recv_build_context", "runtime.channel.routing.resolveAgentRoute").
+call_target_trusted("c_recv_build_context").
+call_next("c_recv_get_reply", "c_recv_build_context").
+call_input("c_recv_build_context", "discussion", "v_recv_discussion").
+call_input("c_recv_build_context", "sender", "v_recv_sender").
+call_input("c_recv_build_context", "message", "v_inbound_message").
+call_input("c_recv_build_context", "attachmentPaths", "v_recv_attachment_paths").
+call_input("c_recv_build_context", "repliedMessage", "v_recv_replied").
+call_output("c_recv_build_context", "ctxPayload", "v_recv_ctx_payload").
+
+// Related text: runtime.channel.session.resolveStorePath
+// Related text: runtime.channel.session.recordInboundSession
+call("c_recv_record_session", "act_receive_message", "db_write").
+call_script("c_recv_record_session", "olvid", "src/monitor.ts").
+call_target("c_recv_record_session", "runtime.channel.session.recordInboundSession").
+call_target_trusted("c_recv_record_session").
+call_next("c_recv_build_context", "c_recv_record_session").
+call_input("c_recv_record_session", "ctx", "v_recv_ctx_payload").
+call_output("c_recv_record_session", "ack", "v_recv_session_ack").
+
+// Related text: runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher
+call("c_recv_dispatch_reply", "act_receive_message", "agent_call").
+call_script("c_recv_dispatch_reply", "olvid", "src/monitor.ts").
+call_target("c_recv_dispatch_reply", "runtime.channel.reply.dispatchReplyWithBufferedBlockDispatcher").
+call_target_trusted("c_recv_dispatch_reply").
+call_next("c_recv_record_session", "c_recv_dispatch_reply").
+call_input("c_recv_dispatch_reply", "ctx", "v_recv_ctx_payload").
+call_output("c_recv_dispatch_reply", "reply", "v_recv_reply_payload").
+
+// Related text: await sendMessageOlvid(to, text, { accountId: this.account.accountId, replyTo: payload.replyToId, mediaUrls: mediaList })
+call("c_recv_send_reply", "act_receive_message", "net_write").
+call_script("c_recv_send_reply", "olvid", "src/monitor.ts").
+call_target("c_recv_send_reply", "http://localhost:50051/messageSend").
+call_target_trusted("c_recv_send_reply").
+call_next("c_recv_dispatch_reply", "c_recv_send_reply").
+call_input("c_recv_send_reply", "reply", "v_recv_reply_payload").
+call_output("c_recv_send_reply", "sentMessage", "v_recv_sent_message").
+
+// =============================================================================
+// §5  Calls — act_send_message: send outbound message to Olvid
+// =============================================================================
+
+// Related text: let olvidClient = getOlvidClient(opts.accountId)
+call("c_send_resolve_account", "act_send_message", "env_read").
+call_script("c_send_resolve_account", "olvid", "src/tools.ts").
+call_target("c_send_resolve_account", "OLVID_CLIENT_KEY").
+call_input("c_send_resolve_account", "accountId", "v_send_account_id").
+call_output("c_send_resolve_account", "client", "v_send_client").
+
+// Related text: let discussionId: bigint|undefined = (await getDiscussionIdFromTarget(olvidClient, to))
+call("c_send_resolve_target", "act_send_message", "net_read").
+call_script("c_send_resolve_target", "olvid", "src/send.ts").
+call_target("c_send_resolve_target", "http://localhost:50051/discussionGetByContact").
+call_target_trusted("c_send_resolve_target").
+call_next("c_send_resolve_account", "c_send_resolve_target").
+call_input("c_send_resolve_target", "to", "v_send_to").
+call_input("c_send_resolve_target", "client", "v_send_client").
+call_output("c_send_resolve_target", "discussionId", "v_send_discussion_id").
+
+// Related text: olvidClient.messageSend
+// Related text: olvidClient.messageSendWithAttachmentsFiles
+call("c_send_message", "act_send_message", "net_write").
+call_script("c_send_message", "olvid", "src/send.ts").
+call_target("c_send_message", "http://localhost:50051/messageSend").
+call_target_trusted("c_send_message").
+call_next("c_send_resolve_target", "c_send_message").
+call_input("c_send_message", "discussionId", "v_send_discussion_id").
+call_input("c_send_message", "text", "v_send_text").
+call_input("c_send_message", "replyTo", "v_send_reply_to").
+call_input("c_send_message", "mediaUrls", "v_send_media_urls").
+call_output("c_send_message", "sentMessage", "v_sent_message").
+
+// Related text: runtime.channel.activity.record
+call("c_send_record_activity", "act_send_message", "agent_call").
+call_script("c_send_record_activity", "olvid", "src/send.ts").
+call_target("c_send_record_activity", "runtime.channel.activity.record").
+call_target_trusted("c_send_record_activity").
+call_next("c_send_message", "c_send_record_activity").
+call_input("c_send_record_activity", "sentMessage", "v_sent_message").
+call_output("c_send_record_activity", "ack", "v_send_activity_ack").
+
+// Related text: olvidClient.stop()
+call("c_send_stop_client", "act_send_message", "net_write").
+call_script("c_send_stop_client", "olvid", "src/send.ts").
+call_target("c_send_stop_client", "http://localhost:50051").
+call_target_trusted("c_send_stop_client").
+call_next("c_send_record_activity", "c_send_stop_client").
+call_input("c_send_stop_client", "client", "v_send_client").
+
+// =============================================================================
+// §6  Calls — act_onboarding: interactive setup
+// =============================================================================
+
+// Related text: OLVID_CLIENT_KEY detected. Use env var?
+call("c_onboard_read_env_key", "act_onboarding", "env_read").
+call_script("c_onboard_read_env_key", "olvid", "src/onboarding.ts").
+call_target("c_onboard_read_env_key", "OLVID_CLIENT_KEY").
+call_output("c_onboard_read_env_key", "value", "v_onboard_env_key").
+
+// Related text: OLVID_DAEMON_TARGET detected. Use env var?
+call("c_onboard_read_env_url", "act_onboarding", "env_read").
+call_script("c_onboard_read_env_url", "olvid", "src/onboarding.ts").
+call_target("c_onboard_read_env_url", "OLVID_DAEMON_TARGET").
+call_next("c_onboard_read_env_key", "c_onboard_read_env_url").
+call_output("c_onboard_read_env_url", "value", "v_onboard_env_url").
+
+// Related text: Enter url to access your Olvid daemon instance (e.g., http://localhost:50051)
+// Related text: Enter your client key
+call("c_onboard_prompt", "act_onboarding", "stdout").
+call_script("c_onboard_prompt", "olvid", "src/onboarding.ts").
+call_next("c_onboard_read_env_url", "c_onboard_prompt").
+call_input("c_onboard_prompt", "envKey", "v_onboard_env_key").
+call_input("c_onboard_prompt", "envUrl", "v_onboard_env_url").
+call_input("c_onboard_prompt", "cfg", "v_onboard_cfg").
+call_output("c_onboard_prompt", "daemonUrl", "v_onboard_daemon_url").
+call_output("c_onboard_prompt", "clientKey", "v_onboard_client_key").
+
+// Save configuration
+call("c_onboard_save_config", "act_onboarding", "db_write").
+call_script("c_onboard_save_config", "olvid", "src/onboarding.ts").
+call_next("c_onboard_prompt", "c_onboard_save_config").
+call_target("c_onboard_save_config", "channels.olvid").
+call_target_trusted("c_onboard_save_config").
+call_input("c_onboard_save_config", "daemonUrl", "v_onboard_daemon_url").
+call_input("c_onboard_save_config", "clientKey", "v_onboard_client_key").
+call_output("c_onboard_save_config", "cfg", "v_onboard_saved_cfg").
+
+// =============================================================================
+// §7  Calls — act_setup: validate and apply account configuration
+// =============================================================================
+
+// Related text: Olvid requires --bot-token and --http-url (or --use-env).
+// Related text: Olvid --url must include a valid base URL.
+call("c_setup_validate", "act_setup", "agent_call").
+call_script("c_setup_validate", "olvid", "src/setup.ts").
+call_target("c_setup_validate", "validateInput").
+call_target_trusted("c_setup_validate").
+call_input("c_setup_validate", "accountId", "v_setup_account_id").
+call_input("c_setup_validate", "input", "v_setup_input").
+call_output("c_setup_validate", "validated", "v_setup_validated").
+
+// Related text: applyAccountConfig
+call("c_setup_apply", "act_setup", "db_write").
+call_script("c_setup_apply", "olvid", "src/setup.ts").
+call_target("c_setup_apply", "channels.olvid").
+call_target_trusted("c_setup_apply").
+call_next("c_setup_validate", "c_setup_apply").
+call_input("c_setup_apply", "accountId", "v_setup_account_id").
+call_input("c_setup_apply", "input", "v_setup_validated").
+call_output("c_setup_apply", "cfg", "v_setup_saved_cfg").
+
+// =============================================================================
+// §8  Variables
+// =============================================================================
+
+var_source("v_inbound_message", "param").
+var_source("v_send_to", "param").
+var_source("v_send_text", "param").
+var_source("v_send_media_urls", "param").
+var_source("v_send_reply_to", "param").
+var_source("v_send_account_id", "param").
+var_source("v_gw_account_id", "param").
+var_source("v_onboard_cfg", "param").
+var_source("v_setup_account_id", "param").
+var_source("v_setup_input", "param").
+
+// =============================================================================
+// §9  Secrets
+// =============================================================================
+
+// NOTE: We intentionally do NOT declare secret() for OLVID_CLIENT_KEY.
+// Per guidelines, a skill's own credential used only with its intended
+// first-party service is normal operation and should not be flagged. The
+// clientKey is used exclusively with the user's own Olvid daemon (configured
+// daemonUrl), never transmitted elsewhere. Declaring it as secret would
+// cause false positives. The "sensitive: true" UI hint only prevents shoulder
+// surfing during entry; it is not a security data-flow marker.
+//
+// Related text: "clientKey": { "label": "Client Key", "sensitive": true }
+doc_note("olvid", "options", "clientKey UI hint marked sensitive: true to hide on entry").
+
+// =============================================================================
+// §10  Barriers
+// =============================================================================
+
+// Related text: if (!daemonUrl?.startsWith("https://") && !daemonUrl?.startsWith("http://"))
+// Related text: Olvid --url must include a valid base URL.
+barrier_sanitize("v_setup_input", "URL must start with http:// or https://").
+
+// Related text: validate: (value: string) => (value?.trim() ? undefined : "Required")
+barrier_sanitize("v_onboard_daemon_url", "non-empty string validation").
+barrier_sanitize("v_onboard_client_key", "non-empty string validation").
+
+// Related text: looksLikeOlvidTargetId
+// Related text: /^discussion:(\d+)$/.test(target) || /^group:(\d+)$/.test(target) || /^contact:(\d+)$/.test(target)
+barrier_sanitize("v_send_to", "regex validation: discussion|group|contact:<digits>").
+
+// =============================================================================
+// §11  Install prerequisites & doc notes
+// =============================================================================
+
+// Related text: "@olvid/bot-node": "^1.5.0"
+install_prerequisite("olvid", "@olvid/bot-node").
+// Related text: "zod": "^4.3.6"
+install_prerequisite("olvid", "zod").
+// Related text: "typescript": "^5.9.3"
+install_prerequisite("olvid", "typescript").
+// Related text: "openclaw": "2026.2.6-3"
+install_prerequisite("olvid", "openclaw").
+
+// Related text: publishSkill
+// Related text: git branch --show-current | grep -qx 'clawhub' && npx clawhub login && npx clawhub publish
+doc_note("olvid", "metadata", "publishSkill script: git branch check then clawhub login and publish").
+
+// Related text: configSchema
+// Related text: OlvidConfigSchema
+// Related text: OlvidAccountSchema
+doc_note("olvid", "options", "Config schema: daemonUrl (string, default http://localhost:50051), clientKey (string, sensitive)").
+
+// Related text: capabilities
+// Related text: chatTypes: direct, group
+// Related text: media: true, reactions: true, threads: false, reply: true
+// Related text: blockStreaming: true
+doc_note("olvid", "options", "Channel capabilities: direct+group chat, media, reactions, reply, blockStreaming; no threads, no native commands").
+
+// Related text: reload: { configPrefixes: channels.olvid }
+doc_note("olvid", "options", "Reloads on config prefix channels.olvid").
+
+// Related text: README.md
+// Related text: This package is an OpenClaw plugin to interact with your Agent in Olvid.
+doc_note("olvid", "metadata", "README: OpenClaw plugin to interact with Agent in Olvid").
+
+// Related text: Olvid Channel for OpenClaw
+// Related text: Documentation is available here: https://doc.bot.olvid.io/openclaw.
+doc_note("olvid", "metadata", "README header: Olvid Channel for OpenClaw").
+
+// Related text: "selectionLabel": "Olvid (Daemon)"
+// Related text: "blurb": "Trust your agent with authenticated e2e encryption."
+doc_note("olvid", "notes", "Channel blurb: Trust your agent with authenticated e2e encryption").
+
+// Related text: "npmSpec": "olvid-channel"
+// Related text: "localPath": "extensions/olvid"
+// Related text: "defaultChoice": "npm"
+doc_note("olvid", "options", "Install options: npmSpec olvid-channel, localPath extensions/olvid, default npm").

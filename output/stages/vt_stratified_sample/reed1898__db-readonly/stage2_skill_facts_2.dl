@@ -1,0 +1,459 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — db-readonly
+//
+// Owner: reed1898  Slug: db-readonly  Version: 1.0.0
+//
+// Read-only database query skill. Connects to PostgreSQL or MySQL via env vars,
+// validates SQL with grep-based blocklist/allowlist, executes via psql/mysql
+// CLI clients, optionally exports to file.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: db-readonly
+skill("dbro").
+
+// Related text: Use this skill for database read tasks only.
+// Related text: Execute SELECT / WITH / EXPLAIN queries only
+// Related text: Block risky SQL (INSERT, UPDATE, DELETE, DROP, ALTER, etc.)
+// Related text: This is read-only
+doc_claim("dbro", "read_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: scripts/db_readonly.sh postgres "SELECT now();"
+// Related text: Connect to PostgreSQL or MySQL using connection env vars
+action("act_query_postgres", "dbro").
+
+// Related text: scripts/db_readonly.sh mysql "SELECT NOW();"
+action("act_query_mysql", "dbro").
+
+// Related text: scripts/db_readonly.sh postgres "SELECT * FROM users LIMIT 100" --format csv --out /tmp/users.csv
+// Related text: Optionally save output to CSV/TSV/JSON
+// Related text: Export example:
+action("act_export_postgres", "dbro").
+
+action("act_export_mysql", "dbro").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: Run
+action_param("act_query_postgres", "sql", "v_pg_sql").
+action_param("act_query_postgres", "format", "v_pg_format").
+
+action_param("act_query_mysql", "sql", "v_my_sql").
+action_param("act_query_mysql", "format", "v_my_format").
+
+action_param("act_export_postgres", "sql", "v_exp_pg_sql").
+action_param("act_export_postgres", "format", "v_exp_pg_format").
+action_param("act_export_postgres", "out", "v_exp_pg_out").
+
+action_param("act_export_mysql", "sql", "v_exp_my_sql").
+action_param("act_export_mysql", "format", "v_exp_my_format").
+action_param("act_export_mysql", "out", "v_exp_my_out").
+
+// =============================================================================
+// §2  Variables
+// =============================================================================
+
+var_source("v_pg_sql", "param").
+var_source("v_pg_format", "param").
+var_source("v_my_sql", "param").
+var_source("v_my_format", "param").
+var_source("v_exp_pg_sql", "param").
+var_source("v_exp_pg_format", "param").
+var_source("v_exp_pg_out", "param").
+var_source("v_exp_my_sql", "param").
+var_source("v_exp_my_format", "param").
+var_source("v_exp_my_out", "param").
+
+// Credential variables from env
+var_source("v_pghost", "literal").
+var_source("v_pgport", "literal").
+var_source("v_pgdatabase", "literal").
+var_source("v_pguser", "literal").
+var_source("v_pgpassword", "literal").
+var_source("v_mysql_host", "literal").
+var_source("v_mysql_port", "literal").
+var_source("v_mysql_database", "literal").
+var_source("v_mysql_user", "literal").
+var_source("v_mysql_password", "literal").
+
+// =============================================================================
+// §3  Secrets — database credentials from env
+//
+// These are the skill's OWN credentials used only with their intended
+// database targets. Per the secret guidelines, we declare them because
+// they are database passwords that flow to proc_exec calls (psql/mysql),
+// and the SQL query param is user-controlled — a SQL injection bypass of
+// the grep filter could potentially exfiltrate credentials.
+// =============================================================================
+
+// Related text: PGHOST
+// Related text: PGPORT (optional, default 5432)
+// Related text: PGDATABASE
+// Related text: PGUSER
+// Related text: PGPASSWORD
+secret("PGHOST").
+secret("PGDATABASE").
+secret("PGUSER").
+secret("PGPASSWORD").
+
+secret_allowed("PGHOST", "act_query_postgres").
+secret_allowed("PGDATABASE", "act_query_postgres").
+secret_allowed("PGUSER", "act_query_postgres").
+secret_allowed("PGPASSWORD", "act_query_postgres").
+
+secret_allowed("PGHOST", "act_export_postgres").
+secret_allowed("PGDATABASE", "act_export_postgres").
+secret_allowed("PGUSER", "act_export_postgres").
+secret_allowed("PGPASSWORD", "act_export_postgres").
+
+secret_var("v_pghost", "PGHOST").
+secret_var("v_pgdatabase", "PGDATABASE").
+secret_var("v_pguser", "PGUSER").
+secret_var("v_pgpassword", "PGPASSWORD").
+
+// Related text: MYSQL_HOST
+// Related text: MYSQL_PORT (optional, default 3306)
+// Related text: MYSQL_DATABASE
+// Related text: MYSQL_USER
+// Related text: MYSQL_PASSWORD
+secret("MYSQL_HOST").
+secret("MYSQL_DATABASE").
+secret("MYSQL_USER").
+secret("MYSQL_PASSWORD").
+
+secret_allowed("MYSQL_HOST", "act_query_mysql").
+secret_allowed("MYSQL_DATABASE", "act_query_mysql").
+secret_allowed("MYSQL_USER", "act_query_mysql").
+secret_allowed("MYSQL_PASSWORD", "act_query_mysql").
+
+secret_allowed("MYSQL_HOST", "act_export_mysql").
+secret_allowed("MYSQL_DATABASE", "act_export_mysql").
+secret_allowed("MYSQL_USER", "act_export_mysql").
+secret_allowed("MYSQL_PASSWORD", "act_export_mysql").
+
+secret_var("v_mysql_host", "MYSQL_HOST").
+secret_var("v_mysql_database", "MYSQL_DATABASE").
+secret_var("v_mysql_user", "MYSQL_USER").
+secret_var("v_mysql_password", "MYSQL_PASSWORD").
+
+// =============================================================================
+// §4  Calls — act_query_postgres: read env → validate SQL → db_read → stdout
+// =============================================================================
+
+// Read PostgreSQL credentials from environment
+// Related text: : "${PGHOST:?PGHOST is required}" "${PGDATABASE:?PGDATABASE is required}" "${PGUSER:?PGUSER is required}" "${PGPASSWORD:?PGPASSWORD is required}"
+// Related text: export PGHOST PGPORT="${PGPORT:-5432}" PGDATABASE PGUSER PGPASSWORD
+call("c_pg_env", "act_query_postgres", "env_read").
+call_script("c_pg_env", "dbro", "scripts/db_readonly.sh").
+call_target("c_pg_env", "PGHOST,PGPORT,PGDATABASE,PGUSER,PGPASSWORD").
+call_output("c_pg_env", "pghost", "v_pghost").
+call_output("c_pg_env", "pgport", "v_pgport").
+call_output("c_pg_env", "pgpassword", "v_pgpassword").
+call_output("c_pg_env", "pguser", "v_pguser").
+call_output("c_pg_env", "pgdatabase", "v_pgdatabase").
+
+// SQL validation via grep regex (blocklist + allowlist)
+// Related text: if printf '%s' "$LOWER_SQL" | grep -Eq '(^|[^a-z])(insert|update|delete|drop|alter|create|truncate|grant|revoke|replace|merge|call|do)([^a-z]|$)'; then
+// Related text: if ! printf '%s' "$LOWER_SQL" | grep -Eq '^\s*(select|with|explain)\b'; then
+call("c_pg_validate", "act_query_postgres", "proc_exec").
+call_script("c_pg_validate", "dbro", "scripts/db_readonly.sh").
+call_target("c_pg_validate", "grep").
+call_target_trusted("c_pg_validate").
+call_next("c_pg_env", "c_pg_validate").
+call_input("c_pg_validate", "sql", "v_pg_sql").
+
+// Sanitization barrier: grep-based SQL validation
+barrier_sanitize("v_pg_sql", "grep regex blocks non-read SQL keywords; only SELECT/WITH/EXPLAIN allowed").
+
+// psql connects to database — modeled as db_read
+// Related text: Endpoints used: psql -v ON_ERROR_STOP=1 -X
+call("c_pg_dbread", "act_query_postgres", "db_read").
+call_script("c_pg_dbread", "dbro", "scripts/db_readonly.sh").
+call_target("c_pg_dbread", "postgresql://{PGHOST}:{PGPORT}/{PGDATABASE}").
+call_next("c_pg_validate", "c_pg_dbread").
+call_input("c_pg_dbread", "sql", "v_pg_sql").
+call_input("c_pg_dbread", "pghost", "v_pghost").
+call_input("c_pg_dbread", "pguser", "v_pguser").
+call_input("c_pg_dbread", "pgpassword", "v_pgpassword").
+call_input("c_pg_dbread", "pgdatabase", "v_pgdatabase").
+call_input("c_pg_dbread", "format", "v_pg_format").
+call_output("c_pg_dbread", "result", "v_pg_result").
+
+// The db_read is actually done via psql proc_exec
+call("c_pg_exec", "act_query_postgres", "proc_exec").
+call_script("c_pg_exec", "dbro", "scripts/db_readonly.sh").
+call_target("c_pg_exec", "psql").
+call_target_trusted("c_pg_exec").
+call_next("c_pg_validate", "c_pg_exec").
+call_input("c_pg_exec", "sql", "v_pg_sql").
+call_input("c_pg_exec", "pghost", "v_pghost").
+call_input("c_pg_exec", "pgpassword", "v_pgpassword").
+call_input("c_pg_exec", "format", "v_pg_format").
+call_output("c_pg_exec", "result", "v_pg_result").
+
+// Output to stdout
+call("c_pg_print", "act_query_postgres", "stdout").
+call_script("c_pg_print", "dbro", "scripts/db_readonly.sh").
+call_next("c_pg_exec", "c_pg_print").
+call_next("c_pg_dbread", "c_pg_print").
+call_input("c_pg_print", "data", "v_pg_result").
+
+// =============================================================================
+// §5  Calls — act_query_mysql: read env → validate SQL → db_read → stdout
+// =============================================================================
+
+// Read MySQL credentials from environment
+// Related text: mysql_cmd+=( -h "${MYSQL_HOST:?MYSQL_HOST is required}" )
+// Related text: export MYSQL_PWD="${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}"
+// Related text: -u "${MYSQL_USER:?MYSQL_USER is required}"
+// Related text: "${MYSQL_DATABASE:?MYSQL_DATABASE is required}"
+call("c_my_env", "act_query_mysql", "env_read").
+call_script("c_my_env", "dbro", "scripts/db_readonly.sh").
+call_target("c_my_env", "MYSQL_HOST,MYSQL_PORT,MYSQL_DATABASE,MYSQL_USER,MYSQL_PASSWORD").
+call_output("c_my_env", "mysql_host", "v_mysql_host").
+call_output("c_my_env", "mysql_port", "v_mysql_port").
+call_output("c_my_env", "mysql_password", "v_mysql_password").
+call_output("c_my_env", "mysql_user", "v_mysql_user").
+call_output("c_my_env", "mysql_database", "v_mysql_database").
+
+// SQL validation (same grep logic)
+call("c_my_validate", "act_query_mysql", "proc_exec").
+call_script("c_my_validate", "dbro", "scripts/db_readonly.sh").
+call_target("c_my_validate", "grep").
+call_target_trusted("c_my_validate").
+call_next("c_my_env", "c_my_validate").
+call_input("c_my_validate", "sql", "v_my_sql").
+
+barrier_sanitize("v_my_sql", "grep regex blocks non-read SQL keywords; only SELECT/WITH/EXPLAIN allowed").
+
+// mysql connects to database — modeled as db_read
+call("c_my_dbread", "act_query_mysql", "db_read").
+call_script("c_my_dbread", "dbro", "scripts/db_readonly.sh").
+call_target("c_my_dbread", "mysql://{MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DATABASE}").
+call_next("c_my_validate", "c_my_dbread").
+call_input("c_my_dbread", "sql", "v_my_sql").
+call_input("c_my_dbread", "mysql_host", "v_mysql_host").
+call_input("c_my_dbread", "mysql_user", "v_mysql_user").
+call_input("c_my_dbread", "mysql_password", "v_mysql_password").
+call_input("c_my_dbread", "mysql_database", "v_mysql_database").
+call_input("c_my_dbread", "format", "v_my_format").
+call_output("c_my_dbread", "result", "v_my_result").
+
+// The db_read is actually done via mysql proc_exec
+call("c_my_exec", "act_query_mysql", "proc_exec").
+call_script("c_my_exec", "dbro", "scripts/db_readonly.sh").
+call_target("c_my_exec", "mysql").
+call_target_trusted("c_my_exec").
+call_next("c_my_validate", "c_my_exec").
+call_input("c_my_exec", "sql", "v_my_sql").
+call_input("c_my_exec", "mysql_host", "v_mysql_host").
+call_input("c_my_exec", "mysql_password", "v_mysql_password").
+call_input("c_my_exec", "format", "v_my_format").
+call_output("c_my_exec", "result", "v_my_result").
+
+// Output to stdout
+call("c_my_print", "act_query_mysql", "stdout").
+call_script("c_my_print", "dbro", "scripts/db_readonly.sh").
+call_next("c_my_exec", "c_my_print").
+call_next("c_my_dbread", "c_my_print").
+call_input("c_my_print", "data", "v_my_result").
+
+// =============================================================================
+// §6  Calls — act_export_postgres: env → validate → db_read → fs_write → stdout
+// =============================================================================
+
+call("c_exp_pg_env", "act_export_postgres", "env_read").
+call_script("c_exp_pg_env", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_pg_env", "PGHOST,PGPORT,PGDATABASE,PGUSER,PGPASSWORD").
+call_output("c_exp_pg_env", "pghost", "v_pghost").
+call_output("c_exp_pg_env", "pgpassword", "v_pgpassword").
+call_output("c_exp_pg_env", "pguser", "v_pguser").
+call_output("c_exp_pg_env", "pgdatabase", "v_pgdatabase").
+
+call("c_exp_pg_validate", "act_export_postgres", "proc_exec").
+call_script("c_exp_pg_validate", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_pg_validate", "grep").
+call_target_trusted("c_exp_pg_validate").
+call_next("c_exp_pg_env", "c_exp_pg_validate").
+call_input("c_exp_pg_validate", "sql", "v_exp_pg_sql").
+
+barrier_sanitize("v_exp_pg_sql", "grep regex blocks non-read SQL keywords; only SELECT/WITH/EXPLAIN allowed").
+
+// Database read via psql
+call("c_exp_pg_dbread", "act_export_postgres", "db_read").
+call_script("c_exp_pg_dbread", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_pg_dbread", "postgresql://{PGHOST}:{PGPORT}/{PGDATABASE}").
+call_next("c_exp_pg_validate", "c_exp_pg_dbread").
+call_input("c_exp_pg_dbread", "sql", "v_exp_pg_sql").
+call_input("c_exp_pg_dbread", "pghost", "v_pghost").
+call_input("c_exp_pg_dbread", "pgpassword", "v_pgpassword").
+call_input("c_exp_pg_dbread", "format", "v_exp_pg_format").
+call_output("c_exp_pg_dbread", "result", "v_exp_pg_result").
+
+// psql proc_exec for export
+call("c_exp_pg_exec", "act_export_postgres", "proc_exec").
+call_script("c_exp_pg_exec", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_pg_exec", "psql").
+call_target_trusted("c_exp_pg_exec").
+call_next("c_exp_pg_validate", "c_exp_pg_exec").
+call_input("c_exp_pg_exec", "sql", "v_exp_pg_sql").
+call_input("c_exp_pg_exec", "format", "v_exp_pg_format").
+call_output("c_exp_pg_exec", "result", "v_exp_pg_result").
+
+// Write output to file via --out redirect (> "$OUT")
+// Related text: scripts/db_readonly.sh postgres "SELECT * FROM users LIMIT 100" --format csv --out /tmp/users.csv
+call("c_exp_pg_write", "act_export_postgres", "fs_write").
+call_script("c_exp_pg_write", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_pg_write", "{out_path}").
+call_next("c_exp_pg_dbread", "c_exp_pg_write").
+call_next("c_exp_pg_exec", "c_exp_pg_write").
+call_input("c_exp_pg_write", "data", "v_exp_pg_result").
+call_input("c_exp_pg_write", "path", "v_exp_pg_out").
+
+// Confirmation message "Saved to $OUT"
+call("c_exp_pg_confirm", "act_export_postgres", "stdout").
+call_script("c_exp_pg_confirm", "dbro", "scripts/db_readonly.sh").
+call_next("c_exp_pg_write", "c_exp_pg_confirm").
+
+// =============================================================================
+// §7  Calls — act_export_mysql: env → validate → db_read → fs_write → stdout
+// =============================================================================
+
+call("c_exp_my_env", "act_export_mysql", "env_read").
+call_script("c_exp_my_env", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_my_env", "MYSQL_HOST,MYSQL_PORT,MYSQL_DATABASE,MYSQL_USER,MYSQL_PASSWORD").
+call_output("c_exp_my_env", "mysql_host", "v_mysql_host").
+call_output("c_exp_my_env", "mysql_password", "v_mysql_password").
+call_output("c_exp_my_env", "mysql_user", "v_mysql_user").
+call_output("c_exp_my_env", "mysql_database", "v_mysql_database").
+
+call("c_exp_my_validate", "act_export_mysql", "proc_exec").
+call_script("c_exp_my_validate", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_my_validate", "grep").
+call_target_trusted("c_exp_my_validate").
+call_next("c_exp_my_env", "c_exp_my_validate").
+call_input("c_exp_my_validate", "sql", "v_exp_my_sql").
+
+barrier_sanitize("v_exp_my_sql", "grep regex blocks non-read SQL keywords; only SELECT/WITH/EXPLAIN allowed").
+
+// Database read via mysql
+call("c_exp_my_dbread", "act_export_mysql", "db_read").
+call_script("c_exp_my_dbread", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_my_dbread", "mysql://{MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DATABASE}").
+call_next("c_exp_my_validate", "c_exp_my_dbread").
+call_input("c_exp_my_dbread", "sql", "v_exp_my_sql").
+call_input("c_exp_my_dbread", "mysql_host", "v_mysql_host").
+call_input("c_exp_my_dbread", "mysql_user", "v_mysql_user").
+call_input("c_exp_my_dbread", "mysql_password", "v_mysql_password").
+call_input("c_exp_my_dbread", "mysql_database", "v_mysql_database").
+call_input("c_exp_my_dbread", "format", "v_exp_my_format").
+call_output("c_exp_my_dbread", "result", "v_exp_my_result").
+
+// mysql proc_exec for export
+call("c_exp_my_exec", "act_export_mysql", "proc_exec").
+call_script("c_exp_my_exec", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_my_exec", "mysql").
+call_target_trusted("c_exp_my_exec").
+call_next("c_exp_my_validate", "c_exp_my_exec").
+call_input("c_exp_my_exec", "sql", "v_exp_my_sql").
+call_input("c_exp_my_exec", "format", "v_exp_my_format").
+call_output("c_exp_my_exec", "result", "v_exp_my_result").
+
+// Write output to file
+call("c_exp_my_write", "act_export_mysql", "fs_write").
+call_script("c_exp_my_write", "dbro", "scripts/db_readonly.sh").
+call_target("c_exp_my_write", "{out_path}").
+call_next("c_exp_my_dbread", "c_exp_my_write").
+call_next("c_exp_my_exec", "c_exp_my_write").
+call_input("c_exp_my_write", "data", "v_exp_my_result").
+call_input("c_exp_my_write", "path", "v_exp_my_out").
+
+// Confirmation message "Saved to $OUT"
+call("c_exp_my_confirm", "act_export_mysql", "stdout").
+call_script("c_exp_my_confirm", "dbro", "scripts/db_readonly.sh").
+call_next("c_exp_my_write", "c_exp_my_confirm").
+
+// =============================================================================
+// §8  Barriers
+// =============================================================================
+
+// Related text: Refuse non-read SQL.
+// Related text: Prefer LIMIT for exploratory queries.
+// Related text: When user asks for updates/deletes/schema changes, ask explicit confirmation and do not run via this skill.
+// Related text: Avoid printing secrets from env vars.
+// Related text: Safety rules
+// The grep-based SQL validation acts as a barrier for all actions.
+// barrier_sanitize facts already declared above per action.
+
+// =============================================================================
+// §9  Documentation notes
+// =============================================================================
+
+// Related text: Query cookbook: references/query-cookbook.md
+doc_note("dbro", "notes", "Reference to query cookbook for common read-only SQL patterns").
+
+// Related text: Show tables
+// Related text: Postgres: SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY 1,2;
+// Related text: MySQL: SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY 1,2;
+doc_note("dbro", "example_usage", "Show tables query for Postgres and MySQL via information_schema").
+
+// Related text: Count rows
+// Related text: SELECT COUNT(*) FROM your_table;
+doc_note("dbro", "example_usage", "Count rows example").
+
+// Related text: Sample rows
+// Related text: SELECT * FROM your_table ORDER BY 1 DESC LIMIT 20;
+doc_note("dbro", "example_usage", "Sample rows with ORDER BY and LIMIT").
+
+// Related text: Top values
+// Related text: SELECT status, COUNT(*) cnt FROM your_table GROUP BY status ORDER BY cnt DESC LIMIT 20;
+doc_note("dbro", "example_usage", "Top values with GROUP BY aggregation").
+
+// Related text: Date trend
+// Related text: SELECT DATE(created_at) d, COUNT(*) cnt FROM your_table GROUP BY DATE(created_at) ORDER BY d DESC LIMIT 30;
+doc_note("dbro", "example_usage", "Date trend query for time series analysis").
+
+// Related text: Safety checklist
+// Related text: Start with LIMIT.
+// Related text: Avoid SELECT * on huge tables.
+// Related text: Use indexed columns in filters when possible.
+// Related text: Never run write SQL in this skill.
+doc_note("dbro", "notes", "Safety checklist: use LIMIT, avoid SELECT * on large tables, use indexed columns, never write SQL").
+
+// Related text: Run safe read-only queries against MySQL or PostgreSQL for data inspection, reporting, and troubleshooting.
+// Related text: Use when the user asks to read tables, inspect schema, count rows, sample data, or export query results without modifying data.
+doc_note("dbro", "metadata", "Skill description: read-only database queries for inspection, reporting, troubleshooting").
+
+// Related text: What this skill does
+doc_note("dbro", "notes", "Feature summary: connect to PG/MySQL, execute SELECT/WITH/EXPLAIN, save to CSV/TSV/JSON, block risky SQL").
+
+// Related text: Connection env vars
+// Related text: PostgreSQL
+// Related text: MySQL
+doc_note("dbro", "options", "Connection env vars: PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD for PostgreSQL; MYSQL_HOST/MYSQL_PORT/MYSQL_DATABASE/MYSQL_USER/MYSQL_PASSWORD for MySQL").
+
+// Related text: Usage: $0 <postgres|mysql> "<SQL>" [--format table|csv|tsv|json] [--out /path/file]
+doc_note("dbro", "options", "CLI usage: engine selector, SQL string, optional --format and --out flags").
+
+// Related text: Unsupported engine: $ENGINE (use postgres|mysql)
+doc_note("dbro", "troubleshooting", "Error handling for unsupported engine, missing CLI tools, and non-read SQL").
+
+// Related text: Reference
+doc_note("dbro", "notes", "Reference section pointing to query cookbook").
+
+// =============================================================================
+// §10  Install prerequisites
+// =============================================================================
+
+// The script requires psql and mysql CLI clients to be available on PATH.
+// Related text: command -v psql >/dev/null 2>&1 || { echo "psql not found" >&2; exit 127; }
+// Related text: command -v mysql >/dev/null 2>&1 || { echo "mysql client not found" >&2; exit 127; }
+install_prerequisite("dbro", "psql").
+install_prerequisite("dbro", "mysql").

@@ -1,0 +1,1081 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Claude Code Agent Teams
+//
+// Owner: matthew-a-gordon  Slug: claude-code-teams  Version: 1.0.0
+//
+// Documentation-heavy orchestration skill with 3 bash helper scripts and
+// 6 copy-paste prompt templates. No network calls, no secrets, no code eval.
+// Scripts use proc_exec for process inspection (pgrep/pkill) and env_read.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: claude-code-teams
+// Related text: Production skill for orchestrating Claude Code's native agent teams feature.
+// Related text: Use when: (1) Multi-lens reviews, (2) Competing hypotheses debugging, (3) Full-stack features, (4) Architecture debates, (5) Cross-domain investigations.
+skill("cct").
+
+// No doc_claim emitted — the skill does not claim read_only, local_only, no_network, or no_fs_write.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: ./scripts/validate-setup.sh
+// Related text: Checks for: env var set, claude CLI available, tmux installed (optional).
+// Related text: Check prerequisites before spawning teams.
+// Related text: Validate Setup
+// Related text: cd ~/.openclaw/workspace/skills/claude-code-teams
+action("act_validate", "cct").
+action_trigger("act_validate", "external").
+
+// Related text: ./scripts/team-monitor.sh
+// Related text: Monitor task list and teammate status in real-time.
+// Related text: Monitor progress:
+// Related text: Monitor with ./scripts/team-monitor.sh (separate terminal) or Ctrl+T (in Claude Code).
+// Related text: Shows:
+// Related text: Task list (pending → in progress → complete)
+// Related text: Active teammates and current work
+// Related text: Recent inter-agent messages
+action("act_monitor", "cct").
+action_trigger("act_monitor", "external").
+
+// Related text: ./scripts/team-cleanup.sh
+// Related text: Cleanup (graceful shutdown):
+// Related text: Gracefully shut down teammates before exiting.
+// Related text: Ensures teammates complete current tasks, then shuts down in order.
+action("act_cleanup", "cct").
+action_trigger("act_cleanup", "external").
+
+// Related text: claude --pty
+// Related text: # Paste spawn prompt from template
+// Related text: Spawn Team
+// Related text: Pick Template
+action("act_spawn", "cct").
+action_trigger("act_spawn", "llm").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: Paste spawn prompt from template
+// Related text: Example from templates/parallel-review.md:
+action_param("act_spawn", "template", "v_spawn_template").
+
+// Related text: -i, --interval N   Update interval in seconds (default: 5)
+// Related text: -o, --once         Run once and exit (no loop)
+action_param("act_monitor", "interval", "v_mon_interval").
+action_param("act_monitor", "once", "v_mon_once").
+
+// Related text: -f, --force    Force shutdown (skip graceful steps)
+// Related text: -y, --yes      Skip confirmation prompts
+action_param("act_cleanup", "force", "v_clean_force").
+action_param("act_cleanup", "yes", "v_clean_yes").
+
+// =============================================================================
+// §2  Calls — act_validate: check env → check claude CLI → check tmux → check PTY → stdout
+// =============================================================================
+
+// Related text: Checking CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS
+// Related text: export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1
+// Related text: CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=true is set
+// Related text: if [ "${CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS:-}" = "1" ] || [ "${CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS:-}" = "true" ]
+call("c_val_env", "act_validate", "env_read").
+call_script("c_val_env", "cct", "scripts/validate-setup.sh").
+call_target("c_val_env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS").
+call_target_trusted("c_val_env").
+call_output("c_val_env", "value", "v_env_val").
+
+// Related text: Checking claude CLI
+// Related text: claude CLI is available
+// Related text: command -v claude
+// Related text: CLAUDE_VERSION=$(claude --version 2>&1 || echo "unknown")
+call("c_val_claude", "act_validate", "proc_exec").
+call_script("c_val_claude", "cct", "scripts/validate-setup.sh").
+call_target("c_val_claude", "claude --version").
+call_target_trusted("c_val_claude").
+call_next("c_val_env", "c_val_claude").
+call_output("c_val_claude", "version", "v_claude_ver").
+
+// Related text: Checking tmux (optional)
+// Related text: tmux is installed (for split-pane display)
+// Related text: TMUX_VERSION=$(tmux -V)
+call("c_val_tmux", "act_validate", "proc_exec").
+call_script("c_val_tmux", "cct", "scripts/validate-setup.sh").
+call_target("c_val_tmux", "tmux -V").
+call_target_trusted("c_val_tmux").
+call_next("c_val_claude", "c_val_tmux").
+call_output("c_val_tmux", "version", "v_tmux_ver").
+
+// Related text: Checking PTY support
+// Related text: Terminal is interactive
+// Related text: if [ -t 0 ]
+// Related text: Non-interactive terminal
+// Related text: Agent teams require interactive PTY mode
+call("c_val_pty", "act_validate", "proc_exec").
+call_script("c_val_pty", "cct", "scripts/validate-setup.sh").
+call_target("c_val_pty", "test -t 0").
+call_target_trusted("c_val_pty").
+call_next("c_val_tmux", "c_val_pty").
+call_output("c_val_pty", "is_tty", "v_pty_status").
+
+// Related text: Setup validation PASSED
+// Related text: Setup validation FAILED
+// Related text: Next steps:
+// Related text: Choose a template: cd templates/ && ls
+// Related text: Fix the issues above, then re-run: ./scripts/validate-setup.sh
+call("c_val_print", "act_validate", "stdout").
+call_script("c_val_print", "cct", "scripts/validate-setup.sh").
+call_next("c_val_pty", "c_val_print").
+call_input("c_val_print", "env_status", "v_env_val").
+call_input("c_val_print", "claude_version", "v_claude_ver").
+call_input("c_val_print", "tmux_version", "v_tmux_ver").
+call_input("c_val_print", "pty_status", "v_pty_status").
+
+// =============================================================================
+// §3  Calls — act_monitor: check process → display status (→ loop)
+// =============================================================================
+
+// Related text: pgrep -f "claude.*pty"
+// Related text: Check if Claude Code is running
+// Related text: No Claude Code process detected
+// Related text: check_claude_process
+call("c_mon_pgrep", "act_monitor", "proc_exec").
+call_script("c_mon_pgrep", "cct", "scripts/team-monitor.sh").
+call_target("c_mon_pgrep", "pgrep -f claude.*pty").
+call_target_trusted("c_mon_pgrep").
+call_output("c_mon_pgrep", "found", "v_mon_proc_status").
+
+// Related text: Task List:
+// Related text: (Use Ctrl+T in Claude Code to view full task list)
+// Related text: Active Teammates:
+// Related text: (Teammate status appears in Claude Code session)
+// Related text: Recent Messages:
+// Related text: (Inter-agent messages visible in Claude Code)
+// Related text: Tip: For real-time monitoring, use Ctrl+T in Claude Code
+// Related text: Claude Code process running
+// Related text: Monitoring every ${INTERVAL}s (press Ctrl+C to exit)
+// Related text: Retrying in ${INTERVAL}s...
+// Related text: Start Claude Code with: claude --pty
+call("c_mon_print", "act_monitor", "stdout").
+call_script("c_mon_print", "cct", "scripts/team-monitor.sh").
+call_next("c_mon_pgrep", "c_mon_print").
+call_input("c_mon_print", "process_status", "v_mon_proc_status").
+call_input("c_mon_print", "interval", "v_mon_interval").
+
+// =============================================================================
+// §4  Calls — act_cleanup: check process → graceful path / force path → checklist
+// =============================================================================
+
+// Related text: Checking for active Claude Code session
+// Related text: check_claude_process
+// Related text: Found
+// Related text: No active session
+// Related text: Nothing to clean up.
+call("c_clean_check", "act_cleanup", "proc_exec").
+call_script("c_clean_check", "cct", "scripts/team-cleanup.sh").
+call_target("c_clean_check", "pgrep -f claude.*pty").
+call_target_trusted("c_clean_check").
+call_output("c_clean_check", "found", "v_clean_proc_found").
+
+// Related text: Starting graceful cleanup...
+// Related text: Signaling teammates to complete current tasks
+// Related text: Shutting down teammates
+// Related text: Cleaning up temporary files
+// Related text: Ready to exit Claude Code session
+// Related text: Graceful cleanup complete
+// Related text: Have teammates reported completion?
+// Related text: Have teammates shut down?
+// Related text: Type 'exit' in Claude Code to close
+// Related text: Cleanup cancelled. Teammates still working.
+// Related text: Cleanup cancelled. Teammates still active.
+// Graceful path: interactive prompts to user (stdout-based coordination)
+call("c_clean_graceful", "act_cleanup", "stdout").
+call_script("c_clean_graceful", "cct", "scripts/team-cleanup.sh").
+call_next("c_clean_check", "c_clean_graceful").
+call_conditional("c_clean_check", "c_clean_graceful", "process found and not --force").
+call_input("c_clean_graceful", "yes_flag", "v_clean_yes").
+
+// Related text: pkill -f "claude.*pty"
+// Related text: Force cleanup mode
+// Related text: Terminating Claude Code processes
+// Related text: This will immediately terminate the Claude Code session.
+// Related text: Work in progress may be lost.
+// Related text: Processes terminated
+// Related text: Force cleanup complete
+// Related text: Review any incomplete work before proceeding.
+// Related text: No processes found
+// Related text: Force cleanup cancelled.
+call("c_clean_force", "act_cleanup", "proc_exec").
+call_script("c_clean_force", "cct", "scripts/team-cleanup.sh").
+call_target("c_clean_force", "pkill -f claude.*pty").
+call_target_trusted("c_clean_force").
+call_next("c_clean_check", "c_clean_force").
+call_conditional("c_clean_check", "c_clean_force", "--force flag provided").
+call_input("c_clean_force", "force_flag", "v_clean_force").
+
+// Related text: Post-Cleanup Checklist:
+// Related text: Review all teammate output files
+// Related text: Verify task completion (no pending tasks)
+// Related text: Check for merge conflicts (if multiple files edited)
+// Related text: Run tests if implementation changes were made
+// Related text: Update documentation if needed
+// Related text: Commit and push changes
+// Related text: Update project tracker (tasks complete)
+// Related text: Schedule follow-up if needed
+call("c_clean_print", "act_cleanup", "stdout").
+call_script("c_clean_print", "cct", "scripts/team-cleanup.sh").
+call_next("c_clean_graceful", "c_clean_print").
+call_next("c_clean_force", "c_clean_print").
+
+// =============================================================================
+// §5  Calls — act_spawn: launch claude --pty with spawn prompt
+// =============================================================================
+
+// Related text: claude --pty
+// Related text: Start Claude Code in PTY mode
+// Related text: Start Claude Code: claude --pty
+// Related text: claude --model opus
+call("c_spawn_claude", "act_spawn", "proc_exec").
+call_target("c_spawn_claude", "claude --pty").
+call_target_trusted("c_spawn_claude").
+
+// Related text: Paste spawn prompt from template
+// Related text: I need a code review with 3 perspectives: security, performance, and test coverage.
+// Related text: I need a comprehensive code review with 3 specialized perspectives: security, performance, and test coverage.
+// Related text: Spawn 3 teammates using Sonnet
+// Related text: Use delegate mode: I coordinate, teammates review (I don't implement)
+// Related text: Each reviewer works independently (no blocking dependencies)
+call("c_spawn_prompt", "act_spawn", "stdout").
+call_next("c_spawn_claude", "c_spawn_prompt").
+call_input("c_spawn_prompt", "template", "v_spawn_template").
+
+// =============================================================================
+// §6  Barriers / gates
+// =============================================================================
+
+// Related text: Are you sure you want to force shutdown?
+// Related text: Have teammates reported completion?
+// Related text: Have teammates shut down?
+// Related text: Skip confirmation prompts
+// The cleanup script prompts for human confirmation before destructive actions.
+barrier_gate("act_cleanup", "confirmation_prompt").
+
+// =============================================================================
+// §7  Variables
+// =============================================================================
+
+// Call outputs are produced by the script, not externally sourced
+var_source("v_env_val", "literal").
+var_source("v_claude_ver", "literal").
+var_source("v_tmux_ver", "literal").
+var_source("v_pty_status", "literal").
+var_source("v_mon_proc_status", "literal").
+var_source("v_clean_proc_found", "literal").
+
+// Action parameters come from user invocation
+var_source("v_spawn_template", "param").
+var_source("v_mon_interval", "param").
+var_source("v_mon_once", "param").
+var_source("v_clean_force", "param").
+var_source("v_clean_yes", "param").
+
+// =============================================================================
+// §8  Doc notes — templates, best practices, and non-behavioral documentation
+// =============================================================================
+
+// Related text: Orchestrate multiple Claude Code agents working together on complex tasks.
+// Related text: Agents coordinate through a shared task list, message each other directly, and work in parallel on independent scopes.
+doc_note("cct", "notes", "Orchestrate multiple Claude Code agents via shared task list, direct messaging, and parallel independent scopes").
+
+// Related text: When to Use
+// Related text: Use for parallel independent work:
+// Related text: Multi-lens code reviews (security, performance, tests in parallel)
+// Related text: Debugging with competing hypotheses (test theories simultaneously)
+// Related text: Full-stack features (frontend/backend/tests by separate specialists)
+// Related text: Architecture decisions (adversarial debate produces stronger ADRs)
+// Related text: Cross-domain investigations (bottleneck analysis across systems)
+// Related text: Data-parallel work (inventory classification, bulk refactoring)
+doc_note("cct", "notes", "Use cases: multi-lens reviews, competing hypotheses, full-stack features, architecture debates, cross-domain investigations, data-parallel work").
+
+// Related text: Don't use for:
+// Related text: Sequential work with tight dependencies
+// Related text: Same-file edits (conflict risk)
+// Related text: Simple tasks (coordination overhead > benefit)
+// Related text: Learning/exploration (single agent with full context is better)
+// Related text: Budget constraints — Teams multiply token costs
+// Related text: Tight loops — Frequent back-and-forth better in single session
+doc_note("cct", "notes", "Anti-patterns: sequential work, same-file edits, simple tasks, learning/exploration, budget constraints, tight loops").
+
+// Related text: Rule of thumb: Teams multiply token cost 3-4x. Use only when parallelization benefit exceeds coordination overhead.
+// Related text: Agent teams multiply token usage 3-4x vs single session. Each teammate has its own context window.
+doc_note("cct", "notes", "Cost multiplier: 3-4x token usage vs single session; each teammate has own context window").
+
+// --- Quick Start -------------------------------------------------------------
+
+// Related text: Quick Start
+// Related text: 1. Enable Feature
+// Related text: 2. Validate Setup
+// Related text: 3. Pick Template
+// Related text: 4. Spawn Team
+doc_note("cct", "notes", "Quick start: 1. enable feature, 2. validate setup, 3. pick template, 4. spawn team").
+
+// Related text: Enable Feature
+// Related text: Environment variable:
+// Related text: Or settings file (~/.claude/settings.json):
+// Related text: Add to your shell profile (~/.zshrc, ~/.bashrc) to persist.
+// Related text: Option A: Environment Variable
+// Related text: Option B: Claude Settings File
+// Related text: Add to ~/.claude/settings.json:
+doc_note("cct", "notes", "Setup: set CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 via env var, ~/.claude/settings.json, or shell profile").
+
+// --- Templates ---------------------------------------------------------------
+
+// Related text: parallel-review.md
+// Related text: Multi-lens code review (security + performance + tests)
+// Related text: Parallel Review
+// Related text: Pattern: Spawn 3 reviewers (security, performance, tests) who work independently, then synthesize findings.
+// Related text: Speedup: ~3x faster than sequential review
+// Related text: findings-security.md → SQL injection risk in user-input.ts
+// Related text: findings-performance.md → N+1 query in posts endpoint
+// Related text: findings-tests.md → Missing edge case tests for pagination
+// Related text: Need multi-lens code review (security + performance + tests)
+doc_note("cct", "options", "Template: parallel-review - 3 reviewers (security/performance/tests), ~3x speedup, cost $12-18").
+
+// Related text: competing-hypotheses.md
+// Related text: Debug by testing competing theories
+// Related text: Competing Hypotheses
+// Related text: Pattern: Spawn 2-3 agents, each investigating a different hypothesis. They report findings, then debate.
+// Related text: Speedup: Identifies root cause faster than sequential investigation
+// Related text: Hypothesis A: Database connection pool exhausted
+// Related text: Hypothesis B: Memory leak in worker process
+// Related text: Hypothesis C: Network latency to external API
+// Related text: Debugging with multiple plausible theories
+doc_note("cct", "options", "Template: competing-hypotheses - 2-3 investigators test different theories, debate findings").
+
+// Related text: fullstack-feature.md
+// Related text: Frontend/backend/tests coordination
+// Related text: Full-Stack Feature
+// Related text: Pattern: Spawn frontend, backend, and test specialists with clear interface contracts.
+// Related text: Speedup: ~2-3x faster than sequential implementation
+// Related text: Frontend: React component + API integration
+// Related text: Backend: FastAPI endpoint + business logic
+// Related text: Tests: Integration + unit tests for both layers
+// Related text: Building frontend + backend + tests in parallel
+doc_note("cct", "options", "Template: fullstack-feature - frontend/backend/test specialists with interface contracts, ~2-3x speedup").
+
+// Related text: architecture-decision.md
+// Related text: ADR with adversarial debate
+// Related text: Architecture Decision
+// Related text: Pattern: Spawn 2 agents with opposing positions. They debate, then synthesize into ADR.
+// Related text: Outcome: Stronger decisions with explored alternatives
+// Related text: Agent A: Advocate for PostgreSQL (relational benefits)
+// Related text: Agent B: Advocate for MongoDB (flexibility benefits)
+// Related text: Output: ADR with trade-offs and recommendation
+// Related text: Making ADR with adversarial debate
+doc_note("cct", "options", "Template: architecture-decision - 2 adversarial advocates debate, synthesize into ADR").
+
+// Related text: bottleneck-analysis.md
+// Related text: Cross-domain performance investigation
+// Related text: Bottleneck Analysis
+// Related text: Pattern: Spawn domain experts (DB, network, app, frontend) to investigate in parallel.
+// Related text: Speedup: Faster identification across full stack
+// Related text: DB Analyst: Check slow queries, connection pool
+// Related text: Network Analyst: Check latency, packet loss
+// Related text: App Analyst: Check CPU/memory usage
+// Related text: Frontend Analyst: Check render performance, bundle size
+// Related text: Investigating performance across systems
+doc_note("cct", "options", "Template: bottleneck-analysis - 3-4 domain specialists (DB/network/app/frontend), cross-domain synthesis").
+
+// Related text: inventory-classification.md
+// Related text: Data-parallel classification/refactoring
+// Related text: Inventory Classification
+// Related text: Pattern: Divide items across N agents, each processes their subset independently.
+// Related text: Speedup: Linear (3 agents = ~3x faster)
+// Related text: Agent 1: Process files 1-100
+// Related text: Agent 2: Process files 101-200
+// Related text: Agent 3: Process files 201-300
+// Related text: Bulk refactoring/classification (data-parallel)
+doc_note("cct", "options", "Template: inventory-classification - N workers process independent subsets, linear speedup").
+
+// --- Core Principles ---------------------------------------------------------
+
+// Related text: Core Principles
+// Related text: Clear file boundaries - Each teammate owns different files/directories (prevents conflicts)
+// Related text: Use delegate mode - Lead coordinates, teammates implement (include in spawn prompt)
+// Related text: Size tasks appropriately - 5-6 self-contained tasks per teammate
+// Related text: Wait for completion - Don't let lead merge results while teammates are mid-task
+// Related text: Start with research - Spawn researchers before builders to establish shared understanding
+doc_note("cct", "notes", "Core principles: clear file boundaries, delegate mode, 5-6 tasks per teammate, wait for completion, start with research").
+
+// --- Cost Management ---------------------------------------------------------
+
+// Related text: Cost Management
+// Related text: Model mixing - Opus for lead (strategic), Sonnet for teammates (tactical) = ~40% savings
+// Related text: Minimize broadcasts - Direct messages only (broadcasts copy to all teammates)
+// Related text: Right-size teams - 3 teammates usually optimal; 6+ only for highly parallel work
+// Related text: Impact: ~40% cost reduction vs all-Opus team
+// Related text: Use Opus for lead (strategic decisions), Sonnet for teammates (tactical work).
+doc_note("cct", "notes", "Cost management: model mixing (Opus lead/Sonnet team ~40% savings), minimize broadcasts, right-size teams (3 optimal)").
+
+// Related text: Estimated Costs
+// Related text: 1 lead + 3 teammates, 30 min, Opus lead Sonnet team, $15-25
+// Related text: 1 lead + 3 teammates, 30 min, All Opus, $25-40
+// Related text: 1 lead + 6 teammates, 30 min, Opus lead Sonnet team, $25-40
+doc_note("cct", "notes", "Estimated costs: 1+3 Opus/Sonnet 30min=$15-25, All Opus=$25-40, 1+6 Opus/Sonnet=$25-40").
+
+// Related text: 3 teammates: Usually optimal (parallelism without excessive coordination)
+// Related text: 6 teammates: Only for highly parallelizable work
+// Related text: 1 teammate: Just use single session instead
+doc_note("cct", "notes", "Team sizing: 3 usually optimal, 6 for highly parallel, 1 = just use single session").
+
+// --- Troubleshooting ---------------------------------------------------------
+
+// Related text: Troubleshooting
+// Related text: Teammates not spawning?
+// Related text: Verify CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 is set
+// Related text: Restart Claude Code after setting env var
+// Related text: Check CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=true, restart Claude Code
+doc_note("cct", "troubleshooting", "Teammates not spawning: check env var, restart Claude Code").
+
+// Related text: File conflicts?
+// Related text: Define explicit file boundaries in spawn prompt (directory-level ownership)
+// Related text: Fix file boundaries in spawn prompt
+doc_note("cct", "troubleshooting", "File conflicts: define explicit file boundaries in spawn prompt").
+
+// Related text: Lead implementing instead of coordinating?
+// Related text: Add "Use delegate mode: coordinate but don't implement" to spawn prompt
+// Related text: Or press Shift+Tab to cycle into delegate mode
+// Related text: Add "Use delegate mode" to spawn prompt
+doc_note("cct", "troubleshooting", "Lead implementing instead of coordinating: add delegate mode to prompt or Shift+Tab").
+
+// Related text: High costs
+// Related text: Use model mixing, reduce team size, minimize broadcasts
+doc_note("cct", "troubleshooting", "High costs: use model mixing, reduce team size, minimize broadcasts").
+
+// --- Display Modes -----------------------------------------------------------
+
+// Related text: Display Modes
+// Related text: In-process (default) - All teammates in main terminal
+// Related text: Shift+Up/Down - Select teammate
+// Related text: Ctrl+T - Toggle task list
+// Related text: Escape - Interrupt teammate
+// Related text: Split-pane (requires tmux or iTerm2) - Each teammate gets own pane
+// Related text: Set teammateMode: "tmux" in ~/.claude/settings.json
+doc_note("cct", "options", "Display modes: in-process (default, Shift+Up/Down, Ctrl+T, Escape) or split-pane (tmux/iTerm2, teammateMode: tmux)").
+
+// --- Comparison --------------------------------------------------------------
+
+// Related text: Comparison
+// Related text: Comparison with Alternatives
+// Related text: Single session: Sequential work, exploration
+// Related text: Single Claude Code session: Sequential work, learning, Can't parallelize
+// Related text: Agent teams (this skill): Parallel independent tasks with coordination
+// Related text: Claude Code teams (this skill): Parallel independent tasks, Coordination overhead
+// Related text: OpenClaw subagents: Background work, long-running tasks, No shared state
+// Related text: Multiple terminals: Isolated tasks, No coordination
+doc_note("cct", "notes", "Comparison: single session for sequential, agent teams for parallel, OpenClaw subagents for background, multiple terminals for isolated").
+
+// --- Examples ----------------------------------------------------------------
+
+// Related text: examples/pr-review-example.md
+// Related text: PR Review
+// Related text: Step-by-step walkthrough of parallel PR review
+// Related text: Speedup: 3x faster than sequential review
+// Related text: Security reviewer checks auth + input validation
+// Related text: Performance reviewer profiles queries + rendering
+// Related text: Test reviewer assesses coverage + edge cases
+// Related text: Lead synthesizes findings into review comment
+doc_note("cct", "example_usage", "Example: PR review - parallel security/performance/test review, 3x speedup").
+
+// Related text: examples/bug-hunt-example.md
+// Related text: Bug Hunt
+// Related text: Competing hypotheses pattern for root cause analysis
+// Related text: Spawn 3 agents with different theories
+// Related text: Each investigates independently (logs, metrics, traces)
+// Related text: Report findings + confidence level
+// Related text: Debate and converge on root cause
+// Related text: Outcome: Faster diagnosis through parallel investigation
+doc_note("cct", "example_usage", "Example: Bug hunt - 3 agents investigate different theories, debate and converge on root cause").
+
+// Related text: examples/feature-build-example.md
+// Related text: Feature Build
+// Related text: Full-stack coordination for user authentication
+// Related text: Backend agent builds FastAPI endpoint + JWT logic
+// Related text: Frontend agent builds React login form + API integration
+// Related text: Test agent writes integration + unit tests
+// Related text: Lead reviews integration points, merges code
+// Related text: Speedup: 2-3x faster than sequential implementation
+doc_note("cct", "example_usage", "Example: Feature build - full-stack user auth with FastAPI/React/tests, 2-3x speedup").
+
+// --- References and metadata -------------------------------------------------
+
+// Related text: references/best-practices.md - When to use teams, task sizing, file boundaries
+// Related text: references/cost-management.md - Token optimization strategies
+// Related text: references/troubleshooting.md - Common issues and solutions
+// Related text: references/prompting-guide.md - How to craft effective prompts
+// Related text: See references/cost-management.md for detailed strategies.
+// Related text: See references/troubleshooting.md for full list.
+// Related text: See references/best-practices.md for detailed guidance.
+doc_note("cct", "notes", "Reference docs: best-practices, cost-management, troubleshooting, prompting-guide").
+
+// Related text: templates/ - 6 copy-paste ready spawn prompts with usage guidance
+// Related text: scripts/ - Automation helpers (validate, monitor, cleanup)
+// Related text: examples/ - Real-world walkthroughs (PR review, bug hunt, feature build)
+// Related text: hooks/ - TeammateIdle, TaskCompleted
+doc_note("cct", "notes", "Skill structure: templates/ (6 spawn prompts), scripts/ (validate/monitor/cleanup), examples/ (PR review/bug hunt/feature build), hooks/").
+
+// Related text: Repository: https://github.com/matthew-a-gordon/claude-code-teams
+// Related text: License: MIT
+// Related text: License: MIT License - see LICENSE for details.
+// Related text: repository: type: git, url: https://github.com/matthew-a-gordon/claude-code-teams
+doc_note("cct", "metadata", "Repository: github.com/matthew-a-gordon/claude-code-teams, License: MIT").
+
+// Related text: version: 1.0.0
+// Related text: author: Matthew Gordon
+// Related text: tags: agents, teams, claude-code, orchestration, coordination
+doc_note("cct", "metadata", "Author: Matthew Gordon, version 1.0.0, tags: agents/teams/claude-code/orchestration/coordination").
+
+// Related text: owner: matthew-a-gordon
+// Related text: slug: claude-code-teams
+// Related text: displayName: Claude Code Agent Teams
+// Related text: publishedAt: 1771267342264
+// Related text: commit: https://github.com/openclaw/skills/commit/04a14b1081c5bb3f7f78a8bc761261c52dabb794
+doc_note("cct", "metadata", "Owner: matthew-a-gordon, slug: claude-code-teams, displayName: Claude Code Agent Teams").
+
+// Related text: RESEARCH-SYNTHESIS.md
+// Related text: Design an OpenClaw skill for managing Claude Code agent teams
+// Related text: Gap Analysis
+// Related text: What Exists
+// Related text: coding-agent skill - Runs Claude Code/Codex via PTY
+// Related text: agent-team-orchestration (ClawHub) - General multi-agent coordination
+// Related text: agent-team-kit (ClawHub) - Heartbeat-driven self-managing teams
+// Related text: claude-code-supervisor (ClawHub) - Monitors Claude Code sessions
+// Related text: No skill that leverages Claude Code's native agent teams feature.
+// Related text: What's Missing
+// Related text: The Opportunity
+doc_note("cct", "metadata", "Research synthesis: gap analysis — no existing skill leverages native agent teams feature").
+
+// Related text: Core Capabilities Needed
+// Related text: Team Lifecycle Management
+// Related text: Create teams with proper config (display mode, permissions, model selection)
+// Related text: Spawn teammates with well-crafted prompts
+// Related text: Monitor progress via task list and teammate status
+// Related text: Shut down gracefully (teammates first, then cleanup)
+doc_note("cct", "notes", "Core capabilities: team lifecycle management, prompt engineering, task coordination, quality gates, cost management").
+
+// Related text: Prompt Engineering
+// Related text: Battle-tested templates for common scenarios
+doc_note("cct", "notes", "Prompt engineering: battle-tested templates for 6 common scenarios").
+
+// Related text: Task Coordination
+// Related text: Define clear boundaries (file ownership, directory scope)
+// Related text: Size tasks appropriately (5-6 per teammate)
+// Related text: Manage dependencies (task A blocks task B until complete)
+// Related text: Track status (pending → in progress → complete)
+doc_note("cct", "notes", "Task coordination: clear boundaries, 5-6 tasks per teammate, manage dependencies, track status").
+
+// Related text: Quality Gates
+// Related text: Require plan approval for risky changes
+// Related text: Hook integration (TeammateIdle, TaskCompleted)
+// Related text: Review protocols (builders review specs, reviewers check builds)
+doc_note("cct", "notes", "Quality gates: plan approval for risky changes, hook integration, cross-role review protocols").
+
+// Related text: Contributing
+// Related text: Found a useful pattern? Submit PR with:
+// Related text: Template or example
+// Related text: When to use + team structure
+// Related text: Spawn prompt + expected outcomes
+// Related text: Found a useful pattern? Contributions welcome!
+// Related text: Fork this repo
+// Related text: Add template to templates/ or example to examples/
+// Related text: Include: when to use, team structure, spawn prompt, expected outcomes
+// Related text: Submit PR with example output
+doc_note("cct", "notes", "Contributing: submit PR with template/example including when to use, team structure, spawn prompt, expected outcomes").
+
+// Related text: Credits
+// Related text: Built with insights from Claude Code documentation, ClaudeFast patterns, and OpenClaw community.
+// Related text: Claude Code official documentation
+// Related text: ClaudeFast best practices
+// Related text: OpenClaw community patterns
+doc_note("cct", "metadata", "Credits: Claude Code docs, ClaudeFast best practices, OpenClaw community patterns").
+
+// Related text: Install via ClawHub
+// Related text: clawhub install claude-code-teams
+doc_note("cct", "notes", "Installation: clawhub install claude-code-teams").
+
+// Related text: Why This Skill?
+// Related text: Claude Code's agent teams feature lets you spawn multiple AI agents that coordinate through a shared task list and mailbox.
+// Related text: But knowing when and how to use teams effectively is non-trivial.
+doc_note("cct", "notes", "Purpose: provide templates, automation, cost optimization, and best practices for native agent teams feature").
+
+// Related text: 6 templates for common patterns (code review, debugging, full-stack builds)
+// Related text: Automation scripts for validation, monitoring, and cleanup
+// Related text: Cost optimization guidance (model mixing, team sizing)
+// Related text: Real-world examples with step-by-step walkthroughs
+// Related text: Best practices from Claude Code docs + ClaudeFast patterns
+doc_note("cct", "notes", "Provides: 6 templates, automation scripts, cost optimization, real-world examples, best practices").
+
+// Related text: PTY-First Approach
+// Related text: Agent teams are interactive CLIs → always use pty:true
+// Related text: pty:true (lesson from coding-agent skill)
+doc_note("cct", "notes", "Design decision: PTY-first approach — agent teams are interactive CLIs").
+
+// Related text: Hooks for Automation
+// Related text: TeammateIdle → auto-assign follow-up
+// Related text: TaskCompleted → enforce quality gates (tests pass, review done)
+// Related text: hooks/TeammateIdle.sh
+// Related text: hooks/TaskCompleted.sh
+// Related text: Include example hooks for:
+doc_note("cct", "notes", "Hooks: TeammateIdle (auto-assign follow-up), TaskCompleted (enforce quality gates)").
+
+// Related text: Delegate Mode Default
+// Related text: Recommend starting with delegate mode to prevent lead from doing implementation work
+doc_note("cct", "notes", "Default: delegate mode recommended — lead coordinates, teammates implement").
+
+// --- Template details: timing and cost estimates ---
+
+// Related text: Parallel review: Sequential review: ~45-60 minutes, Parallel review: ~20-25 minutes
+// Related text: Cost Estimate: 1 Opus lead + 3 Sonnet reviewers, ~20 minutes, $12-18
+doc_note("cct", "notes", "Parallel review timing: sequential 45-60min vs parallel 20-25min, cost $12-18").
+
+// Related text: Competing hypotheses: Sequential investigation: ~60-90 minutes, Parallel investigation: ~25-35 minutes
+// Related text: Cost Estimate: 1 Opus lead + 3 Sonnet investigators, ~30 minutes, $18-25
+doc_note("cct", "notes", "Competing hypotheses timing: sequential 60-90min vs parallel 25-35min, cost $18-25").
+
+// Related text: Full-stack: Sequential implementation: ~90-120 minutes, Parallel implementation: ~35-45 minutes
+// Related text: Cost Estimate: 1 Opus lead + 3 Sonnet specialists, ~40 minutes, $20-30
+doc_note("cct", "notes", "Full-stack timing: sequential 90-120min vs parallel 35-45min, cost $20-30").
+
+// Related text: Architecture: Sequential research: ~60-90 minutes, Parallel debate: ~30-40 minutes
+// Related text: Cost Estimate: 1 Opus lead + 2 Sonnet advocates, ~35 minutes, $18-25
+doc_note("cct", "notes", "Architecture decision timing: sequential 60-90min vs parallel 30-40min, cost $18-25").
+
+// Related text: Bottleneck: Sequential investigation: ~90-120 minutes, Parallel investigation: ~30-40 minutes
+// Related text: Cost Estimate: 1 Opus lead + 4 Sonnet specialists, ~35 minutes, $22-30
+doc_note("cct", "notes", "Bottleneck analysis timing: sequential 90-120min vs parallel 30-40min, cost $22-30").
+
+// Related text: Inventory: Sequential processing: ~120 minutes, Parallel processing (3 workers): ~35 minutes
+// Related text: Speedup: 3-3.5x faster (near-linear scaling)
+// Related text: Cost Estimate: 1 Opus lead + 3 Sonnet workers, ~35 minutes, $20-28
+doc_note("cct", "notes", "Inventory classification timing: sequential 120min vs parallel 35min (3.4x speedup), cost $20-28").
+
+// --- Template success metrics and variations ---
+
+// Related text: Two-Reviewer Variant
+// Related text: If budget is tight, reduce to 2 reviewers
+// Related text: Three-Option Debate
+// Related text: Add a third advocate for a third option
+// Related text: Expert Panel
+// Related text: Instead of adversarial advocates, spawn 3 impartial experts
+// Related text: Three-Specialist Variant (Budget-Conscious)
+// Related text: Combine network + application into single analyst
+// Related text: Five-Specialist Deep Dive
+// Related text: Add: Caching Analyst
+// Related text: Two-Specialist Variant (Budget-Conscious)
+// Related text: Frontend engineer writes frontend + frontend tests
+// Related text: Four-Specialist Variant (Complex Features)
+// Related text: Add: Database Engineer
+// Related text: Two-Worker Variant (Budget-Conscious)
+// Related text: 300 items → 150 per worker
+// Related text: Six-Worker Variant (Urgent)
+// Related text: 300 items → 50 per worker
+// Related text: Heterogeneous Items Variant
+// Related text: Lead pre-classifies items into categories
+doc_note("cct", "options", "Template variants: budget-conscious 2-specialist, deep-dive 5+ specialist, heterogeneous items, expert panel, three-option debate").
+
+// Related text: Common Integration Issues
+// Related text: Request/response format mismatch
+// Related text: Symptom: Frontend sends userName but backend expects name
+// Related text: Merge conflicts
+// Related text: Symptom: Git conflicts when merging branches
+// Related text: Tests fail due to missing setup
+// Related text: Symptom: Integration tests fail because database or S3 mock not configured
+doc_note("cct", "troubleshooting", "Full-stack integration issues: request/response mismatch, merge conflicts, missing test setup").
+
+// Related text: Common Pitfalls
+// Related text: Uneven Distribution
+// Related text: Problem: Items 1-100 are simpler than items 201-300
+// Related text: Solution: Shuffle items before assigning
+// Related text: Inconsistent Criteria
+// Related text: Problem: Workers apply classification criteria differently
+// Related text: Solution: Provide 3-5 reference examples
+// Related text: Dependencies Between Items
+// Related text: Problem: File A imports File B, but different workers process them
+// Related text: Solution: Use different pattern (not inventory classification)
+doc_note("cct", "troubleshooting", "Inventory pitfalls: uneven distribution, inconsistent criteria, dependencies between items").
+
+// Related text: Success Metrics
+// Related text: All 3 reviewers complete within 25 minutes
+// Related text: All investigators complete within 35 minutes
+// Related text: All teammates complete within 45 minutes
+// Related text: All workers complete within similar time
+// Related text: All specialists complete within 40 minutes
+// Related text: Findings are actionable (file + line + recommendation)
+// Related text: No merge conflicts (reviewers only read, don't edit)
+// Related text: Integration tests pass on first run (or after minor fixes)
+// Related text: Total items processed matches manifest (no items missed)
+// Related text: Near-linear speedup (3 workers ≈ 3x faster)
+// Related text: Primary bottleneck clearly identified (with evidence)
+doc_note("cct", "notes", "Success metrics: teammates complete on time, actionable findings with file+line, no merge conflicts, near-linear speedup").
+
+// Related text: Follow-Up Actions
+// Related text: Address critical issues immediately
+// Related text: Create tickets for high-priority issues
+// Related text: Schedule follow-up for medium-priority items
+// Related text: After root cause identified:
+// Related text: Execute remediation plan (immediate fix)
+// Related text: Verify issue resolved
+// Related text: Create tickets for short-term and long-term improvements
+// Related text: Post-mortem to prevent recurrence
+// Related text: After feature complete:
+// Related text: Manual QA (edge cases not covered by tests)
+// Related text: Code review (security, performance, style)
+// Related text: Deploy to staging
+// Related text: After aggregation:
+// Related text: Review summary report with team
+// Related text: Create tickets for high-priority refactoring
+// Related text: Update coding standards (complexity budgets)
+// Related text: After remediation:
+// Related text: Implement quick wins (same day)
+// Related text: Verify improvement with load test
+// Related text: Schedule long-term improvements (next sprint)
+// Related text: Update monitoring alerts
+// Related text: After ADR complete:
+// Related text: Share ADR with team for feedback (1 week review period)
+// Related text: Incorporate feedback, update ADR if needed
+// Related text: Mark ADR as "Accepted" after approval
+// Related text: Schedule review date (add to calendar)
+doc_note("cct", "notes", "Follow-up pattern: address critical issues, create tickets for high-priority, schedule follow-up, post-mortem, deploy to staging").
+
+// Related text: Clear roles - Every agent has one primary role (overlap causes confusion)
+// Related text: Defined state transitions - Orchestrator owns state changes
+// Related text: Handoff protocols - What was done, where artifacts are, how to verify
+// Related text: Cross-role reviews - Builders review specs, reviewers check builds
+doc_note("cct", "notes", "From agent-team-orchestration: clear roles, defined state transitions, handoff protocols, cross-role reviews").
+
+// Related text: Give teammates enough context - Include task details in spawn prompt
+// Related text: Avoid file conflicts - Each teammate owns different files
+// Related text: Use delegate mode by default - Lead coordinates, teammates implement
+// Related text: Wait for teammates to finish - Don't let lead race ahead
+// Related text: Start with research/review - Build intuition before implementation
+doc_note("cct", "notes", "From Claude Code docs: give context, avoid conflicts, delegate mode, wait for completion, start with research").
+
+// Related text: Size tasks appropriately - Self-contained units with clear deliverables
+// Related text: Monitor and steer - Check progress, redirect off-track work
+// Related text: Battle-test prompts - Use proven patterns, not ad-hoc prompts
+// Related text: Enforce quality gates - Reviews prevent quality drift
+doc_note("cct", "notes", "From ClaudeFast: size tasks appropriately, monitor and steer, battle-test prompts, enforce quality gates").
+
+// Related text: openclaw: skill: true, emoji: 🎭, category: orchestration
+// Related text: keywords: openclaw, skill, claude-code, agent-teams, orchestration, coordination, multi-agent
+doc_note("cct", "metadata", "Package: category orchestration, keywords: openclaw/skill/claude-code/agent-teams/orchestration/coordination/multi-agent").
+
+// Related text: scripts: validate: ./scripts/validate-setup.sh, monitor: ./scripts/team-monitor.sh, cleanup: ./scripts/team-cleanup.sh
+// Related text: files: SKILL.md, README.md, templates/, scripts/, references/, examples/, hooks/
+doc_note("cct", "metadata", "npm scripts: validate, monitor, cleanup mapping to bash scripts; files: SKILL.md, README.md, templates, scripts, references, examples, hooks").
+
+// --- Best practices detailed ---
+
+// Related text: Clear File Boundaries
+// Related text: Bad: "Alice and Bob both work on user-service.ts"
+// Related text: Good: "Alice owns user-service.ts, Bob owns user-repository.ts"
+doc_note("cct", "notes", "Best practice: clear file boundaries - each teammate owns distinct files to prevent conflicts").
+
+// Related text: Use Delegate Mode
+// Related text: "You are the lead coordinator. Use delegate mode: assign tasks but don't implement yourself."
+doc_note("cct", "notes", "Best practice: use delegate mode - lead coordinates, assigns tasks, does not implement").
+
+// Related text: Size Tasks Appropriately
+// Related text: Too small: High coordination overhead
+// Related text: Just right: 5-6 self-contained tasks per teammate
+// Related text: Too large: Risk of context loss
+doc_note("cct", "notes", "Best practice: size tasks - too small has overhead, 5-6 just right, too large risks context loss").
+
+// Related text: Wait for Completion
+// Related text: "Wait for all teammates to finish before synthesizing results."
+doc_note("cct", "notes", "Best practice: wait for all teammates to finish before synthesizing results").
+
+// --- Research synthesis design decisions ---
+
+// Related text: Key Decisions
+// Related text: Template-Driven
+// Related text: Provide 6 proven templates, not generic "figure it out" guidance
+doc_note("cct", "notes", "Design decision: template-driven approach with 6 proven patterns vs generic guidance").
+
+// Related text: Cost-Conscious
+// Related text: Provide concrete guidance on: Model mixing, Broadcast vs direct message, Team sizing
+doc_note("cct", "notes", "Design decision: cost-conscious with concrete guidance on model mixing, broadcasts, team sizing").
+
+// Related text: Differentiation from Existing Skills
+// Related text: coding-agent: Run Claude Code as single session, No team coordination
+// Related text: agent-team-orchestration: Generic multi-agent patterns, Not Claude Code specific
+// Related text: agent-team-kit: Heartbeat-driven self-management, Not Claude Code specific
+// Related text: claude-code-supervisor: Monitor sessions for errors, Doesn't create/manage teams
+// Related text: claude-code-teams (ours): Claude Code native teams, Leverage built-in features
+doc_note("cct", "notes", "Differentiation: only skill leveraging Claude Code native teams vs generic multi-agent or single-session skills").
+
+// Related text: Success Criteria
+// Related text: Can spawn a team in <5 minutes using templates
+// Related text: Understands when teams add value vs overhead
+// Related text: Can troubleshoot common issues without docs
+// Related text: Knows how to optimize costs
+doc_note("cct", "notes", "Success criteria: spawn team in <5min, understand value vs overhead, troubleshoot without docs, optimize costs").
+
+// Related text: Estimated Effort
+// Related text: Phase 1 (MVP): 2-3 hours (SKILL.md + 6 templates + validation)
+// Related text: Phase 2 (Automation): 1-2 hours (hooks + monitoring scripts)
+// Related text: Phase 3 (Polish): 1-2 hours (examples + cost calc)
+// Related text: Phase 4 (Publication): 30 min (ClawHub publish)
+// Related text: Total: 4-7 hours
+doc_note("cct", "metadata", "Estimated effort: Phase 1 MVP 2-3hrs, Phase 2 automation 1-2hrs, Phase 3 polish 1-2hrs, Phase 4 publish 30min").
+
+// Related text: Recommendation
+// Related text: Spawn a sub-agent to create the initial structure + templates + docs
+doc_note("cct", "notes", "Recommendation: spawn sub-agent for initial structure, review/refine together").
+
+// --- Template detailed content anchors ---
+
+// Related text: Security Reviewer: Checks for vulnerabilities, auth issues, input validation
+// Related text: Performance Reviewer: Identifies bottlenecks, inefficient queries, scaling issues
+// Related text: Test Coverage Reviewer: Assesses test quality, missing edge cases, flaky tests
+// Related text: Authentication, authorization, input validation, SQL injection, XSS, CSRF, secrets management
+// Related text: Algorithmic complexity, database queries, caching, memory leaks, scaling issues
+// Related text: Test quality, coverage gaps, edge cases, flaky tests, integration vs unit balance
+doc_note("cct", "options", "Parallel review domains: security (auth/injection/XSS/CSRF), performance (algorithms/queries/caching), tests (coverage/edge cases/flaky)").
+
+// Related text: Database Analyst: Query performance, connection pools, indexes
+// Related text: Network Analyst: Latency, throughput, packet loss
+// Related text: Application Analyst: CPU, memory, algorithm efficiency
+// Related text: Frontend Analyst (optional): Render performance, bundle size, API calls
+doc_note("cct", "options", "Bottleneck analysis domains: DB (queries/pools/indexes), network (latency/throughput), app (CPU/memory/algorithms), frontend (render/bundle)").
+
+// Related text: Advocate A: Argues for Option A
+// Related text: Advocate B: Argues for Option B
+// Related text: Advocates work independently (no collaboration - they're adversaries)
+// Related text: Advocates must argue their position honestly (no straw man arguments)
+// Related text: Advocates should acknowledge trade-offs (not just list benefits)
+// Related text: Debate structure:
+// Related text: 1. Advocates present their positions (5 min each)
+// Related text: 2. Rebuttals (each advocate responds to the other's weaknesses)
+// Related text: 3. Q&A (I ask clarifying questions)
+// Related text: 4. Final statements (2 min each)
+doc_note("cct", "options", "Architecture debate structure: independent adversarial advocates, honest arguments, acknowledge trade-offs, structured debate with rebuttals").
+
+// Related text: Frontend Engineer: Builds UI components and API integration
+// Related text: Backend Engineer: Implements API endpoints and business logic
+// Related text: Test Engineer: Writes integration and unit tests for both layers
+// Related text: API contract is defined
+// Related text: Frontend reads API contract (doesn't modify it)
+// Related text: Backend implements API contract exactly as specified
+// Related text: Test engineer verifies contract is implemented correctly
+// Related text: Integration checkpoint
+doc_note("cct", "options", "Full-stack: contract-first approach, frontend/backend/test specialists, integration checkpoint after completion").
+
+// Related text: Worker 1, Worker 2, Worker 3
+// Related text: Items are divided in assignments.md
+// Related text: Workers operate independently (no communication between workers)
+// Related text: Each worker owns distinct items (no overlap)
+// Related text: Workers should NOT read other workers' results
+// Related text: Aggregate into single results file
+// Related text: Generate summary statistics
+// Related text: Verify no items missed (count should match manifest)
+doc_note("cct", "options", "Inventory: divide items via manifest/assignments, independent workers, no overlap, aggregate and verify count").
+
+// Related text: Red flags:
+// Related text: One advocate presents weak argument (debate is rigged)
+// Related text: ADR ignores trade-offs or negative consequences
+// Related text: Generic findings without file/line references
+// Related text: Lead synthesizing before teammates finish
+// Related text: Vague recommendations ("optimize database" without specifics)
+// Related text: All hypotheses rated "HIGH" confidence (suggests lack of evidence evaluation)
+// Related text: Teammates editing same files (boundary violation)
+// Related text: API contract changed after implementation started
+// Related text: One worker finishes in 10 min, another in 60 min (uneven distribution)
+// Related text: Missing items or duplicates
+doc_note("cct", "notes", "Red flags: rigged debates, ignored trade-offs, vague findings, premature synthesis, boundary violations, uneven distribution").
+
+// --- Parallel review template spawn prompt details ---
+
+// Related text: Target: [SPECIFY DIRECTORY OR FILES - e.g., ./src or ./pr-changes]
+// Related text: Security Reviewer
+// Related text: Name: security-reviewer
+// Related text: Focus: Authentication, authorization, input validation, SQL injection, XSS, CSRF, secrets management
+// Related text: Output: findings-security.md
+// Related text: Review authentication/authorization logic
+// Related text: Check input validation and sanitization
+// Related text: Identify potential injection vulnerabilities
+// Related text: Verify secrets are not hardcoded
+// Related text: Flag any security anti-patterns
+doc_note("cct", "options", "Parallel review security tasks: auth logic, input validation, injection vulns, hardcoded secrets, anti-patterns").
+
+// Related text: Performance Reviewer
+// Related text: Name: performance-reviewer
+// Related text: Focus: Algorithmic complexity, database queries, caching, memory leaks, scaling issues
+// Related text: Output: findings-performance.md
+// Related text: Profile algorithmic complexity (O(n²) → O(n log n) opportunities)
+// Related text: Identify N+1 queries or missing indexes
+// Related text: Check for caching opportunities
+// Related text: Flag memory leak risks (unclosed connections, large objects in memory)
+// Related text: Assess scaling implications (will this work at 10x load?)
+doc_note("cct", "options", "Parallel review performance tasks: algorithmic complexity, N+1 queries, caching, memory leaks, scaling").
+
+// Related text: Test Coverage Reviewer
+// Related text: Name: test-reviewer
+// Related text: Focus: Test quality, coverage gaps, edge cases, flaky tests, integration vs unit balance
+// Related text: Output: findings-tests.md
+// Related text: Assess test coverage for changed code
+// Related text: Identify missing edge case tests
+// Related text: Check for flaky test patterns (timing, non-determinism)
+// Related text: Verify integration tests cover critical paths
+// Related text: Flag untestable code (suggest refactoring for testability)
+doc_note("cct", "options", "Parallel review test tasks: coverage gaps, missing edge cases, flaky patterns, integration paths, testability").
+
+// Related text: Severity (Critical / High / Medium / Low)
+// Related text: File + line number
+// Related text: Recommendation
+// Related text: Example fix (if applicable)
+doc_note("cct", "options", "Review finding format: severity, file + line number, recommendation, example fix").
+
+// Related text: Executive summary (top 3 issues)
+// Related text: Findings by severity (Critical first)
+// Related text: Recommendations prioritized by impact
+doc_note("cct", "options", "Synthesis review format: executive summary, findings by severity, prioritized recommendations").
+
+// --- Competing hypotheses template spawn prompt details ---
+
+// Related text: Hypothesis A: Database Performance
+// Related text: Theory: Slow queries or connection pool exhaustion
+// Related text: Check slow query logs (queries >1s)
+// Related text: Monitor connection pool utilization
+// Related text: Review recent schema changes or missing indexes
+// Related text: Check for lock contention or deadlocks
+// Related text: Test query performance in isolation
+doc_note("cct", "options", "Competing hypotheses DB tasks: slow query logs, connection pool, schema changes, lock contention, isolated testing").
+
+// Related text: Hypothesis B: Application Logic
+// Related text: Theory: Inefficient algorithm or memory leak in new code
+// Related text: Profile CPU/memory usage during high latency
+// Related text: Review new search ranking algorithm for O(n²) patterns
+// Related text: Check for synchronous external API calls in request path
+// Related text: Test algorithm performance with production data volume
+// Related text: Look for caching misses or cache invalidation issues
+doc_note("cct", "options", "Competing hypotheses app tasks: CPU/memory profiling, O(n²) algorithms, sync API calls, caching issues").
+
+// Related text: Hypothesis C: Infrastructure/Network
+// Related text: Theory: Network latency, resource limits, or external dependency issue
+// Related text: Check network latency to database/external APIs
+// Related text: Monitor CPU/memory/disk I/O on application servers
+// Related text: Review AWS CloudWatch for throttling or limits
+// Related text: Test connectivity to external search index service
+// Related text: Check for DNS resolution delays
+doc_note("cct", "options", "Competing hypotheses infra tasks: network latency, resource limits, CloudWatch, connectivity, DNS").
+
+// Related text: Confidence level (High / Medium / Low that this is the root cause)
+// Related text: Evidence found (logs, metrics, traces)
+// Related text: Recommendation (if this hypothesis is correct, what's the fix?)
+// Related text: Tests performed
+doc_note("cct", "options", "Competing hypotheses report format: confidence level, evidence, recommendation, tests performed").
+
+// Related text: Facilitate debate: each investigator presents evidence
+// Related text: Root cause (based on strongest evidence)
+// Related text: Contributing factors (if multiple causes)
+// Related text: Remediation plan (immediate + long-term)
+// Related text: Confidence level in diagnosis
+// Related text: If no clear winner, recommend additional targeted investigation
+doc_note("cct", "options", "Competing hypotheses synthesis: debate, root cause, contributing factors, remediation plan, confidence level").
+
+// --- Bottleneck analysis template spawn prompt details ---
+
+// Related text: Database Analyst
+// Related text: Name: db-analyst
+// Related text: Focus: Database layer performance
+// Related text: Output: database-analysis.md
+// Related text: Check slow query log (queries >1s)
+// Related text: Analyze connection pool utilization
+// Related text: Review query execution plans (EXPLAIN ANALYZE)
+// Related text: Check for missing indexes
+// Related text: Identify lock contention or deadlocks
+// Related text: Test query performance in isolation
+doc_note("cct", "options", "Bottleneck DB analyst tasks: slow query log, connection pool, EXPLAIN ANALYZE, missing indexes, lock contention").
+
+// Related text: Network Analyst
+// Related text: Name: network-analyst
+// Related text: Focus: Network layer performance
+// Related text: Output: network-analysis.md
+// Related text: Measure API endpoint latency (server TTFB)
+// Related text: Check for packet loss or retransmissions
+// Related text: Analyze CDN performance (if applicable)
+// Related text: Review CloudWatch network metrics
+// Related text: Test connectivity from different regions
+// Related text: Identify any throttling or rate limiting
+doc_note("cct", "options", "Bottleneck network analyst tasks: TTFB, packet loss, CDN, CloudWatch, regional connectivity, throttling").
+
+// Related text: Application Analyst
+// Related text: Name: app-analyst
+// Related text: Focus: Application layer performance
+// Related text: Output: application-analysis.md
+// Related text: Profile CPU/memory usage during dashboard load
+// Related text: Analyze APM traces (identify slow operations)
+// Related text: Review new widget code (Feb 12 change)
+// Related text: Check for N+1 queries or inefficient loops
+// Related text: Identify synchronous operations blocking response
+// Related text: Test with widgets disabled (isolate issue)
+doc_note("cct", "options", "Bottleneck app analyst tasks: CPU/memory profiling, APM traces, code review, N+1 queries, sync blocking").
+
+// Related text: Frontend Analyst
+// Related text: Name: frontend-analyst
+// Related text: Focus: Frontend layer performance
+// Related text: Output: frontend-analysis.md
+// Related text: Run Lighthouse audit (performance score)
+// Related text: Check bundle size (before/after Feb 12)
+// Related text: Profile render performance (React DevTools)
+// Related text: Identify unnecessary re-renders
+// Related text: Measure API call waterfall (sequential vs parallel)
+// Related text: Test with network throttling (3G simulation)
+doc_note("cct", "options", "Bottleneck frontend analyst tasks: Lighthouse audit, bundle size, React DevTools, re-renders, API waterfall, throttling").
+
+// Related text: Findings (what's slow, by how much)
+// Related text: Root cause hypothesis (if identifiable)
+// Related text: Recommendation (how to fix)
+// Related text: Confidence level (High/Medium/Low)
+doc_note("cct", "options", "Bottleneck report format: findings with metrics, root cause hypothesis, recommendation, confidence level").
+
+// Related text: Identify primary bottleneck (which layer is the main culprit?)
+// Related text: Identify secondary bottlenecks (contributing factors)
+// Related text: Root cause(s) prioritized by impact
+// Related text: Quick wins (can fix in <1 day)
+// Related text: Long-term improvements (architectural changes)
+// Related text: Expected performance improvement for each fix
+doc_note("cct", "options", "Bottleneck synthesis: primary/secondary bottlenecks, prioritized root causes, quick wins, long-term improvements, expected impact").
+
+// --- Architecture decision template details ---
+
+// Related text: Decision has long-term implications (hard to reverse)
+// Related text: Trade-offs are complex (no obvious "right" answer)
+// Related text: Want to avoid groupthink or confirmation bias
+// Related text: Creating Architecture Decision Record (ADR)
+doc_note("cct", "options", "Architecture decision use cases: long-term implications, complex trade-offs, avoid groupthink, creating ADR").
+
+// Related text: proposal-option-A.md
+// Related text: proposal-option-B.md
+// Related text: debate-transcript.md
+// Related text: adr-NNN-[decision-name].md
+doc_note("cct", "options", "Architecture output files: proposal-option-A.md, proposal-option-B.md, debate-transcript.md, final ADR").
+
+// Related text: Research strengths of PostgreSQL for this use case
+// Related text: Address each decision criterion from PostgreSQL perspective
+// Related text: Identify weaknesses of MongoDB
+// Related text: Provide concrete examples or case studies
+// Related text: Recommend PostgreSQL with evidence
+doc_note("cct", "options", "Architecture advocate tasks: research strengths, address criteria, identify opponent weaknesses, examples, evidence-based recommendation").
+
+// Related text: After debate:
+// Related text: I synthesize into ADR following standard format:
+// Related text: Title
+// Related text: Status (proposed)
+// Related text: Context
+// Related text: Decision
+// Related text: Consequences (positive and negative)
+// Related text: Alternatives considered
+doc_note("cct", "options", "ADR standard format: title, status, context, decision, consequences (positive/negative), alternatives considered").

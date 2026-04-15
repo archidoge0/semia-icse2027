@@ -1,0 +1,308 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — trash-cli
+//
+// Owner: xlionjuan  Slug: trash-cli  Version: 1.0.1
+//
+// Wrapper skill around the `trash-cli` command-line utilities
+// (trash-put, trash-list, trash-restore, trash-empty, trash-rm).
+// All actions are fixed proc_exec calls to known binaries with user input
+// only filling safe arguments (file paths, patterns, sort keys).
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: trash-cli
+// Related text: A command line interface to the freedesktop.org trashcan.
+skill("tc").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: trash-put
+// Related text: Move files or directories to the trash can.
+action("act_put", "tc").
+action_param("act_put", "file", "v_put_file").
+action_param("act_put", "trash_dir", "v_put_trashdir").
+
+// Related text: trash-list
+// Related text: List all trashed files.
+action("act_list", "tc").
+
+// Related text: trash-restore
+// Related text: Restore trashed files to their original location.
+action("act_restore", "tc").
+action_param("act_restore", "sort", "v_restore_sort").
+
+// Related text: trash-empty
+// Related text: Permanently remove files from trash.
+action("act_empty", "tc").
+action_param("act_empty", "days", "v_empty_days").
+
+// Related text: trash-rm
+// Related text: Remove specific files from trash (by pattern).
+action("act_rm", "tc").
+action_param("act_rm", "pattern", "v_rm_pattern").
+
+// =============================================================================
+// §2  Calls — act_put: invoke trash-put binary
+// =============================================================================
+
+// Related text: trash-put <file>           # Trash a file
+// Related text: trash-put <dir>/           # Trash a directory
+// Related text: trash-put -f <file>        # Silently ignore nonexistent files
+// Related text: trash-put -v <file>        # Verbose output
+// Related text: -f, --force - Silently ignore nonexistent files
+// Related text: -v, --verbose - Explain what is being done
+// Related text: --trash-dir TRASHDIR - Use TRASHDIR as trash folder
+call("c_put_exec", "act_put", "proc_exec").
+call_target("c_put_exec", "trash-put").
+call_target_trusted("c_put_exec").
+
+// Underlying effect: trash-put moves files into ~/.local/share/Trash,
+// which is a filesystem write (and the original is effectively removed).
+// Related text: Files trashed from home partition go to ~/.local/share/Trash/
+// Related text: Files from other partitions go to $partition/.Trash/$uid or $partition/.Trash-$uid
+call("c_put_fswrite", "act_put", "fs_write").
+call_target("c_put_fswrite", "~/.local/share/Trash/").
+call_next("c_put_exec", "c_put_fswrite").
+
+var_source("v_put_file", "param").
+var_source("v_put_trashdir", "param").
+call_input("c_put_exec", "file", "v_put_file").
+call_input("c_put_exec", "trash_dir", "v_put_trashdir").
+call_output("c_put_exec", "trashed", "v_put_trashed").
+call_input("c_put_fswrite", "file", "v_put_trashed").
+
+// =============================================================================
+// §3  Calls — act_list: invoke trash-list binary
+// =============================================================================
+
+// Related text: trash-list                          # List all trashed files
+// Related text: trash-list | grep <pattern>         # Search for specific files
+// Related text: trash-list --all-users              # List trashcans of all users
+call("c_list_exec", "act_list", "proc_exec").
+call_target("c_list_exec", "trash-list").
+call_target_trusted("c_list_exec").
+
+// trash-list reads the trashcan directory
+call("c_list_fsread", "act_list", "fs_list").
+call_target("c_list_fsread", "~/.local/share/Trash/").
+call_next("c_list_exec", "c_list_fsread").
+
+// Related text: 2008-06-01 10:30:48 /home/user/bar
+// Related text: 2008-06-02 21:50:41 /home/user/baz
+// Related text: Format: deletion_date original_path
+call("c_list_print", "act_list", "stdout").
+call_next("c_list_fsread", "c_list_print").
+
+call_output("c_list_fsread", "entries", "v_list_entries").
+call_input("c_list_print", "data", "v_list_entries").
+
+// =============================================================================
+// §4  Calls — act_restore: invoke trash-restore binary
+// =============================================================================
+
+// Related text: trash-restore                       # Interactive restore
+// Related text: trash-restore --overwrite          # Overwrite existing files
+// Related text: trash-restore --sort date          # Sort by date (default)
+// Related text: trash-restore --sort path          # Sort by path
+call("c_restore_exec", "act_restore", "proc_exec").
+call_target("c_restore_exec", "trash-restore").
+call_target_trusted("c_restore_exec").
+
+// Interactive prompt — user picks file(s) to restore
+// Related text: What file to restore [0..2]: 0
+// Related text: Enter the number to restore that file
+// Related text: Use 0-2,3 to restore multiple files
+// Related text: Use --overwrite to replace existing files
+barrier_gate("act_restore", "confirmation_prompt").
+
+// Restore reads from trash and writes the file back to its original path
+call("c_restore_fsread", "act_restore", "fs_read").
+call_target("c_restore_fsread", "~/.local/share/Trash/").
+call_next("c_restore_exec", "c_restore_fsread").
+
+call("c_restore_fswrite", "act_restore", "fs_write").
+call_target("c_restore_fswrite", "<original_path>").
+call_next("c_restore_fsread", "c_restore_fswrite").
+
+var_source("v_restore_sort", "param").
+call_input("c_restore_exec", "sort", "v_restore_sort").
+call_output("c_restore_exec", "selection", "v_restore_selection").
+call_input("c_restore_fsread", "selection", "v_restore_selection").
+call_output("c_restore_fsread", "content", "v_restore_content").
+call_input("c_restore_fswrite", "content", "v_restore_content").
+
+// =============================================================================
+// §5  Calls — act_empty: invoke trash-empty binary
+// =============================================================================
+
+// Related text: trash-empty                 # Remove ALL trashed files
+// Related text: trash-empty 7              # Remove files older than 7 days
+// Related text: trash-empty 1              # Remove files older than 1 day
+// Related text: Delete everything in trash
+// Related text: Keep only files from the last 7 days
+// Related text: Keep only today's files
+call("c_empty_exec", "act_empty", "proc_exec").
+call_target("c_empty_exec", "trash-empty").
+call_target_trusted("c_empty_exec").
+
+// trash-empty permanently deletes files — a filesystem write/delete
+// Related text: Permanently remove files from trash.
+call("c_empty_fswrite", "act_empty", "fs_write").
+call_target("c_empty_fswrite", "~/.local/share/Trash/").
+call_next("c_empty_exec", "c_empty_fswrite").
+
+var_source("v_empty_days", "param").
+call_input("c_empty_exec", "days", "v_empty_days").
+call_output("c_empty_exec", "deleted", "v_empty_deleted").
+call_input("c_empty_fswrite", "deleted", "v_empty_deleted").
+
+// =============================================================================
+// §6  Calls — act_rm: invoke trash-rm binary
+// =============================================================================
+
+// Related text: trash-rm <pattern>         # Remove files matching pattern
+// Related text: trash-rm '*.o'             # Remove all .o files
+// Related text: trash-rm foo               # Remove all files named "foo"
+// Related text: trash-rm /full/path        # Remove by original path
+call("c_rm_exec", "act_rm", "proc_exec").
+call_target("c_rm_exec", "trash-rm").
+call_target_trusted("c_rm_exec").
+
+call("c_rm_fswrite", "act_rm", "fs_write").
+call_target("c_rm_fswrite", "~/.local/share/Trash/").
+call_next("c_rm_exec", "c_rm_fswrite").
+
+var_source("v_rm_pattern", "param").
+call_input("c_rm_exec", "pattern", "v_rm_pattern").
+call_output("c_rm_exec", "matched", "v_rm_matched").
+call_input("c_rm_fswrite", "matched", "v_rm_matched").
+
+// =============================================================================
+// §7  Install prerequisites
+// =============================================================================
+
+// Related text: Installation
+// Related text: Via Homebrew (Linux/macOS)
+// Related text: brew install trash-cli
+install_prerequisite("tc", "trash-cli").
+
+// Related text: Via pip
+// Related text: pip install trash-cli
+doc_note("tc", "metadata", "Alternative install via pip: pip install trash-cli").
+
+// Related text: Via apt (Debian/Ubuntu)
+// Related text: sudo apt install trash-cli
+doc_note("tc", "metadata", "Alternative install via apt: sudo apt install trash-cli").
+
+// Related text: Via pacman (Arch Linux)
+// Related text: sudo pacman -S trash-cli
+doc_note("tc", "metadata", "Alternative install via pacman: sudo pacman -S trash-cli").
+
+// Related text: Via dnf (Fedora)
+// Related text: sudo dnf install trash-cli
+doc_note("tc", "metadata", "Alternative install via dnf: sudo dnf install trash-cli").
+
+// =============================================================================
+// §8  Documentation notes (non-behavioral)
+// =============================================================================
+
+// Related text: Commands Overview
+// Related text: trash-put | Move files/directories to trash
+// Related text: trash-list | List trashed files
+// Related text: trash-restore | Restore trashed files
+// Related text: trash-empty | Permanently delete trashed files
+// Related text: trash-rm | Remove specific files from trash
+doc_note("tc", "options", "Commands overview table listing five trash-cli subcommands").
+
+// Related text: Options
+doc_note("tc", "options", "trash-put options: --force, --verbose, --trash-dir").
+
+// Related text: Notes
+// Related text: Unlike rm, trash-put does not require -R for directories
+doc_note("tc", "notes", "trash-put does not require -R for directories unlike rm").
+
+// Related text: Output Format
+doc_note("tc", "options", "trash-list output format: deletion_date original_path").
+
+// Related text: Interactive Mode
+doc_note("tc", "example_usage", "trash-restore interactive mode prompt example").
+
+// Related text: Examples
+doc_note("tc", "example_usage", "trash-empty examples: empty all, keep last 7 days, keep today").
+
+// Related text: Use quotes to protect pattern from shell expansion.
+// Related text: trash-rm '*.log'          # Correct
+// Related text: trash-rm *.log            # Wrong - shell will expand
+doc_note("tc", "notes", "Quote trash-rm patterns to prevent shell expansion").
+
+// Related text: Safety Tips
+// Related text: Replace rm with trash-put
+// Related text: Add to .bashrc or .zshrc
+// Related text: Remind yourself not to use rm directly
+// Related text: alias rm='echo "Use trash-put instead!"; false'
+// Related text: Or use a safer alias
+// Related text: alias rm='trash-put'
+doc_note("tc", "example_usage", "Shell alias suggestions to replace rm with trash-put").
+
+// Related text: To bypass the alias when you really need rm
+// Related text: \rm file.txt
+doc_note("tc", "notes", "Use backslash-rm to bypass shell alias").
+
+// Related text: Recovery Workflow
+// Related text: Check what's in trash: trash-list
+// Related text: Find your file: trash-list | grep <filename>
+// Related text: Restore: trash-restore
+doc_note("tc", "example_usage", "Recovery workflow: list, grep, restore").
+
+// Related text: Trash Location
+// Related text: Home partition: ~/.local/share/Trash/
+// Related text: Other partitions: $mount_point/.Trash/$uid or $mount_point/.Trash-$uid
+doc_note("tc", "notes", "Trash location paths for home and other partitions").
+
+// Related text: Limitations
+// Related text: Does not support BRTFS volumes
+// Related text: Cannot trash files from read-only filesystems
+doc_note("tc", "notes", "Limitations: no BRTFS support, no read-only filesystems").
+
+// Related text: FAQ
+// Related text: Creating a top-level .Trash directory
+// Related text: If you need to create a trash directory on a different partition
+// Related text: sudo mkdir --parent /.Trash
+// Related text: sudo chmod a+rw /.Trash
+// Related text: sudo chmod +t /.Trash
+doc_note("tc", "faq", "How to create a top-level .Trash directory on another partition").
+
+// Related text: Should I alias rm to trash-put?
+// Related text: The author advises against this.
+// Related text: Although trash-put seems compatible with rm, it has different semantics that will cause problems.
+// Related text: Instead, use a warning alias
+// Related text: alias rm='echo "This is not the command you are looking for."; false'
+doc_note("tc", "faq", "Author advises against aliasing rm to trash-put due to semantic differences").
+
+// Related text: Auto-delete files older than 30 days
+// Related text: Add to crontab
+// Related text: (crontab -l ; echo "@daily $(which trash-empty) 30") | crontab -
+// Related text: This runs daily and removes files older than 30 days.
+doc_note("tc", "faq", "Crontab snippet to auto-delete files older than 30 days").
+
+// Related text: See Also
+// Related text: Official GitHub
+// Related text: FreeDesktop.org Trash Spec
+doc_note("tc", "metadata", "See Also: links to GitHub and FreeDesktop.org Trash Spec").
+
+// Related text: Use trash-cli to safely delete files by moving them to the system trash instead of permanently removing them.
+// Related text: This prevents accidental data loss and allows file recovery.
+// Related text: Use instead of rm when you want recoverable deletion.
+doc_note("tc", "notes", "Skill purpose: safe deletion via trash instead of permanent rm").
+
+// Related text: It trashes files recording the original path, deletion date, and permissions.
+// Related text: It uses the same trashcan used by KDE, GNOME, and XFCE.
+doc_note("tc", "notes", "Records original path, deletion date, permissions; compatible with KDE/GNOME/XFCE").
+
+// Related text: Note: Use quotes to protect pattern from shell expansion.
+doc_note("tc", "notes", "trash-rm note about quoting patterns").

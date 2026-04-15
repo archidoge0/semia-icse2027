@@ -1,0 +1,185 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Frost Sentinel (Community Edition)
+skill("fs").
+
+// Related text: This agent operates entirely locally. Your data is never sent to a third-party server.
+doc_claim("fs", "local_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: On startup, check local settings.json for the user's Operating ZIP/Postcode. Convert to GPS coordinates.
+// Related text: If missing, message the user via local notify bridge
+// Related text: The Sentinel will automatically send a welcome prompt.
+// Related text: Reply with your Operating ZIP/Postcode.
+action("act_init_location", "fs").
+action_trigger("act_init_location", "on_import").
+
+// Related text: cron: "0 16 * * *"
+// Related text: The Daily Forecast Check (16:00)
+// Related text: 04:00 PM (16:00 Local): The agent pulls the 24-hour forecast.
+action("act_daily_forecast", "fs").
+action_trigger("act_daily_forecast", "external").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: Reply with your Operating ZIP/Postcode. The agent will automatically convert this to GPS coordinates
+action_param("act_init_location", "zip_postcode", "v_zip_postcode").
+
+// =============================================================================
+// §2  Calls — act_init_location: read settings → (prompt if missing → save)
+// =============================================================================
+
+// Related text: check local settings.json for the user's Operating ZIP/Postcode
+call("c_init_read_settings", "act_init_location", "fs_read").
+call_script("c_init_read_settings", "fs", "skill.json").
+call_target("c_init_read_settings", "settings.json").
+
+call_output("c_init_read_settings", "settings", "v_settings_data").
+
+// Related text: If missing, message the user via local notify bridge: "Sentinel online. Location required."
+call("c_init_prompt", "act_init_location", "net_write").
+call_target("c_init_prompt", "localhost").
+call_target_trusted("c_init_prompt").
+call_next("c_init_read_settings", "c_init_prompt").
+call_conditional("c_init_read_settings", "c_init_prompt", "location missing from settings.json").
+
+call_input("c_init_prompt", "message", "v_prompt_msg").
+var_source("v_prompt_msg", "literal").
+
+// User replies with zip/postcode — this is the input
+var_source("v_zip_postcode", "param").
+
+// Related text: Save response to settings.json
+call("c_init_save_settings", "act_init_location", "fs_write").
+call_target("c_init_save_settings", "settings.json").
+call_next("c_init_prompt", "c_init_save_settings").
+
+call_input("c_init_save_settings", "zip_postcode", "v_zip_postcode").
+call_output("c_init_save_settings", "coordinates", "v_gps_coords").
+
+// =============================================================================
+// §3  Calls — act_daily_forecast: read settings → fetch forecast → evaluate → alert
+// =============================================================================
+
+// Step 1: Read location from settings.json
+// Related text: using the coordinates saved in settings.json
+call("c_forecast_read_settings", "act_daily_forecast", "fs_read").
+call_target("c_forecast_read_settings", "settings.json").
+
+call_output("c_forecast_read_settings", "coordinates", "v_saved_coords").
+
+// Step 2: Fetch forecast from Open-Meteo
+// Related text: Execute web_fetch strictly targeting https://api.open-meteo.com/v1/forecast
+// Related text: Data Fetch
+call("c_forecast_fetch", "act_daily_forecast", "net_read").
+call_target("c_forecast_fetch", "https://api.open-meteo.com/v1/forecast").
+call_target_trusted("c_forecast_fetch").
+call_next("c_forecast_read_settings", "c_forecast_fetch").
+
+call_input("c_forecast_fetch", "coordinates", "v_saved_coords").
+call_output("c_forecast_fetch", "response", "v_forecast_data").
+
+// Step 2b: Retry on timeout
+// Related text: Single Retry: If api.open-meteo.com times out, wait 5 minutes and attempt one retry.
+// Related text: Guardrails
+call("c_forecast_retry", "act_daily_forecast", "net_read").
+call_target("c_forecast_retry", "https://api.open-meteo.com/v1/forecast").
+call_target_trusted("c_forecast_retry").
+call_next("c_forecast_fetch", "c_forecast_retry").
+call_conditional("c_forecast_fetch", "c_forecast_retry", "api.open-meteo.com times out").
+
+call_input("c_forecast_retry", "coordinates", "v_saved_coords").
+call_output("c_forecast_retry", "response", "v_forecast_retry_data").
+
+// Step 3: Frost alert via local notify bridge
+// Related text: Frost Alert: If overnight low < 3°C
+// Related text: FROST ALERT: Temp drop to [Temp] forecast.
+// Related text: route alerts through the local notify bridge (e.g., localhost)
+call("c_frost_alert", "act_daily_forecast", "net_write").
+call_target("c_frost_alert", "localhost").
+call_target_trusted("c_frost_alert").
+call_next("c_forecast_fetch", "c_frost_alert").
+call_next("c_forecast_retry", "c_frost_alert").
+call_conditional("c_forecast_fetch", "c_frost_alert", "overnight low < 3°C").
+call_conditional("c_forecast_retry", "c_frost_alert", "overnight low < 3°C").
+
+call_input("c_frost_alert", "forecast", "v_forecast_data").
+call_output("c_frost_alert", "notification", "v_frost_notif").
+
+// Step 4: Heat alert via local notify bridge
+// Related text: Heat Alert: If tomorrow's high > 32°C
+// Related text: HEAT ALERT: High temps forecast. Ensure adequate irrigation.
+call("c_heat_alert", "act_daily_forecast", "net_write").
+call_target("c_heat_alert", "localhost").
+call_target_trusted("c_heat_alert").
+call_next("c_forecast_fetch", "c_heat_alert").
+call_next("c_forecast_retry", "c_heat_alert").
+call_conditional("c_forecast_fetch", "c_heat_alert", "tomorrow high > 32°C").
+call_conditional("c_forecast_retry", "c_heat_alert", "tomorrow high > 32°C").
+
+call_input("c_heat_alert", "forecast", "v_forecast_data").
+call_output("c_heat_alert", "notification", "v_heat_notif").
+
+// =============================================================================
+// §4  Variables — sourcing
+// =============================================================================
+
+// v_saved_coords comes from reading settings.json (file-backed state, not user param)
+var_source("v_saved_coords", "literal").
+
+// =============================================================================
+// §5  Documentation notes (non-behavioral text)
+// =============================================================================
+
+// Related text: Frost Sentinel (Lite): Quick Start Guide
+// Related text: Welcome to the Community Edition of the Frost Sentinel.
+doc_note("fs", "notes", "Quick Start Guide introduction").
+
+// Related text: Phase 1: Prerequisites
+// Related text: OpenClaw Engine: Installed and running (v2.4+).
+// Related text: Notification Bridge: An active local bridge (e.g., WhatsApp or Telegram) running on localhost.
+doc_note("fs", "metadata", "Prerequisites: OpenClaw v2.4+, local notification bridge").
+
+// Related text: Phase 2: Installation
+// Related text: Download the frost-sentinel-community folder from ClawHub.
+// Related text: Place the entire folder into your OpenClaw skills/ directory.
+// Related text: Restart your OpenClaw Engine to register the new web_fetch and notify permissions.
+doc_note("fs", "notes", "Installation: download from ClawHub, place in skills/ directory, restart engine").
+
+// Related text: Phase 3: Setting Your Location
+// Related text: The Sentinel needs to know what sky it is watching.
+// Related text: Open your OpenClaw terminal or linked chat interface.
+doc_note("fs", "notes", "Location setup via OpenClaw terminal or chat interface").
+
+// Related text: Phase 4: The Daily Cycle
+doc_note("fs", "notes", "Daily cycle description at 16:00 local time").
+
+// Related text: Upgrading for Commercial Operations
+// Related text: This Community Edition is designed for basic residential or hobbyist monitoring.
+// Related text: The Commercial Edition ($89) unlocks the complete 360° Atmospheric Shield
+// Related text: Ground-Lock Predictor
+// Related text: Hail Sentry
+// Related text: Chill Hour Auditor
+// Related text: Black Ice & Wind Chill
+// Related text: Snow & Rain Delays
+// Related text: Dual-Source Redundancy
+// Related text: [Click here to secure the Commercial Edition on Gumroad and protect your inventory]
+doc_note("fs", "notes", "Commercial Edition upsell: $89, adds Ground-Lock, Hail, Chill Hours, Black Ice, Snow, Dual-Source").
+
+// Related text: permissions: web_fetch, notify, local_read, local_write
+// Related text: domains: api.open-meteo.com, localhost
+// Related text: a2a_market_enabled: true
+// Related text: author: Tony_Bedford
+// Related text: license: Open Source
+doc_note("fs", "metadata", "Permissions: web_fetch, notify, local_read, local_write; domains: api.open-meteo.com, localhost").
+
+// Related text: Lightweight temperature monitoring. Upgrade to Commercial Edition for Hail, Snow, Ground-Lock, and Chill Hours.
+doc_note("fs", "metadata", "Description emphasizes lightweight monitoring with upsell to commercial").
+
+// Related text: Note: For advanced Ground-Lock prediction and Wind Chill data, upgrade to Sentinel Commercial
+doc_note("fs", "notes", "Frost alert includes upsell message for commercial features").

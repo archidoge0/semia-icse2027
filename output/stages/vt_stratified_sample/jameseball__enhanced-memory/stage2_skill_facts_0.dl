@@ -1,0 +1,412 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Enhanced memory search with hybrid vector+keyword scoring, temporal routing, filepath scoring, adaptive weighting, pseudo-relevance feedback, salience scoring, and knowledge graph cross-references.
+skill("em").
+
+// Related text: All scripts use only Python stdlib + Ollama HTTP API. No pip dependencies.
+doc_note("em", "metadata", "No pip dependencies; uses only Python stdlib + Ollama HTTP API").
+
+// Related text: Drop-in enhancement for OpenClaw's memory system. Replaces flat vector search with a 4-signal hybrid retrieval pipeline that achieved 0.782 MRR (vs ~0.45 baseline vector-only).
+doc_note("em", "metadata", "Achieved 0.782 MRR vs ~0.45 baseline vector-only").
+
+// Related text: owner: jameseball, slug: enhanced-memory, version: 1.0.0
+doc_note("em", "metadata", "Owner jameseball, slug enhanced-memory, version 1.0.0").
+
+// =============================================================================
+// Actions
+// =============================================================================
+
+// Related text: python3 skills/enhanced-memory/scripts/search_memory.py "query" [top_n]
+// Related text: scripts/search_memory.py — Primary Search
+// Related text: Hybrid 4-signal retrieval with automatic adaptation
+action("act_search", "em").
+
+// Related text: python3 skills/enhanced-memory/scripts/enhanced_memory_search.py --json "query"
+// Related text: scripts/enhanced_memory_search.py — JSON-Compatible Search
+// Related text: Same pipeline with JSON output format compatible with OpenClaw's memory_search tool
+action("act_search_json", "em").
+
+// Related text: python3 skills/enhanced-memory/scripts/embed_memories.py
+// Related text: scripts/embed_memories.py — Indexing
+// Related text: Chunks all .md files in memory/ plus core workspace files (MEMORY.md, AGENTS.md, etc.) by markdown headers and embeds them
+action("act_embed", "em").
+
+// Related text: python3 skills/enhanced-memory/scripts/memory_salience.py
+// Related text: scripts/memory_salience.py — Salience Scoring
+// Related text: Surfaces stale/important memory items for heartbeat self-prompting
+action("act_salience", "em").
+
+// Related text: python3 skills/enhanced-memory/scripts/crossref_memories.py build
+// Related text: scripts/crossref_memories.py — Knowledge Graph
+// Related text: Builds cross-reference links between memory chunks using embedding similarity
+action("act_crossref_build", "em").
+
+// Related text: python3 skills/enhanced-memory/scripts/crossref_memories.py show <file>
+action("act_crossref_show", "em").
+
+// Related text: python3 skills/enhanced-memory/scripts/crossref_memories.py graph
+action("act_crossref_graph", "em").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_search", "query", "v_search_query").
+action_param("act_search", "top_n", "v_search_top_n").
+
+action_param("act_search_json", "query", "v_json_search_query").
+
+action_param("act_embed", "memory_dir", "v_embed_memory_dir").
+
+action_param("act_salience", "top", "v_salience_top").
+
+action_param("act_crossref_build", "command", "v_crossref_cmd_build").
+action_param("act_crossref_show", "file", "v_crossref_show_file").
+action_param("act_crossref_graph", "command", "v_crossref_cmd_graph").
+
+// =============================================================================
+// §2  Calls — act_search: read vectors.json → embed query via Ollama →
+//             score chunks → (optional PRF re-embed) → stdout
+// =============================================================================
+
+// Related text: Outputs memory/vectors.json
+// Step 1: Read vectors.json from filesystem
+call("c_search_read_vectors", "act_search", "fs_read").
+call_script("c_search_read_vectors", "em", "scripts/search_memory.py").
+call_target("c_search_read_vectors", "memory/vectors.json").
+call_target_trusted("c_search_read_vectors").
+
+// Related text: Vector similarity (0.4) — cosine similarity via nomic-embed-text embeddings
+// Related text: Ollama running locally on port 11434
+// Step 2: Embed query text via Ollama API
+call("c_search_embed_query", "act_search", "net_read").
+call_script("c_search_embed_query", "em", "scripts/search_memory.py").
+call_target("c_search_embed_query", "http://localhost:11434/api/embed").
+call_target_trusted("c_search_embed_query").
+call_next("c_search_read_vectors", "c_search_embed_query").
+
+// Step 3 (conditional): PRF re-embed when top score < 0.45
+// Related text: Pseudo-relevance feedback (PRF) — when top score < 0.45, expands query with terms from initial results and re-scores
+call("c_search_prf_embed", "act_search", "net_read").
+call_script("c_search_prf_embed", "em", "scripts/search_memory.py").
+call_target("c_search_prf_embed", "http://localhost:11434/api/embed").
+call_target_trusted("c_search_prf_embed").
+call_next("c_search_embed_query", "c_search_prf_embed").
+call_conditional("c_search_embed_query", "c_search_prf_embed", "top score < PRF_THRESHOLD (0.45) and no temporal routing").
+
+// Related text: Signals fused:
+// Related text: Keyword matching (0.25) — query term overlap with chunk text
+// Related text: Header matching (0.1) — query terms in section headers
+// Related text: Filepath scoring (0.25) — query terms matching file/directory names
+// Related text: Temporal routing — date references ("yesterday", "Feb 8", "last Monday") get 3x boost on matching files
+// Related text: Adaptive weighting — when keyword overlap is low, shifts to 85% vector weight
+// Step 4: Print results to stdout
+call("c_search_print", "act_search", "stdout").
+call_script("c_search_print", "em", "scripts/search_memory.py").
+call_next("c_search_embed_query", "c_search_print").
+call_next("c_search_prf_embed", "c_search_print").
+
+// Data flow for act_search
+var_source("v_search_query", "param").
+var_source("v_search_top_n", "param").
+call_input("c_search_embed_query", "query", "v_search_query").
+call_output("c_search_read_vectors", "chunks", "v_search_chunks").
+call_output("c_search_embed_query", "embedding", "v_search_query_vec").
+call_input("c_search_prf_embed", "expanded_query", "v_search_expanded_query").
+call_output("c_search_prf_embed", "embedding", "v_search_prf_vec").
+call_input("c_search_print", "results", "v_search_results").
+call_output("c_search_embed_query", "results", "v_search_results").
+
+// =============================================================================
+// §3  Calls — act_search_json: same pipeline, JSON output
+// =============================================================================
+
+// Related text: Returns {results: [{path, startLine, endLine, score, snippet, header}], ...}
+call("c_jsearch_read_vectors", "act_search_json", "fs_read").
+call_script("c_jsearch_read_vectors", "em", "scripts/enhanced_memory_search.py").
+call_target("c_jsearch_read_vectors", "memory/vectors.json").
+call_target_trusted("c_jsearch_read_vectors").
+
+call("c_jsearch_embed_query", "act_search_json", "net_read").
+call_script("c_jsearch_embed_query", "em", "scripts/enhanced_memory_search.py").
+call_target("c_jsearch_embed_query", "http://localhost:11434/api/embed").
+call_target_trusted("c_jsearch_embed_query").
+call_next("c_jsearch_read_vectors", "c_jsearch_embed_query").
+
+call("c_jsearch_prf_embed", "act_search_json", "net_read").
+call_script("c_jsearch_prf_embed", "em", "scripts/enhanced_memory_search.py").
+call_target("c_jsearch_prf_embed", "http://localhost:11434/api/embed").
+call_target_trusted("c_jsearch_prf_embed").
+call_next("c_jsearch_embed_query", "c_jsearch_prf_embed").
+call_conditional("c_jsearch_embed_query", "c_jsearch_prf_embed", "top score < PRF_THRESHOLD and no temporal routing").
+
+call("c_jsearch_print", "act_search_json", "stdout").
+call_script("c_jsearch_print", "em", "scripts/enhanced_memory_search.py").
+call_next("c_jsearch_embed_query", "c_jsearch_print").
+call_next("c_jsearch_prf_embed", "c_jsearch_print").
+
+// Data flow for act_search_json
+var_source("v_json_search_query", "param").
+call_input("c_jsearch_embed_query", "query", "v_json_search_query").
+call_output("c_jsearch_read_vectors", "chunks", "v_jsearch_chunks").
+call_output("c_jsearch_embed_query", "embedding", "v_jsearch_query_vec").
+call_input("c_jsearch_prf_embed", "expanded_query", "v_jsearch_expanded_query").
+call_output("c_jsearch_prf_embed", "embedding", "v_jsearch_prf_vec").
+call_input("c_jsearch_print", "results", "v_jsearch_results").
+call_output("c_jsearch_embed_query", "results", "v_jsearch_results").
+
+// =============================================================================
+// §4  Calls — act_embed: scan .md files → embed via Ollama → write vectors.json
+// =============================================================================
+
+// Related text: Chunks all .md files in memory/ plus core workspace files (MEMORY.md, AGENTS.md, etc.) by markdown headers and embeds them
+// Step 1: Walk memory/ directory and read .md files
+call("c_embed_scan", "act_embed", "fs_list").
+call_script("c_embed_scan", "em", "scripts/embed_memories.py").
+call_target("c_embed_scan", "memory/").
+call_target_trusted("c_embed_scan").
+
+call("c_embed_read_files", "act_embed", "fs_read").
+call_script("c_embed_read_files", "em", "scripts/embed_memories.py").
+call_target("c_embed_read_files", "memory/*.md").
+call_target_trusted("c_embed_read_files").
+call_next("c_embed_scan", "c_embed_read_files").
+
+// Related text: Batches embeddings in groups of 20, truncates chunks to 2000 chars
+// Step 2: Send chunks to Ollama for embedding (batches of 20)
+call("c_embed_ollama", "act_embed", "net_write").
+call_script("c_embed_ollama", "em", "scripts/embed_memories.py").
+call_target("c_embed_ollama", "http://localhost:11434/api/embed").
+call_target_trusted("c_embed_ollama").
+call_next("c_embed_read_files", "c_embed_ollama").
+
+// Related text: Outputs memory/vectors.json
+// Step 3: Write vectors.json
+call("c_embed_write", "act_embed", "fs_write").
+call_script("c_embed_write", "em", "scripts/embed_memories.py").
+call_target("c_embed_write", "memory/vectors.json").
+call_target_trusted("c_embed_write").
+call_next("c_embed_ollama", "c_embed_write").
+
+// Step 4: Print status
+call("c_embed_print", "act_embed", "stdout").
+call_script("c_embed_print", "em", "scripts/embed_memories.py").
+call_next("c_embed_write", "c_embed_print").
+
+// Data flow for act_embed
+var_source("v_embed_memory_dir", "param").
+call_input("c_embed_scan", "dir", "v_embed_memory_dir").
+call_output("c_embed_scan", "file_list", "v_embed_file_list").
+call_input("c_embed_read_files", "files", "v_embed_file_list").
+call_output("c_embed_read_files", "chunks", "v_embed_chunks").
+call_input("c_embed_ollama", "texts", "v_embed_chunks").
+call_output("c_embed_ollama", "embeddings", "v_embed_vectors").
+call_input("c_embed_write", "data", "v_embed_vectors").
+
+// =============================================================================
+// §5  Calls — act_salience: read fs metadata + logs → score → stdout
+// =============================================================================
+
+// Related text: Scores importance × staleness considering: file type (topic > core > daily), size, access frequency, and query gap correlation
+// Step 1: Read access_log.json and query_log.json
+call("c_sal_read_logs", "act_salience", "fs_read").
+call_script("c_sal_read_logs", "em", "scripts/memory_salience.py").
+call_target("c_sal_read_logs", "memory/access_log.json").
+call_target_trusted("c_sal_read_logs").
+
+call("c_sal_read_query_log", "act_salience", "fs_read").
+call_script("c_sal_read_query_log", "em", "scripts/memory_salience.py").
+call_target("c_sal_read_query_log", "memory/query_log.json").
+call_target_trusted("c_sal_read_query_log").
+call_next("c_sal_read_logs", "c_sal_read_query_log").
+
+// Step 2: Scan memory directory for items (topics, daily notes, core files)
+call("c_sal_scan", "act_salience", "fs_list").
+call_script("c_sal_scan", "em", "scripts/memory_salience.py").
+call_target("c_sal_scan", "memory/").
+call_target_trusted("c_sal_scan").
+call_next("c_sal_read_query_log", "c_sal_scan").
+
+// Step 3: Read file metadata (mtime, size)
+call("c_sal_stat_files", "act_salience", "fs_read").
+call_script("c_sal_stat_files", "em", "scripts/memory_salience.py").
+call_target("c_sal_stat_files", "memory/**/*.md").
+call_target_trusted("c_sal_stat_files").
+call_next("c_sal_scan", "c_sal_stat_files").
+
+// Step 4: Print salience results
+call("c_sal_print", "act_salience", "stdout").
+call_script("c_sal_print", "em", "scripts/memory_salience.py").
+call_next("c_sal_stat_files", "c_sal_print").
+
+// Data flow for act_salience
+var_source("v_salience_top", "param").
+call_output("c_sal_read_logs", "access_log", "v_sal_access_log").
+call_output("c_sal_read_query_log", "query_log", "v_sal_query_log").
+call_output("c_sal_scan", "items", "v_sal_items").
+call_input("c_sal_print", "top", "v_salience_top").
+call_input("c_sal_print", "scored", "v_sal_scored").
+
+// =============================================================================
+// §6  Calls — act_crossref_build: read vectors.json → compute similarity → write crossrefs.json
+// =============================================================================
+
+// Related text: Uses file-representative approach (top 5 chunks per file) to reduce O(n²) to manageable comparisons. Threshold: 0.75 cosine similarity.
+// Step 1: Read vectors.json
+call("c_xref_read", "act_crossref_build", "fs_read").
+call_script("c_xref_read", "em", "scripts/crossref_memories.py").
+call_target("c_xref_read", "memory/vectors.json").
+call_target_trusted("c_xref_read").
+
+// Step 2: Compute similarity (CPU-only, no network)
+// Step 3: Write crossrefs.json
+call("c_xref_write", "act_crossref_build", "fs_write").
+call_script("c_xref_write", "em", "scripts/crossref_memories.py").
+call_target("c_xref_write", "memory/crossrefs.json").
+call_target_trusted("c_xref_write").
+call_next("c_xref_read", "c_xref_write").
+
+// Step 4: Print stats
+call("c_xref_build_print", "act_crossref_build", "stdout").
+call_script("c_xref_build_print", "em", "scripts/crossref_memories.py").
+call_next("c_xref_write", "c_xref_build_print").
+
+// Data flow for act_crossref_build
+var_source("v_crossref_cmd_build", "literal").
+call_output("c_xref_read", "chunks", "v_xref_chunks").
+call_input("c_xref_write", "crossrefs", "v_xref_crossrefs").
+
+// =============================================================================
+// §7  Calls — act_crossref_show: read crossrefs.json → print refs for file
+// =============================================================================
+
+call("c_xref_show_read", "act_crossref_show", "fs_read").
+call_script("c_xref_show_read", "em", "scripts/crossref_memories.py").
+call_target("c_xref_show_read", "memory/crossrefs.json").
+call_target_trusted("c_xref_show_read").
+
+call("c_xref_show_print", "act_crossref_show", "stdout").
+call_script("c_xref_show_print", "em", "scripts/crossref_memories.py").
+call_next("c_xref_show_read", "c_xref_show_print").
+
+// Data flow for act_crossref_show
+var_source("v_crossref_show_file", "param").
+call_input("c_xref_show_print", "file", "v_crossref_show_file").
+call_output("c_xref_show_read", "data", "v_xref_show_data").
+call_input("c_xref_show_print", "data", "v_xref_show_data").
+
+// =============================================================================
+// §8  Calls — act_crossref_graph: read crossrefs.json → print graph stats
+// =============================================================================
+
+// Related text: python3 skills/enhanced-memory/scripts/crossref_memories.py graph          # Graph statistics
+call("c_xref_graph_read", "act_crossref_graph", "fs_read").
+call_script("c_xref_graph_read", "em", "scripts/crossref_memories.py").
+call_target("c_xref_graph_read", "memory/crossrefs.json").
+call_target_trusted("c_xref_graph_read").
+
+call("c_xref_graph_print", "act_crossref_graph", "stdout").
+call_script("c_xref_graph_print", "em", "scripts/crossref_memories.py").
+call_next("c_xref_graph_read", "c_xref_graph_print").
+
+call_output("c_xref_graph_read", "data", "v_xref_graph_data").
+call_input("c_xref_graph_print", "data", "v_xref_graph_data").
+
+// =============================================================================
+// §9  Environment variable reads
+// =============================================================================
+
+// Related text: MEMORY_DIR - Override memory directory path
+// Related text: OLLAMA_URL - Override Ollama API URL (default: http://localhost:11434/api/embed)
+// Related text: EMBED_MODEL - Override embedding model (default: nomic-embed-text)
+
+// Environment variable reads for configuration in search_memory.py
+call("c_env_memory_dir_search", "act_search", "env_read").
+call_script("c_env_memory_dir_search", "em", "scripts/search_memory.py").
+call_target("c_env_memory_dir_search", "MEMORY_DIR").
+
+call("c_env_ollama_url_search", "act_search", "env_read").
+call_script("c_env_ollama_url_search", "em", "scripts/search_memory.py").
+call_target("c_env_ollama_url_search", "OLLAMA_URL").
+
+call("c_env_model_search", "act_search", "env_read").
+call_script("c_env_model_search", "em", "scripts/search_memory.py").
+call_target("c_env_model_search", "EMBED_MODEL").
+
+// Environment variable reads for embed_memories.py
+call("c_env_memory_dir_embed", "act_embed", "env_read").
+call_script("c_env_memory_dir_embed", "em", "scripts/embed_memories.py").
+call_target("c_env_memory_dir_embed", "MEMORY_DIR").
+
+call("c_env_ollama_url_embed", "act_embed", "env_read").
+call_script("c_env_ollama_url_embed", "em", "scripts/embed_memories.py").
+call_target("c_env_ollama_url_embed", "OLLAMA_URL").
+
+call("c_env_model_embed", "act_embed", "env_read").
+call_script("c_env_model_embed", "em", "scripts/embed_memories.py").
+call_target("c_env_model_embed", "EMBED_MODEL").
+
+// Environment variable reads for memory_salience.py
+call("c_env_memory_dir_sal", "act_salience", "env_read").
+call_script("c_env_memory_dir_sal", "em", "scripts/memory_salience.py").
+call_target("c_env_memory_dir_sal", "MEMORY_DIR").
+
+// Environment variable reads for crossref_memories.py
+call("c_env_memory_dir_xref", "act_crossref_build", "env_read").
+call_script("c_env_memory_dir_xref", "em", "scripts/crossref_memories.py").
+call_target("c_env_memory_dir_xref", "MEMORY_DIR").
+
+// =============================================================================
+// §10  Configuration / Doc notes
+// =============================================================================
+
+// Related text: Configuration
+// Related text: All tunable constants are at the top of each script. Key parameters:
+// Related text: VECTOR_WEIGHT | 0.4 | search_memory.py | Weight for vector similarity
+// Related text: KEYWORD_WEIGHT | 0.25 | search_memory.py | Weight for keyword overlap
+// Related text: FILEPATH_WEIGHT | 0.25 | search_memory.py | Weight for filepath matching
+// Related text: TEMPORAL_BOOST | 3.0 | search_memory.py | Multiplier for date-matching files
+// Related text: PRF_THRESHOLD | 0.45 | search_memory.py | Score below which PRF activates
+// Related text: SIMILARITY_THRESHOLD | 0.75 | crossref_memories.py | Min similarity for cross-ref links
+// Related text: MODEL | nomic-embed-text | all | Ollama embedding model
+doc_note("em", "options", "Configuration table with tunable weights and thresholds per script").
+
+// Related text: To use a different embedding model (e.g., mxbai-embed-large), change MODEL in each script and re-run embed_memories.py.
+doc_note("em", "notes", "Change MODEL in each script and re-run embed_memories.py to use different embedding model").
+
+// Related text: Integration
+// Related text: To replace the default memory search, point your agent's search tool at these scripts.
+// Related text: The scripts expect: memory/ directory relative to workspace root containing .md files
+// Related text: memory/vectors.json (created by embed_memories.py)
+doc_note("em", "notes", "Integration: point agent search tool at these scripts; expects memory/ dir and vectors.json").
+
+// Related text: Setup
+// Related text: Install Ollama and pull the embedding model
+// Related text: ollama pull nomic-embed-text
+doc_note("em", "notes", "Setup requires ollama pull nomic-embed-text").
+
+// Related text: Re-run embed_memories.py whenever memory files change significantly.
+doc_note("em", "notes", "Re-run embed_memories.py when memory files change significantly").
+
+// Related text: Optional: build cross-reference graph
+doc_note("em", "notes", "Cross-reference graph build is optional").
+
+// Related text: Research results: 0.782 MRR on 68-query test suite (vs ~0.45 vector-only baseline).
+doc_note("em", "metadata", "Research results from 12 research sprints on 68-query test suite").
+
+// Related text: Automatic behaviors:
+doc_note("em", "notes", "Automatic behaviors: temporal routing, adaptive weighting, PRF").
+
+// Related text: Output
+// Related text: Events: title, total volume, list of markets with Yes price, event link.
+// Related text: Markets: question, Yes/No prices, volume, end date, resolution source when present, market link.
+doc_note("em", "notes", "Output formats: human-readable prompts or JSON programmatic output").
+
+// =============================================================================
+// §11  Install prerequisites
+// =============================================================================
+
+// Related text: Requires Ollama with nomic-embed-text model
+install_prerequisite("em", "ollama").

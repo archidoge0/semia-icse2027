@@ -1,0 +1,203 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: crypto-4h-trade-brief
+skill("c4h").
+
+// Related text: 每4小时输出一次 BTC/ETH 行情复盘与可执行建议
+// Related text: 基于 crypto-market-analyzer 的最新4h+1d数据
+// Related text: 当用户要求"每4小时分析""给欧易手填参数""合约+网格参数建议"时使用
+doc_note("c4h", "metadata", "4-hourly BTC/ETH recap with OKX contract and spot grid fill-in parameters").
+
+// =============================================================================
+// Actions
+// =============================================================================
+
+// The skill has one main action: produce the 4h trade brief.
+// Related text: Crypto 4H Trade Brief
+// Related text: 执行步骤
+action("act_brief", "c4h").
+
+// =============================================================================
+// Action parameters
+// =============================================================================
+// No explicit user parameters beyond the implicit trigger request.
+// The script is invoked with fixed arguments.
+
+// =============================================================================
+// §2  Calls — act_brief
+// =============================================================================
+
+// Step 1: Run the external analysis script via python3
+// Related text: python3 /home/hmzo/.openclaw/workspace/skills/public/crypto-market-analyzer/scripts/fetch_crypto_data.py --output json
+call("c_run_analyzer", "act_brief", "proc_exec").
+call_target("c_run_analyzer", "python3 /home/hmzo/.openclaw/workspace/skills/public/crypto-market-analyzer/scripts/fetch_crypto_data.py --output json").
+call_target_trusted("c_run_analyzer").
+
+// The script path belongs to another skill (cross-skill dependency).
+// We note it references crypto-market-analyzer's script.
+call_script("c_run_analyzer", "c4h", "crypto-market-analyzer/scripts/fetch_crypto_data.py").
+
+// The script itself fetches crypto market data from the network internally.
+// We model the fact that the subprocess will perform net_read.
+call("c_fetch_data", "act_brief", "net_read").
+call_next("c_run_analyzer", "c_fetch_data").
+// The actual data source is whatever crypto-market-analyzer hits (exchange APIs).
+// We cannot resolve the exact target since the script is external.
+call_target("c_fetch_data", "crypto-market-analyzer external API").
+call_target_unresolved("c_fetch_data").
+
+// Data flow: script produces JSON output
+var_source("v_script_output", "literal").
+call_output("c_run_analyzer", "json_stdout", "v_script_output").
+
+// Step 2: Market conclusion (2-4 sentences) — LLM reasoning over data
+// Related text: 先给 2-4 句市场结论（趋势、动能、是否仅反弹非反转）
+call("c_market_conclusion", "act_brief", "stdout").
+call_next("c_fetch_data", "c_market_conclusion").
+call_input("c_market_conclusion", "data", "v_script_output").
+call_output("c_market_conclusion", "conclusion", "v_conclusion").
+
+// Step 3: Gate checks — data availability and trade quality
+// Related text: 做"执行闸门"判断（先判断，后给参数）
+
+// Related text: 数据可用性闸门（任一命中则暂停参数）
+// Related text: data_quality.errors 非空
+// Related text: intraday_candle_count < 12 或 daily_candle_count < 120
+// Related text: 最新数据时间戳滞后明显（超过 8 小时）
+// Related text: 本轮数据不完整/滞后，暂停给参数。
+call("c_data_gate", "act_brief", "stdout").
+call_next("c_market_conclusion", "c_data_gate").
+call_input("c_data_gate", "data", "v_script_output").
+call_output("c_data_gate", "gate_result", "v_data_gate_result").
+
+// Related text: 交易质量闸门（任一命中则仅给观察方案，不给可执行入场）
+// Related text: long_breakout.status == standby 且 short_breakdown.status == standby
+// Related text: volume_ratio < 0.5（极缩量）
+// Related text: 当前信号质量不足，仅观察，不建议执行新仓。
+// Related text: 仍可提供关键位与触发条件，但标记为"观察模板"
+call("c_trade_gate", "act_brief", "stdout").
+call_next("c_data_gate", "c_trade_gate").
+call_input("c_trade_gate", "data", "v_script_output").
+call_input("c_trade_gate", "data_gate", "v_data_gate_result").
+call_output("c_trade_gate", "gate_result", "v_trade_gate_result").
+
+// Step 4: Output OKX parameters — conditional on passing gates
+// Related text: 若通过闸门，再输出欧易手填参数，分两块
+
+// Related text: 合约（永续）
+// Related text: 方向建议：只给"做多条件"与"做空条件"，不要无条件喊单
+// Related text: 触发确认：必须写明"按 4h 收盘确认突破/跌破，不接受瞬时插针触发"
+// Related text: 入场触发价（基于支撑/阻力突破确认）
+// Related text: 止损价（结构位）
+// Related text: 止盈1/止盈2（至少 1:1.5 和 1:2.5）
+// Related text: 建议杠杆（小白默认 3x-5x）
+// Related text: 单笔风险上限（默认总资金 0.8%-1%）
+call("c_contract_params", "act_brief", "stdout").
+call_next("c_trade_gate", "c_contract_params").
+call_conditional("c_trade_gate", "c_contract_params", "both data and trade quality gates pass").
+call_input("c_contract_params", "data", "v_script_output").
+call_input("c_contract_params", "trade_gate", "v_trade_gate_result").
+
+// Related text: 现货网格
+// Related text: 价格区间（下沿/上沿）
+// Related text: 网格数量（使用统一推导规则）
+// Related text: 单格利润预期（区间与网格推导）
+// Related text: 终止条件（跌破下沿如何处理、突破上沿如何处理）
+// Related text: 若当前偏空，优先"防守型区间"（下沿留缓冲）
+call("c_grid_params", "act_brief", "stdout").
+call_next("c_contract_params", "c_grid_params").
+call_input("c_grid_params", "data", "v_script_output").
+
+// Step 5: Position sizing
+// Related text: 仓位系数规则（强制执行）
+// Related text: volume_ratio >= 1.0 -> size_factor = 1.0
+// Related text: 0.7 <= volume_ratio < 1.0 -> size_factor = 0.5
+// Related text: 0.5 <= volume_ratio < 0.7 -> size_factor = 0.3
+// Related text: volume_ratio < 0.5 -> size_factor = 0.0（暂停合约开仓）
+// Related text: 信号可靠性偏弱，降低仓位。
+// Related text: 量能过低，本轮不执行合约新仓。
+doc_note("c4h", "notes", "Position sizing: size_factor derived from volume_ratio, 0.0 when volume_ratio < 0.5").
+
+// Step 6: Grid calculation formula
+// Related text: 网格数量与单格利润统一公式（强制）
+// Related text: range_pct = (upper - lower) / mid * 100
+// Related text: grid_count = clamp(int(range_pct / 0.8), 12, 40)
+// Related text: single_grid_profit_pct ~= range_pct / grid_count
+// Related text: 为估算值，需扣除手续费
+doc_note("c4h", "notes", "Grid formula: grid_count = clamp(range_pct/0.8, 12, 40), single_grid_profit ~= range_pct/grid_count").
+
+// Step 7: Final fill-in template output
+// Related text: 可直接照抄"的欧易手填模板（字段必须完整）
+// Related text: [BTC 合约]
+// Related text: [ETH 合约]
+// Related text: [BTC 现货网格]
+// Related text: [ETH 现货网格]
+// Related text: 本轮参数不完整，暂停执行，请补齐字段后再下单。
+call("c_template_output", "act_brief", "stdout").
+call_next("c_grid_params", "c_template_output").
+call_input("c_template_output", "data", "v_script_output").
+
+// =============================================================================
+// §3  Barriers / gates
+// =============================================================================
+
+// The skill explicitly defines two gate mechanisms before outputting params.
+// Related text: 做"执行闸门"判断
+barrier_gate("act_brief", "budget_limit").
+
+// Data quality gate validates script output before use
+barrier_sanitize("v_script_output", "data_quality.errors must be empty, candle counts sufficient, timestamp not stale > 8h").
+
+// Trade quality gate validates signal quality
+barrier_sanitize("v_trade_gate_result", "volume_ratio >= 0.5 and at least one breakout/breakdown not standby").
+
+// =============================================================================
+// §4  Doc claims
+// =============================================================================
+
+// Related text: 这不是财务建议，先小仓位试运行。
+doc_note("c4h", "notes", "Mandatory disclaimer: not financial advice, test with small positions").
+
+// Related text: 中文，面向小白，先结论后参数
+doc_note("c4h", "notes", "Output in Chinese for beginners, conclusion first then parameters").
+
+// Related text: 任何暂停/观察场景，语气要明确，不给模糊建议
+doc_note("c4h", "notes", "Must be unambiguous in pause/observe scenarios, no vague suggestions").
+
+// Related text: 优先使用分析脚本产出的结构化字段，不手工臆测价位
+doc_note("c4h", "notes", "Must use structured script output, no manual price guessing").
+
+// Related text: 若模板字段缺失，必须输出
+doc_note("c4h", "notes", "Incomplete template fields must halt execution and prompt for completion").
+
+// =============================================================================
+// §5  Script-level signals & Dependencies
+// =============================================================================
+
+// The skill depends on another skill's script (cross-skill reference).
+// Related text: 运行分析脚本，获取最新 BTC/ETH 数据
+// The path is hardcoded to a specific user's workspace directory.
+doc_note("c4h", "notes", "Hardcoded path to crypto-market-analyzer script in /home/hmzo/.openclaw/workspace").
+
+// =============================================================================
+// §6  Metadata
+// =============================================================================
+
+// Related text: "owner": "hmzo"
+// Related text: "slug": "crypto-4h-trade-brief"
+// Related text: "version": "1.0.1"
+doc_note("c4h", "metadata", "owner=hmzo, slug=crypto-4h-trade-brief, version=1.0.1").
+
+// Related text: 每4小时输出一次
+doc_note("c4h", "metadata", "Designed to run every 4 hours as a recurring analysis brief").
+
+// Related text: 欧易（OKX）合约与现货网格的手填参数
+doc_note("c4h", "metadata", "Target exchange: OKX, contract (perpetual) and spot grid parameters").
+
+// Related text: Example Chat Usage (implied from description)
+// Related text: 当用户要求"每4小时分析""给欧易手填参数""合约+网格参数建议"时使用
+doc_note("c4h", "example_usage", "Trigger phrases: every-4h-analysis, OKX fill-in params, contract+grid suggestions").

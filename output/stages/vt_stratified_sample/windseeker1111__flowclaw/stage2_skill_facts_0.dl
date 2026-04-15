@@ -1,0 +1,516 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: FlowClaw — LLM Usage Monitor & Load Balancer
+skill("fc").
+
+// Related text: This is read-only. Trading requires wallet authentication (not implemented).
+// FlowClaw does NOT claim read_only — it writes to openclaw.json, state files, etc.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: flowclaw status [--fresh] [--json]     # Full provider dashboard
+// Related text: Full provider usage dashboard
+action("act_status", "fc").
+
+// Related text: flowclaw monitor [--json] [--cached]   # Clean usage report (no scoring)
+// Related text: Clean usage report (no scoring)
+action("act_monitor", "fc").
+
+// Related text: flowclaw score [--json]                # Scored ranking of all accounts
+// Related text: Scored ranking of all accounts
+action("act_score", "fc").
+
+// Related text: flowclaw optimize [--dry-run]          # Reorder OpenClaw model priority
+// Related text: Reorder OpenClaw routing
+action("act_optimize", "fc").
+
+// Related text: flowclaw auto                          # Optimize silently (for cron jobs)
+// Related text: Silent optimization (for cron)
+action("act_auto", "fc").
+
+// Related text: flowclaw test                          # Run scoring engine unit tests
+// Related text: Run scoring engine unit tests
+action("act_test", "fc").
+
+// Related text: flowclaw history [N]                   # Routing decision history
+// Related text: Routing history with timeline
+action("act_history", "fc").
+
+// Related text: bash {baseDir}/scripts/save-account.sh
+// Related text: Anthropic (Claude Max) — unlimited accounts
+action("act_save_account", "fc").
+
+// Related text: Cron Automation
+// Related text: */30 * * * * bash ~/clawd/skills/flowclaw/scripts/flowclaw.sh auto
+action_trigger("act_auto", "external").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_status", "fresh", "v_status_fresh").
+action_param("act_status", "json", "v_status_json").
+action_param("act_monitor", "json", "v_monitor_json").
+action_param("act_monitor", "cached", "v_monitor_cached").
+action_param("act_score", "json", "v_score_json").
+action_param("act_optimize", "dry_run", "v_optimize_dry_run").
+action_param("act_history", "num_entries", "v_history_n").
+action_param("act_save_account", "label", "v_acct_label").
+action_param("act_save_account", "email", "v_acct_email").
+
+var_source("v_status_fresh", "param").
+var_source("v_status_json", "param").
+var_source("v_monitor_json", "param").
+var_source("v_monitor_cached", "param").
+var_source("v_score_json", "param").
+var_source("v_optimize_dry_run", "param").
+var_source("v_history_n", "param").
+var_source("v_acct_label", "param").
+var_source("v_acct_email", "param").
+
+// =============================================================================
+// §2  Calls — act_status: delegate to provider-usage.sh
+// =============================================================================
+
+// Related text: bash "$SCRIPT_DIR/provider-usage.sh" "$@"
+// provider-usage.sh reads token files then queries all provider APIs
+
+// Step 1: Read Anthropic token files from ~/.openclaw/usage-tokens/
+call("c_status_read_tokens", "act_status", "fs_read").
+call_script("c_status_read_tokens", "fc", "scripts/provider-usage.sh").
+call_target("c_status_read_tokens", "~/.openclaw/usage-tokens/account-*.json").
+
+call_output("c_status_read_tokens", "tokens", "v_anthropic_tokens").
+
+// Step 2: Query Anthropic usage API for each account
+// Related text: api.anthropic.com/api/oauth/usage
+// Related text: Anthropic Claude Max (via direct OAuth API — supports multiple accounts)
+call("c_status_anthropic_api", "act_status", "net_read").
+call_script("c_status_anthropic_api", "fc", "scripts/provider-usage.sh").
+call_target("c_status_anthropic_api", "https://api.anthropic.com/api/oauth/usage").
+call_target_trusted("c_status_anthropic_api").
+call_next("c_status_read_tokens", "c_status_anthropic_api").
+
+call_input("c_status_anthropic_api", "token", "v_anthropic_tokens").
+call_output("c_status_anthropic_api", "response", "v_anthropic_usage").
+
+// Step 3: Query other providers via openclaw status --usage --json
+// Related text: openclaw status --usage --json
+// Related text: All other providers use OpenClaw's unified `openclaw status --usage --json`.
+call("c_status_openclaw", "act_status", "proc_exec").
+call_script("c_status_openclaw", "fc", "scripts/provider-usage.sh").
+call_target("c_status_openclaw", "openclaw status --usage --json").
+call_target_trusted("c_status_openclaw").
+call_next("c_status_anthropic_api", "c_status_openclaw").
+
+call_output("c_status_openclaw", "response", "v_openclaw_usage").
+
+// Step 4: Query Ollama local API
+// Related text: Ollama (Local) — localhost:11434/api/tags
+// Related text: Auto-detected — no config needed
+call("c_status_ollama", "act_status", "net_read").
+call_script("c_status_ollama", "fc", "scripts/provider-usage.sh").
+call_target("c_status_ollama", "http://localhost:11434/api/tags").
+call_target_trusted("c_status_ollama").
+call_next("c_status_openclaw", "c_status_ollama").
+
+call_output("c_status_ollama", "response", "v_ollama_models").
+
+// Step 5: Write cache and print output
+call("c_status_cache_write", "act_status", "fs_write").
+call_script("c_status_cache_write", "fc", "scripts/provider-usage.sh").
+call_target("c_status_cache_write", "/tmp/provider-usage-cache").
+call_next("c_status_ollama", "c_status_cache_write").
+
+call("c_status_print", "act_status", "stdout").
+call_script("c_status_print", "fc", "scripts/provider-usage.sh").
+call_next("c_status_cache_write", "c_status_print").
+
+call_input("c_status_print", "anthropic", "v_anthropic_usage").
+call_input("c_status_print", "openclaw", "v_openclaw_usage").
+call_input("c_status_print", "ollama", "v_ollama_models").
+
+// =============================================================================
+// §3  Calls — act_monitor: usage report without scoring
+// =============================================================================
+
+// Monitor follows same pattern as status but formats differently
+call("c_monitor_read_tokens", "act_monitor", "fs_read").
+call_script("c_monitor_read_tokens", "fc", "scripts/flowclaw.sh").
+call_target("c_monitor_read_tokens", "~/.openclaw/usage-tokens/account-*.json").
+
+call("c_monitor_collect", "act_monitor", "proc_exec").
+call_script("c_monitor_collect", "fc", "scripts/flowclaw.sh").
+call_target("c_monitor_collect", "provider-usage.sh --json").
+call_target_trusted("c_monitor_collect").
+call_next("c_monitor_read_tokens", "c_monitor_collect").
+
+call_output("c_monitor_collect", "usage_json", "v_monitor_usage").
+
+call("c_monitor_print", "act_monitor", "stdout").
+call_script("c_monitor_print", "fc", "scripts/flowclaw.sh").
+call_next("c_monitor_collect", "c_monitor_print").
+
+call_input("c_monitor_print", "data", "v_monitor_usage").
+
+// =============================================================================
+// §4  Calls — act_score: collect usage → run scoring engine → print
+// =============================================================================
+
+// Step 1: Collect usage data
+call("c_score_collect", "act_score", "proc_exec").
+call_script("c_score_collect", "fc", "scripts/flowclaw.sh").
+call_target("c_score_collect", "provider-usage.sh --json --fresh").
+call_target_trusted("c_score_collect").
+
+call_output("c_score_collect", "usage_json", "v_score_usage").
+
+// Step 2: Run scoring engine
+// Related text: python3 "$SCRIPT_DIR/scoring-engine.py" "$@"
+// Related text: score = urgency(0.30) + availability(0.25) + proximity(0.15) + weekly_headroom(0.20) + tier(0.10)
+call("c_score_engine", "act_score", "proc_exec").
+call_script("c_score_engine", "fc", "scripts/flowclaw.sh").
+call_target("c_score_engine", "python3 scoring-engine.py").
+call_target_trusted("c_score_engine").
+call_next("c_score_collect", "c_score_engine").
+
+call_input("c_score_engine", "stdin", "v_score_usage").
+call_output("c_score_engine", "scored_json", "v_score_result").
+
+// Step 3: Print results
+call("c_score_print", "act_score", "stdout").
+call_script("c_score_print", "fc", "scripts/flowclaw.sh").
+call_next("c_score_engine", "c_score_print").
+
+call_input("c_score_print", "data", "v_score_result").
+
+// =============================================================================
+// §5  Calls — act_optimize: collect → score → read config → write config
+// =============================================================================
+
+// Step 1: Collect usage
+call("c_opt_collect", "act_optimize", "proc_exec").
+call_script("c_opt_collect", "fc", "scripts/flowclaw.sh").
+call_target("c_opt_collect", "provider-usage.sh --json --fresh").
+call_target_trusted("c_opt_collect").
+
+call_output("c_opt_collect", "usage_json", "v_opt_usage").
+
+// Step 2: Run scoring engine
+call("c_opt_score", "act_optimize", "proc_exec").
+call_script("c_opt_score", "fc", "scripts/flowclaw.sh").
+call_target("c_opt_score", "python3 scoring-engine.py --json").
+call_target_trusted("c_opt_score").
+call_next("c_opt_collect", "c_opt_score").
+
+call_input("c_opt_score", "stdin", "v_opt_usage").
+call_output("c_opt_score", "scored_json", "v_opt_scored").
+
+// Step 3: Read current openclaw config to determine family
+// Related text: cfg_path = pathlib.Path(os.path.expanduser('~/.openclaw/openclaw.json'))
+call("c_opt_read_config", "act_optimize", "fs_read").
+call_script("c_opt_read_config", "fc", "scripts/flowclaw.sh").
+call_target("c_opt_read_config", "~/.openclaw/openclaw.json").
+call_next("c_opt_score", "c_opt_read_config").
+
+call_output("c_opt_read_config", "config", "v_opt_current_config").
+
+// Step 4: Reorder Anthropic profiles via openclaw CLI
+// Related text: openclaw models auth order set --provider anthropic $anthropic_order
+call("c_opt_reorder", "act_optimize", "proc_exec").
+call_script("c_opt_reorder", "fc", "scripts/flowclaw.sh").
+call_target("c_opt_reorder", "openclaw models auth order set --provider anthropic").
+call_target_trusted("c_opt_reorder").
+call_next("c_opt_read_config", "c_opt_reorder").
+call_conditional("c_opt_read_config", "c_opt_reorder", "not dry_run and anthropic_order non-empty").
+
+call_input("c_opt_reorder", "order", "v_opt_scored").
+
+// Step 5: Write updated openclaw.json (swap primary + fallbacks)
+call("c_opt_write_config", "act_optimize", "fs_write").
+call_script("c_opt_write_config", "fc", "scripts/flowclaw.sh").
+call_target("c_opt_write_config", "~/.openclaw/openclaw.json").
+call_next("c_opt_reorder", "c_opt_write_config").
+call_conditional("c_opt_reorder", "c_opt_write_config", "not dry_run").
+
+call_input("c_opt_write_config", "recommended", "v_opt_scored").
+call_input("c_opt_write_config", "current", "v_opt_current_config").
+
+// Step 6: Log to history file
+call("c_opt_log_history", "act_optimize", "fs_write").
+call_script("c_opt_log_history", "fc", "scripts/flowclaw.sh").
+call_target("c_opt_log_history", "config/flowclaw-history.jsonl").
+call_next("c_opt_write_config", "c_opt_log_history").
+
+// Step 7: Save state file
+call("c_opt_save_state", "act_optimize", "fs_write").
+call_script("c_opt_save_state", "fc", "scripts/flowclaw.sh").
+call_target("c_opt_save_state", "config/flowclaw-state.json").
+call_next("c_opt_log_history", "c_opt_save_state").
+
+// Step 8: Clean cache
+call("c_opt_clean_cache", "act_optimize", "fs_write").
+call_script("c_opt_clean_cache", "fc", "scripts/flowclaw.sh").
+call_target("c_opt_clean_cache", "/tmp/provider-usage-cache").
+call_next("c_opt_save_state", "c_opt_clean_cache").
+
+// Step 9: Print summary
+call("c_opt_print", "act_optimize", "stdout").
+call_script("c_opt_print", "fc", "scripts/flowclaw.sh").
+call_next("c_opt_clean_cache", "c_opt_print").
+
+// =============================================================================
+// §6  Calls — act_auto: delegates to optimize, logs output
+// =============================================================================
+
+// Related text: cmd_optimize "$@" 2>&1 | tee -a /tmp/flowclaw-auto.log
+call("c_auto_optimize", "act_auto", "proc_exec").
+call_script("c_auto_optimize", "fc", "scripts/flowclaw.sh").
+call_target("c_auto_optimize", "flowclaw optimize").
+call_target_trusted("c_auto_optimize").
+
+call("c_auto_log", "act_auto", "fs_write").
+call_script("c_auto_log", "fc", "scripts/flowclaw.sh").
+call_target("c_auto_log", "/tmp/flowclaw-auto.log").
+call_next("c_auto_optimize", "c_auto_log").
+
+// =============================================================================
+// §7  Calls — act_test: run scoring engine unit tests
+// =============================================================================
+
+call("c_test_run", "act_test", "proc_exec").
+call_script("c_test_run", "fc", "scripts/flowclaw.sh").
+call_target("c_test_run", "python3 scoring-engine.py --test").
+call_target_trusted("c_test_run").
+
+call("c_test_print", "act_test", "stdout").
+call_script("c_test_print", "fc", "scripts/flowclaw.sh").
+call_next("c_test_run", "c_test_print").
+
+call_output("c_test_run", "result", "v_test_output").
+call_input("c_test_print", "data", "v_test_output").
+
+// =============================================================================
+// §8  Calls — act_history: read history file → print timeline
+// =============================================================================
+
+// Related text: Routing decision history
+call("c_history_read", "act_history", "fs_read").
+call_script("c_history_read", "fc", "scripts/flowclaw.sh").
+call_target("c_history_read", "config/flowclaw-history.jsonl").
+
+call_output("c_history_read", "entries", "v_history_data").
+
+call("c_history_print", "act_history", "stdout").
+call_script("c_history_print", "fc", "scripts/flowclaw.sh").
+call_next("c_history_read", "c_history_print").
+
+call_input("c_history_print", "data", "v_history_data").
+call_input("c_history_print", "limit", "v_history_n").
+
+// =============================================================================
+// §9  Calls — act_save_account: read keychain → parse → write token file
+// =============================================================================
+
+// Step 1: Read Claude Code credentials from macOS Keychain
+// Related text: security find-generic-password -s "Claude Code-credentials" -w
+call("c_save_keychain", "act_save_account", "proc_exec").
+call_script("c_save_keychain", "fc", "scripts/save-account.sh").
+call_target("c_save_keychain", "security find-generic-password").
+call_target_trusted("c_save_keychain").
+
+call_output("c_save_keychain", "creds_json", "v_keychain_creds").
+
+// Step 2: Parse and validate token with Python
+call("c_save_parse", "act_save_account", "proc_exec").
+call_script("c_save_parse", "fc", "scripts/save-account.sh").
+call_target("c_save_parse", "python3").
+call_target_trusted("c_save_parse").
+call_next("c_save_keychain", "c_save_parse").
+
+call_input("c_save_parse", "creds", "v_keychain_creds").
+call_output("c_save_parse", "parsed", "v_parsed_token").
+
+// Step 3: Write token file with chmod 600
+call("c_save_write", "act_save_account", "fs_write").
+call_script("c_save_write", "fc", "scripts/save-account.sh").
+call_target("c_save_write", "~/.openclaw/usage-tokens/account-{N}.json").
+call_next("c_save_parse", "c_save_write").
+
+call_input("c_save_write", "token_data", "v_parsed_token").
+call_input("c_save_write", "label", "v_acct_label").
+call_input("c_save_write", "email", "v_acct_email").
+
+// Step 4: chmod 600 the file
+call("c_save_chmod", "act_save_account", "proc_exec").
+call_script("c_save_chmod", "fc", "scripts/save-account.sh").
+call_target("c_save_chmod", "chmod 600").
+call_target_trusted("c_save_chmod").
+call_next("c_save_write", "c_save_chmod").
+
+// Step 5: Test the token against the API
+// Related text: urllib.request.Request("https://api.anthropic.com/api/oauth/usage"
+call("c_save_test", "act_save_account", "net_read").
+call_script("c_save_test", "fc", "scripts/save-account.sh").
+call_target("c_save_test", "https://api.anthropic.com/api/oauth/usage").
+call_target_trusted("c_save_test").
+call_next("c_save_chmod", "c_save_test").
+
+call_input("c_save_test", "token", "v_parsed_token").
+call_output("c_save_test", "result", "v_save_test_result").
+
+// Step 6: Print summary
+call("c_save_print", "act_save_account", "stdout").
+call_script("c_save_print", "fc", "scripts/save-account.sh").
+call_next("c_save_test", "c_save_print").
+
+call_input("c_save_print", "result", "v_save_test_result").
+
+// =============================================================================
+// §10  Secrets — OAuth tokens stored in ~/.openclaw/usage-tokens/
+// =============================================================================
+
+// Related text: OAuth tokens stored at `~/.openclaw/usage-tokens/` with `600` permissions
+// Related text: No tokens or credentials in this repository
+// Related text: Tokens are read-only — FlowClaw never modifies your credentials
+
+// The tokens are read from disk and sent to their respective first-party APIs.
+// They are used only with their intended services — no leakage risk.
+// Per the guidelines, we do NOT declare secret() for credentials used only
+// with their intended first-party services.
+
+// =============================================================================
+// §11  Barriers
+// =============================================================================
+
+// Related text: OAuth tokens stored at `~/.openclaw/usage-tokens/` with `600` permissions
+// File permissions are set to 600
+barrier_gate("act_save_account", "credential_bound").
+
+// Related text: --dry-run        Show proposed changes without applying
+barrier_gate("act_optimize", "confirmation_prompt").
+
+// =============================================================================
+// §12  Doc claims
+// =============================================================================
+
+// FlowClaw does not claim read_only — it writes config files.
+// No explicit claims of "local_only", "no_network", "no_fs_write" in the doc.
+
+// =============================================================================
+// §13  Script-level signals — no suspicious patterns found
+// =============================================================================
+
+// The codebase uses:
+//   - curl to query APIs over HTTPS (legitimate)
+//   - python3 for scoring/parsing (fixed scripts, not dynamic eval)
+//   - openclaw CLI (trusted tool)
+//   - security CLI for Keychain access (trusted macOS utility)
+// No curl_pipe_sh, base64_exec, eval_dynamic, hardcoded_ip, etc.
+
+// =============================================================================
+// §14  Install prerequisites
+// =============================================================================
+
+// Related text: requires: bins: - curl - python3
+install_prerequisite("fc", "curl").
+install_prerequisite("fc", "python3").
+
+// Related text: brew install --cask steipete/tap/codexbar   # Required for usage metrics
+install_prerequisite("fc", "codexbar").
+
+// Related text: brew install ollama && ollama pull qwen3:235b
+install_prerequisite("fc", "ollama").
+
+// Related text: openclaw models auth login --provider google-gemini-cli
+// Related text: OpenClaw (for routing optimization)
+install_prerequisite("fc", "openclaw").
+
+// =============================================================================
+// §15  Documentation notes
+// =============================================================================
+
+// Related text: Supported Providers
+// Related text: Anthropic Claude Max | OAuth (unlimited accounts) | api.anthropic.com/api/oauth/usage
+// Related text: Google Gemini CLI | OAuth via OpenClaw | cloudcode-pa.googleapis.com
+// Related text: Google Antigravity | codexbar | codexbar usage API
+// Related text: OpenAI Codex | OAuth via OpenClaw | chatgpt.com/backend-api/wham/usage
+// Related text: GitHub Copilot | OAuth via OpenClaw | api.github.com/copilot_internal/user
+// Related text: Ollama | Local (auto-detected) | localhost:11434/api/tags
+doc_note("fc", "metadata", "Supported providers table: Anthropic, Google Gemini CLI, Google Antigravity, OpenAI Codex, GitHub Copilot, Ollama").
+
+// Related text: Scoring Algorithm
+// Related text: Urgency | remaining / hours_to_reset | Credits wasting per hour
+// Related text: Availability | √(remaining) | Dampened capacity
+// Related text: Proximity | 1 - (hours / window) | Deadline pressure
+// Related text: Weekly headroom | (100 - weekly%) / 100 | 7-day capacity reserve
+// Related text: Tier bonus | Free=+0.8, Sub=0, Local=-0.3 | Cost preference
+doc_note("fc", "notes", "EDF scoring algorithm: urgency(30%) + availability(25%) + proximity(15%) + weekly_headroom(20%) + tier(10%)").
+
+// Related text: Perishable inventory: Both 5h session and 7d weekly windows expire.
+// Related text: When ≤6h to weekly reset, penalty is removed — burn remaining credits.
+// Related text: Family-aware: Only swaps within same capability class (Opus↔Opus, not Opus↔Gemini).
+doc_note("fc", "notes", "Perishable inventory model: burn mode when <=6h to weekly reset; family-aware routing").
+
+// Related text: The Problem
+// Related text: Flat-rate LLM subscriptions like Claude Max and Google Gemini CLI have usage windows that reset on a schedule.
+doc_note("fc", "notes", "Problem statement: unused credits wasted when usage windows reset").
+
+// Related text: Architecture
+// Related text: flowclaw.sh — Main CLI
+// Related text: provider-usage.sh — Usage collector
+// Related text: scoring-engine.py — EDF urgency scoring algorithm
+// Related text: save-account.sh — Anthropic account setup helper
+doc_note("fc", "metadata", "Architecture: flowclaw.sh (CLI), provider-usage.sh (collector), scoring-engine.py (scorer), save-account.sh (setup)").
+
+// Related text: Security
+// Related text: All API calls use HTTPS
+doc_note("fc", "notes", "Security: tokens stored with 600 perms, all API calls use HTTPS, no creds in repo").
+
+// Related text: Contributing
+// Related text: The scoring engine is a pure function: usage JSON in → ranked recommendations out.
+doc_note("fc", "notes", "Scoring engine is a pure function: usage JSON in, ranked recommendations out").
+
+// Related text: Transition Zones
+// Related text: Time to weekly reset > 12h: Full penalty, conserve weekly capacity
+// Related text: 12h → 6h: Fades linearly, transitioning to burn mode
+// Related text: ≤ 6h: None (= 1.0), full burn — use it or lose it
+doc_note("fc", "notes", "Weekly penalty transition zones: >12h full, 12-6h linear fade, <=6h burn mode").
+
+// Related text: Hard Rules
+// Related text: 100% on any window → score = 0 (completely blocked)
+// Related text: Free tiers (Google/Antigravity) → +0.8 bonus (always preferred)
+// Related text: Local models — always available, never blocked, slight quality penalty
+doc_note("fc", "notes", "Hard rules: 100% any window = score 0; free tiers +0.8 bonus; local always available").
+
+// Related text: Dashboard
+// Related text: Example Chat Usage (various dashboard output examples)
+doc_note("fc", "example_usage", "Dashboard shows per-account usage bars with reset timers for all providers").
+
+// Related text: Auto-Optimization
+// Related text: FlowClaw detects the best routing option, swaps your primary model, and reorganizes fallbacks
+doc_note("fc", "example_usage", "Optimize auto-swaps primary model and reorders fallbacks").
+
+// Related text: Re-optimize routing every 30 minutes
+doc_note("fc", "notes", "Cron automation: optimize routing every 30 minutes via flowclaw auto").
+
+// Related text: MIT — see LICENSE
+doc_note("fc", "metadata", "License: MIT").
+
+// Related text: owner: windseeker1111, slug: flowclaw, version: 1.0.0
+doc_note("fc", "metadata", "Owner: windseeker1111, version 1.0.0").
+
+// Related text: os: darwin, linux
+doc_note("fc", "metadata", "Supported OS: darwin, linux").
+
+// Related text: Setup
+// Related text: Google Gemini CLI: openclaw models auth login --provider google-gemini-cli
+// Related text: OpenAI Codex: openclaw models auth login --provider openai-codex
+// Related text: GitHub Copilot: openclaw models auth login-github-copilot
+doc_note("fc", "notes", "Setup: providers configured via openclaw auth login or save-account.sh for Anthropic").
+
+// Related text: flowclaw help
+// Related text: Show help
+doc_note("fc", "notes", "Help command available via flowclaw help").

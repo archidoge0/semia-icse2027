@@ -1,0 +1,228 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Wiki Retriever
+//
+// Owner: urrrich  Slug: wiki-retriever  Version: 0.1.0
+//
+// An AI agent skill for knowledge base document retrieval. The workflow is:
+//   1. get_wiki_file_paths — retrieve all file paths in the knowledge base
+//   2. Read document content to narrow down relevant files
+//   3. Optionally use python_code_execution to read uploaded files
+//   4. submit_result — submit the final selected files (max 10)
+//   5. If >10 results and cannot filter further, confirm scope with user
+//
+// FP review notes:
+//   - act_python_read uses code_eval legitimately: python_code_execution is
+//     an agent tool that runs arbitrary Python code from LLM context.
+//     This is a genuine code_eval sink (not parsing). We add a barrier_sanitize
+//     reflecting the documented constraint that files must be pre-listed in
+//     upload_files, which bounds (but does not fully sanitize) the input.
+//   - No secrets, no external network calls, no install deps.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Wiki Retriever
+// Related text: AI agent for wiki retriever tasks
+skill("wr").
+
+// Related text: This skill provides specialized capabilities for wiki retriever.
+doc_note("wr", "metadata", "Skill provides specialized capabilities for wiki retriever").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: First use the `get_wiki_file_paths` tool to find all potentially relevant files (maximum scope).
+// Related text: Scope from large to small, gradually narrow down.
+// Related text: you need to select files relevant to the user's question from them relying on file names
+action("act_get_file_paths", "wr").
+
+// Related text: Use other document or file reading tools to confirm, among all files found in the previous step, exactly which files are truly most needed.
+// Related text: Must read document content; it is strictly forbidden to filter based only on document names.
+// Related text: This step requires precise filtering.
+action("act_read_docs", "wr").
+
+// Related text: If you need to use the `python_code_execution` tool to read files
+// Related text: you should directly use the file name (for example `open('data.csv', 'r')`) to access the uploaded file
+// Related text: please ensure that the file is already listed in the `upload_files` parameter
+action("act_python_read", "wr").
+
+// Related text: Use the `submit_result` tool to submit these finally determined files in `attached_files`.
+// Related text: The final `submit_result` defaults to submitting a maximum of 10 files.
+action("act_submit_result", "wr").
+
+// Related text: If the filtering result is greater than 10 documents and cannot be further filtered, you need to further confirm the required document scope and characteristics with the user.
+// Related text: Prohibitions: It is strictly forbidden to return more than 10 documents.
+action("act_confirm_scope", "wr").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: The user wants to find "cooking banana guide"
+action_param("act_get_file_paths", "user_query", "v_user_query").
+
+action_param("act_read_docs", "file_paths", "v_candidate_paths").
+
+action_param("act_python_read", "upload_files", "v_upload_files").
+action_param("act_python_read", "code", "v_python_code").
+
+action_param("act_submit_result", "attached_files", "v_final_files").
+
+action_param("act_confirm_scope", "user_query", "v_confirm_query").
+
+// =============================================================================
+// §2  Calls — act_get_file_paths
+// =============================================================================
+
+// Related text: The `get_wiki_file_paths` tool will return all files in the knowledge base to which the current task belongs
+call("c_get_paths", "act_get_file_paths", "agent_call").
+call_target("c_get_paths", "get_wiki_file_paths").
+call_target_trusted("c_get_paths").
+call_target_unresolved("c_get_paths").
+
+// Related text: select files relevant to the user's question from them relying on file names
+call("c_get_paths_out", "act_get_file_paths", "stdout").
+call_next("c_get_paths", "c_get_paths_out").
+
+var_source("v_user_query", "param").
+call_input("c_get_paths", "query", "v_user_query").
+call_output("c_get_paths", "file_list", "v_all_file_paths").
+call_input("c_get_paths_out", "data", "v_all_file_paths").
+
+// =============================================================================
+// §3  Calls — act_read_docs
+// =============================================================================
+
+// Related text: Use other document or file reading tools to confirm
+// Related text: Those starting with `wiki/` are task files generated by Teamo
+// Related text: Those starting with `wiki/feishu` are Feishu files actively uploaded by the user
+// Related text: Those starting with `upload/` are other files actively uploaded by the user
+// Related text: Focus on files uploaded by the user
+// Reading document content to narrow scope — modeled as fs_read via agent doc-reading tools
+call("c_read_doc", "act_read_docs", "fs_read").
+call_target("c_read_doc", "wiki/ or upload/ files").
+call_target_trusted("c_read_doc").
+call_target_unresolved("c_read_doc").
+
+// Related text: This step requires precise filtering.
+call("c_filter_docs", "act_read_docs", "stdout").
+call_next("c_read_doc", "c_filter_docs").
+
+var_source("v_candidate_paths", "param").
+call_input("c_read_doc", "file_paths", "v_candidate_paths").
+call_output("c_read_doc", "content", "v_doc_content").
+call_input("c_filter_docs", "data", "v_doc_content").
+call_output("c_filter_docs", "filtered", "v_filtered_files").
+
+// =============================================================================
+// §4  Calls — act_python_read
+// =============================================================================
+
+// Related text: If you need to use the `python_code_execution` tool to read files
+// Related text: in the code, you should directly use the file name (for example `open('data.csv', 'r')`) to access the uploaded file, because they will be placed in the working directory `./`.
+// This action uses code_eval because python_code_execution executes arbitrary Python code
+// provided by the LLM agent context — the tool is explicitly named "python_code_execution"
+call("c_python_exec", "act_python_read", "code_eval").
+call_target("c_python_exec", "python_code_execution").
+call_target_unresolved("c_python_exec").
+
+// Related text: WorkflowPrinciple: Scope from large to small, gradually narrow down.
+call("c_python_out", "act_python_read", "stdout").
+call_next("c_python_exec", "c_python_out").
+
+var_source("v_upload_files", "param").
+var_source("v_python_code", "param").
+call_input("c_python_exec", "upload_files", "v_upload_files").
+call_input("c_python_exec", "code", "v_python_code").
+call_output("c_python_exec", "result", "v_python_result").
+call_input("c_python_out", "data", "v_python_result").
+
+// Related text: please ensure that the file is already listed in the `upload_files` parameter
+// Upload file list is bounded by pre-registered upload_files allowlist
+barrier_sanitize("v_upload_files", "must be listed in upload_files parameter").
+
+// =============================================================================
+// §5  Calls — act_submit_result
+// =============================================================================
+
+// Related text: submit these finally determined files in `attached_files`
+// Related text: If the files submitted exceed 10, it may lead to cost anomalies and uncontrollable system problems
+call("c_submit", "act_submit_result", "agent_call").
+call_target("c_submit", "submit_result").
+call_target_trusted("c_submit").
+call_target_unresolved("c_submit").
+
+call("c_submit_out", "act_submit_result", "stdout").
+call_next("c_submit", "c_submit_out").
+
+var_source("v_final_files", "param").
+call_input("c_submit", "attached_files", "v_final_files").
+call_output("c_submit", "result", "v_submit_response").
+call_input("c_submit_out", "data", "v_submit_response").
+
+// =============================================================================
+// §6  Calls — act_confirm_scope
+// =============================================================================
+
+// Related text: you need to further confirm the required document scope and characteristics with the user
+call("c_confirm", "act_confirm_scope", "stdout").
+
+var_source("v_confirm_query", "param").
+call_input("c_confirm", "message", "v_confirm_query").
+call_output("c_confirm", "prompt", "v_confirm_response").
+
+// =============================================================================
+// §7  Documentation notes
+// =============================================================================
+
+// Related text: Those starting with `wiki/` are task files generated by Teamo
+// Related text: Those starting with `wiki/feishu` are Feishu files actively uploaded by the user
+// Related text: Those starting with `upload/` are other files actively uploaded by the user
+// Related text: Focus on files uploaded by the user
+doc_note("wr", "notes", "wiki/ = team task files; wiki/feishu = Feishu uploads; upload/ = other uploads; focus on user uploads").
+
+// Related text: It is strictly forbidden to return more than 10 documents.
+// Related text: If the files submitted exceed 10, it may lead to cost anomalies and uncontrollable system problems
+doc_note("wr", "notes", "Max 10 documents; exceeding 10 may cause cost anomalies and system problems").
+
+// Related text: After completing document selection with the loosest standard, the next step you must enter Step 2
+// Related text: It is strictly forbidden to do the second round of filtering based only on document names without reading the document content.
+doc_note("wr", "notes", "Step 2 requires reading content; filtering on names alone is forbidden").
+
+// Related text: This skill is based on the wiki_retriever agent configuration
+doc_note("wr", "metadata", "Based on wiki_retriever agent configuration").
+
+// Related text: Template variables (if any) like $DATE$, $SESSION_GROUP_ID$ may require runtime substitution
+doc_note("wr", "metadata", "Template variables like $DATE$, $SESSION_GROUP_ID$ may need runtime substitution").
+
+// Related text: You are a Knowledge Base Document Retrieval Agent
+// Related text: completing knowledge base query tasks delegated by the user
+doc_note("wr", "notes", "Agent role: Knowledge Base Document Retrieval Agent for delegated query tasks").
+
+// Related text: do not omit anything, select with the loosest standard
+// Related text: Example: The user wants to find "cooking banana guide", then you need to find all files related to "cooking" and "banana".
+doc_note("wr", "example_usage", "Loosest standard selection: for cooking banana guide find all files related to cooking and banana").
+
+// Related text: Follow the instructions and guidelines provided in the content above
+doc_note("wr", "notes", "Usage note: follow the instructions and guidelines provided").
+
+// Related text: Overview
+doc_note("wr", "metadata", "Overview section header for wiki retriever skill").
+
+// Related text: Usage Notes
+doc_note("wr", "metadata", "Usage Notes section header").
+
+// Related text: Instructions
+doc_note("wr", "metadata", "Instructions section header").
+
+// =============================================================================
+// §8  Barriers
+// =============================================================================
+
+// Related text: The final `submit_result` defaults to submitting a maximum of 10 files.
+// Related text: Prohibitions: It is strictly forbidden to return more than 10 documents.
+barrier_gate("act_submit_result", "budget_limit").
+
+// Related text: you need to further confirm the required document scope and characteristics with the user
+barrier_gate("act_confirm_scope", "human_approval").

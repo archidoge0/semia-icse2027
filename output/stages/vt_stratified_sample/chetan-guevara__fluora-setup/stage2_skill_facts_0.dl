@@ -1,0 +1,412 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: fluora-setup
+// Related text: Interactive setup wizard for Fluora marketplace integration. Clones fluora-mcp from GitHub, builds locally, generates wallet, and configures mcporter.
+skill("fs").
+
+// The skill has a single main action: the setup wizard.
+// Related text: Automates the entire Fluora setup process
+// Related text: Run interactive setup
+// Related text: node setup.js
+// Related text: Interactive setup (recommended)
+action("act_setup", "fs").
+
+// Can be triggered from OpenClaw agent (LLM) or directly from CLI.
+// Related text: From OpenClaw Agent
+// Related text: Direct Script Usage
+
+// -- Action params ------------------------------------------------------------
+// Related text: Skip mcporter config
+// Related text: node setup.js --skip-mcporter
+action_param("act_setup", "skip-mcporter", "v_skip_mcporter").
+
+// Related text: Custom funding amount
+// Related text: node setup.js --funding 10
+action_param("act_setup", "funding", "v_funding_amount").
+
+var_source("v_skip_mcporter", "param").
+var_source("v_funding_amount", "param").
+
+// =============================================================================
+// §2  Calls — act_setup: clone → install → build → gen wallet → read wallet
+//             → show funding → configure mcporter → verify → output
+// =============================================================================
+
+// -- Step 1: Clone fluora-mcp from GitHub -------------------------------------
+// Related text: Clones fluora-mcp from GitHub (https://github.com/fluora-ai/fluora-mcp)
+// Related text: Step 1: Clone fluora-mcp from GitHub
+// Related text: Cloning from ${FLUORA_REPO}...
+
+// Optionally remove existing directory first
+call("c_rm_existing", "act_setup", "proc_exec").
+call_script("c_rm_existing", "fs", "setup.js").
+call_target("c_rm_existing", "rm -rf").
+call_target_trusted("c_rm_existing").
+
+// Related text: git clone "${FLUORA_REPO}" "${FLUORA_DIR}"
+call("c_git_clone", "act_setup", "proc_exec").
+call_script("c_git_clone", "fs", "setup.js").
+call_target("c_git_clone", "git clone").
+call_target_trusted("c_git_clone").
+call_next("c_rm_existing", "c_git_clone").
+call_conditional("c_rm_existing", "c_git_clone", "user confirms re-clone or dir does not exist").
+
+var_source("v_fluora_repo_url", "literal").
+var_source("v_fluora_dir", "literal").
+call_input("c_git_clone", "repo_url", "v_fluora_repo_url").
+call_input("c_git_clone", "dest_dir", "v_fluora_dir").
+call_output("c_git_clone", "result", "v_clone_result").
+
+// -- Step 2: npm install + npm run build --------------------------------------
+// Related text: Installs dependencies and builds locally
+// Related text: Step 2: Install dependencies and build
+// Related text: Running npm install...
+
+call("c_npm_install", "act_setup", "proc_exec").
+call_script("c_npm_install", "fs", "setup.js").
+call_target("c_npm_install", "npm install").
+call_target_trusted("c_npm_install").
+call_next("c_git_clone", "c_npm_install").
+
+call_input("c_npm_install", "cwd", "v_fluora_dir").
+call_output("c_npm_install", "result", "v_npm_install_result").
+
+// Related text: Building TypeScript...
+// Related text: npm run build
+call("c_npm_build", "act_setup", "proc_exec").
+call_script("c_npm_build", "fs", "setup.js").
+call_target("c_npm_build", "npm run build").
+call_target_trusted("c_npm_build").
+call_next("c_npm_install", "c_npm_build").
+
+call_input("c_npm_build", "cwd", "v_fluora_dir").
+call_output("c_npm_build", "result", "v_npm_build_result").
+
+// Verify build output exists
+// Related text: Build verified
+call("c_verify_build", "act_setup", "fs_read").
+call_script("c_verify_build", "fs", "setup.js").
+call_target("c_verify_build", "~/.openclaw/workspace/fluora-mcp/build/index.js").
+call_target_trusted("c_verify_build").
+call_next("c_npm_build", "c_verify_build").
+call_output("c_verify_build", "exists", "v_build_exists").
+
+// -- Step 3: Generate wallet --------------------------------------------------
+// Related text: Generates wallet (auto-creates ~/.fluora/wallets.json)
+// Related text: Step 3: Generate wallet
+// Related text: Starting fluora-mcp to generate wallet...
+
+// Check if wallet already exists
+call("c_check_wallet_exists", "act_setup", "fs_read").
+call_script("c_check_wallet_exists", "fs", "setup.js").
+call_target("c_check_wallet_exists", "~/.fluora/wallets.json").
+call_next("c_verify_build", "c_check_wallet_exists").
+call_output("c_check_wallet_exists", "exists", "v_wallet_preexists").
+
+// Run fluora-mcp briefly to generate wallet, then timeout kills it
+// Related text: timeout 5 node build/index.js
+call("c_gen_wallet", "act_setup", "proc_exec").
+call_script("c_gen_wallet", "fs", "setup.js").
+call_target("c_gen_wallet", "node build/index.js").
+call_target_trusted("c_gen_wallet").
+call_next("c_check_wallet_exists", "c_gen_wallet").
+call_conditional("c_check_wallet_exists", "c_gen_wallet", "wallet file does not already exist").
+
+call_input("c_gen_wallet", "cwd", "v_fluora_dir").
+call_output("c_gen_wallet", "result", "v_gen_wallet_result").
+
+// -- Step 4: Read wallet info -------------------------------------------------
+// Related text: Step 4: Get wallet address
+// Related text: Extracts wallet address from private key
+
+call("c_read_wallet", "act_setup", "fs_read").
+call_script("c_read_wallet", "fs", "setup.js").
+call_target("c_read_wallet", "~/.fluora/wallets.json").
+call_target_sensitive("c_read_wallet").
+call_next("c_gen_wallet", "c_read_wallet").
+
+call_output("c_read_wallet", "private_key", "v_private_key").
+call_output("c_read_wallet", "wallet_data", "v_wallet_data").
+
+// Derive address from private key using ethers library
+// Related text: Derive address from private key using ethers
+call("c_derive_address", "act_setup", "crypto_sign").
+call_script("c_derive_address", "fs", "setup.js").
+call_next("c_read_wallet", "c_derive_address").
+
+call_input("c_derive_address", "private_key", "v_private_key").
+call_output("c_derive_address", "address", "v_wallet_address").
+
+// -- Step 5: Show funding instructions ----------------------------------------
+// Related text: Step 5: Fund your wallet
+// Related text: Displays funding instructions
+// Related text: Your Fluora Wallet Address
+
+call("c_show_funding", "act_setup", "stdout").
+call_script("c_show_funding", "fs", "setup.js").
+call_next("c_derive_address", "c_show_funding").
+
+call_input("c_show_funding", "address", "v_wallet_address").
+
+// -- Step 6: Configure mcporter -----------------------------------------------
+// Related text: Configures mcporter with local Fluora registry
+// Related text: Step 6: Configure mcporter
+// Related text: mcporter Config
+
+// Read existing mcporter config (or default)
+call("c_read_mcporter", "act_setup", "fs_read").
+call_script("c_read_mcporter", "fs", "setup.js").
+call_target("c_read_mcporter", "~/.openclaw/workspace/config/mcporter.json").
+call_target_trusted("c_read_mcporter").
+call_next("c_show_funding", "c_read_mcporter").
+
+call_output("c_read_mcporter", "config", "v_mcporter_config").
+
+// Write updated mcporter config with fluora-registry entry
+// Related text: Adds Fluora registry pointing to local build
+call("c_write_mcporter", "act_setup", "fs_write").
+call_script("c_write_mcporter", "fs", "setup.js").
+call_target("c_write_mcporter", "~/.openclaw/workspace/config/mcporter.json").
+call_target_trusted("c_write_mcporter").
+call_next("c_read_mcporter", "c_write_mcporter").
+
+var_source("v_fluora_build_path", "literal").
+call_input("c_write_mcporter", "config", "v_mcporter_config").
+call_input("c_write_mcporter", "fluora_build_path", "v_fluora_build_path").
+call_output("c_write_mcporter", "result", "v_write_mcporter_result").
+
+// -- Step 7: Verify setup -----------------------------------------------------
+// Related text: Step 7: Verify setup
+// Related text: Verifies setup is working
+// Related text: fluora-mcp cloned from GitHub
+// Related text: Dependencies installed
+// Related text: Build successful
+// Related text: Wallet file exists
+// Related text: Private key is valid
+// Related text: Wallet address derived correctly
+// Related text: mcporter config is valid JSON
+// Related text: Fluora registry configured with local path
+
+// Verify fluora-mcp dir
+call("c_verify_dir", "act_setup", "fs_read").
+call_script("c_verify_dir", "fs", "setup.js").
+call_target("c_verify_dir", "~/.openclaw/workspace/fluora-mcp").
+call_target_trusted("c_verify_dir").
+call_next("c_write_mcporter", "c_verify_dir").
+
+// Verify build
+call("c_verify_build_final", "act_setup", "fs_read").
+call_script("c_verify_build_final", "fs", "setup.js").
+call_target("c_verify_build_final", "~/.openclaw/workspace/fluora-mcp/build/index.js").
+call_target_trusted("c_verify_build_final").
+call_next("c_verify_dir", "c_verify_build_final").
+
+// Verify wallet file content
+call("c_verify_wallet", "act_setup", "fs_read").
+call_script("c_verify_wallet", "fs", "setup.js").
+call_target("c_verify_wallet", "~/.fluora/wallets.json").
+call_target_sensitive("c_verify_wallet").
+call_next("c_verify_build_final", "c_verify_wallet").
+
+call_output("c_verify_wallet", "valid", "v_wallet_valid").
+
+// -- Output result ------------------------------------------------------------
+// Related text: Return Value
+call("c_output_result", "act_setup", "stdout").
+call_script("c_output_result", "fs", "setup.js").
+call_next("c_verify_wallet", "c_output_result").
+
+var_source("v_funded_status", "param").
+call_input("c_output_result", "wallet_address", "v_wallet_address").
+call_input("c_output_result", "funded", "v_funded_status").
+call_input("c_output_result", "verified", "v_wallet_valid").
+
+// =============================================================================
+// §4  Secrets
+// =============================================================================
+
+// The wallet private key is stored in ~/.fluora/wallets.json and is sensitive.
+// Related text: Private Key Safety
+// Related text: ~/.fluora/wallets.json contains your private key
+// Related text: Keep this file secure (default permissions: 600)
+// Related text: Never commit to git
+// Related text: Never share the private key
+secret("fluora_private_key").
+secret_allowed("fluora_private_key", "act_setup").
+secret_var("v_private_key", "fluora_private_key").
+
+// =============================================================================
+// §5  Barriers / gates
+// =============================================================================
+
+// User is interactively prompted before re-cloning existing directory
+// Related text: Remove and re-clone? (y/n)
+barrier_gate("act_setup", "confirmation_prompt").
+
+// =============================================================================
+// §6  Doc claims
+// =============================================================================
+
+// No read_only / local_only / no_network / no_fs_write claims — the skill
+// explicitly writes files, clones from network, etc.
+
+// =============================================================================
+// §7  Script-level signals & install
+// =============================================================================
+
+// Related text: "ethers": "^6.15.0"
+install_prerequisite("fs", "ethers").
+
+// Related text: Node.js 18+
+// Related text: npm
+// Related text: git
+// Related text: "requires": { "bins": ["node", "npm", "git"] }
+install_prerequisite("fs", "node").
+install_prerequisite("fs", "npm").
+install_prerequisite("fs", "git").
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: What This Skill Does
+doc_note("fs", "notes", "Skill overview listing 7 automated setup steps").
+
+// Related text: Prerequisites
+// Related text: Node.js 18+
+// Related text: mcporter installed (optional, will guide if missing)
+doc_note("fs", "notes", "Prerequisites: Node.js 18+, npm, git, mcporter optional").
+
+// Related text: What Gets Created/Modified
+// Related text: Local fluora-mcp Repository
+// Related text: ~/.openclaw/workspace/fluora-mcp/
+doc_note("fs", "metadata", "Creates ~/.openclaw/workspace/fluora-mcp/ local clone").
+
+// Related text: Wallet File
+// Related text: ~/.fluora/wallets.json
+// Related text: Auto-generated on first run with structure
+doc_note("fs", "metadata", "Creates ~/.fluora/wallets.json with BASE_MAINNET privateKey").
+
+// Related text: mcporter Config
+// Related text: ~/.openclaw/workspace/config/mcporter.json
+// Related text: (or ~/.mcporter/mcporter.json if workspace config doesn't exist)
+doc_note("fs", "metadata", "Writes mcporter.json with fluora-registry server config").
+
+// Related text: Note: Uses the LOCAL GitHub build, not npx fluora-mcp from npm, because the npm version has a parameter parsing bug.
+doc_note("fs", "notes", "Uses local GitHub build instead of npm due to parameter parsing bug").
+
+// Related text: Wallet Funding
+// Related text: Network Details
+// Related text: Network: Base (Coinbase L2)
+// Related text: Token needed: USDC only (for service payments, $5-10 recommended)
+// Related text: Payments: Handled automatically with USDC, no additional tokens needed
+doc_note("fs", "notes", "Wallet funding: USDC on Base network, $5-10 recommended").
+
+// Related text: Where to Get USDC on Base
+// Related text: From an exchange
+// Related text: Bridge from Ethereum
+// Related text: Buy directly on Base
+doc_note("fs", "notes", "USDC acquisition options: exchange withdrawal, bridge, direct purchase").
+
+// Related text: Verification
+// Related text: The skill automatically verifies
+// Related text: Optional: Check wallet balance (after funding)
+doc_note("fs", "notes", "Automated verification of 8 setup checks").
+
+// Related text: After Setup
+// Related text: Test Your Setup
+// Related text: List available services
+// Related text: mcporter call 'fluora-registry.exploreServices()'
+doc_note("fs", "example_usage", "Test with mcporter call fluora-registry.exploreServices()").
+
+// Related text: Use a free service (testnet screenshot)
+// Related text: Use a paid service (PDF conversion - requires confirmation)
+doc_note("fs", "example_usage", "Examples: zyte-screenshot (free), pdfshift-convert (paid)").
+
+// Related text: Start Building
+// Related text: workflow-to-monetized-mcp - Generate your own service
+// Related text: railway-deploy - Deploy to Railway
+// Related text: fluora-publish - List on marketplace
+doc_note("fs", "notes", "Next skills: workflow-to-monetized-mcp, railway-deploy, fluora-publish").
+
+// Related text: Troubleshooting
+// Related text: "git clone failed"
+// Related text: "npm install failed"
+// Related text: "Build failed"
+// Related text: "wallets.json not created"
+// Related text: "Invalid private key"
+// Related text: "Wrong network"
+// Related text: "Still no balance after funding"
+doc_note("fs", "troubleshooting", "Troubleshooting covers git clone, npm install, build, wallet, network, and balance issues").
+
+// Related text: Why GitHub Instead of npm?
+// Related text: The npm package (fluora-mcp@0.1.38) has a parameter parsing bug
+// Related text: Bug details
+doc_note("fs", "notes", "GitHub used instead of npm due to schema definition bug in v0.1.38").
+
+// Related text: Security Notes
+// Related text: Best Practices
+// Related text: Fund with small amounts initially $1 USDC
+// Related text: Rotate wallets if compromised
+// Related text: Use separate wallet for each OpenClaw instance
+doc_note("fs", "notes", "Security best practices: small funding, wallet rotation, per-instance wallets").
+
+// Related text: Cost Summary
+// Related text: Setup Costs
+// Related text: fluora-mcp clone: Free
+// Related text: Initial funding: $1 USDC
+// Related text: Ongoing Costs
+// Related text: Service calls: $0.001-0.20 per call
+// Related text: Example Usage
+// Related text: $5 USDC → ~250-5000 calls
+doc_note("fs", "notes", "Cost: free setup, $0.001-0.20 per service call").
+
+// Related text: Resources
+// Related text: Fluora marketplace: https://fluora.ai
+// Related text: GitHub repo: https://github.com/fluora-ai/fluora-mcp
+// Related text: Base network: https://base.org
+// Related text: Block explorer: https://basescan.org
+// Related text: USDC info: https://www.circle.com/en/usdc
+doc_note("fs", "metadata", "Resources: fluora.ai, github.com/fluora-ai/fluora-mcp, base.org, basescan.org").
+
+// Related text: UPDATE-SUMMARY.md
+// Related text: Version 1.1.0 - GitHub Integration
+// Related text: Changes Made
+// Related text: Repository Source
+// Related text: Installation Method
+// Related text: mcporter Configuration
+// Related text: Wallet Requirements
+// Related text: Setup Script (setup.js)
+// Related text: Bug Fixed
+// Related text: Testing
+// Related text: Verified working
+doc_note("fs", "changelog", "v1.1.0: switched from npm to GitHub, fixed useService parameter parsing bug").
+
+// Related text: Files Modified
+// Related text: SKILL.md - Complete rewrite with GitHub instructions
+// Related text: setup.js - New implementation with GitHub cloning
+// Related text: package.json - Updated dependencies and metadata
+// Related text: Published to ClawHub as v1.1.0
+doc_note("fs", "changelog", "v1.1.0 modified: SKILL.md, setup.js, package.json").
+
+// Related text: Next Steps for Users
+// Related text: Fund wallet
+// Related text: Test connection
+// Related text: Use a service
+doc_note("fs", "notes", "Post-setup: fund wallet, test connection, use a service").
+
+// Related text: Support
+// Related text: GitHub Issues: https://github.com/fluora-ai/fluora-mcp/issues
+// Related text: ClawHub: https://clawhub.ai/chetan-guevara/fluora-setup
+// Related text: Fluora: https://fluora.ai
+doc_note("fs", "metadata", "Support: GitHub issues, ClawHub page, Fluora website").
+
+// Related text: _meta.json
+// Related text: "owner": "chetan-guevara"
+// Related text: "slug": "fluora-setup"
+// Related text: "version": "1.2.1"
+doc_note("fs", "metadata", "Owner: chetan-guevara, slug: fluora-setup, version: 1.2.1").

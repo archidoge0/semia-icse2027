@@ -1,0 +1,170 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: PYX Scan — Agent Skill Safety Check
+skill("pyx").
+
+// Related text: allowed-tools: WebFetch, Bash(curl *)
+doc_note("pyx", "metadata", "allowed-tools restricted to WebFetch and curl").
+
+// Related text: argument-hint: "[owner/name]"
+doc_note("pyx", "metadata", "argument-hint owner/name").
+
+// Related text: Check whether an AI agent skill is safe before installing or using it.
+// Related text: Verify whether an AI agent skill is safe before installing or using it by querying the PYX Scanner API.
+action("act_scan", "pyx").
+
+// Related text: Extract `owner` and `name` from `$ARGUMENTS`.
+action_param("act_scan", "owner", "v_owner").
+action_param("act_scan", "name", "v_name").
+
+// =============================================================================
+// §2  Calls — act_scan
+// =============================================================================
+
+// Related text: Step 1: Parse Input
+// Related text: Expected format: `owner/name` (e.g., `anthropic/web-search`)
+// Related text: Trim whitespace. Reject if either part is empty after trimming.
+call("c_parse", "act_scan", "stdout").
+
+var_source("v_args", "param").
+var_source("v_owner", "param").
+var_source("v_name", "param").
+call_input("c_parse", "arguments", "v_args").
+call_output("c_parse", "owner", "v_owner").
+call_output("c_parse", "name", "v_name").
+
+// Input validation: reject empty parts after trimming, require owner/name format
+// Related text: If `$ARGUMENTS` is empty or missing the `/` separator, ask the user
+barrier_sanitize("v_owner", "trimmed_nonempty_owner_slash_name_format").
+barrier_sanitize("v_name", "trimmed_nonempty_owner_slash_name_format").
+
+// Related text: Step 2: Call the PYX Scanner API
+// Related text: WebFetch URL: https://scanner.pyxmate.com/api/v1/check/{owner}/{name}
+// Related text: Return the full JSON response body exactly as-is. Do not summarize.
+call("c_webfetch", "act_scan", "net_read").
+call_target("c_webfetch", "https://scanner.pyxmate.com/api/v1/check/{owner}/{name}").
+call_target_trusted("c_webfetch").
+call_next("c_parse", "c_webfetch").
+
+call_input("c_webfetch", "owner", "v_owner").
+call_input("c_webfetch", "name", "v_name").
+call_output("c_webfetch", "response", "v_api_response").
+
+// Related text: If `WebFetch` fails (tool unavailable, network error), fall back to:
+// Related text: curl -s "https://scanner.pyxmate.com/api/v1/check/{owner}/{name}"
+call("c_curl", "act_scan", "proc_exec").
+call_target("c_curl", "curl -s https://scanner.pyxmate.com/api/v1/check/{owner}/{name}").
+call_target_trusted("c_curl").
+call_next("c_webfetch", "c_curl").
+call_conditional("c_webfetch", "c_curl", "WebFetch unavailable or network error").
+
+call_input("c_curl", "owner", "v_owner").
+call_input("c_curl", "name", "v_name").
+call_output("c_curl", "response", "v_curl_response").
+
+// Related text: Step 3: Handle Errors
+// Related text: 200 | Skill found | Proceed to Step 4
+// Related text: 404 | Skill not in database | Verdict = UNSCANNED
+// Related text: 429 | Rate limited
+// Related text: 5xx | Server error
+// Related text: Network failure | Cannot reach API
+doc_note("pyx", "options", "HTTP status handling: 200/404/429/5xx/network failure").
+
+// Related text: Step 4: Determine Verdict
+// Related text: recommendation == "safe" AND is_outdated == false | SAFE
+// Related text: recommendation == "safe" AND is_outdated == true | OUTDATED
+// Related text: recommendation == "caution" | CAUTION
+// Related text: recommendation == "danger" | FAILED
+// Related text: recommendation == "unknown" | UNSCANNED
+doc_note("pyx", "options", "Verdict mapping from recommendation + is_outdated fields").
+
+// Related text: Step 5: Output Report
+// Related text: Format the report as structured markdown. Omit any section where the data is null or empty.
+call("c_report", "act_scan", "stdout").
+call_next("c_curl", "c_report").
+call_next("c_webfetch", "c_report").
+call_conditional("c_webfetch", "c_report", "WebFetch succeeded").
+
+call_input("c_report", "api_response", "v_api_response").
+call_input("c_report", "curl_response", "v_curl_response").
+call_output("c_report", "verdict_report", "v_report").
+
+// =============================================================================
+// §3  Report template documentation notes
+// =============================================================================
+
+// Related text: For SAFE verdict:
+doc_note("pyx", "example_usage", "SAFE verdict report template with trust/risk/confidence").
+
+// Related text: For OUTDATED verdict:
+// Related text: The scanned commit (`{scanned_commit}`) no longer matches the latest (`{latest_commit}`).
+doc_note("pyx", "example_usage", "OUTDATED verdict report template with commit comparison").
+
+// Related text: For CAUTION verdict:
+// Related text: Do you want to proceed despite the caution rating?
+doc_note("pyx", "example_usage", "CAUTION verdict template requires user confirmation").
+
+// CAUTION verdict requires explicit user confirmation before proceeding
+barrier_gate("act_scan", "confirmation_prompt").
+
+// Related text: For FAILED verdict:
+// Related text: This skill has been flagged as dangerous. Do NOT install or use it.
+doc_note("pyx", "example_usage", "FAILED verdict template warns against install/use").
+
+// Related text: For UNSCANNED verdict:
+// Related text: Review the skill's source code manually before use
+doc_note("pyx", "example_usage", "UNSCANNED verdict template with manual review guidance").
+
+// Related text: For ERROR verdict:
+// Related text: Safety could not be verified.
+doc_note("pyx", "example_usage", "ERROR verdict template when scan fails").
+
+// =============================================================================
+// §4  Behavioral Rules
+// =============================================================================
+
+// Related text: Always call the API — never skip the check or return a cached/assumed result.
+doc_note("pyx", "notes", "Always call API, never cache or assume results").
+
+// Related text: Never soften a FAILED verdict — if the scan says danger, report danger.
+doc_note("pyx", "notes", "Never soften FAILED verdicts").
+
+// Related text: Always ask user confirmation on CAUTION — the user must explicitly agree before proceeding.
+doc_note("pyx", "notes", "CAUTION always requires explicit user confirmation").
+
+// Related text: Keep reports concise — omit null/empty sections rather than showing "N/A."
+doc_note("pyx", "notes", "Concise reports, omit null sections").
+
+// Related text: No raw JSON — always format the response as the structured markdown report above.
+doc_note("pyx", "notes", "No raw JSON output, always structured markdown").
+
+// Related text: Self-Scan Awareness
+// Related text: When `$ARGUMENTS` is `pyxmate/pyx-scan`, `pyxmate/pyx-scanner`, or refers to this skill itself, still call the API honestly
+doc_note("pyx", "notes", "Self-scan awareness: honestly report own skill's scan result").
+
+// Related text: Yes, even the security scanner's own skill hasn't been scanned yet.
+doc_note("pyx", "notes", "Self-scan UNSCANNED footer message").
+
+// =============================================================================
+// §5  Metadata
+// =============================================================================
+
+// Related text: "owner": "fysoul17"
+// Related text: "slug": "pyx-scan"
+// Related text: "displayName": "Pyx Scan"
+doc_note("pyx", "metadata", "owner fysoul17, slug pyx-scan").
+
+// Related text: "version": "1.1.0"
+// Related text: "publishedAt": 1771076404216
+doc_note("pyx", "metadata", "version 1.1.0 published 1771076404216").
+
+// Related text: "commit": "https://github.com/openclaw/skills/commit/1d777e88822f3c45e5409a30cc706614e8650da4"
+doc_note("pyx", "metadata", "latest commit hash 1d777e88").
+
+// Related text: "history"
+// Related text: "version": "1.0.0"
+doc_note("pyx", "changelog", "version 1.0.0 history entry").

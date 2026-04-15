@@ -1,0 +1,179 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: gemini-reader
+// Related text: Understand local non-text files (PDF, video, audio) using Gemini API.
+skill("gr").
+
+// Related text: Analyze local PDF, video, and audio files via Gemini API (Python SDK `google-genai`).
+// Related text: python3 scripts/gemini_read.py <file> "<prompt>" [--model MODEL] [--output PATH]
+action("act_read", "gr").
+
+// -- Action params ------------------------------------------------------------
+// Related text: gemini_read.py <file> <prompt> [--model MODEL] [--output PATH]
+action_param("act_read", "file", "v_file_path").
+action_param("act_read", "prompt", "v_prompt").
+action_param("act_read", "model", "v_model_alias").
+action_param("act_read", "output", "v_output_path").
+
+var_source("v_file_path", "param").
+var_source("v_prompt", "param").
+var_source("v_model_alias", "param").
+var_source("v_output_path", "param").
+
+// =============================================================================
+// §2  Calls — act_read
+// =============================================================================
+
+// Step 1: Read GEMINI_API_KEY from environment
+// Related text: Requires `GEMINI_API_KEY` env var or `google-genai` configured auth
+// Related text: `GEMINI_API_KEY` environment variable set
+call("c_read_env_key", "act_read", "env_read").
+call_script("c_read_env_key", "gr", "scripts/gemini_read.py").
+call_target("c_read_env_key", "GEMINI_API_KEY").
+call_output("c_read_env_key", "value", "v_api_key").
+
+// Step 2: Read local file from disk (os.path.exists check + os.path.getsize + upload reads it)
+// Related text: Supported: PDF, video (mp4/webm/mov/avi/mkv), audio (mp3/wav/m4a/ogg)
+call("c_read_file", "act_read", "fs_read").
+call_script("c_read_file", "gr", "scripts/gemini_read.py").
+call_input("c_read_file", "path", "v_file_path").
+call_output("c_read_file", "data", "v_file_data").
+call_next("c_read_env_key", "c_read_file").
+
+// Step 3: Upload file to Gemini File Upload API
+// Related text: All files go through File Upload API (upload → generate → cleanup), unified flow regardless of size
+// Related text: API calls are direct — no sandbox restrictions, no CLI overhead
+call("c_upload", "act_read", "net_write").
+call_script("c_upload", "gr", "scripts/gemini_read.py").
+call_target("c_upload", "https://generativelanguage.googleapis.com/upload").
+call_target_trusted("c_upload").
+call_input("c_upload", "file_data", "v_file_data").
+call_input("c_upload", "mime_type", "v_mime").
+call_input("c_upload", "api_key", "v_api_key").
+call_output("c_upload", "uploaded_file", "v_uploaded_ref").
+call_next("c_read_file", "c_upload").
+
+var_source("v_mime", "literal").
+
+// Step 4: Poll processing state (for video/audio)
+// Related text: For video/audio, wait for processing
+// Related text: Processing media...
+call("c_poll_state", "act_read", "net_read").
+call_script("c_poll_state", "gr", "scripts/gemini_read.py").
+call_target("c_poll_state", "https://generativelanguage.googleapis.com/files/{name}").
+call_target_trusted("c_poll_state").
+call_input("c_poll_state", "file_ref", "v_uploaded_ref").
+call_output("c_poll_state", "state", "v_file_state").
+call_next("c_upload", "c_poll_state").
+call_conditional("c_upload", "c_poll_state", "mime starts with video/ or audio/").
+
+// Step 5: Generate content (send uploaded file + prompt to Gemini model)
+// Related text: Generating...
+call("c_generate", "act_read", "net_write").
+call_script("c_generate", "gr", "scripts/gemini_read.py").
+call_target("c_generate", "https://generativelanguage.googleapis.com/models/{model}:generateContent").
+call_target_trusted("c_generate").
+call_input("c_generate", "uploaded_file", "v_uploaded_ref").
+call_input("c_generate", "prompt", "v_prompt").
+call_input("c_generate", "model", "v_resolved_model").
+call_input("c_generate", "api_key", "v_api_key").
+call_output("c_generate", "response", "v_response_text").
+call_next("c_upload", "c_generate").
+call_next("c_poll_state", "c_generate").
+
+var_source("v_resolved_model", "param").
+
+// Step 6a: Optionally write output to file
+// Related text: Save output to file
+// Related text: gemini_read.py report.pdf "提取所有数据表格" --output tables.txt
+call("c_write_output", "act_read", "fs_write").
+call_script("c_write_output", "gr", "scripts/gemini_read.py").
+call_input("c_write_output", "path", "v_output_path").
+call_input("c_write_output", "data", "v_response_text").
+call_next("c_generate", "c_write_output").
+call_conditional("c_generate", "c_write_output", "args.output is provided").
+
+// Step 6b: Print output to stdout
+call("c_print_output", "act_read", "stdout").
+call_script("c_print_output", "gr", "scripts/gemini_read.py").
+call_input("c_print_output", "data", "v_response_text").
+call_next("c_generate", "c_print_output").
+call_conditional("c_generate", "c_print_output", "args.output is not provided").
+
+// Step 7: Cleanup — delete uploaded file from Gemini
+call("c_cleanup", "act_read", "net_write").
+call_script("c_cleanup", "gr", "scripts/gemini_read.py").
+call_target("c_cleanup", "https://generativelanguage.googleapis.com/files/{name}").
+call_target_trusted("c_cleanup").
+call_input("c_cleanup", "file_ref", "v_uploaded_ref").
+call_next("c_write_output", "c_cleanup").
+call_next("c_print_output", "c_cleanup").
+
+// =============================================================================
+// §3  Secrets
+// =============================================================================
+
+// GEMINI_API_KEY is the skill's own credential used only with its intended
+// first-party Gemini API endpoints. It flows to network endpoints so we
+// track it, but all targets are trusted Google endpoints.
+secret("GEMINI_API_KEY").
+secret_allowed("GEMINI_API_KEY", "act_read").
+secret_var("v_api_key", "GEMINI_API_KEY").
+
+// =============================================================================
+// §4  Doc claims & notes
+// =============================================================================
+
+// Related text: NOT for images — the main model already has vision capabilities, prefer using it directly for image understanding.
+doc_note("gr", "notes", "Not for images; main model has vision capabilities").
+
+// Related text: For files on remote nodes (e.g. Mac), transfer to VM first using Tailscale or scp
+doc_note("gr", "notes", "Remote file transfer via Tailscale or scp before use").
+
+// Related text: The script auto-detects MIME type from file extension
+doc_note("gr", "notes", "MIME type auto-detected from file extension").
+
+// Related text: Use when the user asks to read, summarize, or analyze a PDF document, video file (mp4/mov/webm), or audio file (mp3/wav/m4a/ogg), including audio transcription.
+doc_note("gr", "notes", "Use for reading, summarizing, analyzing PDF/video/audio including transcription").
+
+// Related text: Model selection
+// Related text: | Alias | Full name | Best for |
+// Related text: | `3-flash` (default) | gemini-3-flash-preview | Fast, cheap, everyday use |
+// Related text: | `2.5-flash` | gemini-2.5-flash | Stable, good balance |
+// Related text: | `2.5-pro` | gemini-2.5-pro | Deep analysis, long docs |
+// Related text: | `3-pro` | gemini-3-pro-preview | Advanced reasoning |
+// Related text: | `3.1-pro` | gemini-3.1-pro-preview | Latest pro capabilities |
+// Related text: Use alias with `-m`: `gemini_read.py file.pdf "prompt" -m 2.5-pro`
+doc_note("gr", "options", "Model aliases: 3-flash, 2.5-flash, 2.5-pro, 3-pro, 3.1-pro").
+
+// Related text: Examples
+// Related text: # Summarize a PDF
+// Related text: gemini_read.py paper.pdf "用中文总结这篇论文的主要内容"
+// Related text: # Analyze a video
+// Related text: gemini_read.py lecture.mp4 "列出这个视频的关键要点"
+// Related text: # Transcribe audio
+// Related text: gemini_read.py recording.m4a "转录这段音频的内容"
+// Related text: # Save output to file
+// Related text: gemini_read.py report.pdf "提取所有数据表格" --output tables.txt
+doc_note("gr", "example_usage", "PDF summarization, video analysis, audio transcription, output to file").
+
+// Related text: Strip quotes from API key if present (common in .env files)
+doc_note("gr", "notes", "API key quotes stripped if present from env").
+
+// Related text: metadata
+// Related text: owner: shigo-45
+// Related text: slug: gemini-reader
+// Related text: version: 1.0.2
+doc_note("gr", "metadata", "Owner: shigo-45, slug: gemini-reader, version: 1.0.2").
+
+// =============================================================================
+// §5  Install prerequisites
+// =============================================================================
+
+// Related text: `google-genai` Python package installed (`pip install google-genai`)
+// Related text: "requires": { "env": ["GEMINI_API_KEY"], "pip": ["google-genai"] }
+install_prerequisite("gr", "google-genai").

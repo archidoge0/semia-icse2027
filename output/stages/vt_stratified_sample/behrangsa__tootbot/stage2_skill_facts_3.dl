@@ -1,0 +1,279 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Mastodon Publisher (tootbot)
+//
+// Owner: behrangsa  Slug: tootbot  Version: 0.5.0
+//
+// Publishes statuses to Mastodon via the Mastodon API. Reads the
+// target instance URL and access token from environment variables, parses
+// user-supplied JSON on the command line, optionally uploads media, and
+// then posts one or more statuses. Authentication is a bearer token scoped
+// only to the target Mastodon instance.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Mastodon Publisher
+// Related text: Publish content to Mastodon. Use when you need to share updates, posts, or media.
+// Related text: name: mastodon-publisher
+skill("tb").
+
+// Related text: Post one or more statuses to Mastodon
+// Related text: bun {baseDir}/scripts/tootbot.js '{"status": "Hello, Mastodon!"}' '{"status": "Goodby, Mastodon!"}'
+// Related text: Post a new status to Mastodon with Bun
+action("act_post", "tb").
+
+// JSON input arguments map to action parameters
+// Related text: JSON fields
+// Related text: `status` | The text content of the status
+action_param("act_post", "status", "v_status").
+// Related text: `visibility` | Sets the visibility of the posted status | `public` or `private` or `unlisted` or `direct`
+action_param("act_post", "visibility", "v_visibility").
+// Related text: `language` | ISO 639-1 language code for this status
+action_param("act_post", "language", "v_language").
+// Related text: `scheduledAt` | Datetime at which to schedule a status | RFC3339 date time
+action_param("act_post", "scheduledAt", "v_scheduledAt").
+// Related text: `quoteApprovalPolicy` | Sets who is allowed to quote the status | `public` or `followrs` or `nobody`
+action_param("act_post", "quoteApprovalPolicy", "v_quoteApprovalPolicy").
+// Related text: `media` | Media to be attached to the status | array of `{file, description}` objects
+action_param("act_post", "media", "v_media").
+
+// =============================================================================
+// §2  Variable sources
+// =============================================================================
+
+var_source("v_status", "param").
+var_source("v_visibility", "param").
+var_source("v_language", "param").
+var_source("v_scheduledAt", "param").
+var_source("v_quoteApprovalPolicy", "param").
+var_source("v_media", "param").
+var_source("v_media_file_path", "param").
+
+// Sanitization: Zod schema validates all user input via Kq.parse()
+// Related text: const RQ = gQ.input.map(($) => JSON.parse($)).map(($) => Kq.parse($));
+barrier_sanitize("v_status", "zod_schema_validation").
+barrier_sanitize("v_visibility", "zod_enum_public_unlisted_private_direct").
+barrier_sanitize("v_language", "zod_iso_639_1_default_en").
+barrier_sanitize("v_scheduledAt", "zod_iso_datetime").
+barrier_sanitize("v_quoteApprovalPolicy", "zod_enum_public_followers_nobody").
+barrier_sanitize("v_media", "zod_array_of_file_description_objects").
+
+// =============================================================================
+// §3  Secrets
+// =============================================================================
+
+// Related text: MASTODON_ACCESS_TOKEN | Your Mastodon access token | `xAyBzC`
+// Related text: MASTODON_URL | Your Mastodon instance URL | `https://mastodon.social`
+// The access token is only ever sent via the Authorization header to the
+// configured Mastodon instance (first-party use), so it is not declared as a
+// leak-risk secret. It is tracked as credential_bound via barrier_gate instead.
+
+// =============================================================================
+// §4  Calls — act_post
+// =============================================================================
+
+// Step 1: Read MASTODON_URL env var
+// Related text: Set these environment variables
+// Related text: `MASTODON_URL` - Your Mastodon instance URL (e.g., `https://mastodon.social`)
+call("c_env_url", "act_post", "env_read").
+call_script("c_env_url", "tb", "scripts/tootbot.js").
+call_target("c_env_url", "MASTODON_URL").
+call_target_trusted("c_env_url").
+call_output("c_env_url", "value", "v_mastodon_url").
+var_source("v_mastodon_url", "literal").
+
+// Step 2: Read MASTODON_ACCESS_TOKEN env var
+// Related text: `MASTODON_ACCESS_TOKEN` - Your Mastodon access token
+call("c_env_token", "act_post", "env_read").
+call_script("c_env_token", "tb", "scripts/tootbot.js").
+call_target("c_env_token", "MASTODON_ACCESS_TOKEN").
+call_target_trusted("c_env_token").
+call_next("c_env_url", "c_env_token").
+call_output("c_env_token", "value", "v_mastodon_token").
+var_source("v_mastodon_token", "literal").
+
+// Step 3: Parse CLI JSON argv input (meow-handled, then Zod validated)
+call("c_parse_input", "act_post", "stdout").
+call_script("c_parse_input", "tb", "scripts/tootbot.js").
+call_next("c_env_token", "c_parse_input").
+call_input("c_parse_input", "status", "v_status").
+call_input("c_parse_input", "media", "v_media").
+call_output("c_parse_input", "validated", "v_parsed_input").
+var_source("v_parsed_input", "param").
+
+// Step 4: If media present, read each media file from disk
+// Related text: "file": "/path/to/foo.png"
+// Related text: `{"file": "/path/to/foo.png", "description" : "Foo"}`
+call("c_media_read", "act_post", "fs_read").
+call_script("c_media_read", "tb", "scripts/tootbot.js").
+call_next("c_parse_input", "c_media_read").
+call_conditional("c_parse_input", "c_media_read", "media array is non-empty").
+call_input("c_media_read", "path", "v_media_file_path").
+call_target("c_media_read", "user_provided_media_path").
+call_output("c_media_read", "file", "v_media_file_bytes").
+var_source("v_media_file_bytes", "param").
+
+// Step 5: Upload media to Mastodon instance (POST /api/v2/media)
+// Related text: await $.v2.media.create({ file: I.file, description: I.description })
+call("c_media_upload", "act_post", "net_write").
+call_script("c_media_upload", "tb", "scripts/tootbot.js").
+call_next("c_media_read", "c_media_upload").
+call_conditional("c_media_read", "c_media_upload", "media array is non-empty").
+call_target("c_media_upload", "{MASTODON_URL}/api/v2/media").
+call_target_trusted("c_media_upload").
+call_input("c_media_upload", "url", "v_mastodon_url").
+call_input("c_media_upload", "auth", "v_mastodon_token").
+call_input("c_media_upload", "file", "v_media_file_bytes").
+call_output("c_media_upload", "id", "v_media_id").
+var_source("v_media_id", "literal").
+
+// Step 6: Create status (POST /api/v1/statuses)
+// Related text: const _ = await $.v1.statuses.create(v);
+// Related text: https://mastodon.social
+call("c_status_create", "act_post", "net_write").
+call_script("c_status_create", "tb", "scripts/tootbot.js").
+call_next("c_media_upload", "c_status_create").
+call_target("c_status_create", "{MASTODON_URL}/api/v1/statuses").
+call_target_trusted("c_status_create").
+call_input("c_status_create", "url", "v_mastodon_url").
+call_input("c_status_create", "auth", "v_mastodon_token").
+call_input("c_status_create", "status", "v_status").
+call_input("c_status_create", "visibility", "v_visibility").
+call_input("c_status_create", "language", "v_language").
+call_input("c_status_create", "scheduledAt", "v_scheduledAt").
+call_input("c_status_create", "quoteApprovalPolicy", "v_quoteApprovalPolicy").
+call_input("c_status_create", "mediaIds", "v_media_id").
+call_output("c_status_create", "response", "v_status_response").
+var_source("v_status_response", "literal").
+
+// Step 7: Print result to stdout
+// Related text: Read the output and summarize it for the user.
+call("c_print_result", "act_post", "stdout").
+call_script("c_print_result", "tb", "scripts/tootbot.js").
+call_next("c_status_create", "c_print_result").
+call_input("c_print_result", "data", "v_status_response").
+
+// =============================================================================
+// §5  Barriers / gates
+// =============================================================================
+
+// The Mastodon access token binds this action to a specific instance
+barrier_gate("act_post", "credential_bound").
+
+// =============================================================================
+// §6  Script-level signals
+// =============================================================================
+
+// The source JS is heavily minified/bundled by bun — this is normal for
+// bundled JS output, not intentional obfuscation to hide malicious intent.
+// No suspicious patterns (curl|sh, base64 exec, hardcoded IPs, credential
+// scanning) were found in the source code.
+
+// Related text: Requires `bun` to be installed and available in the PATH.
+// Related text: "requires": { "bins": ["bun"] }
+install_prerequisite("tb", "bun").
+
+// =============================================================================
+// §7  Documentation notes (non-behavioral)
+// =============================================================================
+
+// Related text: Publish content to Mastodon. Use when you need to post a Mastodon status.
+// Related text: description: Publish content to Mastodon. Use when you need to post a Mastodon status.
+doc_note("tb", "metadata", "Skill description: publish content to Mastodon").
+
+// Related text: triggers: - "post to mastodon" - "publish status to mastodon"
+doc_note("tb", "metadata", "LLM triggers: post/publish to mastodon").
+
+// Related text: metadata: { "clawdbot": { "emoji": "🐘" }, "requires": { "bins": ["bun"] } }
+doc_note("tb", "metadata", "Clawdbot emoji and required bins metadata").
+
+// Related text: author: Behrang Saeedzadeh
+doc_note("tb", "metadata", "Author: Behrang Saeedzadeh").
+
+// Related text: version: 0.5.0
+doc_note("tb", "metadata", "Skill version: 0.5.0").
+
+// Related text: Usage
+doc_note("tb", "example_usage", "Usage section header").
+
+// Related text: Examples
+doc_note("tb", "example_usage", "Examples section listing various post invocations").
+
+// Related text: **Post a new status**
+// Related text: bun {baseDir}/scripts/tootbot.js '{"status": "Hello, Mastodon"}'
+doc_note("tb", "example_usage", "Example: post a new status").
+
+// Related text: **Post a scheduled status**
+// Related text: '{"status": "Hello, future!", "scheduledAt" : "2030-02-05T13:21:34.000Z"}'
+doc_note("tb", "example_usage", "Example: post a scheduled status").
+
+// Related text: **Post a scheduled status with visibility, language, quote approval policy, and a single media attachment**
+doc_note("tb", "example_usage", "Example: scheduled status with media attachment").
+
+// Related text: **Post a new status with media multiple attachments**
+doc_note("tb", "example_usage", "Example: status with multiple media attachments").
+
+// Related text: **Post a new status with media attachments and no status text**
+doc_note("tb", "example_usage", "Example: media-only status with no text").
+
+// Related text: ^1 `status` can be ommitted when one or `--media-path` parameters are present
+doc_note("tb", "options", "Footnote: status optional if media provided").
+
+// Related text: ^2 one or `media` objects must be present if `status` is ommitted
+doc_note("tb", "options", "Footnote: media required if status omitted").
+
+// Related text: ^2 `media.description` is optional
+doc_note("tb", "options", "Footnote: media.description is optional").
+
+// Related text: Notes
+// Related text: Requires `bun` to be installed and available in the PATH.
+doc_note("tb", "notes", "Notes section: bun requirement").
+
+// Related text: Toobot Skill
+// Related text: Mastodon publisher skill for [Clawdbot](https://github.com/anthropics/clawdbot).
+doc_note("tb", "metadata", "README: Toobot skill overview and clawdbot integration").
+
+// Related text: Compatible with Claude Code [skills](https://code.claude.com/docs/en/skills).
+doc_note("tb", "metadata", "README: Claude Code skills compatibility").
+
+// Related text: Installation
+// Related text: bunx clawdhub@latest install tootbot
+doc_note("tb", "example_usage", "Installation via bunx clawdhub@latest install tootbot").
+
+// Related text: Configuration
+// Related text: Set these environment variables:
+doc_note("tb", "notes", "Configuration section: set MASTODON_URL and MASTODON_ACCESS_TOKEN").
+
+// Related text: Links
+// Related text: [ClawdHub](https://clawdhub.com/skills/tootbot)
+doc_note("tb", "metadata", "Links: ClawdHub registry entry").
+
+// Related text: "owner": "behrangsa"
+// Related text: "slug": "tootbot"
+// Related text: "displayName": "Tootbot"
+doc_note("tb", "metadata", "_meta.json: owner behrangsa, slug tootbot, displayName Tootbot").
+
+// Related text: "version": "0.5.0"
+// Related text: "publishedAt": 1769504284945
+doc_note("tb", "metadata", "_meta.json: version 0.5.0, latest publish timestamp").
+
+// Related text: "commit": "https://github.com/clawdbot/skills/commit/addaaa2c4a2b0a4856730b9225ba6447eea61379"
+doc_note("tb", "metadata", "_meta.json: latest commit hash").
+
+// Related text: "history"
+// Related text: "version": "0.4.1"
+doc_note("tb", "changelog", "Version history with previous release 0.4.1").
+
+// Related text: bunx @nutthead/tootbot '{"status": "Hello, Mastodon!"}'
+doc_note("tb", "example_usage", "README: alternative invocation via bunx @nutthead/tootbot").
+
+// Related text: "Dorood"
+// Related text: "language" : "fa"
+doc_note("tb", "example_usage", "Example: non-English status with Farsi language code").
+
+// Related text: "Edsger W Dijkstra"
+doc_note("tb", "example_usage", "Example: multi-attachment post with Dijkstra content").

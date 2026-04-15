@@ -1,0 +1,401 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Knowledge Management Skill (Local Storage)
+skill("km").
+
+// Related text: No API keys needed!
+// Related text: This is read-only. Trading requires wallet authentication (not implemented).
+// (Note: the skill does write local files, so no_network is the appropriate claim)
+// Related text: No API keys needed! The skill uses two locations:
+doc_claim("km", "no_network").
+doc_claim("km", "local_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: km sync [options] - Sync memory entries to local files
+// Related text: km sync --days_back 7 --cleanup
+action("act_sync", "km").
+
+// Related text: km classify [options] - Parse and classify without storing (JSON output)
+// Related text: km classify --days_back 3 > entries.json
+action("act_classify", "km").
+
+// Related text: km summarize [options] - Generate index files for each content type
+// Related text: km summarize
+action("act_summarize", "km").
+
+// Related text: km cleanup [options] - Remove orphaned files
+// Related text: km cleanup --dry_run
+action("act_cleanup", "km").
+
+// Related text: km list_types - List all available content types
+action("act_list_types", "km").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: --days_back <num> (default: 7) — Include N days of daily files
+action_param("act_sync", "days_back", "v_sync_days_back").
+// Related text: --dry_run — Preview without creating files
+action_param("act_sync", "dry_run", "v_sync_dry_run").
+// Related text: --limit <num> — Max entries to process
+action_param("act_sync", "limit", "v_sync_limit").
+// Related text: --cleanup — Delete orphan files (files in folders but not tracked in state)
+action_param("act_sync", "cleanup", "v_sync_cleanup").
+// Related text: --workspace <path> CLI argument
+action_param("act_sync", "workspace", "v_workspace_path").
+// Related text: --output-dir <path> CLI argument (relative to workspace or absolute)
+action_param("act_sync", "output_dir", "v_output_dir").
+
+action_param("act_classify", "days_back", "v_classify_days_back").
+action_param("act_classify", "workspace", "v_classify_workspace").
+
+// Related text: --output_dir <path> — Where to write index files (default: workspace root)
+action_param("act_summarize", "output_dir", "v_summarize_output_dir").
+action_param("act_summarize", "workspace", "v_summarize_workspace").
+
+// Related text: --dry_run — Preview what would be deleted
+action_param("act_cleanup", "dry_run", "v_cleanup_dry_run").
+action_param("act_cleanup", "workspace", "v_cleanup_workspace").
+
+// -- Var sources --------------------------------------------------------------
+
+var_source("v_sync_days_back", "param").
+var_source("v_sync_dry_run", "param").
+var_source("v_sync_limit", "param").
+var_source("v_sync_cleanup", "param").
+var_source("v_workspace_path", "param").
+var_source("v_output_dir", "param").
+var_source("v_classify_days_back", "param").
+var_source("v_classify_workspace", "param").
+var_source("v_summarize_output_dir", "param").
+var_source("v_summarize_workspace", "param").
+var_source("v_cleanup_dry_run", "param").
+var_source("v_cleanup_workspace", "param").
+
+// Literal vars
+var_source("v_memory_md_path", "literal").
+var_source("v_memory_dir_path", "literal").
+var_source("v_state_file_path", "literal").
+var_source("v_sync_log_path", "literal").
+var_source("v_default_workspace", "literal").
+
+// =============================================================================
+// §2  Calls — act_sync
+//
+// Flow: read env → read MEMORY.md → read daily files → read state →
+//       classify → write files → write state → optional cleanup → stdout
+// =============================================================================
+
+// Related text: OPENCLAWORKSPACE environment variable
+// Related text: Priority 2: Environment variable
+call("c_sync_env", "act_sync", "env_read").
+call_script("c_sync_env", "km", "index-local.js").
+call_target("c_sync_env", "OPENCLAW_WORKSPACE").
+call_output("c_sync_env", "value", "v_env_workspace").
+var_source("v_env_workspace", "param").
+
+// Related text: Parses MEMORY.md and daily memory files
+// Related text: Input Workspace: Where MEMORY.md and memory/ daily files are read from.
+call("c_sync_read_memory", "act_sync", "fs_read").
+call_script("c_sync_read_memory", "km", "index-local.js").
+call_target("c_sync_read_memory", "{workspace}/MEMORY.md").
+call_next("c_sync_env", "c_sync_read_memory").
+call_input("c_sync_read_memory", "workspace", "v_workspace_path").
+call_output("c_sync_read_memory", "content", "v_memory_content").
+var_source("v_memory_content", "literal").
+
+// Related text: memory/ daily files
+call("c_sync_read_daily", "act_sync", "fs_read").
+call_script("c_sync_read_daily", "km", "index-local.js").
+call_target("c_sync_read_daily", "{workspace}/memory/{date}.md").
+call_next("c_sync_read_memory", "c_sync_read_daily").
+call_input("c_sync_read_daily", "days_back", "v_sync_days_back").
+call_output("c_sync_read_daily", "entries", "v_daily_entries").
+var_source("v_daily_entries", "literal").
+
+// Related text: Checks sync state (memory/local-sync-state.json) to skip already synced entries
+// Related text: State Management
+call("c_sync_read_state", "act_sync", "fs_read").
+call_script("c_sync_read_state", "km", "index-local.js").
+call_target("c_sync_read_state", "{output_dir}/local-sync-state.json").
+call_next("c_sync_read_daily", "c_sync_read_state").
+call_output("c_sync_read_state", "state", "v_sync_state").
+var_source("v_sync_state", "literal").
+
+// Related text: Classifies each entry (content type, domain, certainty, impact, tags, confidence)
+// Related text: Classification Logic
+// Related text: Content Type: Keyword matching (Research, Lesson, Decision, Pattern, Tutorial, Reference, Insight)
+// Related text: Domain: Contextual inference (AI Models, OpenClaw, Cost, Trading, etc.)
+// Related text: Certainty: Based on language (Verified, Likely, Speculative, Opinion)
+// Related text: Impact: Importance indicators (High, Medium, Low, Negligible)
+// Related text: Tags: Auto-extracted from predefined keyword map
+// Related text: Confidence Score: 1–10 heuristic (source credibility, length, data mentions)
+call("c_sync_classify", "act_sync", "stdout").
+call_script("c_sync_classify", "km", "index-local.js").
+call_next("c_sync_read_state", "c_sync_classify").
+call_input("c_sync_classify", "entries", "v_memory_content").
+call_input("c_sync_classify", "daily_entries", "v_daily_entries").
+call_output("c_sync_classify", "classified", "v_classified_entries").
+var_source("v_classified_entries", "literal").
+
+// Related text: Writes to appropriate folder with timestamp + hash filename
+// Related text: Output Directory: Where organized folders (Research/, Decision/, etc.) are written.
+// Related text: File Naming
+// Related text: Format: YYYYMMDDTHHMM_Title_With_Underscores_8CHARHASH.md
+call("c_sync_write_files", "act_sync", "fs_write").
+call_script("c_sync_write_files", "km", "index-local.js").
+call_target("c_sync_write_files", "{output_dir}/{ContentType}/{timestamp}_{title}_{hash}.md").
+call_next("c_sync_classify", "c_sync_write_files").
+call_input("c_sync_write_files", "entries", "v_classified_entries").
+call_input("c_sync_write_files", "state", "v_sync_state").
+call_input("c_sync_write_files", "dry_run", "v_sync_dry_run").
+call_output("c_sync_write_files", "written_paths", "v_written_paths").
+var_source("v_written_paths", "literal").
+
+// Related text: Updates state mapping (hash → filepath)
+call("c_sync_write_state", "act_sync", "fs_write").
+call_script("c_sync_write_state", "km", "index-local.js").
+call_target("c_sync_write_state", "{output_dir}/local-sync-state.json").
+call_next("c_sync_write_files", "c_sync_write_state").
+call_input("c_sync_write_state", "state", "v_sync_state").
+call_input("c_sync_write_state", "new_paths", "v_written_paths").
+
+// Related text: local-sync-log.md
+call("c_sync_write_log", "act_sync", "fs_write").
+call_script("c_sync_write_log", "km", "index-local.js").
+call_target("c_sync_write_log", "{output_dir}/local-sync-log.md").
+call_next("c_sync_write_state", "c_sync_write_log").
+
+// Related text: Optional cleanup removes files not in state
+call("c_sync_cleanup_list", "act_sync", "fs_list").
+call_script("c_sync_cleanup_list", "km", "index-local.js").
+call_target("c_sync_cleanup_list", "{output_dir}/{ContentType}/").
+call_next("c_sync_write_log", "c_sync_cleanup_list").
+call_conditional("c_sync_write_log", "c_sync_cleanup_list", "cleanup flag is set").
+call_input("c_sync_cleanup_list", "cleanup", "v_sync_cleanup").
+call_output("c_sync_cleanup_list", "orphan_files", "v_orphan_files").
+var_source("v_orphan_files", "literal").
+
+call("c_sync_cleanup_delete", "act_sync", "fs_write").
+call_script("c_sync_cleanup_delete", "km", "index-local.js").
+call_next("c_sync_cleanup_list", "c_sync_cleanup_delete").
+call_input("c_sync_cleanup_delete", "orphans", "v_orphan_files").
+
+call("c_sync_print", "act_sync", "stdout").
+call_script("c_sync_print", "km", "index-local.js").
+call_next("c_sync_write_log", "c_sync_print").
+call_next("c_sync_cleanup_delete", "c_sync_print").
+
+// =============================================================================
+// §3  Calls — act_classify
+//
+// Flow: read env → read MEMORY.md → read daily files → classify → stdout JSON
+// =============================================================================
+
+call("c_classify_env", "act_classify", "env_read").
+call_script("c_classify_env", "km", "index-local.js").
+call_target("c_classify_env", "OPENCLAW_WORKSPACE").
+
+call("c_classify_read_memory", "act_classify", "fs_read").
+call_script("c_classify_read_memory", "km", "index-local.js").
+call_target("c_classify_read_memory", "{workspace}/MEMORY.md").
+call_next("c_classify_env", "c_classify_read_memory").
+call_output("c_classify_read_memory", "content", "v_classify_memory").
+var_source("v_classify_memory", "literal").
+
+call("c_classify_read_daily", "act_classify", "fs_read").
+call_script("c_classify_read_daily", "km", "index-local.js").
+call_target("c_classify_read_daily", "{workspace}/memory/{date}.md").
+call_next("c_classify_read_memory", "c_classify_read_daily").
+call_input("c_classify_read_daily", "days_back", "v_classify_days_back").
+call_output("c_classify_read_daily", "entries", "v_classify_daily").
+var_source("v_classify_daily", "literal").
+
+call("c_classify_process", "act_classify", "stdout").
+call_script("c_classify_process", "km", "index-local.js").
+call_next("c_classify_read_daily", "c_classify_process").
+call_input("c_classify_process", "memory", "v_classify_memory").
+call_input("c_classify_process", "daily", "v_classify_daily").
+
+// =============================================================================
+// §4  Calls — act_summarize
+//
+// Flow: read env → list content folders → read each file frontmatter →
+//       eval tags → write index files
+// =============================================================================
+
+call("c_summarize_env", "act_summarize", "env_read").
+call_script("c_summarize_env", "km", "index-local.js").
+call_target("c_summarize_env", "OPENCLAW_WORKSPACE").
+
+// Related text: Generate index files for each content type
+call("c_summarize_list", "act_summarize", "fs_list").
+call_script("c_summarize_list", "km", "index-local.js").
+call_target("c_summarize_list", "{output_dir}/{ContentType}/").
+call_next("c_summarize_env", "c_summarize_list").
+call_output("c_summarize_list", "files", "v_summarize_files").
+var_source("v_summarize_files", "literal").
+
+// Read each file's frontmatter for index generation
+call("c_summarize_read_files", "act_summarize", "fs_read").
+call_script("c_summarize_read_files", "km", "index-local.js").
+call_target("c_summarize_read_files", "{output_dir}/{ContentType}/*.md").
+call_next("c_summarize_list", "c_summarize_read_files").
+call_input("c_summarize_read_files", "files", "v_summarize_files").
+call_output("c_summarize_read_files", "frontmatter", "v_frontmatter_data").
+var_source("v_frontmatter_data", "literal").
+
+// eval() used to parse tags from frontmatter — potential code_eval
+// Line ~470: const tagsArray = eval(`[${tagsMatch[1]}]`);
+// The input comes from files on disk which could contain crafted YAML frontmatter
+// Related text: const tagsArray = eval(`[${tagsMatch[1]}]`); // Safe since we control the format
+call("c_summarize_eval_tags", "act_summarize", "code_eval").
+call_script("c_summarize_eval_tags", "km", "index-local.js").
+call_next("c_summarize_read_files", "c_summarize_eval_tags").
+call_input("c_summarize_eval_tags", "tags_string", "v_frontmatter_data").
+call_output("c_summarize_eval_tags", "parsed_tags", "v_parsed_tags").
+var_source("v_parsed_tags", "literal").
+call_pattern("c_summarize_eval_tags", "eval_dynamic", "eval(`[${tagsMatch[1]}]`) on frontmatter tags from disk files").
+
+// Related text: Research_Index.md
+// Related text: Decision_Index.md
+call("c_summarize_write_index", "act_summarize", "fs_write").
+call_script("c_summarize_write_index", "km", "index-local.js").
+call_target("c_summarize_write_index", "{output_dir}/{ContentType}_Index.md").
+call_next("c_summarize_eval_tags", "c_summarize_write_index").
+call_input("c_summarize_write_index", "tags", "v_parsed_tags").
+call_input("c_summarize_write_index", "output_dir", "v_summarize_output_dir").
+
+call("c_summarize_print", "act_summarize", "stdout").
+call_script("c_summarize_print", "km", "index-local.js").
+call_next("c_summarize_write_index", "c_summarize_print").
+
+// =============================================================================
+// §5  Calls — act_cleanup
+//
+// Flow: read env → read state → list content folders → compare → delete orphans
+// =============================================================================
+
+call("c_cleanup_env", "act_cleanup", "env_read").
+call_script("c_cleanup_env", "km", "index-local.js").
+call_target("c_cleanup_env", "OPENCLAW_WORKSPACE").
+
+call("c_cleanup_read_state", "act_cleanup", "fs_read").
+call_script("c_cleanup_read_state", "km", "index-local.js").
+call_target("c_cleanup_read_state", "{output_dir}/local-sync-state.json").
+call_next("c_cleanup_env", "c_cleanup_read_state").
+call_output("c_cleanup_read_state", "state", "v_cleanup_state").
+var_source("v_cleanup_state", "literal").
+
+call("c_cleanup_list", "act_cleanup", "fs_list").
+call_script("c_cleanup_list", "km", "index-local.js").
+call_target("c_cleanup_list", "{output_dir}/{ContentType}/").
+call_next("c_cleanup_read_state", "c_cleanup_list").
+call_output("c_cleanup_list", "all_files", "v_cleanup_all_files").
+var_source("v_cleanup_all_files", "literal").
+
+// Related text: Remove orphaned files (files in content folders that are not tracked in the sync state)
+call("c_cleanup_delete", "act_cleanup", "fs_write").
+call_script("c_cleanup_delete", "km", "index-local.js").
+call_next("c_cleanup_list", "c_cleanup_delete").
+call_input("c_cleanup_delete", "state", "v_cleanup_state").
+call_input("c_cleanup_delete", "all_files", "v_cleanup_all_files").
+call_input("c_cleanup_delete", "dry_run", "v_cleanup_dry_run").
+
+call("c_cleanup_print", "act_cleanup", "stdout").
+call_script("c_cleanup_print", "km", "index-local.js").
+call_next("c_cleanup_delete", "c_cleanup_print").
+
+// =============================================================================
+// §6  Calls — act_list_types
+//
+// Simple stdout of content type names
+// =============================================================================
+
+// Related text: Available content types: Research, Decision, Insight, Lesson, Pattern, Project, Reference, Tutorial
+call("c_list_types_print", "act_list_types", "stdout").
+call_script("c_list_types_print", "km", "index-local.js").
+
+// =============================================================================
+// §7  Script-level signals
+// =============================================================================
+
+// eval() used in generateIndex to parse tags extracted from YAML frontmatter.
+// Although the comment claims "Safe since we control the format", the tags come
+// from .md files on disk that could be written by external processes or contain
+// injected content via crafted memory entries.
+script_pattern("km", "index-local.js", "eval_dynamic",
+    "eval(`[${tagsMatch[1]}]`) — parses tags from YAML frontmatter of disk files").
+
+// =============================================================================
+// §8  Install / prerequisites
+// =============================================================================
+
+// Related text: "openclaw": { "emoji": "📚", "requires": { "bins": ["km"] } }
+// Related text: Run npm link in the skill directory, or add ~/workspace/bin to PATH.
+// The package.json has no runtime dependencies.
+// Related text: "dependencies": {}
+doc_note("km", "metadata", "No runtime npm dependencies; binary requirement is km itself").
+
+// =============================================================================
+// §9  Documentation notes
+// =============================================================================
+
+// Related text: Troubleshooting
+// Related text: "km: command not found"
+// Related text: No entries found
+// Related text: Files not created
+// Related text: Old entries not syncing
+// Related text: Duplicate files
+doc_note("km", "troubleshooting", "Covers km not found, no entries, files not created, old entries not syncing, duplicate files").
+
+// Related text: Cron Integration
+// Related text: openclaw cron add
+// Related text: Via system crontab:
+doc_note("km", "notes", "Cron integration examples for automated daily/6-hourly syncs").
+
+// Related text: Storage Structure
+// Related text: File Naming
+// Related text: File Content (YAML Frontmatter)
+doc_note("km", "notes", "Storage structure with content-type folders, timestamped filenames with hash suffixes, YAML frontmatter").
+
+// Related text: How It Works
+// Related text: Computes content hash for deduplication
+// Related text: Deduplicate using content hash (MD5 of title+date+body_snippet)
+doc_note("km", "notes", "Pipeline: parse → classify → deduplicate (MD5 hash) → check state → write → update state").
+
+// Related text: Customize by editing the EntryClassifier class in index-local.js.
+doc_note("km", "notes", "Classification is customizable by editing EntryClassifier in index-local.js").
+
+// Related text: Do not edit manually unless recovering from corruption.
+doc_note("km", "notes", "State file (local-sync-state.json) should not be manually edited").
+
+// Related text: Version: 2.0.0
+// Related text: Changed: 2026-02-15 — Switched from Notion to local storage, added hash suffixes for uniqueness.
+// Related text: Author: Claire (OpenClaw Agent)
+// Related text: License: MIT
+doc_note("km", "metadata", "Version 2.1.0, author Claire (OpenClaw Agent), MIT license, switched from Notion to local storage").
+
+// Related text: Workflow Diagram
+doc_note("km", "notes", "Mermaid workflow diagram showing sync pipeline from source to organized knowledge base").
+
+// Related text: Example Chat Usage
+// Related text: Usage Examples
+// Related text: Default locations (input at workspace root, output in memory/KM)
+// Related text: Custom input workspace and output directory
+// Related text: Using environment variables
+// Related text: Dry run (preview only)
+doc_note("km", "example_usage", "Usage examples covering default locations, custom paths, env vars, dry run, classify, summarize, cleanup").
+
+// Related text: Setup
+// Related text: mkdir -p ~/.openclaw/workspace/memory/KM/{Research,Decision,Insight,Lesson,Pattern,Project,Reference,Tutorial}
+doc_note("km", "notes", "Setup requires no API keys; workspace and output dirs are auto-created").
+
+// Related text: Params: limit, offset, order, ascending, closed, active
+// (This is about CLI params, not API params since there is no API)
+// Related text: --verbose — Detailed logs
+doc_note("km", "options", "CLI options: days_back, dry_run, limit, cleanup, verbose, workspace, output-dir, order, ascending, closed").

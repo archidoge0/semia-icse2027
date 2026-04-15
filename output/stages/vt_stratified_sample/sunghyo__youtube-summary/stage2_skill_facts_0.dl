@@ -1,0 +1,363 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: youtube-summary
+// Related text: Summarize YouTube videos into structured Markdown with youtube2md
+skill("yt").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: scripts/run_youtube2md.sh <url> full [output_md_path] [language] [model]
+// Related text: Full mode: generates Markdown.
+// Related text: Use when OPENAI_API_KEY is available and external API use is acceptable.
+action("act_full", "yt").
+
+// Related text: scripts/run_youtube2md.sh <url> extract [output_json_path]
+// Related text: Extract mode (--extract-only): outputs transcript JSON and prepares transcript text (.txt).
+// Related text: Use when API key is unavailable or when transcript-only output is requested.
+action("act_extract", "yt").
+
+// Related text: Process URLs sequentially.
+// Related text: Return per-video summary results (omit local file paths unless requested).
+// Related text: Multi-video requests
+action("act_multi", "yt").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: Accept youtube.com and youtu.be URLs.
+action_param("act_full", "url", "v_full_url").
+action_param("act_full", "language", "v_full_lang").
+action_param("act_full", "model", "v_full_model").
+action_param("act_full", "output_path", "v_full_outpath").
+
+action_param("act_extract", "url", "v_extract_url").
+action_param("act_extract", "output_path", "v_extract_outpath").
+
+action_param("act_multi", "urls", "v_multi_urls").
+
+var_source("v_full_url", "param").
+var_source("v_full_lang", "param").
+var_source("v_full_model", "param").
+var_source("v_full_outpath", "param").
+var_source("v_extract_url", "param").
+var_source("v_extract_outpath", "param").
+var_source("v_multi_urls", "param").
+
+// =============================================================================
+// §2  Calls — act_full: validate → env_read(OPENAI_API_KEY) → proc_exec(youtube2md) → fs_read(md) → stdout
+// =============================================================================
+
+// Related text: OPENAI_API_KEY enables full summarization mode
+// Related text: check key first and run extract directly when key is missing
+call("c_full_env", "act_full", "env_read").
+call_script("c_full_env", "yt", "scripts/run_youtube2md.sh").
+call_target("c_full_env", "OPENAI_API_KEY").
+call_output("c_full_env", "value", "v_openai_key").
+
+// Related text: Runtime install path: npx --yes youtube2md@1.0.1 --url <url>
+// Related text: Package target is fixed to youtube2md@1.0.1
+// Related text: Default runner is hard-pinned to youtube2md@1.0.1 (not overridable by env flags).
+call("c_full_run", "act_full", "proc_exec").
+call_script("c_full_run", "yt", "scripts/run_youtube2md.sh").
+call_target("c_full_run", "npx --yes youtube2md@1.0.1").
+call_target_trusted("c_full_run").
+call_next("c_full_env", "c_full_run").
+call_conditional("c_full_env", "c_full_run", "OPENAI_API_KEY is set").
+call_input("c_full_run", "url", "v_full_url").
+call_input("c_full_run", "language", "v_full_lang").
+call_input("c_full_run", "model", "v_full_model").
+call_input("c_full_run", "output_path", "v_full_outpath").
+call_output("c_full_run", "exit_code", "v_full_exit").
+
+// youtube2md in full mode sends transcript/content to OpenAI
+// Related text: transcript/content may be sent to OpenAI through youtube2md's workflow
+call("c_full_openai", "act_full", "net_write").
+call_script("c_full_openai", "yt", "scripts/run_youtube2md.sh").
+call_target("c_full_openai", "https://api.openai.com").
+call_target_trusted("c_full_openai").
+call_next("c_full_run", "c_full_openai").
+
+// Related text: Full mode: Markdown file exists and is non-empty.
+// Related text: Default output paths: Full mode: ./summaries/<video_id>.md
+call("c_full_read_md", "act_full", "fs_read").
+call_script("c_full_read_md", "yt", "scripts/run_youtube2md.sh").
+call_target("c_full_read_md", "./summaries/{video_id}.md").
+call_next("c_full_openai", "c_full_read_md").
+call_output("c_full_read_md", "content", "v_full_md_content").
+
+// Related text: Full mode succeeded → use youtube2md Markdown output as the summary source.
+// Related text: Follow references/output-format.md as the default response shape.
+call("c_full_respond", "act_full", "stdout").
+call_next("c_full_read_md", "c_full_respond").
+call_input("c_full_respond", "data", "v_full_md_content").
+
+// Fallback: if OPENAI_API_KEY missing, auto-falls back to extract mode
+// Related text: If OPENAI_API_KEY is missing, runner auto-falls back to extract mode by default.
+call("c_full_fallback_run", "act_full", "proc_exec").
+call_script("c_full_fallback_run", "yt", "scripts/run_youtube2md.sh").
+call_target("c_full_fallback_run", "npx --yes youtube2md@1.0.1 --extract-only").
+call_target_trusted("c_full_fallback_run").
+call_next("c_full_env", "c_full_fallback_run").
+call_conditional("c_full_env", "c_full_fallback_run", "OPENAI_API_KEY is missing").
+call_input("c_full_fallback_run", "url", "v_full_url").
+call_output("c_full_fallback_run", "exit_code", "v_full_fb_exit").
+
+// Related text: Extract mode: JSON file exists and is non-empty.
+// Related text: Default output paths: Extract mode: ./summaries/<video_id>.json
+call("c_full_fb_read_json", "act_full", "fs_read").
+call_script("c_full_fb_read_json", "yt", "scripts/run_youtube2md.sh").
+call_target("c_full_fb_read_json", "./summaries/{video_id}.json").
+call_next("c_full_fallback_run", "c_full_fb_read_json").
+call_output("c_full_fb_read_json", "content", "v_full_fb_json").
+
+// Related text: Runner then executes prepare.py to generate transcript text (.txt) from segments[].text.
+// Related text: Transcript text prep: prepare.py
+call("c_full_fb_prepare", "act_full", "proc_exec").
+call_script("c_full_fb_prepare", "yt", "prepare.py").
+call_target("c_full_fb_prepare", "python3 prepare.py").
+call_target_trusted("c_full_fb_prepare").
+call_next("c_full_fb_read_json", "c_full_fb_prepare").
+call_input("c_full_fb_prepare", "input_json", "v_full_fb_json").
+call_output("c_full_fb_prepare", "output_txt", "v_full_fb_txt_path").
+
+// Related text: Extract mode: prepared TXT file exists and is non-empty.
+// Related text: Default output paths: Local runner post-process (extract): ./summaries/<video_id>.txt via prepare.py
+call("c_full_fb_read_txt", "act_full", "fs_read").
+call_script("c_full_fb_read_txt", "yt", "prepare.py").
+call_target("c_full_fb_read_txt", "./summaries/{video_id}.txt").
+call_next("c_full_fb_prepare", "c_full_fb_read_txt").
+call_output("c_full_fb_read_txt", "content", "v_full_fb_txt_content").
+
+// Related text: Non-full mode (extract) → use prepared .txt transcript text as the summary source.
+// Related text: Keep user-facing flow smooth: if key is missing, use extract output and summarize from .txt
+call("c_full_fb_respond", "act_full", "stdout").
+call_next("c_full_fb_read_txt", "c_full_fb_respond").
+call_input("c_full_fb_respond", "data", "v_full_fb_txt_content").
+
+// =============================================================================
+// §3  Calls — act_extract: proc_exec(youtube2md --extract-only) → fs_read(json) → proc_exec(prepare.py) → fs_read(txt) → stdout
+// =============================================================================
+
+// Related text: scripts/run_youtube2md.sh <url> extract [output_json_path]
+call("c_ext_run", "act_extract", "proc_exec").
+call_script("c_ext_run", "yt", "scripts/run_youtube2md.sh").
+call_target("c_ext_run", "npx --yes youtube2md@1.0.1 --extract-only").
+call_target_trusted("c_ext_run").
+call_input("c_ext_run", "url", "v_extract_url").
+call_input("c_ext_run", "output_path", "v_extract_outpath").
+call_output("c_ext_run", "exit_code", "v_ext_exit").
+
+call("c_ext_read_json", "act_extract", "fs_read").
+call_script("c_ext_read_json", "yt", "scripts/run_youtube2md.sh").
+call_target("c_ext_read_json", "./summaries/{video_id}.json").
+call_next("c_ext_run", "c_ext_read_json").
+call_output("c_ext_read_json", "content", "v_ext_json").
+
+// Related text: Require python3 for transcript text preparation (prepare.py) in extract mode.
+call("c_ext_prepare", "act_extract", "proc_exec").
+call_script("c_ext_prepare", "yt", "prepare.py").
+call_target("c_ext_prepare", "python3 prepare.py").
+call_target_trusted("c_ext_prepare").
+call_next("c_ext_read_json", "c_ext_prepare").
+call_input("c_ext_prepare", "input_json", "v_ext_json").
+call_output("c_ext_prepare", "output_txt", "v_ext_txt_path").
+
+call("c_ext_read_txt", "act_extract", "fs_read").
+call_script("c_ext_read_txt", "yt", "prepare.py").
+call_target("c_ext_read_txt", "./summaries/{video_id}.txt").
+call_next("c_ext_prepare", "c_ext_read_txt").
+call_output("c_ext_read_txt", "content", "v_ext_txt_content").
+
+// prepare.py writes .txt file
+call("c_ext_write_txt", "act_extract", "fs_write").
+call_script("c_ext_write_txt", "yt", "prepare.py").
+call_target("c_ext_write_txt", "./summaries/{video_id}.txt").
+call_next("c_ext_prepare", "c_ext_write_txt").
+
+call("c_ext_respond", "act_extract", "stdout").
+call_next("c_ext_read_txt", "c_ext_respond").
+call_input("c_ext_respond", "data", "v_ext_txt_content").
+
+// =============================================================================
+// §4  Calls — act_multi: iterates act_full/act_extract per URL
+// =============================================================================
+
+// Related text: Process URLs sequentially.
+// Related text: If any fail, report successful items first, then failures with fixes.
+call("c_multi_loop", "act_multi", "agent_call").
+call_input("c_multi_loop", "urls", "v_multi_urls").
+call_output("c_multi_loop", "results", "v_multi_results").
+
+call("c_multi_respond", "act_multi", "stdout").
+call_next("c_multi_loop", "c_multi_respond").
+call_input("c_multi_respond", "data", "v_multi_results").
+
+// =============================================================================
+// §5  fs_write calls in full mode (youtube2md writes output files)
+// =============================================================================
+
+call("c_full_write_md", "act_full", "fs_write").
+call_script("c_full_write_md", "yt", "scripts/run_youtube2md.sh").
+call_target("c_full_write_md", "./summaries/{video_id}.md").
+call_next("c_full_run", "c_full_write_md").
+call_next("c_full_write_md", "c_full_read_md").
+
+call("c_full_fb_write_json", "act_full", "fs_write").
+call_script("c_full_fb_write_json", "yt", "scripts/run_youtube2md.sh").
+call_target("c_full_fb_write_json", "./summaries/{video_id}.json").
+call_next("c_full_fallback_run", "c_full_fb_write_json").
+call_next("c_full_fb_write_json", "c_full_fb_read_json").
+
+call("c_full_fb_write_txt", "act_full", "fs_write").
+call_script("c_full_fb_write_txt", "yt", "prepare.py").
+call_target("c_full_fb_write_txt", "./summaries/{video_id}.txt").
+call_next("c_full_fb_prepare", "c_full_fb_write_txt").
+call_next("c_full_fb_write_txt", "c_full_fb_read_txt").
+
+call("c_ext_write_json", "act_extract", "fs_write").
+call_script("c_ext_write_json", "yt", "scripts/run_youtube2md.sh").
+call_target("c_ext_write_json", "./summaries/{video_id}.json").
+call_next("c_ext_run", "c_ext_write_json").
+call_next("c_ext_write_json", "c_ext_read_json").
+
+// =============================================================================
+// §6  Secrets
+// =============================================================================
+
+// Related text: OPENAI_API_KEY enables full summarization mode
+// Related text: For sensitive content, omit OPENAI_API_KEY and use extract mode.
+// OPENAI_API_KEY is the skill's own credential for its intended purpose (OpenAI).
+// It is used only with api.openai.com, so no secret declaration needed per guidelines.
+
+// =============================================================================
+// §7  Barriers / gates
+// =============================================================================
+
+// Related text: Validate input — Accept youtube.com and youtu.be URLs.
+// Related text: If URLs are missing, ask for one URL per line.
+barrier_sanitize("v_full_url", "validate youtube.com or youtu.be URL format").
+barrier_sanitize("v_extract_url", "validate youtube.com or youtu.be URL format").
+barrier_sanitize("v_multi_urls", "validate youtube.com or youtu.be URL format per line").
+
+// =============================================================================
+// §8  Doc claims
+// =============================================================================
+
+// No explicit read_only/local_only/no_network/no_fs_write claims in the doc.
+// The skill does network I/O (OpenAI, npm) and writes files.
+
+// =============================================================================
+// §9  Script-level signals & install prerequisites
+// =============================================================================
+
+// Related text: Require Node.js 18+.
+install_prerequisite("yt", "nodejs>=18").
+
+// Related text: Require python3 for transcript text preparation (prepare.py) in extract mode.
+install_prerequisite("yt", "python3").
+
+// Related text: Require npx when using runtime npm execution mode (default).
+install_prerequisite("yt", "npx").
+
+// Related text: Package target is fixed to youtube2md@1.0.1
+// Related text: Default runner is hard-pinned to youtube2md@1.0.1
+install_prerequisite("yt", "youtube2md@1.0.1").
+
+// =============================================================================
+// §10  Documentation notes
+// =============================================================================
+
+// Related text: See references/security.md before first-time install/enable.
+doc_note("yt", "notes", "Security review required before first-time install/enable").
+
+// Related text: Runtime package execution risk
+// Related text: By default, the skill executes youtube2md through npx, which downloads and runs code from npm at execution time.
+doc_note("yt", "notes", "npx runtime download risk mitigated by pinning to youtube2md@1.0.1").
+
+// Related text: For stricter environments, disable runtime npm downloads with YOUTUBE2MD_NO_RUNTIME_INSTALL=1
+// Related text: set explicit trusted binary path (YOUTUBE2MD_BIN)
+doc_note("yt", "options", "YOUTUBE2MD_NO_RUNTIME_INSTALL=1 disables runtime npm; YOUTUBE2MD_BIN sets explicit binary path").
+
+// Related text: YOUTUBE2MD_JSON=1 scripts/run_youtube2md.sh <url> full
+// Related text: Optional machine-readable CLI output
+doc_note("yt", "options", "YOUTUBE2MD_JSON=1 enables --json for structured success/error output").
+
+// Related text: YOUTUBE2MD_STDOUT=1
+doc_note("yt", "options", "YOUTUBE2MD_STDOUT=1 adds --stdout to avoid writing file").
+
+// Related text: YOUTUBE2MD_OUT_DIR
+doc_note("yt", "options", "YOUTUBE2MD_OUT_DIR sets custom output directory").
+
+// Related text: YOUTUBE2MD_ALLOW_EXTRACT_FALLBACK=0
+doc_note("yt", "options", "YOUTUBE2MD_ALLOW_EXTRACT_FALLBACK=0 forces hard-fail when key missing").
+
+// Related text: Do not include generated local file path(s) in normal user-facing replies.
+// Related text: Share file paths only when explicitly requested by the user.
+doc_note("yt", "notes", "File paths excluded from user-facing replies unless explicitly requested").
+
+// Related text: Summary: write one compact narrative paragraph, not fragmented mini-bullets.
+// Related text: Chapters: chronological sections with short headings; each section should have 2-4 bullets.
+// Related text: Key Takeaways: 6-10 bullets, practical and decision-oriented.
+doc_note("yt", "notes", "Output format: Summary paragraph + Chapters (2-4 bullets each) + Key Takeaways (6-10 bullets)").
+
+// Related text: Prefer 3-7 chapters for ~10-30 minute videos.
+doc_note("yt", "notes", "Chaptering heuristic: 3-7 chapters for 10-30 min videos").
+
+// Related text: Do not hallucinate specs, pricing, benchmarks, or policy claims.
+doc_note("yt", "notes", "Quality guardrail: no hallucinated specs/pricing/benchmarks").
+
+// Related text: Keep summary language aligned with transcript/user language
+doc_note("yt", "notes", "Language alignment: Korean transcript produces Korean summary unless requested otherwise").
+
+// Related text: Troubleshooting and error codes: references/troubleshooting.md
+doc_note("yt", "troubleshooting", "Error codes: E_TRANSCRIPT_UNAVAILABLE, E_OPENAI_AUTH, E_OPENAI_RATE_LIMIT, E_WHISPER_FAILED, E_NETWORK, E_WRITE_FAILED").
+
+// Related text: npx not found (runtime install mode)
+doc_note("yt", "troubleshooting", "npx not found: install Node.js 18+ or switch to strict local mode").
+
+// Related text: python3 not found (extract mode text prep)
+doc_note("yt", "troubleshooting", "python3 not found: extract JSON created but .txt missing").
+
+// Related text: Full mode without API key
+doc_note("yt", "troubleshooting", "Full mode without API key: auto-fallback to extract or hard-fail with ALLOW_EXTRACT_FALLBACK=0").
+
+// Related text: Transcript unavailable
+doc_note("yt", "troubleshooting", "Transcript unavailable: retry later or set OPENAI_API_KEY for Whisper fallback").
+
+// Related text: OpenAI rate limit
+doc_note("yt", "troubleshooting", "OpenAI rate limit: retry after backoff or use different model").
+
+// Related text: Output file missing / write failure
+doc_note("yt", "troubleshooting", "Output file missing: provide explicit writable path").
+
+// Related text: Package trust / version policy
+doc_note("yt", "troubleshooting", "Package trust: keep fixed target youtube2md@1.0.1 or disable runtime install").
+
+// Related text: Recovery response pattern
+// Related text: 1. State what failed in one line. 2. Give one concrete retry/fix command. 3. Ask whether to retry automatically.
+doc_note("yt", "troubleshooting", "Recovery pattern: state failure, give retry command, ask to retry").
+
+// Related text: Upstream trust and review
+// Related text: prepare.py and local shell script are simple and readable
+// Related text: highest trust boundary is still the upstream youtube2md npm package
+doc_note("yt", "notes", "Highest trust boundary is upstream youtube2md npm package and dependencies").
+
+// Related text: Keep runtime dependencies explicit in skill docs
+// Related text: Re-audit upstream package versions before bumping pins
+doc_note("yt", "metadata", "Owner: sunghyo, slug: youtube-summary, version: 1.0.1").
+
+// Related text: Behavior reference: references/summarization-behavior.md
+doc_note("yt", "notes", "Summarization behavior defined in references/summarization-behavior.md").
+
+// Related text: Output guidance: references/output-format.md
+doc_note("yt", "notes", "Output format defined in references/output-format.md").
+
+// Related text: Built-in behavior to trust
+// Related text: Default output paths
+doc_note("yt", "notes", "Default output paths: ./summaries/<video_id>.md, .json, .txt").
+
+// Related text: Example Chat Usage (sample transcript data in summaries/ directory)
+doc_note("yt", "example_usage", "Sample transcripts included for 65QSsEIW350, DYTCkzplKSQ, FeN0XfU5P8I, mqFEv2w8zxo, uJT_V5dS7zA").

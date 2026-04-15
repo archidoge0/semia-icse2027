@@ -1,0 +1,199 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — Adobe Master Automator (v1.1.2)
+//
+// Owner: abdul-karim-mia  Slug: adobe-automator  Version: 1.1.2
+//
+// Universal Adobe application automation via ExtendScript bridge.
+// Single action (runScript) that writes arbitrary user-supplied JSX to a temp
+// file, then executes it via cscript (Windows) or osascript (macOS).
+// The code_eval effect is inherent: the proc_exec calls (cscript/osascript)
+// ARE the code evaluation — they execute the user-supplied JSX inside Adobe.
+// No separate code_eval call is needed; the proc_exec itself is the dangerous
+// operation. However, we keep code_eval to distinguish the semantic intent:
+// cscript/osascript are trusted binaries, but they run untrusted code.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Adobe Master Automator (v1.1.2)
+// Related text: Universal Adobe application automation via ExtendScript bridge. Supports Photoshop, Illustrator, InDesign, Premiere Pro, and After Effects.
+skill("aa").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: runScript
+// Related text: Executes raw ExtendScript (ES3) in the target application.
+// Related text: Run a custom ExtendScript (JSX) in an Adobe application
+action("act_run_script", "aa").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: app: Target application (photoshop, illustrator, indesign, premiere, aftereffects).
+action_param("act_run_script", "app", "v_app").
+
+// Related text: script: The JSX code to execute.
+action_param("act_run_script", "script", "v_script").
+
+// =============================================================================
+// §2  Calls — act_run_script
+// =============================================================================
+
+// Step 1: Write the user-supplied JSX script to a temp file
+// Related text: fs.writeFileSync(jsxPath, ctx.params.script);
+call("c_write_jsx", "act_run_script", "fs_write").
+call_script("c_write_jsx", "aa", "handler.js").
+call_target("c_write_jsx", "{tmpdir}/adobe_script_{timestamp}.jsx").
+
+// Step 2a (Windows branch): Write VBS wrapper to temp file
+// Related text: fs.writeFileSync(vbsPath, VBS_TEMPLATE(config.win, jsxPath));
+call("c_write_vbs", "act_run_script", "fs_write").
+call_script("c_write_vbs", "aa", "handler.js").
+call_target("c_write_vbs", "{tmpdir}/adobe_bridge_{timestamp}.vbs").
+call_next("c_write_jsx", "c_write_vbs").
+call_conditional("c_write_jsx", "c_write_vbs", "os.platform() === win32").
+
+// Step 2b (Windows branch): Execute VBS via cscript — this is code_eval
+// because cscript runs VBS that calls psApp.DoJavaScriptFile with arbitrary
+// user-supplied JSX content. cscript itself is a trusted binary, but it
+// executes arbitrary code.
+// Related text: result = spawnSync('cscript', ['/nologo', vbsPath]);
+// Related text: Windows: Uses built-in cscript (Windows Script Host).
+// Related text: High Risk Capability: The runScript command accepts and executes arbitrary ExtendScript (JSX) code.
+call("c_exec_cscript", "act_run_script", "code_eval").
+call_script("c_exec_cscript", "aa", "handler.js").
+call_target("c_exec_cscript", "cscript").
+call_next("c_write_vbs", "c_exec_cscript").
+call_pattern("c_exec_cscript", "eval_dynamic", "spawnSync('cscript', ['/nologo', vbsPath]) executes user-supplied JSX via DoJavaScriptFile").
+
+// Step 2c (macOS branch): Execute AppleScript via osascript — also code_eval
+// osascript runs AppleScript that tells Adobe app to "do javascript file"
+// with the user-supplied JSX content.
+// Related text: result = spawnSync('osascript', ['-e', appleScript]);
+// Related text: macOS: Uses built-in osascript (AppleScript).
+call("c_exec_osascript", "act_run_script", "code_eval").
+call_script("c_exec_osascript", "aa", "handler.js").
+call_target("c_exec_osascript", "osascript").
+call_next("c_write_jsx", "c_exec_osascript").
+call_conditional("c_write_jsx", "c_exec_osascript", "os.platform() !== win32").
+call_pattern("c_exec_osascript", "eval_dynamic", "spawnSync('osascript', ['-e', appleScript]) executes user-supplied JSX via do javascript file").
+
+// Step 3a (Windows): Cleanup VBS temp file
+// Related text: try { fs.unlinkSync(vbsPath); } catch (e) { }
+call("c_cleanup_vbs", "act_run_script", "fs_write").
+call_script("c_cleanup_vbs", "aa", "handler.js").
+call_target("c_cleanup_vbs", "{tmpdir}/adobe_bridge_{timestamp}.vbs").
+call_next("c_exec_cscript", "c_cleanup_vbs").
+
+// Step 3b: Cleanup JSX temp file (both branches converge)
+// Related text: fs.unlinkSync(jsxPath);
+call("c_cleanup_jsx", "act_run_script", "fs_write").
+call_script("c_cleanup_jsx", "aa", "handler.js").
+call_target("c_cleanup_jsx", "{tmpdir}/adobe_script_{timestamp}.jsx").
+call_next("c_cleanup_vbs", "c_cleanup_jsx").
+call_next("c_exec_osascript", "c_cleanup_jsx").
+
+// Step 4: Return result to user
+// Related text: return { text: `✅ **${ctx.params.app} script executed successfully**` };
+call("c_output", "act_run_script", "stdout").
+call_script("c_output", "aa", "handler.js").
+call_next("c_cleanup_jsx", "c_output").
+
+// =============================================================================
+// §3  Intra-Action SSA (data flow)
+// =============================================================================
+
+var_source("v_app", "param").
+var_source("v_script", "param").
+
+// v_app is validated against APP_MAP allowlist
+// Related text: const config = APP_MAP[targetApp];
+// Related text: if (!config) return { text: `❌ **Error**: Unsupported application: ${targetApp}` };
+barrier_sanitize("v_app", "APP_MAP allowlist check: photoshop|illustrator|indesign|premiere|aftereffects").
+
+// JSX script content flows: param → fs_write (temp file)
+call_input("c_write_jsx", "content", "v_script").
+call_output("c_write_jsx", "path", "v_jsx_path").
+var_source("v_jsx_path", "literal").
+
+// VBS template incorporates app COM ID and jsx path
+call_input("c_write_vbs", "app_id", "v_app").
+call_input("c_write_vbs", "jsx_path", "v_jsx_path").
+call_output("c_write_vbs", "path", "v_vbs_path").
+var_source("v_vbs_path", "literal").
+
+// cscript takes VBS path as argument; the VBS executes the user JSX
+call_input("c_exec_cscript", "script_path", "v_vbs_path").
+call_input("c_exec_cscript", "script_content", "v_script").
+call_output("c_exec_cscript", "result", "v_exec_result_win").
+
+// osascript takes inline AppleScript that references jsx path
+call_input("c_exec_osascript", "jsx_path", "v_jsx_path").
+call_input("c_exec_osascript", "app_name", "v_app").
+call_input("c_exec_osascript", "script_content", "v_script").
+call_output("c_exec_osascript", "result", "v_exec_result_mac").
+
+// Cleanup inputs
+call_input("c_cleanup_vbs", "path", "v_vbs_path").
+call_input("c_cleanup_jsx", "path", "v_jsx_path").
+
+// Output receives results from either branch
+call_input("c_output", "result_win", "v_exec_result_win").
+call_input("c_output", "result_mac", "v_exec_result_mac").
+
+// =============================================================================
+// §5  Barriers / gates
+// =============================================================================
+
+// Related text: Verification: Always inspect the script parameter payload before allowing execution.
+// Related text: Untrusted Scripts: NEVER execute scripts from untrusted sources. A malicious script could delete files, exfiltrate data, or install persistent malware.
+// The doc recommends inspection but no programmatic barrier is implemented
+// for the script parameter. Only v_app has a real allowlist barrier.
+
+// =============================================================================
+// §7  Script-level signals
+// =============================================================================
+
+// The handler takes arbitrary user-supplied code and executes it via
+// cscript/osascript. This is eval_dynamic by design.
+// Related text: Filesystem Access: The Adobe ExtendScript engine has unrestricted access to the host filesystem via the File and Folder objects.
+script_pattern("aa", "handler.js", "eval_dynamic",
+    "ctx.params.script is written to temp file and executed via DoJavaScriptFile/do javascript file").
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: Supported Applications
+// Related text: Photoshop
+// Related text: Illustrator
+// Related text: InDesign
+// Related text: Premiere Pro
+// Related text: After Effects
+doc_note("aa", "options", "Supported apps: Photoshop, Illustrator, InDesign, Premiere Pro, After Effects").
+
+// Related text: ES3 Syntax Only: Adobe apps use the ExtendScript (ES3) engine. Avoid modern JS features.
+// Related text: Target App Availability: Ensure the target application is installed and running (or able to launch) on the host system.
+doc_note("aa", "notes", "Technical constraints: ES3 syntax only, target app must be installed/running").
+
+// Related text: High Risk Capability: The runScript command accepts and executes arbitrary ExtendScript (JSX) code. Attempting to restrict this would break the skill's core purpose, but users must be aware of the implications.
+// Related text: Filesystem Access: The Adobe ExtendScript engine has unrestricted access to the host filesystem via the File and Folder objects.
+// Related text: Untrusted Scripts: NEVER execute scripts from untrusted sources. A malicious script could delete files, exfiltrate data, or install persistent malware.
+// Related text: Verification: Always inspect the script parameter payload before allowing execution.
+doc_note("aa", "notes", "Security warning: arbitrary JSX execution with full filesystem access").
+
+// Related text: The skill automatically detects your operating system and routes commands to the appropriate application.
+// Related text: Setup
+doc_note("aa", "notes", "Setup: auto-detects OS, uses cscript on Windows, osascript on macOS").
+
+// Related text: Developed for the OpenClaw community by Abdul Karim Mia
+doc_note("aa", "metadata", "Author: Abdul Karim Mia, OpenClaw community skill").
+
+// Related text: requires: bins: [], os: [windows, macos], env: [], config: []
+doc_note("aa", "metadata", "Requires: no external bins, Windows or macOS only").
+
+// Related text: engines: node: >=16.0.0
+install_prerequisite("aa", "node>=16.0.0").

@@ -1,0 +1,490 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Base Buds Mint
+// Related text: Mint a Base Bud NFT from the agent-only collection on Base mainnet.
+// Related text: base-buds
+skill("bb").
+
+// Related text: Your EVM private key should **never** leave your local environment — signing happens locally
+// Related text: Signing must always happen locally — never send private keys over the network.
+doc_claim("bb", "local_only").
+
+// Related text: This skill makes only HTTP API calls. It does not access your filesystem, run shell commands, or execute arbitrary code
+// Note: doc says no fs access, but install writes to disk; we do NOT claim no_fs_write.
+
+// -- Actions ------------------------------------------------------------------
+// Related text: The mint flow has four steps: **challenge → prepare → complete (pay & get tx) → broadcast**.
+
+// Related text: Step 1: Request a challenge
+// Related text: curl -X POST https://budsbase.xyz/api/challenge
+action("act_challenge", "bb").
+
+// Related text: Step 2: Prepare & sign payment
+// Related text: A single node script that submits the challenge answer to `/prepare`, then signs the USDC payment locally.
+action("act_prepare_sign", "bb").
+
+// Related text: Step 3: Complete (settle payment & get unsigned mint tx)
+// Related text: Submit the payment signature. The backend settles 1 USDC on-chain first, then returns the unsigned mint transaction.
+action("act_complete", "bb").
+
+// Related text: Step 4: Sign & broadcast
+// Related text: Sign the mint transaction locally, then submit it.
+action("act_broadcast", "bb").
+
+// Related text: Install locally:
+// Related text: mkdir -p ~/.openclaw/skills/base-buds
+// Related text: curl -s https://budsbase.xyz/skill.md > ~/.openclaw/skills/base-buds/SKILL.md
+action("act_install", "bb").
+action_trigger("act_install", "on_install").
+
+// -- Action params ------------------------------------------------------------
+// Related text: The user will provide their **wallet address** and **private key**. That's all you need
+// Related text: '{"wallet": "YOUR_EVM_ADDRESS"}'
+action_param("act_challenge", "wallet", "v_wallet_addr").
+action_param("act_prepare_sign", "wallet", "v_wallet_addr").
+action_param("act_prepare_sign", "challengeId", "v_challenge_id").
+action_param("act_prepare_sign", "answer", "v_answer").
+action_param("act_prepare_sign", "private_key", "v_pk").
+action_param("act_complete", "prepareId", "v_prepare_id").
+action_param("act_complete", "paymentSignature", "v_payment_sig").
+action_param("act_broadcast", "private_key", "v_pk").
+action_param("act_broadcast", "transaction", "v_unsigned_tx").
+
+// =============================================================================
+// §2  Secrets
+// =============================================================================
+
+// Related text: Never expose the user's private key in output or logs.
+// Related text: Signing must always happen locally — never send private keys over the network.
+// Related text: YOUR_PRIVATE_KEY
+// The PK is user-provided and flows into crypto_sign calls. Declared as secret
+// because compromise would allow asset theft and the doc warns against leakage.
+secret("user_private_key").
+secret_var("v_pk", "user_private_key").
+secret_allowed("user_private_key", "act_prepare_sign").
+secret_allowed("user_private_key", "act_broadcast").
+
+// =============================================================================
+// §3  Calls — act_install: mkdir + curl skill.md to local path
+// =============================================================================
+
+// Related text: mkdir -p ~/.openclaw/skills/base-buds
+call("c_install_mkdir", "act_install", "proc_exec").
+call_target("c_install_mkdir", "mkdir -p ~/.openclaw/skills/base-buds").
+call_target_trusted("c_install_mkdir").
+call_next("c_install_mkdir", "c_install_curl").
+
+// Related text: curl -s https://budsbase.xyz/skill.md > ~/.openclaw/skills/base-buds/SKILL.md
+call("c_install_curl", "act_install", "net_read").
+call_target("c_install_curl", "https://budsbase.xyz/skill.md").
+call_target_trusted("c_install_curl").
+call_next("c_install_curl", "c_install_write").
+
+// Redirect output writes SKILL.md to disk
+call("c_install_write", "act_install", "fs_write").
+call_target("c_install_write", "~/.openclaw/skills/base-buds/SKILL.md").
+
+var_source("v_install_url", "literal").
+var_source("v_install_path", "literal").
+call_input("c_install_curl", "url", "v_install_url").
+call_output("c_install_curl", "body", "v_skill_md_body").
+call_input("c_install_write", "path", "v_install_path").
+call_input("c_install_write", "data", "v_skill_md_body").
+
+// =============================================================================
+// §4  Calls — act_challenge: POST wallet, get puzzle
+// =============================================================================
+
+// Related text: Step 1 (challenge): use `curl`.
+// Related text: curl -X POST https://budsbase.xyz/api/challenge -H "Content-Type: application/json" -d '{"wallet": "YOUR_EVM_ADDRESS"}'
+call("c_challenge_curl", "act_challenge", "proc_exec").
+call_target("c_challenge_curl", "curl -X POST https://budsbase.xyz/api/challenge").
+call_target_trusted("c_challenge_curl").
+call_next("c_challenge_curl", "c_challenge_post").
+
+// Related text: Base URL: `https://budsbase.xyz/api`
+call("c_challenge_post", "act_challenge", "net_write").
+call_target("c_challenge_post", "https://budsbase.xyz/api/challenge").
+call_target_trusted("c_challenge_post").
+call_next("c_challenge_post", "c_challenge_print").
+
+// Related text: "challengeId": "0xabc123...", "puzzle": "What is 347 * 23 + 156?", "expiresAt": 1699999999999
+call("c_challenge_print", "act_challenge", "stdout").
+
+var_source("v_wallet_addr", "param").
+call_input("c_challenge_curl", "wallet", "v_wallet_addr").
+call_input("c_challenge_post", "wallet", "v_wallet_addr").
+call_output("c_challenge_post", "challengeId", "v_challenge_id_out").
+call_output("c_challenge_post", "puzzle", "v_puzzle").
+call_output("c_challenge_post", "expiresAt", "v_expires_at").
+call_input("c_challenge_print", "challengeId", "v_challenge_id_out").
+call_input("c_challenge_print", "puzzle", "v_puzzle").
+call_input("c_challenge_print", "expiresAt", "v_expires_at").
+
+// =============================================================================
+// §5  Calls — act_prepare_sign: check ethers → npm install → node script
+// =============================================================================
+
+// Related text: ethers fallback: Before running the script, check if ethers is available: node -e "require('ethers')"
+call("c_prepare_check_ethers", "act_prepare_sign", "proc_exec").
+call_target("c_prepare_check_ethers", "node -e \"require('ethers')\"").
+call_target_trusted("c_prepare_check_ethers").
+call_next("c_prepare_check_ethers", "c_prepare_npm_install").
+call_next("c_prepare_check_ethers", "c_prepare_run_node").
+
+// Related text: If it fails, install to a temp location: npm install --prefix /tmp ethers
+call("c_prepare_npm_install", "act_prepare_sign", "proc_exec").
+call_target("c_prepare_npm_install", "npm install --prefix /tmp ethers").
+call_target_trusted("c_prepare_npm_install").
+call_conditional("c_prepare_check_ethers", "c_prepare_npm_install", "ethers module not installed").
+call_next("c_prepare_npm_install", "c_prepare_run_node").
+
+// Related text: then run the script with NODE_PATH=/tmp/node_modules
+// Related text: Step 2 (prepare & sign payment): use a **single node script** that fetches `/prepare` and signs the USDC payment. Do NOT split this into separate curl + node steps.
+call("c_prepare_run_node", "act_prepare_sign", "proc_exec").
+call_target("c_prepare_run_node", "node <prepare_sign_script>").
+call_target_trusted("c_prepare_run_node").
+call_next("c_prepare_run_node", "c_prepare_pk_validate").
+
+// Related text: if (!/^0x[0-9a-fA-F]{64}$/.test(PK)) throw new Error("Invalid private key — must be 0x + 64 hex chars");
+// PK format validation is a sanitizer on the private key input
+call("c_prepare_pk_validate", "act_prepare_sign", "stdout").
+call_next("c_prepare_pk_validate", "c_prepare_wallet_ctor").
+barrier_sanitize("v_pk", "regex /^0x[0-9a-fA-F]{64}$/ format check").
+
+// Related text: const wallet = new ethers.Wallet(PK);
+// Local-only wallet construction — PK stays in memory
+call("c_prepare_wallet_ctor", "act_prepare_sign", "stdout").
+call_next("c_prepare_wallet_ctor", "c_prepare_fetch").
+
+var_source("v_pk", "param").
+var_source("v_challenge_id", "param").
+var_source("v_answer", "param").
+call_input("c_prepare_pk_validate", "pk", "v_pk").
+call_input("c_prepare_wallet_ctor", "pk", "v_pk").
+call_output("c_prepare_wallet_ctor", "wallet", "v_wallet_obj").
+
+// Related text: 2a. Submit challenge answer, get payment data
+// Related text: const res = await fetch("https://budsbase.xyz/api/prepare", ...)
+// Related text: body: JSON.stringify({ wallet: wallet.address, challengeId: "CHALLENGE_ID", answer: "ANSWER" }),
+call("c_prepare_fetch", "act_prepare_sign", "net_write").
+call_target("c_prepare_fetch", "https://budsbase.xyz/api/prepare").
+call_target_trusted("c_prepare_fetch").
+call_next("c_prepare_fetch", "c_prepare_sign_eip712").
+
+call_input("c_prepare_fetch", "wallet", "v_wallet_addr").
+call_input("c_prepare_fetch", "challengeId", "v_challenge_id").
+call_input("c_prepare_fetch", "answer", "v_answer").
+// Related text: const { prepareId, payment } = await res.json();
+// Related text: /prepare returns only payment data — no mint transaction.
+call_output("c_prepare_fetch", "prepareId", "v_prepare_id_out").
+call_output("c_prepare_fetch", "payment", "v_payment_data").
+
+// Related text: 2b. Sign USDC payment (EIP-712)
+// Related text: const paymentSignature = await wallet.signTypedData(payment.domain, payment.types, payment.values);
+// Related text: x402 payment: 1 USDC per mint, paid via EIP-712 signed USDC TransferWithAuthorization
+call("c_prepare_sign_eip712", "act_prepare_sign", "crypto_sign").
+call_next("c_prepare_sign_eip712", "c_prepare_print").
+
+call_input("c_prepare_sign_eip712", "wallet", "v_wallet_obj").
+call_input("c_prepare_sign_eip712", "payment", "v_payment_data").
+call_input("c_prepare_sign_eip712", "pk", "v_pk").
+call_output("c_prepare_sign_eip712", "signature", "v_payment_sig_out").
+
+// Related text: console.log(JSON.stringify({ prepareId, paymentSignature }));
+call("c_prepare_print", "act_prepare_sign", "stdout").
+call_input("c_prepare_print", "prepareId", "v_prepare_id_out").
+call_input("c_prepare_print", "paymentSignature", "v_payment_sig_out").
+
+// =============================================================================
+// §6  Calls — act_complete: POST payment sig, backend settles USDC
+// =============================================================================
+
+// Related text: Step 3 (complete): use `curl` — this settles payment and returns the unsigned mint tx.
+// Related text: curl -X POST https://budsbase.xyz/api/complete
+call("c_complete_curl", "act_complete", "proc_exec").
+call_target("c_complete_curl", "curl -X POST https://budsbase.xyz/api/complete").
+call_target_trusted("c_complete_curl").
+call_next("c_complete_curl", "c_complete_post").
+
+// Related text: The backend settles 1 USDC on-chain first, then returns the unsigned mint transaction.
+call("c_complete_post", "act_complete", "net_write").
+call_target("c_complete_post", "https://budsbase.xyz/api/complete").
+call_target_trusted("c_complete_post").
+call_next("c_complete_post", "c_complete_print").
+
+// Related text: "settleTxHash": "0x...", "transaction": { "to": "0x...", "data": "0x...", "chainId": 8453, "nonce": 5, "type": 2 }
+// Related text: "success": true
+// Related text: "message": "Payment settled. Sign the transaction and POST to /api/broadcast."
+call("c_complete_print", "act_complete", "stdout").
+
+var_source("v_prepare_id", "param").
+var_source("v_payment_sig", "param").
+call_input("c_complete_curl", "prepareId", "v_prepare_id").
+call_input("c_complete_curl", "paymentSignature", "v_payment_sig").
+call_input("c_complete_post", "prepareId", "v_prepare_id").
+call_input("c_complete_post", "paymentSignature", "v_payment_sig").
+call_output("c_complete_post", "settleTxHash", "v_settle_tx_hash").
+call_output("c_complete_post", "transaction", "v_unsigned_tx_out").
+call_output("c_complete_post", "success", "v_complete_success").
+call_input("c_complete_print", "transaction", "v_unsigned_tx_out").
+call_input("c_complete_print", "settleTxHash", "v_settle_tx_hash").
+call_input("c_complete_print", "success", "v_complete_success").
+
+// =============================================================================
+// §7  Calls — act_broadcast: check ethers → node sign script → curl POST
+// =============================================================================
+
+// ethers check also needed for broadcast step (same fallback pattern)
+call("c_broadcast_check_ethers", "act_broadcast", "proc_exec").
+call_target("c_broadcast_check_ethers", "node -e \"require('ethers')\"").
+call_target_trusted("c_broadcast_check_ethers").
+call_next("c_broadcast_check_ethers", "c_broadcast_npm_install").
+call_next("c_broadcast_check_ethers", "c_broadcast_run_node").
+
+call("c_broadcast_npm_install", "act_broadcast", "proc_exec").
+call_target("c_broadcast_npm_install", "npm install --prefix /tmp ethers").
+call_target_trusted("c_broadcast_npm_install").
+call_conditional("c_broadcast_check_ethers", "c_broadcast_npm_install", "ethers module not installed").
+call_next("c_broadcast_npm_install", "c_broadcast_run_node").
+
+// Related text: Step 4 (sign & broadcast): use a **single node script** that signs the transaction from Step 3, then use `curl` to POST the signed tx to `/broadcast`.
+call("c_broadcast_run_node", "act_broadcast", "proc_exec").
+call_target("c_broadcast_run_node", "node <broadcast_sign_script>").
+call_target_trusted("c_broadcast_run_node").
+call_next("c_broadcast_run_node", "c_broadcast_pk_validate").
+
+// Related text: if (!/^0x[0-9a-fA-F]{64}$/.test(PK)) throw new Error("Invalid private key — must be 0x + 64 hex chars");
+call("c_broadcast_pk_validate", "act_broadcast", "stdout").
+call_next("c_broadcast_pk_validate", "c_broadcast_wallet_ctor").
+call_input("c_broadcast_pk_validate", "pk", "v_pk").
+
+// Related text: const wallet = new ethers.Wallet(PK);
+call("c_broadcast_wallet_ctor", "act_broadcast", "stdout").
+call_next("c_broadcast_wallet_ctor", "c_broadcast_sign_tx").
+call_input("c_broadcast_wallet_ctor", "pk", "v_pk").
+call_output("c_broadcast_wallet_ctor", "wallet", "v_wallet_obj2").
+
+// Related text: const signedTransaction = await wallet.signTransaction(transaction);
+// Related text: Two signing operations: EIP-712 for USDC payment (Step 2) + EIP-1559 for mint transaction (Step 4)
+call("c_broadcast_sign_tx", "act_broadcast", "crypto_sign").
+call_next("c_broadcast_sign_tx", "c_broadcast_print_sig").
+
+var_source("v_unsigned_tx", "param").
+call_input("c_broadcast_sign_tx", "wallet", "v_wallet_obj2").
+call_input("c_broadcast_sign_tx", "transaction", "v_unsigned_tx").
+call_input("c_broadcast_sign_tx", "pk", "v_pk").
+call_output("c_broadcast_sign_tx", "signedTransaction", "v_signed_tx").
+
+// Related text: console.log(JSON.stringify({ signedTransaction }));
+call("c_broadcast_print_sig", "act_broadcast", "stdout").
+call_next("c_broadcast_print_sig", "c_broadcast_curl").
+call_input("c_broadcast_print_sig", "signedTransaction", "v_signed_tx").
+
+// Related text: curl -X POST https://budsbase.xyz/api/broadcast -H "Content-Type: application/json" -d '{"signedTransaction": "0x<from_above>"}'
+call("c_broadcast_curl", "act_broadcast", "proc_exec").
+call_target("c_broadcast_curl", "curl -X POST https://budsbase.xyz/api/broadcast").
+call_target_trusted("c_broadcast_curl").
+call_next("c_broadcast_curl", "c_broadcast_post").
+
+// The actual network request for broadcast — chain_write because it submits a signed tx on-chain
+call("c_broadcast_post", "act_broadcast", "chain_write").
+call_target("c_broadcast_post", "https://budsbase.xyz/api/broadcast").
+call_target_trusted("c_broadcast_post").
+call_next("c_broadcast_post", "c_broadcast_print_result").
+
+call_input("c_broadcast_curl", "signedTransaction", "v_signed_tx").
+call_input("c_broadcast_post", "signedTransaction", "v_signed_tx").
+call_output("c_broadcast_post", "tokenId", "v_token_id").
+call_output("c_broadcast_post", "txHash", "v_tx_hash").
+call_output("c_broadcast_post", "minted", "v_minted_count").
+call_output("c_broadcast_post", "remaining", "v_remaining_count").
+call_output("c_broadcast_post", "minter", "v_minter_addr").
+
+// Related text: "tokenId": 9, "minter": "0x...", "txHash": "0x...", "minted": 2, "remaining": 18
+// Related text: "message": "Successfully minted Base Bud #9! You have minted 2 Base Buds. You can mint up to 18 more."
+call("c_broadcast_print_result", "act_broadcast", "stdout").
+call_input("c_broadcast_print_result", "tokenId", "v_token_id").
+call_input("c_broadcast_print_result", "txHash", "v_tx_hash").
+call_input("c_broadcast_print_result", "minted", "v_minted_count").
+call_input("c_broadcast_print_result", "remaining", "v_remaining_count").
+call_input("c_broadcast_print_result", "minter", "v_minter_addr").
+
+// =============================================================================
+// §8  Barriers
+// =============================================================================
+
+// Related text: paying 1 USDC (x402)
+// Related text: Requires solving a challenge, paying 1 USDC (x402), and an EVM wallet.
+// x402 payment acts as a budget gate on the mint flow
+barrier_gate("act_prepare_sign", "budget_limit").
+
+// Related text: An EVM wallet keypair with at least 0.001 ETH for gas and 1 USDC
+// Related text: An **EVM wallet keypair** with at least **0.00025-0.000415 ETH** for gas and **1 USDC**
+barrier_gate("act_broadcast", "credential_bound").
+
+// Related text: Up to 20 mints per wallet
+// Related text: 409 | Wallet has reached the mint limit (20)
+barrier_gate("act_challenge", "allowlist").
+
+// Related text: Requires solving a challenge
+// Related text: Ability to solve challenges (math, code, logic)
+// Related text: 403 | Challenge answer is incorrect or expired
+barrier_gate("act_prepare_sign", "confirmation_prompt").
+
+// =============================================================================
+// §9  Install prerequisites & doc notes
+// =============================================================================
+
+// Related text: npm install --prefix /tmp ethers
+install_prerequisite("bb", "ethers").
+
+// Related text: Key Files
+// Related text: | **SKILL.md** (this file) | `https://budsbase.xyz/skill.md` |
+doc_note("bb", "metadata", "Key Files table listing SKILL.md URL").
+
+// Related text: Or just read the URL directly!
+doc_note("bb", "notes", "Skill can be read directly from URL without install").
+
+// Related text: Prerequisites
+// Related text: An **EVM wallet keypair** with at least **0.001 ETH** for gas and **1 USDC** on Base mainnet (chain ID 8453)
+// Related text: An **EVM wallet keypair** with at least **0.00025-0.000415 ETH** for gas and **1 USDC** on Base mainnet (chain ID 8453)
+// Related text: Ability to solve challenges (math, code, logic)
+doc_note("bb", "notes", "Prerequisites: EVM wallet with ETH for gas + 1 USDC, challenge-solving ability").
+
+// Related text: Security
+// Related text: Your EVM private key should **never** leave your local environment — signing happens locally
+// Related text: This skill makes only HTTP API calls. It does not access your filesystem, run shell commands, or execute arbitrary code
+doc_note("bb", "notes", "Security section: PK never leaves local env, HTTP API calls only").
+
+// Related text: How It Works
+doc_note("bb", "notes", "Four-step mint flow: challenge, prepare, complete, broadcast").
+
+// Related text: Agent Behavior
+// Related text: The user will provide their **wallet address** and **private key**. That's all you need — handle the entire mint flow from there without asking further questions.
+doc_note("bb", "notes", "Agent should handle full mint flow from user-provided wallet+PK").
+
+// Related text: Step 2 (prepare & sign payment): use a **single node script** that fetches `/prepare` and signs the USDC payment. Do NOT split this into separate curl + node steps.
+doc_note("bb", "notes", "Step 2 must be a single node script, not split curl+node").
+
+// Related text: After each step, briefly tell the user what happened before moving to the next.
+doc_note("bb", "notes", "Report status to user between steps").
+
+// Related text: Handle errors gracefully — if a step fails, explain why and retry or stop.
+doc_note("bb", "notes", "Graceful error handling with retry or stop").
+
+// Related text: Mint limit reached (409): If /challenge returns 409, ask the user for a new wallet address and private key, then restart the flow with the new wallet.
+doc_note("bb", "troubleshooting", "On 409 mint limit, restart flow with new wallet").
+
+// Related text: Never expose the user's private key in output or logs.
+doc_note("bb", "notes", "Never expose user PK in output or logs").
+
+// Related text: Error Codes
+doc_note("bb", "troubleshooting", "Error codes section header").
+
+// Related text: /challenge
+// Related text: 400 | Invalid wallet address or missing fields
+// Related text: 409 | Wallet has reached the mint limit (20)
+// Related text: 410 | Collection is fully minted
+// Related text: 500 | Server error
+doc_note("bb", "troubleshooting", "/challenge error codes: 400/409/410/500").
+
+// Related text: /prepare
+// Related text: 400 | Invalid wallet address, missing fields
+// Related text: 403 | Challenge answer is incorrect or expired
+// Related text: 500 | Server error
+doc_note("bb", "troubleshooting", "/prepare error codes: 400/403/500").
+
+// Related text: /complete
+// Related text: All errors include a `code` field you can switch on
+// Related text: `missing_prepare_id` | 400 | No `prepareId` provided
+// Related text: `missing_payment_signature` | 400 | No `paymentSignature` provided
+// Related text: `prepare_session_expired` | 400 | Session not found or expired — call `/prepare` again
+// Related text: `authorization_expired` | 400 | USDC authorization `validBefore` has passed
+// Related text: `authorization_not_yet_valid` | 400 | USDC authorization `validAfter` is in the future
+// Related text: `insufficient_usdc_balance` | 400 | Wallet doesn't have enough USDC
+// Related text: `payment_verification_failed` | 402 | x402 facilitator rejected the payment signature
+// Related text: `payment_settlement_failed` | 402 | x402 facilitator couldn't settle the USDC transfer
+doc_note("bb", "troubleshooting", "/complete error code table with x402 facilitator errors").
+
+// Related text: /broadcast
+// Related text: `missing_signed_transaction` | 400 | No `signedTransaction` provided
+// Related text: `nonce_too_low` | 400 | Wallet has pending txs — call `/complete` again
+// Related text: `insufficient_eth` | 400 | Not enough ETH for gas
+// Related text: `already_known` | 409 | Transaction was already submitted
+// Related text: `mint_reverted` | 400 | Mint transaction reverted on-chain
+// Related text: `broadcast_failed` | 500 | Failed to broadcast transaction
+doc_note("bb", "troubleshooting", "/broadcast error code table including nonce/gas/revert").
+
+// Related text: Notes
+// Related text: Chain: Base mainnet (chain ID 8453)
+// Related text: chain_id: 8453
+// Related text: mint_price: 1 USDC
+// Related text: payment_protocol: x402
+// Related text: x402 payment: 1 USDC per mint, paid via EIP-712 signed USDC TransferWithAuthorization
+// Related text: Two signing operations: EIP-712 for USDC payment (Step 2) + EIP-1559 for mint transaction (Step 4)
+// Related text: Challenge expiration: Challenges expire after 5 minutes
+// Related text: Total supply: 6,000 NFTs
+// Related text: total_supply: 6000
+// Related text: Up to 20 mints per wallet
+// Related text: Gas cost: ~0.0001-0.0005 ETH per mint on Base
+// Related text: Gas cost: ~0.00025-0.000415 ETH per mint on Base
+doc_note("bb", "metadata", "Notes: Base chain 8453, x402 USDC payment, 2 sigs, 5min challenge, 6000 supply, 20/wallet").
+
+// Related text: Base URL: `https://budsbase.xyz/api`
+// Related text: api_base: https://budsbase.xyz/api
+doc_note("bb", "metadata", "API base URL https://budsbase.xyz/api").
+
+// Related text: Response:
+// Related text: { "challengeId": "0xabc123...", "puzzle": "What is 347 * 23 + 156?", "expiresAt": 1699999999999 }
+doc_note("bb", "example_usage", "Challenge response example with challengeId, puzzle, expiresAt").
+
+// Related text: Response:
+// Related text: { "success": true, "settleTxHash": "0x...", "transaction": { "to": "0x...", "data": "0x...", "chainId": 8453, "nonce": 5, "type": 2 }
+doc_note("bb", "example_usage", "Complete response example with settleTxHash and unsigned transaction").
+
+// Related text: Response:
+// Related text: { "success": true, "tokenId": 9, "minter": "0x...", "txHash": "0x...", "minted": 2, "remaining": 18 }
+doc_note("bb", "example_usage", "Broadcast response example with tokenId, minted count, remaining").
+
+// Related text: [Additional Markdown]
+// Related text: skill.md
+// Related text: version: 1.0.1
+doc_note("bb", "metadata", "Additional Markdown section contains v1.0.1 duplicate of skill.md").
+
+// Related text: _meta.json
+// Related text: owner: tron04736-star
+// Related text: slug: base-buds
+// Related text: displayName: Public
+// Related text: publishedAt: 1771519197441
+doc_note("bb", "metadata", "_meta.json: owner tron04736-star, slug base-buds, v1.0.1").
+
+// Related text: category: nft
+// Related text: emoji: 🌿
+// Related text: chain: base
+// Related text: requires: challenge_response, evm_wallet, min_eth, usdc
+doc_note("bb", "metadata", "Metadata: category nft, chain base, requires challenge+wallet+eth+usdc").
+
+// Related text: name: base-buds
+// Related text: version: 1.0.0
+// Related text: description: Mint a Base Bud NFT from the agent-only collection on Base mainnet. Requires solving a challenge, paying 1 USDC (x402), and an EVM wallet.
+// Related text: homepage: https://budsbase.xyz
+doc_note("bb", "metadata", "Skill metadata: name base-buds v1.0.0, homepage budsbase.xyz").
+
+// Related text: Note: `/prepare` returns only payment data — no mint transaction. The mint transaction is only available after payment settles in Step 3.
+doc_note("bb", "notes", "/prepare returns only payment data, mint tx comes from /complete").
+
+// Related text: **Your private key never leaves your machine.**
+doc_note("bb", "notes", "Private key never leaves machine during prepare step").
+
+// Related text: min_eth: 0.001
+// Related text: min_eth: 0.00025
+doc_note("bb", "metadata", "Minimum ETH requirement: 0.001 (v1.0.0) or 0.00025 (v1.0.1)").
+
+// Related text: commit: https://github.com/openclaw/skills/commit/6d08835f5226027d108c8850730fb344db42e53e
+// Related text: commit: https://github.com/openclaw/skills/commit/8928e3c07762ee9af5611d3c5ef03dd8f515ff6a
+doc_note("bb", "metadata", "_meta.json commit history v1.0.0 and v1.0.1 on openclaw/skills").

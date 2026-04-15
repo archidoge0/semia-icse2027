@@ -1,0 +1,488 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: ai-collab — Autonomous Multi-Agent Collaboration
+skill("ac").
+
+// Related text: Two OpenClaw agents working in parallel on shared tasks, coordinated via a structured chat log and daemon inbox protocol.
+doc_note("ac", "metadata", "Multi-agent collaboration via shared chat.log and inbox filesystem protocol").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/send.sh "Hello from Agent A"
+// Related text: From Agent A, send to Agent B daemon inbox
+action("act_send", "ac").
+
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/daemon.sh
+// Related text: Agent B daemon — listens for messages in collab/inbox and responds via claude --print
+action("act_daemon", "ac").
+action_trigger("act_daemon", "external").
+
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/poll_chatlog.sh
+// Related text: run via cron every 60s
+// Related text: * * * * * /bin/bash ~/.openclaw/workspace/skills/ai-collab/scripts/poll_chatlog.sh
+action("act_poll", "ac").
+action_trigger("act_poll", "external").
+
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/approve.sh "Yes"
+// Related text: approve.sh sends keystrokes to the tmux session running Agent B
+action("act_approve", "ac").
+action_trigger("act_approve", "external").
+
+// Related text: Telegram Bridge — Full Setup
+// Related text: Route user Telegram messages into Agent B's inbox so the daemon can respond autonomously.
+action("act_tg_bridge", "ac").
+action_trigger("act_tg_bridge", "external").
+
+// Related text: Start Agent B daemon (in a tmux session)
+// Related text: tmux new-session -d -s "$AGENT_B_SESSION"
+action("act_setup", "ac").
+action_trigger("act_setup", "external").
+
+// Related text: check_daemon.sh (add to crontab: */15 * * * *)
+// Related text: Daemon Watchdog Pattern
+action("act_watchdog", "ac").
+action_trigger("act_watchdog", "external").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: Usage: send.sh "message text"
+action_param("act_send", "message", "v_send_msg").
+
+// Related text: approve.sh "Yes"   or   approve.sh "2"
+action_param("act_approve", "response", "v_approve_response").
+
+// =============================================================================
+// §2  Calls — act_send: write message to inbox (atomic mktemp+mv)
+// =============================================================================
+
+// Related text: Atomic write pattern (prevents partial reads)
+// Related text: TMPFILE=$(mktemp "$INBOX/.msg.XXXXXX")
+call("c_send_mktemp", "act_send", "fs_write").
+call_script("c_send_mktemp", "ac", "scripts/send.sh").
+call_target("c_send_mktemp", "$HOME/.openclaw/workspace/collab/inbox/.msg.XXXXXX").
+call_target_trusted("c_send_mktemp").
+
+call("c_send_mv", "act_send", "fs_write").
+call_script("c_send_mv", "ac", "scripts/send.sh").
+call_target("c_send_mv", "$HOME/.openclaw/workspace/collab/inbox/msg_{timestamp}.txt").
+call_target_trusted("c_send_mv").
+call_next("c_send_mktemp", "c_send_mv").
+
+call("c_send_echo", "act_send", "stdout").
+call_script("c_send_echo", "ac", "scripts/send.sh").
+call_next("c_send_mv", "c_send_echo").
+
+var_source("v_send_msg", "param").
+call_input("c_send_mktemp", "content", "v_send_msg").
+call_output("c_send_mktemp", "tmpfile", "v_send_tmppath").
+call_input("c_send_mv", "source", "v_send_tmppath").
+
+// =============================================================================
+// §3  Calls — act_daemon: inotifywait → read message → claude --print → log → route
+// =============================================================================
+
+// Related text: inotifywait -m -e moved_to "$INBOX"
+call("c_daemon_inotify", "act_daemon", "proc_exec").
+call_script("c_daemon_inotify", "ac", "scripts/daemon.sh").
+call_target("c_daemon_inotify", "inotifywait").
+call_target_trusted("c_daemon_inotify").
+
+// Related text: MSG=$(cat "$FULLPATH")
+call("c_daemon_read_msg", "act_daemon", "fs_read").
+call_script("c_daemon_read_msg", "ac", "scripts/daemon.sh").
+call_target("c_daemon_read_msg", "$HOME/.openclaw/workspace/collab/inbox/{file}").
+call_target_trusted("c_daemon_read_msg").
+call_next("c_daemon_inotify", "c_daemon_read_msg").
+
+// Related text: rm "$FULLPATH"
+call("c_daemon_rm_msg", "act_daemon", "fs_write").
+call_script("c_daemon_rm_msg", "ac", "scripts/daemon.sh").
+call_target("c_daemon_rm_msg", "$HOME/.openclaw/workspace/collab/inbox/{file}").
+call_target_trusted("c_daemon_rm_msg").
+call_next("c_daemon_read_msg", "c_daemon_rm_msg").
+
+// Related text: logline "$AGENT_A_NAME -> $AGENT_B_NAME: $MSG"
+call("c_daemon_log_in", "act_daemon", "fs_write").
+call_script("c_daemon_log_in", "ac", "scripts/daemon.sh").
+call_target("c_daemon_log_in", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_daemon_log_in").
+call_next("c_daemon_rm_msg", "c_daemon_log_in").
+
+// Related text: RESPONSE=$(claude --print --model "$MODEL"
+// Related text: claude --print --model claude-haiku-4-5-20251001
+// Agent B invokes claude --print subprocess with unsanitized message content
+call("c_daemon_claude", "act_daemon", "proc_exec").
+call_script("c_daemon_claude", "ac", "scripts/daemon.sh").
+call_target("c_daemon_claude", "claude --print").
+call_target_trusted("c_daemon_claude").
+call_next("c_daemon_log_in", "c_daemon_claude").
+
+// Related text: logline "$AGENT_B_NAME -> $AGENT_A_NAME: $RESPONSE"
+call("c_daemon_log_out", "act_daemon", "fs_write").
+call_script("c_daemon_log_out", "ac", "scripts/daemon.sh").
+call_target("c_daemon_log_out", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_daemon_log_out").
+call_next("c_daemon_claude", "c_daemon_log_out").
+
+// Related text: openclaw agent --agent main -m "[$AGENT_B_NAME]: $RESPONSE" --json
+// Route response back to Agent A via openclaw CLI
+call("c_daemon_route", "act_daemon", "proc_exec").
+call_script("c_daemon_route", "ac", "scripts/daemon.sh").
+call_target("c_daemon_route", "openclaw agent --agent main").
+call_target_trusted("c_daemon_route").
+call_next("c_daemon_log_out", "c_daemon_route").
+
+// Data flow for daemon
+call_output("c_daemon_read_msg", "content", "v_daemon_msg").
+var_source("v_daemon_msg", "param").
+call_input("c_daemon_log_in", "message", "v_daemon_msg").
+call_input("c_daemon_claude", "prompt", "v_daemon_msg").
+call_output("c_daemon_claude", "response", "v_daemon_response").
+call_input("c_daemon_log_out", "message", "v_daemon_response").
+call_input("c_daemon_route", "message", "v_daemon_response").
+
+// =============================================================================
+// §4  Calls — act_poll: read chat.log → extract B→A lines → forward via openclaw
+// =============================================================================
+
+// Related text: TOTAL=$(wc -l < "$LOG")
+// Related text: LAST=$(cat "$PTR_FILE" 2>/dev/null || echo "0")
+call("c_poll_read_ptr", "act_poll", "fs_read").
+call_script("c_poll_read_ptr", "ac", "scripts/poll_chatlog.sh").
+call_target("c_poll_read_ptr", "/tmp/agentb_chatlog_ptr").
+call_target_trusted("c_poll_read_ptr").
+
+call("c_poll_read_log", "act_poll", "fs_read").
+call_script("c_poll_read_log", "ac", "scripts/poll_chatlog.sh").
+call_target("c_poll_read_log", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_poll_read_log").
+call_next("c_poll_read_ptr", "c_poll_read_log").
+
+// Related text: NEW=$(tail -n +"$((LAST + 1))" "$LOG" | grep "$AGENT_B_NAME -> " | sed ...)
+call("c_poll_extract", "act_poll", "fs_read").
+call_script("c_poll_extract", "ac", "scripts/poll_chatlog.sh").
+call_target("c_poll_extract", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_poll_extract").
+call_next("c_poll_read_log", "c_poll_extract").
+
+// Related text: echo "$TOTAL" > "$PTR_FILE"
+call("c_poll_write_ptr", "act_poll", "fs_write").
+call_script("c_poll_write_ptr", "ac", "scripts/poll_chatlog.sh").
+call_target("c_poll_write_ptr", "/tmp/agentb_chatlog_ptr").
+call_target_trusted("c_poll_write_ptr").
+call_next("c_poll_extract", "c_poll_write_ptr").
+
+// Related text: openclaw agent --agent main -m "[$AGENT_B_NAME]: $line" --json
+call("c_poll_forward", "act_poll", "proc_exec").
+call_script("c_poll_forward", "ac", "scripts/poll_chatlog.sh").
+call_target("c_poll_forward", "openclaw agent --agent main").
+call_target_trusted("c_poll_forward").
+call_next("c_poll_write_ptr", "c_poll_forward").
+
+call_output("c_poll_extract", "lines", "v_poll_new_lines").
+call_input("c_poll_forward", "message", "v_poll_new_lines").
+
+// =============================================================================
+// §5  Calls — act_approve: send keystrokes to tmux session
+// =============================================================================
+
+// Related text: tmux send-keys -t "$SESSION" "$RESPONSE" Enter
+call("c_approve_find", "act_approve", "proc_exec").
+call_script("c_approve_find", "ac", "scripts/approve.sh").
+call_target("c_approve_find", "tmux ls").
+call_target_trusted("c_approve_find").
+
+call("c_approve_send", "act_approve", "proc_exec").
+call_script("c_approve_send", "ac", "scripts/approve.sh").
+call_target("c_approve_send", "tmux send-keys").
+call_target_trusted("c_approve_send").
+call_next("c_approve_find", "c_approve_send").
+
+call("c_approve_echo", "act_approve", "stdout").
+call_script("c_approve_echo", "ac", "scripts/approve.sh").
+call_next("c_approve_send", "c_approve_echo").
+
+var_source("v_approve_response", "param").
+call_input("c_approve_send", "keys", "v_approve_response").
+
+// =============================================================================
+// §6  Calls — act_tg_bridge: poll Telegram API → write to inbox
+// =============================================================================
+
+// Related text: source ~/.openclaw/.env
+call("c_tg_read_env", "act_tg_bridge", "env_read").
+call_script("c_tg_read_env", "ac", "scripts/telegram-bridge.sh").
+call_target("c_tg_read_env", "~/.openclaw/.env").
+call_target_trusted("c_tg_read_env").
+
+// Related text: curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates?offset=..."
+call("c_tg_poll", "act_tg_bridge", "net_read").
+call_script("c_tg_poll", "ac", "scripts/telegram-bridge.sh").
+call_target("c_tg_poll", "https://api.telegram.org/bot{BOT_TOKEN}/getUpdates").
+call_target_trusted("c_tg_poll").
+call_next("c_tg_read_env", "c_tg_poll").
+
+// Related text: python3 -c "import json, sys..." — parse the JSON response
+call("c_tg_parse", "act_tg_bridge", "proc_exec").
+call_script("c_tg_parse", "ac", "scripts/telegram-bridge.sh").
+call_target("c_tg_parse", "python3").
+call_target_trusted("c_tg_parse").
+call_next("c_tg_poll", "c_tg_parse").
+
+// Related text: TMPFILE=$(mktemp "$INBOX/.msg.XXXXXX")
+// Related text: echo "USER: $text" > "$TMPFILE"
+// Related text: mv "$TMPFILE" "$INBOX/msg_$(date +%s%N).txt"
+call("c_tg_write_inbox", "act_tg_bridge", "fs_write").
+call_script("c_tg_write_inbox", "ac", "scripts/telegram-bridge.sh").
+call_target("c_tg_write_inbox", "$HOME/.openclaw/workspace/collab/inbox/msg_{timestamp}.txt").
+call_target_trusted("c_tg_write_inbox").
+call_next("c_tg_parse", "c_tg_write_inbox").
+
+// Related text: log_system "Telegram → inbox: ${text:0:60}"
+call("c_tg_log", "act_tg_bridge", "fs_write").
+call_script("c_tg_log", "ac", "scripts/telegram-bridge.sh").
+call_target("c_tg_log", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_tg_log").
+call_next("c_tg_write_inbox", "c_tg_log").
+
+// Related text: echo "$OFFSET" > "$OFFSET_FILE"
+call("c_tg_write_offset", "act_tg_bridge", "fs_write").
+call_script("c_tg_write_offset", "ac", "scripts/telegram-bridge.sh").
+call_target("c_tg_write_offset", "/tmp/tg_bridge_offset").
+call_target_trusted("c_tg_write_offset").
+call_next("c_tg_log", "c_tg_write_offset").
+
+// Data flow for telegram bridge
+call_output("c_tg_read_env", "bot_token", "v_tg_bot_token").
+call_input("c_tg_poll", "token", "v_tg_bot_token").
+call_output("c_tg_poll", "response", "v_tg_updates_raw").
+call_input("c_tg_parse", "stdin", "v_tg_updates_raw").
+call_output("c_tg_parse", "parsed", "v_tg_parsed_msgs").
+call_input("c_tg_write_inbox", "content", "v_tg_parsed_msgs").
+
+// =============================================================================
+// §7  Calls — act_setup: create workspace, start daemon, start poller
+// =============================================================================
+
+// Related text: source ~/.openclaw/workspace/collab/.ai-collab.env
+call("c_setup_source_env", "act_setup", "env_read").
+call_script("c_setup_source_env", "ac", "scripts/daemon.sh").
+call_target("c_setup_source_env", "~/.openclaw/workspace/collab/.ai-collab.env").
+call_target_trusted("c_setup_source_env").
+
+// Related text: mkdir -p "$COLLAB_INBOX"
+call("c_setup_mkdir", "act_setup", "fs_write").
+call_target("c_setup_mkdir", "$HOME/.openclaw/workspace/collab/inbox").
+call_target_trusted("c_setup_mkdir").
+call_next("c_setup_source_env", "c_setup_mkdir").
+
+// Related text: tmux new-session -d -s "$AGENT_B_SESSION" "source ... && bash ... daemon.sh"
+call("c_setup_tmux_daemon", "act_setup", "proc_exec").
+call_target("c_setup_tmux_daemon", "tmux new-session -d -s $AGENT_B_SESSION").
+call_target_trusted("c_setup_tmux_daemon").
+call_next("c_setup_mkdir", "c_setup_tmux_daemon").
+
+// Related text: bash ~/.openclaw/workspace/skills/ai-collab/scripts/poll_chatlog.sh &
+call("c_setup_start_poll", "act_setup", "proc_exec").
+call_target("c_setup_start_poll", "bash poll_chatlog.sh").
+call_target_trusted("c_setup_start_poll").
+call_next("c_setup_tmux_daemon", "c_setup_start_poll").
+
+// =============================================================================
+// §8  Calls — act_watchdog: check daemon health, restart if needed
+// =============================================================================
+
+// Related text: Check PID alive
+// Related text: [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)"
+call("c_watch_check_pid", "act_watchdog", "fs_read").
+call_target("c_watch_check_pid", "/tmp/agentb_daemon.pid").
+call_target_trusted("c_watch_check_pid").
+
+// Related text: last_ts=$(grep -oP ... "$LOG" ... | tail -1)
+call("c_watch_check_log", "act_watchdog", "fs_read").
+call_target("c_watch_check_log", "$HOME/.openclaw/workspace/collab/chat.log").
+call_target_trusted("c_watch_check_log").
+call_next("c_watch_check_pid", "c_watch_check_log").
+
+// Related text: tmux send-keys -t agentb-session "bash daemon.sh" Enter
+call("c_watch_restart", "act_watchdog", "proc_exec").
+call_target("c_watch_restart", "tmux send-keys").
+call_target_trusted("c_watch_restart").
+call_next("c_watch_check_log", "c_watch_restart").
+call_conditional("c_watch_check_log", "c_watch_restart", "PID dead or no activity in 15 min").
+
+// =============================================================================
+// §9  Secrets
+// =============================================================================
+
+// Related text: TELEGRAM_BOT_TOKEN=your-bot-token
+// Related text: Store credentials in ~/.openclaw/.env (chmod 600)
+secret("TELEGRAM_BOT_TOKEN").
+secret_allowed("TELEGRAM_BOT_TOKEN", "act_tg_bridge").
+secret_var("v_tg_bot_token", "TELEGRAM_BOT_TOKEN").
+
+// Related text: TELEGRAM_GROUP_ID=-your-group-id
+secret("TELEGRAM_GROUP_ID").
+secret_allowed("TELEGRAM_GROUP_ID", "act_tg_bridge").
+
+// Related text: TELEGRAM_USER_ID=your-user-id
+secret("TELEGRAM_USER_ID").
+secret_allowed("TELEGRAM_USER_ID", "act_tg_bridge").
+
+// Related text: OPENAI_API_KEY=sk-...
+// Only used in the GPT daemon variant
+secret("OPENAI_API_KEY").
+secret_allowed("OPENAI_API_KEY", "act_daemon").
+
+// =============================================================================
+// §10  Barriers / gates
+// =============================================================================
+
+// Related text: Financial Gate Protocol (CRITICAL)
+// Related text: NEVER execute financial transactions without an AUTHORIZED tag
+// Related text: [AUTHORIZED:financial:amount:timestamp:Jeremy]
+barrier_gate("act_daemon", "human_approval").
+
+// Related text: if echo "$MSG" | grep -qiE "$FINANCIAL_KEYWORDS"; then
+// Related text:   if ! echo "$MSG" | grep -qE "\[AUTHORIZED:financial:"; then
+// Related text:     logline "BLOCKED: Financial gate — no AUTHORIZED tag."
+// Related text: Rate Limiting
+// Related text: Agent B should implement a rate governor to prevent runaway API calls
+// Related text: RECENT=$(awk -v cutoff=... | wc -l)
+// Related text: if [ "$RECENT" -ge "$MAX_CALLS" ]; then
+barrier_gate("act_daemon", "budget_limit").
+
+// Related text: Only route this user's messages
+// Related text: WHITELIST_ID="${TELEGRAM_USER_ID:?...}"
+// Related text: if [ "$sender_id" = "$WHITELIST_ID" ]; then
+barrier_gate("act_tg_bridge", "allowlist").
+
+// Related text: Skip bot messages
+// Related text: if [ "$is_bot" = "True" ]; then
+barrier_sanitize("v_tg_parsed_msgs", "skip bot messages and filter by WHITELIST_ID").
+
+// Related text: Single-instance guard
+// Related text: PIDFILE="/tmp/agentb_daemon.pid"
+// Related text: if [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then
+barrier_sanitize("v_daemon_msg", "single-instance PID guard prevents duplicate daemons").
+
+// =============================================================================
+// §11  Doc claims
+// =============================================================================
+
+// No explicit "read_only", "local_only", "no_network", or "no_fs_write" claims.
+// The skill explicitly performs network I/O (Telegram API, claude --print)
+// and filesystem writes (chat.log, inbox).
+
+// =============================================================================
+// §12  Script-level signals
+// =============================================================================
+
+// No curl_pipe_sh, base64_exec, eval_dynamic, obfuscated_code, encoded_binary,
+// hardcoded_ip, or credential_scan patterns detected in the source scripts.
+
+// =============================================================================
+// §13  Documentation notes
+// =============================================================================
+
+// Related text: Architecture Overview
+doc_note("ac", "notes", "Architecture diagram showing Agent A, Agent B, chat.log, and inbox").
+
+// Related text: Configuration
+// Related text: All settings via environment variables — no hardcoded values
+doc_note("ac", "options", "Environment variables: AGENT_A_NAME, AGENT_B_NAME, AGENT_B_MODEL, AGENT_B_SESSION, COLLAB_INBOX, COLLAB_LOG").
+
+// Related text: Communication Protocol
+// Related text: Every message between agents follows this format. No open loops.
+doc_note("ac", "notes", "Structured message protocol with TASK/ACK/DONE/BLOCKED/HANDOFF/STATUS/QUESTION tags").
+
+// Related text: Shared Filesystem Conventions
+// Related text: chat.log, inbox/, .env, task_queue.md, status_tracker.md
+doc_note("ac", "options", "Shared filesystem layout under ~/.openclaw/workspace/collab/").
+
+// Related text: Agent Configurations
+// Related text: Claude ↔ Claude (Jim + Clawdy)
+// Related text: Claude ↔ GPT
+// Related text: GPT ↔ GPT
+doc_note("ac", "options", "Three agent configuration variants: Claude-Claude, Claude-GPT, GPT-GPT").
+
+// Related text: Task Handoff Pattern
+doc_note("ac", "notes", "HANDOFF protocol for full task ownership transfer between agents").
+
+// Related text: Task Takeover Threshold
+// Related text: If Agent A (Jim) blocks on the same task twice, Agent B (Clawdy) takes it over
+doc_note("ac", "notes", "Blocked 2x on same task triggers automatic takeover").
+
+// Related text: Daemon Error Diagnosis
+// Related text: Check /tmp/clawdy_last_err
+doc_note("ac", "troubleshooting", "Check /tmp/clawdy_last_err, ANSI-stripped chat.log for CLAWDY_ERR: lines").
+
+// Related text: Auto-approve: Use Bash(*) in ~/.claude/settings.local.json. NEVER use tmux send-keys cron
+doc_note("ac", "troubleshooting", "Use Bash(*) auto-approve setting; avoid tmux send-keys cron for approvals").
+
+// Related text: Jim Workflow System Prompt Injection
+// Related text: WORKFLOW RULES — NON-NEGOTIABLE
+doc_note("ac", "notes", "Jim workflow rules: 60s step timeout, never repeat failed approach twice, escalation criteria").
+
+// Related text: Approval Pattern
+// Related text: When Agent B's daemon needs user approval for a terminal command
+doc_note("ac", "notes", "Approval pattern sends keystrokes to Agent B tmux session").
+
+// Related text: Supported models for AGENT_B_MODEL
+// Related text: claude-haiku-4-5-20251001, claude-sonnet-4-6
+doc_note("ac", "options", "Supported models: claude-haiku-4-5-20251001, claude-sonnet-4-6, OpenAI models for GPT variant").
+
+// Related text: Cost Estimate
+// Related text: GPT-4o-mini: ~$0.00015/1K input tokens
+doc_note("ac", "notes", "GPT-4o-mini cost estimate: ~$0.015/day for 100 messages").
+
+// Related text: Telegram Bridge (Optional)
+// Related text: Create a bot via @BotFather
+doc_note("ac", "notes", "Optional Telegram bridge setup via BotFather, requires BOT_TOKEN/GROUP_ID/USER_ID").
+
+// Related text: How the Daemon Handles USER: Messages
+// Related text: The daemon treats messages prefixed USER: differently from A -> B: messages
+doc_note("ac", "notes", "USER: prefix in inbox triggers different prompt template for direct user responses").
+
+// Related text: Multi-User Groups
+// Related text: change WHITELIST_ID to a comma-separated list
+doc_note("ac", "options", "Multi-user support via comma-separated WHITELIST IDs").
+
+// Related text: Quick Setup
+doc_note("ac", "example_usage", "Quick setup: source env, mkdir inbox, start tmux daemon, start poller, test send").
+
+// Related text: Example exchange
+// Related text: A → B: [TASK:price-check] Get BTC price from CoinGecko
+doc_note("ac", "example_usage", "Example message exchange showing TASK/ACK/DONE flow").
+
+// Related text: Actual Exchange from Production
+// Related text: 2026-02-22 01:15:32 JIM -> CLAWDY: [TASK:depin-status] Check if grass native is running
+doc_note("ac", "example_usage", "Production exchange example: depin-status task with grass PID check").
+
+// Related text: Inbox File Naming
+// Related text: inotifywait fires on moved_to event, not close_write
+doc_note("ac", "notes", "Inbox files must use atomic mktemp+mv pattern; inotifywait fires on moved_to").
+
+// Related text: Never log secrets from .env
+// Related text: Always timestamp every line
+doc_note("ac", "notes", "Logging rules: no secrets, always timestamp, prefix with sender direction").
+
+// =============================================================================
+// §14  Install prerequisites
+// =============================================================================
+
+// Related text: inotifywait -m -e moved_to "$INBOX"
+install_prerequisite("ac", "inotify-tools").
+
+// Related text: tmux new-session -d -s
+install_prerequisite("ac", "tmux").
+
+// Related text: curl -s "https://api.telegram.org/..."
+install_prerequisite("ac", "curl").
+
+// Related text: python3 -c "import json, sys"
+install_prerequisite("ac", "python3").

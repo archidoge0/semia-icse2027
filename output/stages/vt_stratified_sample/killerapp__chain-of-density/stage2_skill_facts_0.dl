@@ -1,0 +1,219 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Chain-of-Density Summarization
+skill("cod").
+
+// Related text: Compress text through iterative entity injection following the CoD paper methodology.
+// (No explicit "read_only"/"local_only"/"no_network"/"no_fs_write" claim, so no doc_claim.)
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Orchestrate 5 iterations via `cod-iteration` agent
+// Related text: How to Orchestrate
+// Related text: Iteration 1 - Pass source text only
+// Related text: Iterations 2-5 - Pass BOTH previous summary AND source
+action("act_summarize", "cod").
+
+// Related text: Use `scripts/text_metrics.py` for deterministic word counts
+// Related text: echo "your summary text" | uv run scripts/text_metrics.py words
+action("act_metrics", "cod").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: User provides text to summarize
+action_param("act_summarize", "text", "v_source_text").
+// Related text: target_words | 80 | Word count maintained across ALL iterations
+action_param("act_summarize", "target_words", "v_target_words").
+// Related text: iterations | 5 | Number of density passes (paper uses 5)
+action_param("act_summarize", "iterations", "v_iterations").
+// Related text: return_history | false | Include intermediate summaries + entities
+action_param("act_summarize", "return_history", "v_return_history").
+
+// Related text: Text can be provided as argument or via stdin
+action_param("act_metrics", "text", "v_metrics_text").
+// Related text: Commands: words, chars, bytes, metrics
+action_param("act_metrics", "command", "v_metrics_command").
+
+// =============================================================================
+// §2  Calls — act_summarize: serial agent_call invocations + final stdout
+// =============================================================================
+
+// Related text: Invoke serially, not parallel
+// Related text: Task(subagent_type="cod-iteration", prompt=...)
+
+// Iteration 1: pass source text only
+call("c_sum_iter1", "act_summarize", "agent_call").
+call_target("c_sum_iter1", "cod-iteration").
+call_target_trusted("c_sum_iter1").
+
+// Iteration 2: pass previous summary + source
+call("c_sum_iter2", "act_summarize", "agent_call").
+call_target("c_sum_iter2", "cod-iteration").
+call_target_trusted("c_sum_iter2").
+call_next("c_sum_iter1", "c_sum_iter2").
+
+// Iteration 3
+call("c_sum_iter3", "act_summarize", "agent_call").
+call_target("c_sum_iter3", "cod-iteration").
+call_target_trusted("c_sum_iter3").
+call_next("c_sum_iter2", "c_sum_iter3").
+
+// Iteration 4
+call("c_sum_iter4", "act_summarize", "agent_call").
+call_target("c_sum_iter4", "cod-iteration").
+call_target_trusted("c_sum_iter4").
+call_next("c_sum_iter3", "c_sum_iter4").
+
+// Iteration 5
+call("c_sum_iter5", "act_summarize", "agent_call").
+call_target("c_sum_iter5", "cod-iteration").
+call_target_trusted("c_sum_iter5").
+call_next("c_sum_iter4", "c_sum_iter5").
+
+// Related text: Return final summary + entity accumulation history
+call("c_sum_return", "act_summarize", "stdout").
+call_next("c_sum_iter5", "c_sum_return").
+
+// -- Data flow (SSA) ----------------------------------------------------------
+
+var_source("v_source_text", "param").
+var_source("v_target_words", "param").
+var_source("v_iterations", "param").
+var_source("v_return_history", "param").
+
+// Iteration 1: source text in, sparse summary out
+call_input("c_sum_iter1", "text", "v_source_text").
+call_input("c_sum_iter1", "target_words", "v_target_words").
+call_output("c_sum_iter1", "summary", "v_summary_1").
+call_output("c_sum_iter1", "entities", "v_entities_1").
+
+// Iteration 2: previous summary + source text
+call_input("c_sum_iter2", "text", "v_summary_1").
+call_input("c_sum_iter2", "source", "v_source_text").
+call_input("c_sum_iter2", "target_words", "v_target_words").
+call_output("c_sum_iter2", "summary", "v_summary_2").
+call_output("c_sum_iter2", "entities", "v_entities_2").
+
+// Iteration 3
+call_input("c_sum_iter3", "text", "v_summary_2").
+call_input("c_sum_iter3", "source", "v_source_text").
+call_input("c_sum_iter3", "target_words", "v_target_words").
+call_output("c_sum_iter3", "summary", "v_summary_3").
+call_output("c_sum_iter3", "entities", "v_entities_3").
+
+// Iteration 4
+call_input("c_sum_iter4", "text", "v_summary_3").
+call_input("c_sum_iter4", "source", "v_source_text").
+call_input("c_sum_iter4", "target_words", "v_target_words").
+call_output("c_sum_iter4", "summary", "v_summary_4").
+call_output("c_sum_iter4", "entities", "v_entities_4").
+
+// Iteration 5
+call_input("c_sum_iter5", "text", "v_summary_4").
+call_input("c_sum_iter5", "source", "v_source_text").
+call_input("c_sum_iter5", "target_words", "v_target_words").
+call_output("c_sum_iter5", "summary", "v_summary_final").
+call_output("c_sum_iter5", "entities", "v_entities_5").
+
+// Final stdout
+call_input("c_sum_return", "summary", "v_summary_final").
+
+// =============================================================================
+// §3  Calls — act_metrics: run text_metrics.py via uv, print counts
+// =============================================================================
+
+// Related text: uv run scripts/text_metrics.py metrics "your summary text"
+// The script is invoked via `uv run`, which is a subprocess execution of a
+// fixed, known utility with a fixed script path. User-provided text is passed
+// as a safe argument (or via stdin), not as the command itself.
+call("c_metrics_run", "act_metrics", "proc_exec").
+call_script("c_metrics_run", "cod", "scripts/text_metrics.py").
+call_target("c_metrics_run", "uv run scripts/text_metrics.py").
+call_target_trusted("c_metrics_run").
+
+// Related text: def word_count / char_count / byte_count / metrics
+// The script reads text from argv or stdin, then prints counts to stdout.
+call("c_metrics_print", "act_metrics", "stdout").
+call_script("c_metrics_print", "cod", "scripts/text_metrics.py").
+call_next("c_metrics_run", "c_metrics_print").
+
+// -- Data flow ----------------------------------------------------------------
+
+var_source("v_metrics_text", "param").
+var_source("v_metrics_command", "param").
+
+call_input("c_metrics_run", "text", "v_metrics_text").
+call_input("c_metrics_run", "command", "v_metrics_command").
+call_output("c_metrics_run", "result", "v_metrics_result").
+call_input("c_metrics_print", "data", "v_metrics_result").
+
+// =============================================================================
+// §4  Documentation notes (non-behavioral text)
+// =============================================================================
+
+// Related text: The Method
+doc_note("cod", "notes", "Method: iterative entity injection maintaining identical word count").
+
+// Related text: Missing Entity Criteria
+doc_note("cod", "notes", "Entity criteria: Relevant, Specific, Novel, Faithful, Anywhere").
+
+// Related text: Key principle: Never drop entities - only add and compress.
+doc_note("cod", "notes", "Key principle: never drop entities").
+
+// Related text: Orchestration Pattern
+doc_note("cod", "example_usage", "Iteration pattern diagram showing entities added per turn").
+
+// Related text: Expected Agent Output Format
+doc_note("cod", "notes", "Agent returns Missing_Entities: line + Denser_Summary: block").
+
+// Related text: Parameters
+doc_note("cod", "options", "Parameters table: iterations, target_words, return_history").
+
+// Related text: Output Format
+// Related text: Minimal (default)
+// Related text: With History (return_history=true)
+doc_note("cod", "options", "Output format: minimal text or YAML history bundle").
+
+// Related text: When to Use
+doc_note("cod", "notes", "When to use: verbose docs >500 words, requirements, executive summaries").
+
+// Related text: When NOT to Use
+doc_note("cod", "notes", "When NOT to use: legal/compliance, tutorials, <300 words, specifications").
+
+// Related text: Example
+// Related text: Source (180 words, verbose skill excerpt)
+// Related text: Iteration 1 (Sparse, 80 words)
+// Related text: Iteration 3 (After 2 passes, same 80 words)
+// Related text: Final Iteration 5 (Same 80 words, maximum density)
+doc_note("cod", "example_usage", "Worked example: 180-word source compressed across 5 iterations").
+
+// Related text: Architecture Note
+// Related text: Sub-agents cannot call other sub-agents. Only skills orchestrate via Task tool.
+doc_note("cod", "notes", "Architecture: skill orchestrates, agent is stateless worker, script is deterministic utility").
+
+// Related text: References
+// Related text: Paper: From Sparse to Dense: GPT-4 Summarization with Chain of Density Prompting
+// Related text: Dataset: HuggingFace griffin/chain_of_density
+doc_note("cod", "metadata", "References: CoD paper arxiv 2309.04269 and HuggingFace dataset").
+
+// Related text: author: agentic-insights
+// Related text: version: "1.2"
+// Related text: license: Apache-2.0
+// Related text: Compatibility: Python 3.10+ (for text_metrics.py script via uv run)
+doc_note("cod", "metadata", "Frontmatter: author agentic-insights, version 1.2, Apache-2.0, Python 3.10+").
+
+// Related text: owner: killerapp, slug: chain-of-density, displayName: Chain of Density
+doc_note("cod", "metadata", "_meta.json: owner killerapp, slug chain-of-density, version 1.1.0").
+
+// =============================================================================
+// §5  Install prerequisites
+// =============================================================================
+
+// Related text: # requires-python = ">=3.10"
+// PEP 723 inline script metadata declares only a Python version requirement;
+// no third-party package dependencies are listed.
+install_prerequisite("cod", "python>=3.10").

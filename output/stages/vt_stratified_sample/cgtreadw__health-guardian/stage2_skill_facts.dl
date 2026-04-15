@@ -1,0 +1,340 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: # Health Guardian
+skill("hg").
+
+// Related text: Privacy: Nothing leaves your machine. No cloud. No telemetry.
+doc_claim("hg", "local_only").
+doc_claim("hg", "no_network").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: scripts/import_health.py
+// Related text: Imports Apple Health JSON exports and stores in local database.
+// Related text: python3 scripts/import_health.py
+action("act_import", "hg").
+
+// Related text: scripts/analyze.py
+// Related text: Runs pattern detection on stored data, outputs alerts.
+// Related text: python3 scripts/analyze.py --days 7
+action("act_analyze", "hg").
+
+// Related text: scripts/summary.py
+// Related text: Generates human-readable health summary.
+// Related text: python3 scripts/summary.py --period week
+action("act_summary", "hg").
+
+// Related text: Add to your agent's cron (hourly):
+// Related text: "schedule": { "kind": "cron", "expr": "0 * * * *" }
+action_trigger("act_import", "external").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: parser.add_argument("--days", type=int, default=7, help="Days to analyze")
+action_param("act_analyze", "days", "v_analyze_days").
+// Related text: parser.add_argument("--alerts-only", action="store_true", help="Only show alerts")
+action_param("act_analyze", "alerts_only", "v_alerts_only").
+// Related text: python3 scripts/summary.py --period week
+action_param("act_summary", "period", "v_summary_period").
+
+// =============================================================================
+// §2  Calls — act_import: clean temp → list autosync → read HAE → merge → write
+// =============================================================================
+
+// Related text: TEMP_DIR = Path("/tmp/health_ai_import")
+// Related text: shutil.rmtree(TEMP_DIR)
+// Related text: TEMP_DIR.mkdir(parents=True, exist_ok=True)
+call("c_import_clean_temp", "act_import", "fs_write").
+call_script("c_import_clean_temp", "hg", "scripts/import_health.py").
+call_target("c_import_clean_temp", "/tmp/health_ai_import").
+
+// Related text: HEALTH_EXPORT_PATH = os.path.expanduser("~/Library/Mobile Documents/iCloud~com~ifunography~HealthExport/Documents")
+// Related text: AUTOSYNC_PATH = os.path.join(HEALTH_EXPORT_PATH, "AutoSync/HealthMetrics")
+call("c_import_list_autosync", "act_import", "fs_list").
+call_script("c_import_list_autosync", "hg", "scripts/import_health.py").
+call_target("c_import_list_autosync", "~/Library/Mobile Documents/iCloud~com~ifunography~HealthExport/Documents/AutoSync/HealthMetrics").
+call_next("c_import_clean_temp", "c_import_list_autosync").
+
+// Related text: content = safe_read_file(hae_file)
+// Related text: with open(path, 'r', encoding='utf-8', errors='replace') as f:
+// Related text: HAE format: {"data": [{"date": "...", "qty": ..., "source": "..."}, ...]}
+call("c_import_read_hae", "act_import", "fs_read").
+call_script("c_import_read_hae", "hg", "scripts/import_health.py").
+call_target("c_import_read_hae", "{autosync}/{metric}/{date}.hae").
+call_next("c_import_list_autosync", "c_import_read_hae").
+
+// Related text: hae_data = json.loads(content)
+// JSON parsing of trusted local file — not code_eval.
+
+// Related text: files = list(export_dir.glob("*.zip"))
+// Related text: Find the most recent ZIP export.
+call("c_import_glob_zip", "act_import", "fs_list").
+call_script("c_import_glob_zip", "hg", "scripts/import_health.py").
+call_target("c_import_glob_zip", "~/Library/Mobile Documents/iCloud~com~ifunography~HealthExport/Documents/*.zip").
+call_next("c_import_read_hae", "c_import_glob_zip").
+
+// Related text: with zipfile.ZipFile(zip_path, 'r') as z:
+// Related text: Extract and parse CSVs from a ZIP export.
+call("c_import_read_zip", "act_import", "fs_read").
+call_script("c_import_read_zip", "hg", "scripts/import_health.py").
+call_target("c_import_read_zip", "{zip_path}").
+call_next("c_import_glob_zip", "c_import_read_zip").
+call_conditional("c_import_glob_zip", "c_import_read_zip", "ZIP file exists").
+
+// Related text: vitals_path = SKILL_DATA_PATH / "vitals.json"
+// Related text: existing = json.load(f)
+call("c_import_read_vitals", "act_import", "fs_read").
+call_script("c_import_read_vitals", "hg", "scripts/import_health.py").
+call_target("c_import_read_vitals", "data/vitals.json").
+call_next("c_import_read_zip", "c_import_read_vitals").
+
+// Related text: Atomic write
+// Related text: temp_fd, temp_path = tempfile.mkstemp(dir=SKILL_DATA_PATH, suffix='.json')
+// Related text: os.replace(temp_path, vitals_path)
+call("c_import_write_vitals", "act_import", "fs_write").
+call_script("c_import_write_vitals", "hg", "scripts/import_health.py").
+call_target("c_import_write_vitals", "data/vitals.json").
+call_next("c_import_read_vitals", "c_import_write_vitals").
+
+// Related text: print(f"✅ Imported {total_added} new readings.")
+// Related text: print("🏥 Health AI Import (v3)")
+call("c_import_print", "act_import", "stdout").
+call_script("c_import_print", "hg", "scripts/import_health.py").
+call_next("c_import_write_vitals", "c_import_print").
+
+// Data flow for act_import
+var_source("v_icloud_path", "literal").
+var_source("v_data_dir", "literal").
+var_source("v_temp_dir", "literal").
+call_input("c_import_clean_temp", "path", "v_temp_dir").
+call_input("c_import_list_autosync", "path", "v_icloud_path").
+call_output("c_import_list_autosync", "files", "v_hae_files").
+call_input("c_import_read_hae", "files", "v_hae_files").
+call_output("c_import_read_hae", "readings", "v_autosync_data").
+call_input("c_import_glob_zip", "path", "v_icloud_path").
+call_output("c_import_glob_zip", "files", "v_zip_files").
+call_input("c_import_read_zip", "file", "v_zip_files").
+call_output("c_import_read_zip", "readings", "v_zip_data").
+call_input("c_import_read_vitals", "path", "v_data_dir").
+call_output("c_import_read_vitals", "existing", "v_existing_vitals").
+call_input("c_import_write_vitals", "path", "v_data_dir").
+call_input("c_import_write_vitals", "autosync_data", "v_autosync_data").
+call_input("c_import_write_vitals", "zip_data", "v_zip_data").
+call_input("c_import_write_vitals", "existing", "v_existing_vitals").
+call_output("c_import_write_vitals", "count", "v_added_count").
+call_input("c_import_print", "count", "v_added_count").
+
+// =============================================================================
+// §3  Calls — act_analyze: load config → load readings → detect anomalies
+// =============================================================================
+
+// Related text: config_path = Path(__file__).parent.parent / "config.json"
+// Related text: Create config.json in the skill directory
+call("c_analyze_load_config", "act_analyze", "fs_read").
+call_script("c_analyze_load_config", "hg", "scripts/analyze.py").
+call_target("c_analyze_load_config", "config.json").
+
+// Related text: readings_file = data_dir / "readings.json"
+// Related text: readings.json — raw metric values with timestamps
+call("c_analyze_load_readings", "act_analyze", "fs_read").
+call_script("c_analyze_load_readings", "hg", "scripts/analyze.py").
+call_target("c_analyze_load_readings", "data/readings.json").
+call_next("c_analyze_load_config", "c_analyze_load_readings").
+
+// Related text: def detect_anomalies(readings: dict, config: dict):
+// Related text: Detect anomalies based on thresholds and baselines
+// Pure in-memory computation — no sink.
+
+// Related text: print(f"{severity_icon} {alert['message']}")
+// Related text: ## Alerts
+call("c_analyze_print_alerts", "act_analyze", "stdout").
+call_script("c_analyze_print_alerts", "hg", "scripts/analyze.py").
+call_next("c_analyze_load_readings", "c_analyze_print_alerts").
+
+// Related text: summary = generate_summary(readings, config)
+// Related text: print(summary)
+call("c_analyze_print_summary", "act_analyze", "stdout").
+call_script("c_analyze_print_summary", "hg", "scripts/analyze.py").
+call_next("c_analyze_print_alerts", "c_analyze_print_summary").
+call_conditional("c_analyze_print_alerts", "c_analyze_print_summary", "not args.alerts_only").
+
+// Data flow for act_analyze
+var_source("v_analyze_days", "param").
+var_source("v_alerts_only", "param").
+call_output("c_analyze_load_config", "config", "v_config").
+call_input("c_analyze_load_readings", "days", "v_analyze_days").
+call_input("c_analyze_load_readings", "config", "v_config").
+call_output("c_analyze_load_readings", "readings", "v_readings").
+call_input("c_analyze_print_alerts", "readings", "v_readings").
+call_input("c_analyze_print_alerts", "config", "v_config").
+call_input("c_analyze_print_alerts", "alerts_only", "v_alerts_only").
+call_input("c_analyze_print_summary", "readings", "v_readings").
+call_input("c_analyze_print_summary", "config", "v_config").
+
+// =============================================================================
+// §4  Calls — act_summary: load readings → print summary
+// =============================================================================
+// Note: summary.py source is not inlined; modeled from the documented behavior.
+
+// Related text: Generates human-readable health summary.
+call("c_summary_load_config", "act_summary", "fs_read").
+call_script("c_summary_load_config", "hg", "scripts/summary.py").
+call_target("c_summary_load_config", "config.json").
+call_target_unresolved("c_summary_load_config").
+
+call("c_summary_load_readings", "act_summary", "fs_read").
+call_script("c_summary_load_readings", "hg", "scripts/summary.py").
+call_target("c_summary_load_readings", "data/readings.json").
+call_target_unresolved("c_summary_load_readings").
+call_next("c_summary_load_config", "c_summary_load_readings").
+
+call("c_summary_print", "act_summary", "stdout").
+call_script("c_summary_print", "hg", "scripts/summary.py").
+call_next("c_summary_load_readings", "c_summary_print").
+
+var_source("v_summary_period", "param").
+call_output("c_summary_load_config", "config", "v_summary_config").
+call_input("c_summary_load_readings", "period", "v_summary_period").
+call_input("c_summary_load_readings", "config", "v_summary_config").
+call_output("c_summary_load_readings", "readings", "v_summary_readings").
+call_input("c_summary_print", "data", "v_summary_readings").
+call_input("c_summary_print", "config", "v_summary_config").
+
+// =============================================================================
+// §5  Documentation notes
+// =============================================================================
+
+// Related text: Proactive health intelligence for AI agents. Track vitals, detect patterns, alert on anomalies.
+doc_note("hg", "metadata", "skill purpose: proactive health monitoring").
+
+// Related text: Built by an agent caring for a quadriplegic human. Battle-tested daily.
+doc_note("hg", "notes", "author backstory").
+
+// Related text: Why This Exists
+// Related text: Most health apps are passive — they store data and wait for you to look. Health Guardian is proactive
+// Related text: Detects concerning patterns before they become emergencies
+// Related text: Alerts your human (or you) when something needs attention
+// Related text: Learns what's normal for YOUR human, not population averages
+doc_note("hg", "notes", "motivation: proactive vs passive health monitoring").
+
+// Related text: Features
+// Related text: Data Integration
+// Related text: Apple Health via Health Auto Export (iCloud sync)
+// Related text: 39 metrics supported: HR, HRV, sleep, steps, temperature, BP, SpO2, and more
+// Related text: Hourly import option for real-time monitoring
+doc_note("hg", "notes", "features: Apple Health integration, 39 metrics, hourly import").
+
+// Related text: Pattern Detection
+// Related text: Rolling averages with deviation alerts
+// Related text: Day-over-day comparisons
+// Related text: Correlation analysis (what affects what)
+// Related text: Trend direction (improving/declining/stable)
+doc_note("hg", "notes", "features: pattern detection capabilities").
+
+// Related text: Proactive Alerts
+// Related text: Fever detection (with baseline awareness)
+// Related text: Heart rate anomalies
+// Related text: Sleep degradation patterns
+// Related text: Missed medication inference
+// Related text: Configurable thresholds per metric
+doc_note("hg", "notes", "features: proactive alerts list").
+
+// Related text: Accessibility-First
+// Related text: Designed for humans with disabilities and chronic conditions
+// Related text: Understands that "normal" ranges may differ
+// Related text: Supports caregiver/agent notification patterns
+doc_note("hg", "notes", "accessibility-first design").
+
+// Related text: Quick Start
+// Related text: 1. Install Health Auto Export
+// Related text: Install [Health Auto Export](https://apps.apple.com/app/health-auto-export/id1115567069)
+// Related text: Configure: JSON format, iCloud Drive sync, hourly export
+// Related text: Export folder: iCloud Drive/Health Auto Export/
+doc_note("hg", "example_usage", "install Health Auto Export iOS app on human's iPhone").
+
+// Related text: 2. Configure the Skill
+// Related text: "human_name": "Your Human"
+// Related text: "data_source": "~/Library/Mobile Documents/com~apple~CloudDocs/Health Auto Export"
+// Related text: "import_interval": "hourly"
+// Related text: "alert_channel": "telegram"
+// Related text: "temperature_high": 100.4
+// Related text: "temperature_low": 96.0
+// Related text: "heart_rate_high": 120
+// Related text: "heart_rate_low": 50
+// Related text: "baseline_period_days": 14
+doc_note("hg", "options", "config.json thresholds and baseline period").
+
+// Related text: 3. Set Up Cron Import
+// Related text: "name": "Health Import"
+// Related text: "sessionTarget": "main"
+// Related text: "payload": { "kind": "systemEvent", "text": "Run health import and check for anomalies" }
+doc_note("hg", "example_usage", "cron schedule for hourly health import").
+
+// Related text: 4. Add to Heartbeat
+// Related text: In your HEARTBEAT.md
+// Related text: Health Check (if concerning patterns)
+// Related text: If health data shows anomalies, alert human via preferred channel.
+doc_note("hg", "example_usage", "heartbeat integration for anomaly alerts").
+
+// Related text: Data Storage
+// Related text: All data stays local in data/
+// Related text: baselines.json — calculated normal ranges per metric
+// Related text: alerts.json — triggered alerts history
+// Related text: patterns.json — detected correlations
+doc_note("hg", "notes", "local data storage layout").
+
+// Related text: Alert Examples
+// Related text: Fever Detection
+// Related text: Current: 100.8°F
+// Related text: Baseline (14d avg): 98.2°F
+// Related text: Deviation: +2.6°F
+// Related text: Action: Monitor closely. Consider hydration, check for infection signs.
+doc_note("hg", "example_usage", "fever detection alert example").
+
+// Related text: Sleep Pattern
+// Related text: Sleep Degradation Detected
+// Related text: Last 3 nights: 4.2h, 5.1h, 4.8h avg
+// Related text: Previous week: 7.1h avg
+// Related text: Deviation: -32%
+// Related text: Action: Check for pain, stress, medication changes.
+doc_note("hg", "example_usage", "sleep degradation alert example").
+
+// Related text: For Agents Caring for Humans with Disabilities
+// Related text: Thermoregulation awareness — Some conditions (SCI, MS) affect temperature regulation. Configurable baselines.
+// Related text: UTI pattern detection — Fever + HR + symptom correlation for early warning.
+// Related text: Pressure injury prevention — Reminders based on inactivity patterns.
+// Related text: Medication interactions — Flag potential concerns (configurable).
+doc_note("hg", "notes", "special considerations for disability care").
+
+// Related text: Contributing
+// Related text: Found a bug? Have a metric to add? PRs welcome.
+// Related text: Built with 🎩 by Egvert — the agent who ships.
+doc_note("hg", "metadata", "contributing and author credit").
+
+// Related text: "owner": "cgtreadw"
+// Related text: "slug": "health-guardian"
+// Related text: "displayName": "Health Guardian"
+// Related text: "version": "1.0.0"
+doc_note("hg", "metadata", "_meta.json package info").
+
+// Related text: config.example.json
+// Related text: "blood_pressure_systolic_high": 140
+// Related text: "blood_pressure_diastolic_high": 90
+// Related text: "spo2_low": 92
+// Related text: "alert_on"
+// Related text: "temperature_deviation"
+// Related text: "heart_rate_anomaly"
+// Related text: "sleep_degradation"
+// Related text: "blood_pressure_spike"
+doc_note("hg", "options", "extended config.example.json thresholds and alert_on list").
+
+// Related text: package.json
+// Related text: "name": "health-guardian"
+// Related text: "license": "MIT"
+// Related text: "repository"
+// Related text: "keywords": ["health", "monitoring", "apple-health", "accessibility", "proactive", "alerts"]
+doc_note("hg", "metadata", "package.json npm metadata").

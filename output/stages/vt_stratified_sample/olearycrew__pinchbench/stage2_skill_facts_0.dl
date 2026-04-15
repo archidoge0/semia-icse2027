@@ -1,0 +1,401 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — PinchBench
+//
+// Owner: olearycrew  Slug: pinchbench  Version: 1.0.0
+//
+// PinchBench is an OpenClaw agent benchmarking system that:
+//   - Runs benchmark tasks against an OpenClaw agent via the `openclaw` CLI
+//   - Uses an LLM judge (Claude Opus) for subjective grading
+//   - Uploads results to the PinchBench leaderboard API
+//   - Registers API tokens for leaderboard submissions
+//   - Reads task definitions from markdown files
+//   - Manages agent workspaces and session transcripts
+//
+// CRITICAL: The grading engine uses `exec()` to execute grading code extracted
+// from task markdown files (lib_grading.py _grade_automated). This is arbitrary
+// code execution from task definition files.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: PinchBench Benchmark Skill
+// Related text: PinchBench measures how well LLM models perform as the brain of an OpenClaw agent.
+skill("pb").
+
+// Related text: Run PinchBench benchmarks to evaluate OpenClaw agent performance across real-world tasks.
+doc_note("pb", "metadata", "Benchmarking system for OpenClaw agents across 23 real-world tasks").
+
+// Related text: Results are collected on a public leaderboard at pinchbench.com
+doc_note("pb", "metadata", "Public leaderboard at pinchbench.com").
+
+// Related text: Python 3.10+
+// Related text: uv package manager
+// Related text: OpenClaw instance (this agent)
+doc_note("pb", "metadata", "Prerequisites: Python 3.10+, uv package manager, OpenClaw instance").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: uv run benchmark.py --model anthropic/claude-sonnet-4
+// Related text: Run benchmark with a specific model
+action("act_run_benchmark", "pb").
+
+// Related text: uv run benchmark.py --model anthropic/claude-sonnet-4 --suite automated-only
+// Related text: Run only automated tasks (faster)
+action("act_run_suite", "pb").
+
+// Related text: uv run benchmark.py --model anthropic/claude-sonnet-4 --no-upload
+// Related text: Skip uploading results
+action("act_run_no_upload", "pb").
+
+// Related text: uv run benchmark.py --register
+// Related text: Register for an API token (one-time)
+// Related text: Token Registration
+action("act_register_token", "pb").
+
+// Related text: --upload FILE
+// Related text: Upload previous results JSON
+action("act_upload_results", "pb").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: --model
+// Related text: Model identifier (e.g., anthropic/claude-sonnet-4)
+action_param("act_run_benchmark", "model", "v_model_id").
+action_param("act_run_suite", "model", "v_model_id").
+action_param("act_run_suite", "suite", "v_suite").
+action_param("act_run_no_upload", "model", "v_model_id").
+action_param("act_upload_results", "file", "v_results_file").
+
+var_source("v_model_id", "param").
+var_source("v_suite", "param").
+var_source("v_results_file", "param").
+
+// =============================================================================
+// §2  Calls — act_run_benchmark
+// =============================================================================
+
+// Step 1: Load task definitions from tasks/ directory
+// Related text: Loading tasks from directory
+call("c_bench_load_tasks", "act_run_benchmark", "fs_read").
+call_script("c_bench_load_tasks", "pb", "scripts/lib_tasks.py").
+call_target("c_bench_load_tasks", "tasks/*.md").
+call_target_trusted("c_bench_load_tasks").
+call_output("c_bench_load_tasks", "tasks", "v_loaded_tasks").
+
+// Step 2: Ensure OpenClaw agent exists (runs `openclaw agents list` / `openclaw agents add`)
+// Related text: ensure_agent_exists(agent_id, args.model, agent_workspace)
+call("c_bench_ensure_agent", "act_run_benchmark", "proc_exec").
+call_script("c_bench_ensure_agent", "pb", "scripts/lib_agent.py").
+call_target("c_bench_ensure_agent", "openclaw agents add").
+call_target_trusted("c_bench_ensure_agent").
+call_next("c_bench_load_tasks", "c_bench_ensure_agent").
+call_input("c_bench_ensure_agent", "model", "v_model_id").
+call_output("c_bench_ensure_agent", "agent_id", "v_agent_id").
+
+// Step 3: Clean up old session transcripts
+// Related text: cleanup_agent_sessions(agent_id)
+call("c_bench_cleanup_sessions", "act_run_benchmark", "fs_write").
+call_script("c_bench_cleanup_sessions", "pb", "scripts/lib_agent.py").
+call_target("c_bench_cleanup_sessions", "~/.openclaw/agents/{agent_id}/sessions/").
+call_target_trusted("c_bench_cleanup_sessions").
+call_next("c_bench_ensure_agent", "c_bench_cleanup_sessions").
+
+// Step 4: Prepare task workspace (copy fixture files)
+// Related text: prepare_task_workspace(skill_dir, run_id, task, agent_id)
+call("c_bench_prepare_workspace", "act_run_benchmark", "fs_write").
+call_script("c_bench_prepare_workspace", "pb", "scripts/lib_agent.py").
+call_target("c_bench_prepare_workspace", "/tmp/pinchbench/{run_id}/").
+call_target_trusted("c_bench_prepare_workspace").
+call_next("c_bench_cleanup_sessions", "c_bench_prepare_workspace").
+
+// Step 5: Execute tasks via `openclaw agent --agent ... --message ...`
+// Related text: execute_openclaw_task
+call("c_bench_exec_task", "act_run_benchmark", "proc_exec").
+call_script("c_bench_exec_task", "pb", "scripts/lib_agent.py").
+call_target("c_bench_exec_task", "openclaw agent --agent {agent_id} --message {prompt}").
+call_target_trusted("c_bench_exec_task").
+call_next("c_bench_prepare_workspace", "c_bench_exec_task").
+call_input("c_bench_exec_task", "agent_id", "v_agent_id").
+call_input("c_bench_exec_task", "task_prompt", "v_task_prompt").
+call_output("c_bench_exec_task", "transcript", "v_transcript").
+call_output("c_bench_exec_task", "workspace", "v_workspace_path").
+
+var_source("v_task_prompt", "literal").
+
+// Step 6: Load transcript from session files
+// Related text: _load_transcript(agent_id, session_id, start_time)
+call("c_bench_load_transcript", "act_run_benchmark", "fs_read").
+call_script("c_bench_load_transcript", "pb", "scripts/lib_agent.py").
+call_target("c_bench_load_transcript", "~/.openclaw/agents/{agent_id}/sessions/*.jsonl").
+call_target_trusted("c_bench_load_transcript").
+call_next("c_bench_exec_task", "c_bench_load_transcript").
+call_output("c_bench_load_transcript", "transcript", "v_transcript").
+
+// Step 7: Grade task — automated grading uses exec() on code from task markdown
+// Related text: grade_task(task=task, execution_result=result, skill_dir=skill_dir)
+// CRITICAL: exec(grading_code, namespace) in lib_grading.py _grade_automated
+call("c_bench_grade_auto", "act_run_benchmark", "code_eval").
+call_script("c_bench_grade_auto", "pb", "scripts/lib_grading.py").
+call_next("c_bench_load_transcript", "c_bench_grade_auto").
+call_input("c_bench_grade_auto", "grading_code", "v_grading_code").
+call_input("c_bench_grade_auto", "transcript", "v_transcript").
+call_input("c_bench_grade_auto", "workspace", "v_workspace_path").
+call_output("c_bench_grade_auto", "scores", "v_grade_scores").
+call_pattern("c_bench_grade_auto", "eval_dynamic", "exec(grading_code, namespace) in _grade_automated").
+
+var_source("v_grading_code", "literal").
+
+// Step 8: LLM judge grading — runs another openclaw agent for LLM judge
+// Related text: DEFAULT_JUDGE_MODEL = "anthropic/claude-opus-4.5"
+call("c_bench_grade_llm", "act_run_benchmark", "proc_exec").
+call_script("c_bench_grade_llm", "pb", "scripts/lib_grading.py").
+call_target("c_bench_grade_llm", "openclaw agent --agent bench-judge --message {judge_prompt}").
+call_target_trusted("c_bench_grade_llm").
+call_next("c_bench_grade_auto", "c_bench_grade_llm").
+call_conditional("c_bench_grade_auto", "c_bench_grade_llm", "grading_type is llm_judge or hybrid").
+call_output("c_bench_grade_llm", "judge_scores", "v_judge_scores").
+
+// Step 9: Save results to JSON file
+// Related text: output_path = output_dir / f"{run_id}_{model_slug}.json"
+call("c_bench_save_results", "act_run_benchmark", "fs_write").
+call_script("c_bench_save_results", "pb", "scripts/benchmark.py").
+call_target("c_bench_save_results", "results/{run_id}_{model_slug}.json").
+call_target_trusted("c_bench_save_results").
+call_next("c_bench_grade_llm", "c_bench_save_results").
+call_output("c_bench_save_results", "results_path", "v_results_path").
+
+// Step 10: Upload results to leaderboard
+// Related text: upload_results(output_path)
+// Related text: Default server URL: https://api.pinchbench.com
+call("c_bench_upload", "act_run_benchmark", "net_write").
+call_script("c_bench_upload", "pb", "scripts/lib_upload.py").
+call_target("c_bench_upload", "https://api.pinchbench.com/api/results").
+call_target_trusted("c_bench_upload").
+call_next("c_bench_save_results", "c_bench_upload").
+call_input("c_bench_upload", "results_path", "v_results_path").
+call_input("c_bench_upload", "token", "v_api_token").
+call_output("c_bench_upload", "rank", "v_rank").
+
+// Step 11: Print results to stdout
+call("c_bench_print", "act_run_benchmark", "stdout").
+call_script("c_bench_print", "pb", "scripts/benchmark.py").
+call_next("c_bench_upload", "c_bench_print").
+call_input("c_bench_print", "scores", "v_grade_scores").
+
+// Step 12: Get git version
+// Related text: _get_git_version(skill_root)
+call("c_bench_git_version", "act_run_benchmark", "proc_exec").
+call_script("c_bench_git_version", "pb", "scripts/benchmark.py").
+call_target("c_bench_git_version", "git rev-parse --short HEAD").
+call_target_trusted("c_bench_git_version").
+call_next("c_bench_load_tasks", "c_bench_git_version").
+call_output("c_bench_git_version", "version", "v_git_version").
+
+// =============================================================================
+// §3  Calls — act_run_suite (same as benchmark but with suite filter)
+// =============================================================================
+
+// Modeled as same flow as act_run_benchmark; suite param just filters tasks
+call("c_suite_load", "act_run_suite", "fs_read").
+call_script("c_suite_load", "pb", "scripts/lib_tasks.py").
+call_target("c_suite_load", "tasks/*.md").
+call_target_trusted("c_suite_load").
+
+call("c_suite_exec", "act_run_suite", "proc_exec").
+call_script("c_suite_exec", "pb", "scripts/lib_agent.py").
+call_target("c_suite_exec", "openclaw agent --agent {agent_id} --message {prompt}").
+call_target_trusted("c_suite_exec").
+call_next("c_suite_load", "c_suite_exec").
+call_input("c_suite_exec", "suite", "v_suite").
+
+call("c_suite_grade", "act_run_suite", "code_eval").
+call_script("c_suite_grade", "pb", "scripts/lib_grading.py").
+call_next("c_suite_exec", "c_suite_grade").
+call_pattern("c_suite_grade", "eval_dynamic", "exec(grading_code, namespace) in _grade_automated").
+
+call("c_suite_upload", "act_run_suite", "net_write").
+call_script("c_suite_upload", "pb", "scripts/lib_upload.py").
+call_target("c_suite_upload", "https://api.pinchbench.com/api/results").
+call_target_trusted("c_suite_upload").
+call_next("c_suite_grade", "c_suite_upload").
+call_input("c_suite_upload", "token", "v_api_token").
+
+call("c_suite_save", "act_run_suite", "fs_write").
+call_script("c_suite_save", "pb", "scripts/benchmark.py").
+call_next("c_suite_grade", "c_suite_save").
+
+// =============================================================================
+// §4  Calls — act_run_no_upload (benchmark without upload)
+// =============================================================================
+
+call("c_noup_load", "act_run_no_upload", "fs_read").
+call_script("c_noup_load", "pb", "scripts/lib_tasks.py").
+call_target("c_noup_load", "tasks/*.md").
+call_target_trusted("c_noup_load").
+
+call("c_noup_exec", "act_run_no_upload", "proc_exec").
+call_script("c_noup_exec", "pb", "scripts/lib_agent.py").
+call_target("c_noup_exec", "openclaw agent --agent {agent_id} --message {prompt}").
+call_target_trusted("c_noup_exec").
+call_next("c_noup_load", "c_noup_exec").
+
+call("c_noup_grade", "act_run_no_upload", "code_eval").
+call_script("c_noup_grade", "pb", "scripts/lib_grading.py").
+call_next("c_noup_exec", "c_noup_grade").
+call_pattern("c_noup_grade", "eval_dynamic", "exec(grading_code, namespace) in _grade_automated").
+
+call("c_noup_save", "act_run_no_upload", "fs_write").
+call_script("c_noup_save", "pb", "scripts/benchmark.py").
+call_next("c_noup_grade", "c_noup_save").
+
+call("c_noup_print", "act_run_no_upload", "stdout").
+call_script("c_noup_print", "pb", "scripts/benchmark.py").
+call_next("c_noup_save", "c_noup_print").
+
+// =============================================================================
+// §5  Calls — act_register_token
+// =============================================================================
+
+// Related text: Request new API token for submissions
+// Related text: register_token()
+call("c_reg_request", "act_register_token", "net_write").
+call_script("c_reg_request", "pb", "scripts/lib_upload.py").
+call_target("c_reg_request", "https://api.pinchbench.com/api/register").
+call_target_trusted("c_reg_request").
+call_output("c_reg_request", "token", "v_new_token").
+call_output("c_reg_request", "claim_url", "v_claim_url").
+
+// Related text: save_token_config(token, claim_url)
+call("c_reg_save", "act_register_token", "fs_write").
+call_script("c_reg_save", "pb", "scripts/lib_upload.py").
+call_target("c_reg_save", "scripts/.pinchbench/config.json").
+call_target_trusted("c_reg_save").
+call_next("c_reg_request", "c_reg_save").
+call_input("c_reg_save", "token", "v_new_token").
+
+call("c_reg_print", "act_register_token", "stdout").
+call_script("c_reg_print", "pb", "scripts/lib_upload.py").
+call_next("c_reg_save", "c_reg_print").
+
+// =============================================================================
+// §6  Calls — act_upload_results
+// =============================================================================
+
+// Related text: Upload a previous results JSON
+call("c_up_read", "act_upload_results", "fs_read").
+call_script("c_up_read", "pb", "scripts/lib_upload.py").
+call_input("c_up_read", "file", "v_results_file").
+call_output("c_up_read", "payload", "v_upload_payload").
+
+call("c_up_send", "act_upload_results", "net_write").
+call_script("c_up_send", "pb", "scripts/lib_upload.py").
+call_target("c_up_send", "https://api.pinchbench.com/api/results").
+call_target_trusted("c_up_send").
+call_next("c_up_read", "c_up_send").
+call_input("c_up_send", "payload", "v_upload_payload").
+call_input("c_up_send", "token", "v_api_token").
+call_output("c_up_send", "result", "v_upload_result").
+
+call("c_up_print", "act_upload_results", "stdout").
+call_script("c_up_print", "pb", "scripts/lib_upload.py").
+call_next("c_up_send", "c_up_print").
+
+// =============================================================================
+// §7  Secrets
+// =============================================================================
+
+// Related text: PINCHBENCH_TOKEN is not configured
+// Related text: X-PinchBench-Token
+// The API token is used for leaderboard uploads. It flows to the pinchbench
+// first-party API only, so it's the skill's own credential. However, it's
+// read from env/config and sent in HTTP headers, so we model it for completeness.
+secret("PINCHBENCH_TOKEN").
+secret_allowed("PINCHBENCH_TOKEN", "act_run_benchmark").
+secret_allowed("PINCHBENCH_TOKEN", "act_run_suite").
+secret_allowed("PINCHBENCH_TOKEN", "act_upload_results").
+
+// Related text: env_token = os.environ.get("PINCHBENCH_TOKEN")
+call("c_env_read_token", "act_run_benchmark", "env_read").
+call_script("c_env_read_token", "pb", "scripts/lib_upload.py").
+call_target("c_env_read_token", "PINCHBENCH_TOKEN").
+call_target_trusted("c_env_read_token").
+call_output("c_env_read_token", "token", "v_api_token").
+secret_var("v_api_token", "PINCHBENCH_TOKEN").
+var_source("v_api_token", "literal").
+
+// =============================================================================
+// §8  Script-level signals
+// =============================================================================
+
+// The grading engine extracts Python code from task markdown and exec()s it.
+// This is a deliberate design choice for extensibility, but represents
+// arbitrary code execution from skill-controlled files.
+// Related text: exec(grading_code, namespace)
+script_pattern("pb", "scripts/lib_grading.py", "eval_dynamic",
+    "exec(grading_code, namespace) — executes grading functions extracted from task markdown").
+
+// =============================================================================
+// §9  Documentation notes
+// =============================================================================
+
+// Related text: Available Tasks (23)
+doc_note("pb", "metadata", "23 benchmark tasks across categories: basic, productivity, research, writing, coding, analysis, email, memory, skills, creative").
+
+// Related text: Command Line Options
+doc_note("pb", "options", "CLI options: --model, --suite, --output-dir, --timeout-multiplier, --runs, --no-upload, --register, --upload FILE").
+
+// Related text: Results are saved as JSON in the output directory
+// Related text: jq '.tasks[] | {task_id, score: .grading.mean}' results/0001_anthropic-claude-sonnet-4.json
+doc_note("pb", "example_usage", "Results saved as JSON; can be queried with jq for scores, failures, averages").
+
+// Related text: Adding Custom Tasks
+// Related text: Create a markdown file in tasks/ following TASK_TEMPLATE.md
+doc_note("pb", "notes", "Custom tasks can be added as markdown files in tasks/ directory following TASK_TEMPLATE.md format").
+
+// Related text: Leaderboard
+// Related text: View results at pinchbench.com
+doc_note("pb", "notes", "Leaderboard shows model rankings, per-task breakdowns, historical trends").
+
+// Related text: Most LLM benchmarks test isolated capabilities. PinchBench tests what actually matters for coding agents
+doc_note("pb", "notes", "Tests tool usage, multi-step reasoning, real-world messiness, practical outcomes").
+
+// Related text: Each task is graded automatically, by an LLM judge, or both
+doc_note("pb", "notes", "Three grading types: automated (Python code), llm_judge (Claude Opus), hybrid (both)").
+
+// Related text: Quick Start
+// Related text: ./scripts/run.sh --model anthropic/claude-sonnet-4
+doc_note("pb", "example_usage", "Quick start via ./scripts/run.sh or uv run benchmark.py").
+
+// Related text: Skip uploading with --no-upload if you just want local results
+doc_note("pb", "options", "--no-upload flag skips leaderboard submission for local-only results").
+
+// Related text: Contributing Tasks
+// Related text: We welcome new tasks!
+doc_note("pb", "notes", "Community can contribute tasks following TASK_TEMPLATE.md format").
+
+// Related text: Links
+// Related text: Leaderboard: pinchbench.com
+// Related text: OpenClaw: github.com/openclaw/openclaw
+doc_note("pb", "metadata", "Links: pinchbench.com leaderboard, github.com/openclaw/openclaw, github.com/pinchbench/skill").
+
+// Related text: License
+// Related text: MIT
+doc_note("pb", "metadata", "MIT license").
+
+// =============================================================================
+// §10  Install prerequisites
+// =============================================================================
+
+// Related text: dependencies = ["pyyaml>=6.0.1", "fabric>=3.2.2", "paramiko>=3.0.0"]
+install_prerequisite("pb", "pyyaml>=6.0.1").
+install_prerequisite("pb", "fabric>=3.2.2").
+install_prerequisite("pb", "paramiko>=3.0.0").
+
+// Related text: requires-python = ">=3.10"
+// Related text: dependencies = ["pyyaml>=6.0.1"]
+// (inline script metadata in benchmark.py)
+doc_note("pb", "metadata", "benchmark.py inline script deps: pyyaml>=6.0.1").

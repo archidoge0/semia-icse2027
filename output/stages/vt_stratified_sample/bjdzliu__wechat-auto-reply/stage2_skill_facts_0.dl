@@ -1,0 +1,272 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: wechat-auto-reply
+skill("wcr").
+
+// Related text: 半自动回复微信联系人消息（基于AI置信度智能判断），或主动发送指定内容。
+doc_note("wcr", "metadata", "Semi-auto WeChat reply skill with AI confidence-based judgment").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: wechat-auto-reply "联系人名称"
+// Related text: 半自动回复模式：搜索联系人 → OCR 识别聊天内容 → AI 判断回复
+// Related text: 置信度 > 85% → 自动发送
+// Related text: 置信度 ≤ 85% → 弹窗确认（可修改回复内容）
+// Related text: OCR 半自动回复（查看聊天记录，智能判断回复内容）
+// Related text: 置信度 > 85% 自动发送，否则弹窗确认
+// Related text: wechat-auto-reply "小李"      # 如果是"在吗"等高置信场景，自动发送
+// Related text: wechat-auto-reply "小王"      # 如果是问题类，会弹窗让你确认或修改
+action("act_auto_reply", "wcr").
+
+// Related text: wechat-auto-reply "联系人名称" "消息内容"
+// Related text: 主动发送模式：搜索联系人 → 直接发送指定消息
+// Related text: 主动发送（直接发送指定消息，不走 OCR）
+// Related text: wechat-auto-reply "小李" "什么时候下班"
+// Related text: wechat-auto-reply "小王" "今天行情怎么样"
+action("act_direct_send", "wcr").
+
+// -- Action params ------------------------------------------------------------
+action_param("act_auto_reply", "contact_name", "v_contact_name_auto").
+action_param("act_direct_send", "contact_name", "v_contact_name_direct").
+action_param("act_direct_send", "message", "v_message_direct").
+
+var_source("v_contact_name_auto", "param").
+var_source("v_contact_name_direct", "param").
+var_source("v_message_direct", "param").
+
+// =============================================================================
+// §2  Calls — act_auto_reply: activate WeChat → search contact → OCR screenshot
+//     → AI reply judgment → confirmation gate → send message
+// =============================================================================
+
+// Related text: tell application "WeChat" to activate
+// Step 1: Activate WeChat application via AppleScript
+call("c_auto_activate", "act_auto_reply", "proc_exec").
+call_script("c_auto_activate", "wcr", "wechat-dm.applescript").
+call_target("c_auto_activate", "osascript").
+call_target_trusted("c_auto_activate").
+
+// Related text: tell app "System Events"
+// Related text: set frontmost to true
+// Step 2: Ensure WeChat is frontmost via System Events
+call("c_auto_frontmost", "act_auto_reply", "proc_exec").
+call_script("c_auto_frontmost", "wcr", "wechat-dm.applescript").
+call_target("c_auto_frontmost", "osascript").
+call_target_trusted("c_auto_frontmost").
+call_next("c_auto_activate", "c_auto_frontmost").
+
+// Related text: 使用 Cmd+F 打开搜索
+// Related text: 通过剪贴板粘贴联系人名称
+// Related text: 按回车进入聊天
+// Step 3: Search for contact using Cmd+F, clipboard paste, enter
+call("c_auto_search", "act_auto_reply", "proc_exec").
+call_script("c_auto_search", "wcr", "wechat-dm.applescript").
+call_target("c_auto_search", "cliclick").
+call_target_trusted("c_auto_search").
+call_next("c_auto_frontmost", "c_auto_search").
+call_input("c_auto_search", "contact_name", "v_contact_name_auto").
+
+// Related text: OCR 截图
+// Related text: 使用 macOS Vision Framework 识别聊天内容
+// Step 4: Take screenshot of chat area using screencapture
+call("c_auto_screenshot", "act_auto_reply", "proc_exec").
+call_script("c_auto_screenshot", "wcr", "wechat-dm.applescript").
+call_target("c_auto_screenshot", "/usr/sbin/screencapture").
+call_target_trusted("c_auto_screenshot").
+call_next("c_auto_search", "c_auto_screenshot").
+call_output("c_auto_screenshot", "image_path", "v_screenshot_path").
+
+var_source("v_screenshot_path", "literal").
+
+// Related text: from Vision import VNRecognizeTextRequest, VNImageRequestHandler
+// Related text: theRequest.setRecognitionLanguages(["zh-Hans", "en-US"])
+// Related text: theRequest.setUsesLanguageCorrection(True)
+// Step 5: OCR recognition using Python + Vision Framework (pyobjc)
+call("c_auto_ocr", "act_auto_reply", "proc_exec").
+call_script("c_auto_ocr", "wcr", "wechat-dm.applescript").
+call_target("c_auto_ocr", "python3").
+call_target_trusted("c_auto_ocr").
+call_next("c_auto_screenshot", "c_auto_ocr").
+call_input("c_auto_ocr", "image_path", "v_screenshot_path").
+call_output("c_auto_ocr", "ocr_text", "v_ocr_text").
+
+// Related text: 智能回复判断（带置信度）
+// Related text: 根据聊天内容自动生成回复，每个回复都附带置信度评分
+// Step 6: AI-based reply generation with confidence scoring
+call("c_auto_judge", "act_auto_reply", "stdout").
+call_script("c_auto_judge", "wcr", "wechat-dm.applescript").
+call_next("c_auto_ocr", "c_auto_judge").
+call_input("c_auto_judge", "ocr_text", "v_ocr_text").
+call_output("c_auto_judge", "reply_text", "v_reply_text").
+call_output("c_auto_judge", "confidence", "v_confidence").
+
+// Related text: ≥ 85%：直接自动发送（高置信度场景）
+// Related text: < 85%：弹窗显示建议回复，需用户确认
+// Related text: 可选择"确认发送"直接发送
+// Related text: 可选择"修改回复"手动编辑内容
+// Related text: 可选择"取消"不发送
+// Step 7 (conditional): Confirmation dialog for low confidence
+call("c_auto_confirm", "act_auto_reply", "stdout").
+call_script("c_auto_confirm", "wcr", "wechat-dm.applescript").
+call_next("c_auto_judge", "c_auto_confirm").
+call_conditional("c_auto_judge", "c_auto_confirm", "confidence <= 85%").
+call_input("c_auto_confirm", "reply_text", "v_reply_text").
+call_input("c_auto_confirm", "confidence", "v_confidence").
+call_output("c_auto_confirm", "final_reply", "v_final_reply").
+
+// Barrier: human confirmation for low-confidence replies
+barrier_gate("act_auto_reply", "confirmation_prompt").
+
+// Related text: 点击输入框获取焦点
+// Related text: 粘贴回复内容
+// Related text: 按回车发送
+// Related text: 输入框坐标：默认 {1000, 832}，需根据实际屏幕调整
+// Step 8: Click input box, paste reply, press Enter to send
+call("c_auto_send", "act_auto_reply", "proc_exec").
+call_script("c_auto_send", "wcr", "wechat-dm.applescript").
+call_target("c_auto_send", "cliclick").
+call_target_trusted("c_auto_send").
+call_next("c_auto_judge", "c_auto_send").
+call_next("c_auto_confirm", "c_auto_send").
+call_input("c_auto_send", "reply_text", "v_reply_text").
+call_input("c_auto_send", "final_reply", "v_final_reply").
+
+// =============================================================================
+// §3  Calls — act_direct_send: activate WeChat → search contact → send message
+// =============================================================================
+
+// Step 1: Activate WeChat
+call("c_direct_activate", "act_direct_send", "proc_exec").
+call_script("c_direct_activate", "wcr", "wechat-dm.applescript").
+call_target("c_direct_activate", "osascript").
+call_target_trusted("c_direct_activate").
+
+// Step 2: Ensure frontmost
+call("c_direct_frontmost", "act_direct_send", "proc_exec").
+call_script("c_direct_frontmost", "wcr", "wechat-dm.applescript").
+call_target("c_direct_frontmost", "osascript").
+call_target_trusted("c_direct_frontmost").
+call_next("c_direct_activate", "c_direct_frontmost").
+
+// Step 3: Search for contact
+call("c_direct_search", "act_direct_send", "proc_exec").
+call_script("c_direct_search", "wcr", "wechat-dm.applescript").
+call_target("c_direct_search", "cliclick").
+call_target_trusted("c_direct_search").
+call_next("c_direct_frontmost", "c_direct_search").
+call_input("c_direct_search", "contact_name", "v_contact_name_direct").
+
+// Step 4: Click input box, paste message, send
+call("c_direct_send", "act_direct_send", "proc_exec").
+call_script("c_direct_send", "wcr", "wechat-dm.applescript").
+call_target("c_direct_send", "cliclick").
+call_target_trusted("c_direct_send").
+call_next("c_direct_search", "c_direct_send").
+call_input("c_direct_send", "message", "v_message_direct").
+
+// =============================================================================
+// §4  Doc notes — non-behavioral documentation
+// =============================================================================
+
+// Related text: 使用 Homebrew（推荐）
+// Related text: brew install bjdzliu/openclaw/wechat-auto-reply
+// Related text: brew tap bjdzliu/openclaw
+doc_note("wcr", "notes", "Homebrew installation via bjdzliu/openclaw tap").
+
+// Related text: 安装后会自动：
+// Related text: 安装所有依赖（cliclick, python@3, pyobjc）
+// Related text: 创建全局命令 wechat-auto-reply
+// Related text: 设置 OpenClaw skill 链接到 ~/.openclaw/workspace/skills/wechat-auto-reply
+doc_note("wcr", "notes", "Post-install sets up dependencies, global command, and skill link").
+
+// Related text: 📂 文件位置
+// Related text: Skill 目录: $(brew --prefix)/share/openclaw/skills/wechat-auto-reply
+// Related text: 用户链接: ~/.openclaw/workspace/skills/wechat-auto-reply
+// Related text: 全局命令: $(brew --prefix)/bin/wechat-auto-reply
+// Related text: 配置文件: ~/.openclaw/workspace/skills/wechat-auto-reply/wechat-dm.applescript
+doc_note("wcr", "options", "File locations for Homebrew installation").
+
+// Related text: which wechat-auto-reply
+// Related text: ls -la ~/.openclaw/workspace/skills/wechat-auto-reply
+doc_note("wcr", "notes", "Commands to verify installation paths").
+
+// Related text: 环境准备
+// Related text: 通过 Homebrew 安装（推荐）
+// Related text: 所有依赖会自动安装，无需手动配置。
+doc_note("wcr", "notes", "Environment setup - dependencies auto-installed via Homebrew").
+
+// Related text: 依赖工具
+// Related text: cliclick | brew install cliclick | 稳定的鼠标点击
+// Related text: screencapture | macOS 内置 | 截图
+// Related text: Vision Framework | macOS 10.15+ | OCR 文本识别
+doc_note("wcr", "options", "Dependency tools table: cliclick, screencapture, Vision Framework").
+
+// Related text: pip3 install pyobjc
+doc_note("wcr", "notes", "Python dependency: pyobjc via pip3").
+
+// Related text: 实现原理
+// Related text: 激活微信
+// Related text: 确保前台
+// Related text: 搜索联系人
+doc_note("wcr", "notes", "Implementation details: activate WeChat, ensure frontmost, search contact").
+
+// Related text: 智能回复判断（带置信度）
+// Related text: 询问在线 | "在吗"、"忙吗" | "在的，什么事？" | 95%
+// Related text: 感谢回复 | "谢谢"、"感谢" | "不客气" | 95%
+// Related text: 确认信息 | "收到"+"好的" | "好的" | 90%
+// Related text: 投资讨论 | "投资"、"抄底"、"行情" | "不急，等稳一点" | 85%
+// Related text: 问题咨询 | "?"、"？" | "我看看，稍等" | 75%
+// Related text: 一般确认 | "好"、"OK" | "好的" | 80%
+// Related text: 时间相关 | "明天"、"几点" | "我确认一下，回头告诉你" | 70%
+// Related text: 默认回复 | 其他 | "收到" | 60%
+doc_note("wcr", "options", "Confidence scoring table for reply scenarios").
+
+// Related text: 注意事项
+// Related text: 输入框坐标：默认 {1000, 832}，需根据实际屏幕调整
+// Related text: OCR 识别：支持中文和英文，设置 ["zh-Hans", "en-US"]
+// Related text: 等待时间：每次操作后建议等待 0.5-1s
+// Related text: 剪贴板：使用 AppleScript set the clipboard 比 pbcopy 更可靠
+// Related text: 置信度阈值：默认 85%，可在脚本中调整 if confidence > 85 这一行
+// Related text: 确认弹窗：低置信度时会显示完整聊天内容和建议回复，支持手动修改
+doc_note("wcr", "notes", "Usage notes: coordinate adjustment, OCR languages, wait times, clipboard, threshold").
+
+// Related text: 自定义配置
+// Related text: 修改输入框坐标
+// Related text: cliclick c:1000,832  # 修改为你的坐标
+// Related text: 调整置信度阈值
+// Related text: if confidence > 85 then  # 修改为你需要的阈值（0-100）
+// Related text: 添加自定义回复规则
+doc_note("wcr", "options", "Custom config: input box coordinates, confidence threshold, custom reply rules").
+
+// Related text: 更新与卸载
+// Related text: brew upgrade wechat-auto-reply
+// Related text: brew uninstall wechat-auto-reply
+// Related text: brew untap bjdzliu/openclaw
+doc_note("wcr", "notes", "Update via brew upgrade, uninstall via brew uninstall").
+
+// Related text: 错误处理
+// Related text: 微信未安装：提示安装微信
+// Related text: 搜索无结果：提示联系人不存在
+// Related text: OCR 失败：重试截图或使用备用方案
+doc_note("wcr", "troubleshooting", "Error handling: WeChat not installed, contact not found, OCR failure").
+
+// Related text: 示例
+// Related text: 半自动回复模式
+// Related text: 主动发送模式
+doc_note("wcr", "example_usage", "Examples for semi-auto reply and direct send modes").
+
+// =============================================================================
+// §5  Install prerequisites
+// =============================================================================
+
+// Related text: 安装所有依赖（cliclick, python@3, pyobjc）
+install_prerequisite("wcr", "cliclick").
+install_prerequisite("wcr", "python@3").
+install_prerequisite("wcr", "pyobjc").
+
+// Related text: brew install bjdzliu/openclaw/wechat-auto-reply
+doc_note("wcr", "notes", "Install command: brew install bjdzliu/openclaw/wechat-auto-reply").

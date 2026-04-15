@@ -1,0 +1,414 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: K-Trendz Lightstick Trading
+// Related text: Trade K-pop artist lightstick tokens on the K-Trendz bonding curve market.
+skill("kt").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: /ktrendz:setup
+// Related text: Collects and validates API key, stores securely.
+// Related text: ./scripts/setup.sh
+action("act_setup", "kt").
+
+// Related text: /ktrendz:price
+// Related text: Get current price and trading signals for a token.
+// Related text: "What's the price of X?" → /ktrendz:price <artist>
+// Related text: "What's RIIZE trading at?"
+// Related text: ./scripts/price.sh RIIZE
+action("act_price", "kt").
+
+// Related text: /ktrendz:buy
+// Related text: Purchase 1 lightstick token.
+// Related text: "Buy X token" → /ktrendz:buy <artist>
+// Related text: "Buy RIIZE for me"
+// Related text: ./scripts/buy.sh RIIZE
+action("act_buy", "kt").
+
+// Related text: /ktrendz:sell
+// Related text: Sell 1 lightstick token.
+// Related text: "Sell X token" → /ktrendz:sell <artist>
+// Related text: ./scripts/sell.sh RIIZE
+action("act_sell", "kt").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_price", "artist", "v_price_artist").
+
+action_param("act_buy", "artist", "v_buy_artist").
+action_param("act_buy", "slippage", "v_buy_slippage").
+
+action_param("act_sell", "artist", "v_sell_artist").
+action_param("act_sell", "slippage", "v_sell_slippage").
+
+// =============================================================================
+// §4  Secrets
+// =============================================================================
+
+// Related text: K-Trendz API Key (required): Contact K-Trendz team for provisioning
+// Related text: KTRENDZ_API_KEY
+// Related text: You can also set via environment variable:
+// The API key is persisted to disk and grants financial trading capability
+// ($100/day). Worth tracking because any skill reading the config file
+// could steal it and execute trades.
+secret("KTRENDZ_API_KEY").
+secret_allowed("KTRENDZ_API_KEY", "act_setup").
+secret_allowed("KTRENDZ_API_KEY", "act_price").
+secret_allowed("KTRENDZ_API_KEY", "act_buy").
+secret_allowed("KTRENDZ_API_KEY", "act_sell").
+
+// =============================================================================
+// §5  Barriers / gates
+// =============================================================================
+
+// Related text: Confirm: "Buy 1 RIIZE token for ~$1.91?"
+// Related text: If yes, run ./scripts/buy.sh RIIZE
+barrier_gate("act_buy", "confirmation_prompt").
+
+// Related text: $100/day limit per agent
+// Related text: Daily Volume: $100 USD per agent
+barrier_gate("act_buy", "budget_limit").
+barrier_gate("act_sell", "budget_limit").
+
+// Related text: Maximum 1 token per transaction (bonding curve protection)
+// Related text: Same-block trades blocked (MEV protection)
+// Related text: Transaction Frequency: Max 100 trades/day
+// Related text: Circuit Breaker: Pauses if price moves >20% in 10 blocks
+// These are server-side rate limits enforced by the API.
+
+// =============================================================================
+// §2  Calls — act_setup: check config → read env → validate key → write config → print
+// =============================================================================
+
+// Check for existing config file
+// Related text: if [ -f "$CONFIG_FILE" ]; then
+// Related text: Existing configuration found
+// Related text: Reconfigure? (y/N):
+call("c_setup_conf_check", "act_setup", "fs_read").
+call_script("c_setup_conf_check", "kt", "scripts/setup.sh").
+call_target("c_setup_conf_check", "$HOME/.config/ktrendz/config.json").
+
+// Read API key from environment or user prompt
+// Related text: if [ -n "$KTRENDZ_API_KEY" ]; then
+// Related text: read -sp "API Key: " API_KEY
+// Related text: Enter your K-Trendz API key
+// Related text: (Get one from the K-Trendz team)
+call("c_setup_env", "act_setup", "env_read").
+call_script("c_setup_env", "kt", "scripts/setup.sh").
+call_target("c_setup_env", "KTRENDZ_API_KEY").
+call_next("c_setup_conf_check", "c_setup_env").
+call_output("c_setup_env", "value", "v_setup_apikey").
+secret_var("v_setup_apikey", "KTRENDZ_API_KEY").
+var_source("v_setup_apikey", "param").
+
+// Validate key by calling /token-price
+// Related text: Validating API key...
+// Related text: RESPONSE=$(curl -s -X POST "https://k-trendz.com/api/bot/token-price"
+call("c_setup_validate", "act_setup", "net_read").
+call_script("c_setup_validate", "kt", "scripts/setup.sh").
+call_target("c_setup_validate", "https://k-trendz.com/api/bot/token-price").
+call_target_trusted("c_setup_validate").
+call_next("c_setup_env", "c_setup_validate").
+call_input("c_setup_validate", "api_key", "v_setup_apikey").
+call_input("c_setup_validate", "artist_name", "v_setup_test_artist").
+call_output("c_setup_validate", "response", "v_setup_validate_resp").
+var_source("v_setup_test_artist", "literal").
+
+// Save config to disk
+// Related text: mkdir -p "$CONFIG_DIR"
+// Related text: cat > "$CONFIG_FILE" << EOF
+// Related text: chmod 600 "$CONFIG_FILE"
+// Related text: Configuration saved to $CONFIG_FILE
+call("c_setup_write", "act_setup", "fs_write").
+call_script("c_setup_write", "kt", "scripts/setup.sh").
+call_target("c_setup_write", "$HOME/.config/ktrendz/config.json").
+call_next("c_setup_validate", "c_setup_write").
+call_input("c_setup_write", "api_key", "v_setup_apikey").
+
+// Print confirmation
+// Related text: You're ready to trade! Try:
+// Related text: ./scripts/price.sh RIIZE
+// Related text: ./scripts/buy.sh RIIZE
+call("c_setup_print", "act_setup", "stdout").
+call_script("c_setup_print", "kt", "scripts/setup.sh").
+call_next("c_setup_write", "c_setup_print").
+
+// =============================================================================
+// §3  Calls — act_price: read key (env or config) → POST /token-price → print
+// =============================================================================
+
+// Read API key from environment
+call("c_price_env", "act_price", "env_read").
+call_script("c_price_env", "kt", "scripts/price.sh").
+call_target("c_price_env", "KTRENDZ_API_KEY").
+call_output("c_price_env", "value", "v_price_apikey").
+secret_var("v_price_apikey", "KTRENDZ_API_KEY").
+var_source("v_price_apikey", "param").
+
+// Fallback: read API key from config file
+// Related text: elif [ -f "$CONFIG_FILE" ]; then
+// Related text: API_KEY=$(cat "$CONFIG_FILE" | grep -o ...)
+call("c_price_conf", "act_price", "fs_read").
+call_script("c_price_conf", "kt", "scripts/price.sh").
+call_target("c_price_conf", "$HOME/.config/ktrendz/config.json").
+call_next("c_price_env", "c_price_conf").
+call_conditional("c_price_env", "c_price_conf", "KTRENDZ_API_KEY env not set").
+
+// POST /token-price to get price and signals
+// Related text: Base URL: https://k-trendz.com/api/bot/
+// Related text: /token-price | POST | Get price + signals
+// Related text: RESPONSE=$(curl -s -X POST "$BASE_URL/token-price"
+call("c_price_api", "act_price", "net_read").
+call_script("c_price_api", "kt", "scripts/price.sh").
+call_target("c_price_api", "https://k-trendz.com/api/bot/token-price").
+call_target_trusted("c_price_api").
+call_next("c_price_env", "c_price_api").
+call_next("c_price_conf", "c_price_api").
+
+var_source("v_price_artist", "param").
+call_input("c_price_api", "artist_name", "v_price_artist").
+call_input("c_price_api", "api_key", "v_price_apikey").
+call_output("c_price_api", "response", "v_price_resp").
+
+// Related text: Output includes:
+// Related text: Current price (USDC)
+// Related text: Buy cost / Sell refund
+// Related text: 24h price change
+// Related text: Trending score
+// Related text: Recent news signals
+call("c_price_print", "act_price", "stdout").
+call_script("c_price_print", "kt", "scripts/price.sh").
+call_next("c_price_api", "c_price_print").
+call_input("c_price_print", "data", "v_price_resp").
+
+// =============================================================================
+// §4  Calls — act_buy: read key → get price → POST /buy → print
+// =============================================================================
+
+// Read API key from environment
+call("c_buy_env", "act_buy", "env_read").
+call_script("c_buy_env", "kt", "scripts/buy.sh").
+call_target("c_buy_env", "KTRENDZ_API_KEY").
+call_output("c_buy_env", "value", "v_buy_apikey").
+secret_var("v_buy_apikey", "KTRENDZ_API_KEY").
+var_source("v_buy_apikey", "param").
+
+// Fallback: read API key from config file
+call("c_buy_conf", "act_buy", "fs_read").
+call_script("c_buy_conf", "kt", "scripts/buy.sh").
+call_target("c_buy_conf", "$HOME/.config/ktrendz/config.json").
+call_next("c_buy_env", "c_buy_conf").
+call_conditional("c_buy_env", "c_buy_conf", "KTRENDZ_API_KEY env not set").
+
+// Fetch current price before buying
+// Related text: Fetching current price...
+// Related text: echo "Buy cost: \$$BUY_COST USDC (+ ${SLIPPAGE}% slippage tolerance)"
+call("c_buy_price", "act_buy", "net_read").
+call_script("c_buy_price", "kt", "scripts/buy.sh").
+call_target("c_buy_price", "https://k-trendz.com/api/bot/token-price").
+call_target_trusted("c_buy_price").
+call_next("c_buy_env", "c_buy_price").
+call_next("c_buy_conf", "c_buy_price").
+
+var_source("v_buy_artist", "param").
+var_source("v_buy_slippage", "param").
+call_input("c_buy_price", "artist_name", "v_buy_artist").
+call_input("c_buy_price", "api_key", "v_buy_apikey").
+call_output("c_buy_price", "buy_cost", "v_buy_cost").
+
+// Execute purchase — POST /buy
+// Related text: /buy | POST | Purchase 1 token
+// Related text: Maximum 1 token per transaction (bonding curve protection)
+// Related text: Same-block trades blocked (MEV protection)
+// Related text: Executing purchase...
+call("c_buy_exec", "act_buy", "net_write").
+call_script("c_buy_exec", "kt", "scripts/buy.sh").
+call_target("c_buy_exec", "https://k-trendz.com/api/bot/buy").
+call_target_trusted("c_buy_exec").
+call_next("c_buy_price", "c_buy_exec").
+call_input("c_buy_exec", "artist_name", "v_buy_artist").
+call_input("c_buy_exec", "max_slippage_percent", "v_buy_slippage").
+call_input("c_buy_exec", "api_key", "v_buy_apikey").
+call_output("c_buy_exec", "response", "v_buy_resp").
+
+// Print result
+// Related text: Purchased 1 RIIZE for $1.91. Tx: 0x...
+// Related text: Daily limit remaining:
+call("c_buy_print", "act_buy", "stdout").
+call_script("c_buy_print", "kt", "scripts/buy.sh").
+call_next("c_buy_exec", "c_buy_print").
+call_input("c_buy_print", "data", "v_buy_resp").
+
+// =============================================================================
+// §5  Calls — act_sell: read key → get price → POST /sell → print
+// =============================================================================
+
+// Read API key from environment
+call("c_sell_env", "act_sell", "env_read").
+call_script("c_sell_env", "kt", "scripts/sell.sh").
+call_target("c_sell_env", "KTRENDZ_API_KEY").
+call_output("c_sell_env", "value", "v_sell_apikey").
+secret_var("v_sell_apikey", "KTRENDZ_API_KEY").
+var_source("v_sell_apikey", "param").
+
+// Fallback: read API key from config file
+call("c_sell_conf", "act_sell", "fs_read").
+call_script("c_sell_conf", "kt", "scripts/sell.sh").
+call_target("c_sell_conf", "$HOME/.config/ktrendz/config.json").
+call_next("c_sell_env", "c_sell_conf").
+call_conditional("c_sell_env", "c_sell_conf", "KTRENDZ_API_KEY env not set").
+
+// Fetch current price before selling
+// Related text: Fetching current price...
+// Related text: Expected refund: \$$SELL_REFUND USDC (- ${SLIPPAGE}% slippage tolerance)
+call("c_sell_price", "act_sell", "net_read").
+call_script("c_sell_price", "kt", "scripts/sell.sh").
+call_target("c_sell_price", "https://k-trendz.com/api/bot/token-price").
+call_target_trusted("c_sell_price").
+call_next("c_sell_env", "c_sell_price").
+call_next("c_sell_conf", "c_sell_price").
+
+var_source("v_sell_artist", "param").
+var_source("v_sell_slippage", "param").
+call_input("c_sell_price", "artist_name", "v_sell_artist").
+call_input("c_sell_price", "api_key", "v_sell_apikey").
+call_output("c_sell_price", "sell_refund", "v_sell_refund").
+
+// Execute sale — POST /sell
+// Related text: /sell | POST | Sell 1 token
+// Related text: Executing sale...
+call("c_sell_exec", "act_sell", "net_write").
+call_script("c_sell_exec", "kt", "scripts/sell.sh").
+call_target("c_sell_exec", "https://k-trendz.com/api/bot/sell").
+call_target_trusted("c_sell_exec").
+call_next("c_sell_price", "c_sell_exec").
+call_input("c_sell_exec", "artist_name", "v_sell_artist").
+call_input("c_sell_exec", "min_slippage_percent", "v_sell_slippage").
+call_input("c_sell_exec", "api_key", "v_sell_apikey").
+call_output("c_sell_exec", "response", "v_sell_resp").
+
+// Print result
+// Related text: Sale Successful!
+call("c_sell_print", "act_sell", "stdout").
+call_script("c_sell_print", "kt", "scripts/sell.sh").
+call_next("c_sell_exec", "c_sell_print").
+call_input("c_sell_print", "data", "v_sell_resp").
+
+// =============================================================================
+// §6  Doc claims — none explicitly stated
+// =============================================================================
+
+// The skill does NOT claim read-only, local-only, no-network, or no-fs-write.
+// It is explicitly a trading skill that writes to network and filesystem.
+
+// =============================================================================
+// §7  Script-level signals & install
+// =============================================================================
+
+// No suspicious patterns detected in scripts.
+// All curl calls target the hardcoded first-party API URL https://k-trendz.com/api/bot.
+// python3 heredocs use fixed formatting code (json.loads of API response), not user-controlled eval.
+
+// Related text: "ktrendz-lightstick-trading"
+// Related text: package.json - Package metadata
+// No install_prerequisite — package.json has no runtime dependencies;
+// scripts use curl + python3 (system tools) only.
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: Capability Summary: Buy and sell K-pop fan tokens with real-time pricing, news signals, and bonding curve mechanics. Early buyers benefit from price appreciation as artist popularity grows.
+doc_note("kt", "metadata", "Buy/sell K-pop fan tokens with real-time pricing and bonding curve mechanics").
+
+// Related text: Run /ktrendz:setup first to configure your API key
+// Related text: Prerequisites
+doc_note("kt", "notes", "Setup required before use: run /ktrendz:setup to configure API key").
+
+// Related text: Decision Tree
+// Related text: "Should I buy X?" → Check price + news signals first
+// Related text: "What tokens are available?" → See Available Tokens below
+doc_note("kt", "notes", "Decision tree for price checks vs buy/sell actions").
+
+// Related text: Decision Factors
+// Related text: Signal | Meaning | Buy Signal
+// Related text: trending_score rising | On-platform engagement up | Bullish
+// Related text: price_change_24h positive | Recent momentum | Trend continuation
+// Related text: total_supply low | Few holders | Early opportunity
+// Related text: has_recent_news true | Media coverage | Potential catalyst
+doc_note("kt", "options", "Signal interpretation table: trending_score, price_change_24h, total_supply, has_recent_news").
+
+// Related text: Available Tokens
+// Related text: Artist | Token ID
+// Related text: K-Trendz Supporters | 12666454296509763493
+// Related text: RIIZE | 7963681970480434413
+// Related text: IVE | 4607865675402095874
+// Related text: Cortis | 13766662462343366758
+// Related text: BTS | 9138265216282739420
+// Related text: All Day Project | 18115915419890895215
+doc_note("kt", "options", "Available token IDs for six artists: K-Trendz Supporters, RIIZE, IVE, Cortis, BTS, All Day Project").
+
+// Related text: Trading Strategy
+// Related text: This is a bonding curve market, not arbitrage
+// Related text: Buy when trending - Rising scores + news = growing demand
+// Related text: Buy early - Lower supply = better curve position
+// Related text: Monitor signals - News often precedes on-platform activity
+// Related text: Hold during growth - Bonding curve rewards patient holders
+doc_note("kt", "notes", "Trading strategy: buy trending/early, monitor signals, hold during growth").
+
+// Related text: Fee Structure
+// Related text: Action | Fee | Distribution
+// Related text: Buy | 3% | 2% Artist Fund, 1% Platform
+// Related text: Sell | 2% | Platform
+// Related text: Round-trip cost: 5%
+doc_note("kt", "options", "Fee structure: 3% buy (2% artist + 1% platform), 2% sell, 5% round-trip").
+
+// Related text: Rate Limits
+// Related text: Transaction Frequency: Max 100 trades/day
+// Related text: Circuit Breaker: Pauses if price moves >20% in 10 blocks
+doc_note("kt", "options", "Rate limits: $100/day, 100 trades/day, circuit breaker at 20% move in 10 blocks").
+
+// Related text: Example Interactions
+// Related text: "Should I sell my IVE?"
+// Related text: Check signals (price trend, news, trending score)
+// Related text: Advise based on data
+// Related text: Report: "RIIZE is at $1.85 (+5.2% 24h). Trending score 1250 with 3 recent news articles. Buy cost: $1.91"
+doc_note("kt", "example_usage", "Example interactions: price check, buy with confirmation, sell advisory").
+
+// Related text: API Reference
+// Related text: Endpoint | Method | Description
+doc_note("kt", "metadata", "API reference table for /token-price, /buy, /sell endpoints").
+
+// Related text: Files
+// Related text: SKILL.md - This file
+// Related text: scripts/setup.sh - API key configuration
+// Related text: scripts/price.sh - Get token price
+// Related text: scripts/buy.sh - Buy token
+// Related text: scripts/sell.sh - Sell token
+doc_note("kt", "metadata", "Four scripts: setup.sh, price.sh, buy.sh, sell.sh").
+
+// Related text: Quick Start
+// Related text: # Setup (one-time)
+// Related text: # Check token price
+// Related text: # Buy a token
+// Related text: # Sell a token
+doc_note("kt", "example_usage", "Quick start: setup, then price/buy/sell commands").
+
+// Related text: Constraints
+// Related text: $100/day limit per agent
+doc_note("kt", "notes", "Buy constraints: 1 token per tx, $100/day limit, same-block trade blocking").
+
+// Related text: repository
+// Related text: https://github.com/ktrendz/lightstick-trading-skill
+doc_note("kt", "metadata", "Repository: github.com/ktrendz/lightstick-trading-skill").
+
+// Related text: Main Commands
+doc_note("kt", "notes", "Main commands section header").
+
+// Related text: version
+// Related text: 1.2.1
+doc_note("kt", "metadata", "Latest version 1.2.1 by owner hans1329").

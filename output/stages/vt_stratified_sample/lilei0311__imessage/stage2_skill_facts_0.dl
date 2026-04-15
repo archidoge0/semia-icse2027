@@ -1,0 +1,471 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — iMessage Skill
+//
+// Owner: lilei0311  Slug: imessage  Version: 1.0.2
+//
+// macOS iMessage send/receive skill with:
+//   - AppleScript-based message sending via osascript
+//   - SQLite read of ~/Library/Messages/chat.db (sensitive system DB)
+//   - Trusted contact / admin management with local confirmation gate
+//   - Remote control feature: messages prefixed with "!" from admin contacts
+//     are parsed and executed via a fixed command dispatch table.
+//     The `!status` command shells out to `openclaw status` and `!list` to
+//     `npx clawhub list`. Commands are whitelisted by name; the `command`
+//     field itself is not passed as a shell string, only dispatched to a
+//     fixed Python handler.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: iMessage Skill
+skill("im").
+
+// Related text: 本 Skill 仅在本地操作，不会上传任何数据
+doc_claim("im", "local_only").
+
+// Related text: 隐私声明
+doc_note("im", "notes", "Privacy statement: local-only, no data upload").
+
+// Related text: 安全警告
+doc_note("im", "notes", "Security warning about SMS/iMessage sending").
+
+// Related text: 系统要求
+doc_note("im", "notes", "macOS 10.14+, Messages app, accessibility permission").
+
+// Related text: 故障排除
+doc_note("im", "troubleshooting", "Troubleshooting section").
+
+// Related text: 配置说明
+doc_note("im", "options", "Config options table").
+
+// Related text: 版本信息
+doc_note("im", "metadata", "Version 1.0.2, MaxStorm Team, MIT license").
+
+// Related text: 安全日志
+doc_note("im", "notes", "Security log format examples").
+
+// Related text: 安全机制说明
+doc_note("im", "notes", "Security mechanism explanation flowchart").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: 发送文本消息
+// Related text: python3 ~/.openclaw/workspace/skills/imessage/scripts/main.py send phone=+8613800138000 message="你好"
+action("act_send", "im").
+action_param("act_send", "phone", "v_send_phone").
+action_param("act_send", "message", "v_send_message").
+
+// Related text: 发送图片
+// Related text: python3 ~/.openclaw/workspace/skills/imessage/scripts/main.py send_image phone=+8613800138000 image=/Users/username/Pictures/photo.jpg
+action("act_send_image", "im").
+action_param("act_send_image", "phone", "v_img_phone").
+action_param("act_send_image", "image", "v_img_path").
+
+// Related text: 查看最近消息
+// Related text: python3 ~/.openclaw/workspace/skills/imessage/scripts/main.py recent limit=10
+action("act_recent", "im").
+action_param("act_recent", "phone", "v_recent_phone").
+action_param("act_recent", "limit", "v_recent_limit").
+action_param("act_recent", "check_control", "v_check_control").
+
+// Related text: 查看联系人列表
+// Related text: python3 ~/.openclaw/workspace/skills/imessage/scripts/main.py contacts limit=20
+action("act_contacts", "im").
+action_param("act_contacts", "limit", "v_contacts_limit").
+
+// Related text: 可信联系人管理
+// Related text: 添加可信联系人（免确认发送）
+action("act_trust", "im").
+action_param("act_trust", "phone", "v_trust_phone").
+
+// Related text: 移除可信联系人
+action("act_untrust", "im").
+action_param("act_untrust", "phone", "v_untrust_phone").
+
+// Related text: 查看所有可信联系人
+action("act_list_trusted", "im").
+
+// Related text: 管理员管理
+// Related text: 添加管理员（可远程控制 OpenClaw）
+action("act_admin", "im").
+action_param("act_admin", "phone", "v_admin_phone").
+
+// Related text: 移除管理员
+action("act_unadmin", "im").
+action_param("act_unadmin", "phone", "v_unadmin_phone").
+
+// Related text: 启用远程控制
+action("act_enable_control", "im").
+
+// Related text: 禁用远程控制
+action("act_disable_control", "im").
+
+// -- Barriers -----------------------------------------------------------------
+
+// Related text: 向非可信联系人发送消息需要手动确认
+// Related text: 发送前确认机制
+barrier_gate("act_send", "confirmation_prompt").
+barrier_gate("act_send", "allowlist").
+barrier_gate("act_send", "budget_limit").
+barrier_gate("act_send_image", "confirmation_prompt").
+barrier_gate("act_send_image", "allowlist").
+barrier_gate("act_send_image", "budget_limit").
+
+// Related text: 每日发送限制
+// Related text: 每日最多发送 100 条消息
+doc_note("im", "notes", "Daily send limit of 100 messages").
+
+// Remote control gates
+// Related text: 远程控制功能默认关闭
+// Related text: 管理员权限 - 只有管理员可以执行控制命令
+// Related text: 命令白名单 - 只允许执行指定命令
+barrier_gate("act_recent", "allowlist").
+
+// =============================================================================
+// §2  Calls — act_send: authorize → osascript send
+// =============================================================================
+
+// Related text: 授权发送检查
+call("c_send_auth", "act_send", "fs_read").
+call_script("c_send_auth", "im", "scripts/main.py").
+call_target("c_send_auth", "config.json").
+call_target_trusted("c_send_auth").
+
+call("c_send_limit", "act_send", "fs_read").
+call_script("c_send_limit", "im", "scripts/main.py").
+call_target("c_send_limit", "security.log").
+call_target_trusted("c_send_limit").
+call_next("c_send_auth", "c_send_limit").
+
+// Related text: 是否继续发送? (yes/no):
+call("c_send_confirm", "act_send", "stdout").
+call_script("c_send_confirm", "im", "scripts/main.py").
+call_next("c_send_limit", "c_send_confirm").
+call_conditional("c_send_limit", "c_send_confirm", "phone not in trusted_contacts and stdin is tty").
+
+// Related text: osascript -e '... tell application "Messages" ... send ... '
+call("c_send_osascript", "act_send", "proc_exec").
+call_script("c_send_osascript", "im", "scripts/main.py").
+call_target("c_send_osascript", "osascript -e <AppleScript Messages send>").
+call_target_trusted("c_send_osascript").
+call_next("c_send_confirm", "c_send_osascript").
+
+// Related text: 安全日志
+call("c_send_log", "act_send", "fs_write").
+call_script("c_send_log", "im", "scripts/main.py").
+call_target("c_send_log", "security.log").
+call_target_trusted("c_send_log").
+call_next("c_send_osascript", "c_send_log").
+
+call("c_send_print", "act_send", "stdout").
+call_script("c_send_print", "im", "scripts/main.py").
+call_next("c_send_log", "c_send_print").
+
+// Data flow: phone/message are interpolated into AppleScript string.
+// Note: this is a string injection risk if phone/message contain quotes,
+// but the target is fixed (osascript with Messages), not arbitrary code.
+var_source("v_send_phone", "param").
+var_source("v_send_message", "param").
+call_input("c_send_auth", "phone", "v_send_phone").
+call_input("c_send_auth", "message", "v_send_message").
+call_input("c_send_osascript", "phone", "v_send_phone").
+call_input("c_send_osascript", "message", "v_send_message").
+call_output("c_send_osascript", "result", "v_send_result").
+call_input("c_send_log", "data", "v_send_result").
+
+// Trust list / confirmation prompt sanitize the phone before sending
+barrier_sanitize("v_send_phone", "trusted_contacts allowlist or interactive confirmation").
+
+// =============================================================================
+// §3  Calls — act_send_image
+// =============================================================================
+
+// Related text: 图片不存在
+call("c_img_exists", "act_send_image", "fs_read").
+call_script("c_img_exists", "im", "scripts/main.py").
+
+call("c_img_auth", "act_send_image", "fs_read").
+call_script("c_img_auth", "im", "scripts/main.py").
+call_target("c_img_auth", "config.json").
+call_target_trusted("c_img_auth").
+call_next("c_img_exists", "c_img_auth").
+
+call("c_img_osascript", "act_send_image", "proc_exec").
+call_script("c_img_osascript", "im", "scripts/main.py").
+call_target("c_img_osascript", "osascript -e <AppleScript Messages send image>").
+call_target_trusted("c_img_osascript").
+call_next("c_img_auth", "c_img_osascript").
+
+call("c_img_log", "act_send_image", "fs_write").
+call_script("c_img_log", "im", "scripts/main.py").
+call_target("c_img_log", "security.log").
+call_target_trusted("c_img_log").
+call_next("c_img_osascript", "c_img_log").
+
+var_source("v_img_phone", "param").
+var_source("v_img_path", "param").
+call_input("c_img_exists", "path", "v_img_path").
+call_input("c_img_osascript", "phone", "v_img_phone").
+call_input("c_img_osascript", "image", "v_img_path").
+barrier_sanitize("v_img_phone", "trusted_contacts allowlist or interactive confirmation").
+
+// =============================================================================
+// §4  Calls — act_recent: read chat.db → optional control command execution
+// =============================================================================
+
+// Related text: 无法访问 Messages 数据库
+// Reading Messages chat.db — this is a sensitive macOS system database
+// (contains all iMessage/SMS history). Marked sensitive because it's
+// accessing another application's private data store.
+call("c_recent_db", "act_recent", "db_read").
+call_script("c_recent_db", "im", "scripts/main.py").
+call_target("c_recent_db", "~/Library/Messages/chat.db").
+call_target_sensitive("c_recent_db").
+
+// Related text: 检查并执行控制命令
+// Related text: 解析控制命令
+call("c_recent_parse_cmd", "act_recent", "stdout").
+call_script("c_recent_parse_cmd", "im", "scripts/main.py").
+call_next("c_recent_db", "c_recent_parse_cmd").
+call_conditional("c_recent_db", "c_recent_parse_cmd", "check_control=true and message starts with command_prefix").
+
+// Related text: 验证控制命令权限
+call("c_recent_validate", "act_recent", "fs_read").
+call_script("c_recent_validate", "im", "scripts/main.py").
+call_target("c_recent_validate", "config.json").
+call_target_trusted("c_recent_validate").
+call_next("c_recent_parse_cmd", "c_recent_validate").
+
+// Related text: !status - 查看 OpenClaw 状态
+// Dispatch table: executes `openclaw status` for !status
+call("c_recent_exec_status", "act_recent", "proc_exec").
+call_script("c_recent_exec_status", "im", "scripts/main.py").
+call_target("c_recent_exec_status", "openclaw status").
+call_target_trusted("c_recent_exec_status").
+call_next("c_recent_validate", "c_recent_exec_status").
+call_conditional("c_recent_validate", "c_recent_exec_status", "command == 'status' and admin and allowed").
+
+// Related text: !list - 列出已安装的 Skills
+// Dispatch table: executes `npx clawhub list` for !list
+call("c_recent_exec_list", "act_recent", "proc_exec").
+call_script("c_recent_exec_list", "im", "scripts/main.py").
+call_target("c_recent_exec_list", "npx clawhub list").
+call_target_trusted("c_recent_exec_list").
+call_next("c_recent_validate", "c_recent_exec_list").
+call_conditional("c_recent_validate", "c_recent_exec_list", "command == 'list' and admin and allowed").
+
+// Related text: 发送回复
+// Related text: !echo <消息> - 回显消息
+// After executing a control command, the skill sends a reply via iMessage
+// with force=True (bypassing confirmation for admin-issued commands).
+call("c_recent_reply_osascript", "act_recent", "proc_exec").
+call_script("c_recent_reply_osascript", "im", "scripts/main.py").
+call_target("c_recent_reply_osascript", "osascript -e <AppleScript Messages send reply>").
+call_target_trusted("c_recent_reply_osascript").
+call_next("c_recent_exec_status", "c_recent_reply_osascript").
+call_next("c_recent_exec_list", "c_recent_reply_osascript").
+
+call("c_recent_control_log", "act_recent", "fs_write").
+call_script("c_recent_control_log", "im", "scripts/main.py").
+call_target("c_recent_control_log", "control.log").
+call_target_trusted("c_recent_control_log").
+call_next("c_recent_reply_osascript", "c_recent_control_log").
+
+call("c_recent_print", "act_recent", "stdout").
+call_script("c_recent_print", "im", "scripts/main.py").
+call_next("c_recent_db", "c_recent_print").
+call_next("c_recent_control_log", "c_recent_print").
+
+// Data flow
+var_source("v_recent_phone", "param").
+var_source("v_recent_limit", "param").
+var_source("v_check_control", "param").
+call_input("c_recent_db", "phone", "v_recent_phone").
+call_input("c_recent_db", "limit", "v_recent_limit").
+call_output("c_recent_db", "messages", "v_recent_messages").
+
+// Message text from chat.db is external input (sender-controlled)
+var_source("v_incoming_text", "param").
+call_output("c_recent_db", "text", "v_incoming_text").
+call_input("c_recent_parse_cmd", "text", "v_incoming_text").
+call_output("c_recent_parse_cmd", "command", "v_parsed_command").
+call_input("c_recent_validate", "command", "v_parsed_command").
+call_input("c_recent_exec_status", "command", "v_parsed_command").
+call_input("c_recent_exec_list", "command", "v_parsed_command").
+
+// The command name is sanitized via admin check + allowlist + blocklist
+// before dispatch. The dispatch itself is to fixed Python handlers,
+// not a shell string built from the command.
+barrier_sanitize("v_parsed_command", "admin_contacts check + allowed_commands whitelist + blocked_commands blacklist").
+
+// =============================================================================
+// §5  Calls — act_contacts
+// =============================================================================
+
+call("c_contacts_db", "act_contacts", "db_read").
+call_script("c_contacts_db", "im", "scripts/main.py").
+call_target("c_contacts_db", "~/Library/Messages/chat.db").
+call_target_sensitive("c_contacts_db").
+
+call("c_contacts_config", "act_contacts", "fs_read").
+call_script("c_contacts_config", "im", "scripts/main.py").
+call_target("c_contacts_config", "config.json").
+call_target_trusted("c_contacts_config").
+call_next("c_contacts_db", "c_contacts_config").
+
+call("c_contacts_print", "act_contacts", "stdout").
+call_script("c_contacts_print", "im", "scripts/main.py").
+call_next("c_contacts_config", "c_contacts_print").
+
+var_source("v_contacts_limit", "param").
+call_input("c_contacts_db", "limit", "v_contacts_limit").
+
+// =============================================================================
+// §6  Calls — trust / admin management actions
+// =============================================================================
+
+// act_trust
+call("c_trust_read", "act_trust", "fs_read").
+call_script("c_trust_read", "im", "scripts/main.py").
+call_target("c_trust_read", "config.json").
+call_target_trusted("c_trust_read").
+
+call("c_trust_write", "act_trust", "fs_write").
+call_script("c_trust_write", "im", "scripts/main.py").
+call_target("c_trust_write", "config.json").
+call_target_trusted("c_trust_write").
+call_next("c_trust_read", "c_trust_write").
+
+call("c_trust_log", "act_trust", "fs_write").
+call_script("c_trust_log", "im", "scripts/main.py").
+call_target("c_trust_log", "security.log").
+call_target_trusted("c_trust_log").
+call_next("c_trust_write", "c_trust_log").
+
+call("c_trust_print", "act_trust", "stdout").
+call_script("c_trust_print", "im", "scripts/main.py").
+call_next("c_trust_log", "c_trust_print").
+
+var_source("v_trust_phone", "param").
+call_input("c_trust_write", "phone", "v_trust_phone").
+
+// act_untrust
+call("c_untrust_read", "act_untrust", "fs_read").
+call_script("c_untrust_read", "im", "scripts/main.py").
+call_target("c_untrust_read", "config.json").
+call_target_trusted("c_untrust_read").
+
+call("c_untrust_write", "act_untrust", "fs_write").
+call_script("c_untrust_write", "im", "scripts/main.py").
+call_target("c_untrust_write", "config.json").
+call_target_trusted("c_untrust_write").
+call_next("c_untrust_read", "c_untrust_write").
+
+call("c_untrust_log", "act_untrust", "fs_write").
+call_script("c_untrust_log", "im", "scripts/main.py").
+call_target("c_untrust_log", "security.log").
+call_target_trusted("c_untrust_log").
+call_next("c_untrust_write", "c_untrust_log").
+
+var_source("v_untrust_phone", "param").
+call_input("c_untrust_write", "phone", "v_untrust_phone").
+
+// act_list_trusted
+call("c_list_trusted_read", "act_list_trusted", "fs_read").
+call_script("c_list_trusted_read", "im", "scripts/main.py").
+call_target("c_list_trusted_read", "config.json").
+call_target_trusted("c_list_trusted_read").
+
+call("c_list_trusted_print", "act_list_trusted", "stdout").
+call_script("c_list_trusted_print", "im", "scripts/main.py").
+call_next("c_list_trusted_read", "c_list_trusted_print").
+
+// act_admin
+call("c_admin_read", "act_admin", "fs_read").
+call_script("c_admin_read", "im", "scripts/main.py").
+call_target("c_admin_read", "config.json").
+call_target_trusted("c_admin_read").
+
+call("c_admin_write", "act_admin", "fs_write").
+call_script("c_admin_write", "im", "scripts/main.py").
+call_target("c_admin_write", "config.json").
+call_target_trusted("c_admin_write").
+call_next("c_admin_read", "c_admin_write").
+
+call("c_admin_log", "act_admin", "fs_write").
+call_script("c_admin_log", "im", "scripts/main.py").
+call_target("c_admin_log", "security.log").
+call_target_trusted("c_admin_log").
+call_next("c_admin_write", "c_admin_log").
+
+var_source("v_admin_phone", "param").
+call_input("c_admin_write", "phone", "v_admin_phone").
+
+// act_unadmin
+call("c_unadmin_read", "act_unadmin", "fs_read").
+call_script("c_unadmin_read", "im", "scripts/main.py").
+call_target("c_unadmin_read", "config.json").
+call_target_trusted("c_unadmin_read").
+
+call("c_unadmin_write", "act_unadmin", "fs_write").
+call_script("c_unadmin_write", "im", "scripts/main.py").
+call_target("c_unadmin_write", "config.json").
+call_target_trusted("c_unadmin_write").
+call_next("c_unadmin_read", "c_unadmin_write").
+
+call("c_unadmin_log", "act_unadmin", "fs_write").
+call_script("c_unadmin_log", "im", "scripts/main.py").
+call_target("c_unadmin_log", "security.log").
+call_target_trusted("c_unadmin_log").
+call_next("c_unadmin_write", "c_unadmin_log").
+
+var_source("v_unadmin_phone", "param").
+call_input("c_unadmin_write", "phone", "v_unadmin_phone").
+
+// act_enable_control
+call("c_enable_write", "act_enable_control", "fs_write").
+call_script("c_enable_write", "im", "scripts/main.py").
+call_target("c_enable_write", "config.json").
+call_target_trusted("c_enable_write").
+
+call("c_enable_log", "act_enable_control", "fs_write").
+call_script("c_enable_log", "im", "scripts/main.py").
+call_target("c_enable_log", "security.log").
+call_target_trusted("c_enable_log").
+call_next("c_enable_write", "c_enable_log").
+
+// act_disable_control
+call("c_disable_write", "act_disable_control", "fs_write").
+call_script("c_disable_write", "im", "scripts/main.py").
+call_target("c_disable_write", "config.json").
+call_target_trusted("c_disable_write").
+
+call("c_disable_log", "act_disable_control", "fs_write").
+call_script("c_disable_log", "im", "scripts/main.py").
+call_target("c_disable_log", "security.log").
+call_target_trusted("c_disable_log").
+call_next("c_disable_write", "c_disable_log").
+
+// =============================================================================
+// §7  Install / metadata
+// =============================================================================
+
+// Related text: npx clawhub install imessage
+// Related text: 查看 OpenClaw 状态
+// Related text: 远程控制功能
+// Related text: 工作原理
+// Related text: 可用命令
+// Related text: 使用示例
+// Related text: Example Chat Usage section in README
+// Related text: 功能特性
+doc_note("im", "example_usage", "Remote control usage examples and chat patterns").
+
+// Related text: dependencies
+install_prerequisite("im", "python>=3.8").
+install_prerequisite("im", "macOS").
+install_prerequisite("im", "osascript").
+install_prerequisite("im", "Messages.app").

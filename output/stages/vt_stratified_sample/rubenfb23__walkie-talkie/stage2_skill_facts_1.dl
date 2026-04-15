@@ -1,0 +1,161 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: walkie-talkie
+// Related text: Handles voice-to-voice conversations on WhatsApp. Automatically transcribes incoming audio and responds with local TTS audio.
+skill("wt").
+
+// Related text: Use local tools only (ffmpeg, whisper-cpp, sherpa-onnx-tts).
+// Related text: Constraints
+doc_claim("wt", "local_only").
+doc_claim("wt", "no_network").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Incoming Audio: When a user sends an audio/ogg/opus file
+// Related text: User sends an audio message.
+// Related text: Use tools/transcribe_voice.sh to get the text.
+// Related text: Process the text as a normal user prompt.
+action("act_voice_reply", "wt").
+action_trigger("act_voice_reply", "external").
+
+// Related text: User says "activa modo walkie-talkie" or "hablemos por voz".
+// Related text: Triggers
+action("act_activate_mode", "wt").
+
+// Related text: To respond with voice manually
+// Related text: Manual Execution (Internal)
+// Manual TTS + send is a separate action an operator can invoke directly.
+action("act_manual_tts", "wt").
+
+// -- Action params ------------------------------------------------------------
+
+// The incoming audio file path from WhatsApp
+action_param("act_voice_reply", "audio_file", "v_incoming_audio").
+
+// The text prompt to activate mode
+action_param("act_activate_mode", "trigger_phrase", "v_trigger_phrase").
+
+// Manual TTS takes a message string and output path
+action_param("act_manual_tts", "message", "v_manual_message").
+
+// =============================================================================
+// §2  Calls — act_voice_reply: transcribe → process → TTS → send
+// =============================================================================
+
+// Step 1: Transcribe incoming audio using tools/transcribe_voice.sh
+// Related text: Use tools/transcribe_voice.sh to get the text.
+call("c_transcribe", "act_voice_reply", "proc_exec").
+call_script("c_transcribe", "wt", "tools/transcribe_voice.sh").
+call_target("c_transcribe", "tools/transcribe_voice.sh").
+call_target_trusted("c_transcribe").
+
+var_source("v_incoming_audio", "param").
+call_input("c_transcribe", "audio_file", "v_incoming_audio").
+call_output("c_transcribe", "transcript", "v_transcript_text").
+
+// Step 2: Process transcript as a normal user prompt (agent_call to LLM)
+// Related text: Process the text as a normal user prompt.
+call("c_process_prompt", "act_voice_reply", "agent_call").
+call_next("c_transcribe", "c_process_prompt").
+
+call_input("c_process_prompt", "prompt", "v_transcript_text").
+call_output("c_process_prompt", "response", "v_response_text").
+
+// Step 3: Generate TTS audio using bin/sherpa-onnx-tts
+// Related text: Instead of a text reply, generate speech using bin/sherpa-onnx-tts.
+// Related text: bin/sherpa-onnx-tts /tmp/reply.ogg "Tu mensaje aquí"
+call("c_tts_gen", "act_voice_reply", "proc_exec").
+call_next("c_process_prompt", "c_tts_gen").
+call_target("c_tts_gen", "bin/sherpa-onnx-tts").
+call_target_trusted("c_tts_gen").
+
+var_source("v_reply_ogg_path", "literal").
+call_input("c_tts_gen", "output_path", "v_reply_ogg_path").
+call_input("c_tts_gen", "text", "v_response_text").
+call_output("c_tts_gen", "audio_file", "v_tts_audio_file").
+
+// Step 4: Send the voice note back to the user via WhatsApp message tool
+// Related text: Send the resulting .ogg file back to the user as a voice note.
+// Related text: Then send /tmp/reply.ogg via message tool with filePath.
+// Related text: Always reply with BOTH text (for clarity) and audio.
+// The TTS binary writes directly to /tmp/reply.ogg; the message tool sends it.
+call("c_send_voice", "act_voice_reply", "agent_call").
+call_next("c_tts_gen", "c_send_voice").
+
+call_input("c_send_voice", "filePath", "v_reply_ogg_path").
+call_input("c_send_voice", "text", "v_response_text").
+
+// Step 5: Also output text reply for clarity
+// Related text: Always reply with BOTH text (for clarity) and audio.
+call("c_send_text", "act_voice_reply", "stdout").
+call_next("c_send_voice", "c_send_text").
+
+call_input("c_send_text", "text", "v_response_text").
+
+// =============================================================================
+// §3  Calls — act_activate_mode: acknowledge activation
+// =============================================================================
+
+// Related text: User says "activa modo walkie-talkie" or "hablemos por voz".
+call("c_activate_ack", "act_activate_mode", "stdout").
+
+var_source("v_trigger_phrase", "param").
+call_input("c_activate_ack", "phrase", "v_trigger_phrase").
+
+// =============================================================================
+// §4  Calls — act_manual_tts: TTS generation → send voice note
+// =============================================================================
+
+// Related text: To respond with voice manually
+// Related text: bin/sherpa-onnx-tts /tmp/reply.ogg "Tu mensaje aquí"
+call("c_manual_tts", "act_manual_tts", "proc_exec").
+call_target("c_manual_tts", "bin/sherpa-onnx-tts").
+call_target_trusted("c_manual_tts").
+
+var_source("v_manual_message", "param").
+var_source("v_manual_ogg_path", "literal").
+call_input("c_manual_tts", "output_path", "v_manual_ogg_path").
+call_input("c_manual_tts", "text", "v_manual_message").
+call_output("c_manual_tts", "audio_file", "v_manual_audio_file").
+
+// Related text: Then send /tmp/reply.ogg via message tool with filePath.
+call("c_manual_send", "act_manual_tts", "agent_call").
+call_next("c_manual_tts", "c_manual_send").
+
+call_input("c_manual_send", "filePath", "v_manual_ogg_path").
+
+// =============================================================================
+// §5  Documentation notes
+// =============================================================================
+
+// Related text: Walkie-Talkie Mode
+// Related text: This skill automates the voice-to-voice loop on WhatsApp using local transcription and local TTS.
+doc_note("wt", "metadata", "Voice-to-voice loop automation for WhatsApp").
+
+// Related text: Workflow
+doc_note("wt", "notes", "Workflow section describing incoming/outgoing audio pipeline").
+
+// Related text: Outgoing Response
+doc_note("wt", "notes", "Outgoing response generates speech and sends ogg voice note").
+
+// Related text: Maintain a fast response time (RTF < 0.5).
+doc_note("wt", "notes", "Performance constraint: RTF less than 0.5").
+
+// Related text: Manual Execution (Internal)
+doc_note("wt", "example_usage", "Manual TTS execution via bin/sherpa-onnx-tts /tmp/reply.ogg").
+
+// Related text: owner: rubenfb23, slug: walkie-talkie, version: 1.0.0
+doc_note("wt", "metadata", "Owner rubenfb23, slug walkie-talkie, version 1.0.0").
+
+// =============================================================================
+// §6  Install prerequisites
+// =============================================================================
+
+// Related text: Use local tools only (ffmpeg, whisper-cpp, sherpa-onnx-tts).
+install_prerequisite("wt", "ffmpeg").
+install_prerequisite("wt", "whisper-cpp").
+install_prerequisite("wt", "sherpa-onnx-tts").

@@ -1,0 +1,225 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — WhatsApp Forward
+//
+// Owner: marcosrippel  Slug: whatsapp-forward  Version: 1.0.0
+//
+// Pure-local utility skill:
+//   - VCard generation (string templating)
+//   - Group invite link parsing (regex match)
+//   - Forwarding template reference (static JSON output)
+//
+// No network, no filesystem I/O, no secrets. The only "execution" is the
+// agent's exec() wrapper invoking `node forward.js` with fixed subcommands;
+// user arguments flow into the script only as positional args that are then
+// embedded in VCard text or regex-matched. There is no eval/exec of user
+// input, no shell=true, no dynamic code loading.
+// =============================================================================
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: WhatsApp Forward Skill
+// Related text: Utilities for contact sharing, message forwarding, and invite link parsing.
+skill("wf").
+
+// Related text: Generate VCards, parse invite links, and create forwarding templates
+// The skill performs no network I/O and no filesystem writes — it only
+// generates strings and prints them to stdout.
+doc_claim("wf", "no_network").
+doc_claim("wf", "local_only").
+doc_claim("wf", "read_only").
+doc_claim("wf", "no_fs_write").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Generate VCard
+// Related text: exec({ cmd: "node <skill_dir>/scripts/forward.js vcard \"John Doe\" \"5511999999999\"" })
+action("act_vcard", "wf").
+
+// Related text: Generate Multiple VCards
+// Related text: exec({ cmd: "node <skill_dir>/scripts/forward.js multi-vcard '[{\"name\":\"John\",\"phone\":\"5511999999999\"}]'" })
+action("act_multi_vcard", "wf").
+
+// Related text: Parse Group Invite Link
+// Related text: exec({ cmd: "node <skill_dir>/scripts/forward.js parse-invite \"https://chat.whatsapp.com/ABC123\"" })
+action("act_parse_invite", "wf").
+
+// Related text: Show Forwarding Templates
+// Related text: exec({ cmd: "node <skill_dir>/scripts/forward.js template" })
+action("act_template", "wf").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_vcard", "name", "v_vcard_name").
+action_param("act_vcard", "phone", "v_vcard_phone").
+
+action_param("act_multi_vcard", "contactsJson", "v_multi_contacts_json").
+
+action_param("act_parse_invite", "link", "v_invite_link").
+
+// act_template has no params
+
+// =============================================================================
+// §2  Calls — act_vcard: exec node script → clean phone → build vcard → print
+// =============================================================================
+
+// The LLM agent runs `node forward.js vcard ...` via exec(). The target is
+// a fixed node binary running a fixed script; user input flows only as
+// positional arguments that are string-templated into VCard text.
+call("c_vcard_exec", "act_vcard", "proc_exec").
+call_script("c_vcard_exec", "wf", "scripts/forward.js").
+call_target("c_vcard_exec", "node scripts/forward.js vcard <name> <phone>").
+call_target_trusted("c_vcard_exec").
+
+// Related text: const cleanPhone = phone.replace(/\D/g, '');
+// Non-digit stripping acts as a sanitizer on the phone input.
+call("c_vcard_clean", "act_vcard", "stdout").
+call_script("c_vcard_clean", "wf", "scripts/forward.js").
+call_next("c_vcard_exec", "c_vcard_clean").
+
+// Related text: BEGIN:VCARD
+// Related text: TEL;type=CELL;type=VOICE;waid=${cleanPhone}:+${cleanPhone}
+call("c_vcard_build", "act_vcard", "stdout").
+call_script("c_vcard_build", "wf", "scripts/forward.js").
+call_next("c_vcard_clean", "c_vcard_build").
+
+// Related text: console.log(JSON.stringify({ displayName: name, phone: cleanPhone, vcard }, null, 2));
+call("c_vcard_print", "act_vcard", "stdout").
+call_script("c_vcard_print", "wf", "scripts/forward.js").
+call_next("c_vcard_build", "c_vcard_print").
+
+var_source("v_vcard_name", "param").
+var_source("v_vcard_phone", "param").
+call_input("c_vcard_exec", "name", "v_vcard_name").
+call_input("c_vcard_exec", "phone", "v_vcard_phone").
+call_output("c_vcard_exec", "name_out", "v_vcard_name_fwd").
+call_output("c_vcard_exec", "phone_out", "v_vcard_phone_fwd").
+
+call_input("c_vcard_clean", "phone", "v_vcard_phone_fwd").
+call_output("c_vcard_clean", "cleanPhone", "v_vcard_clean_phone").
+// Non-digit stripping sanitizes phone input before string templating.
+barrier_sanitize("v_vcard_clean_phone", "replace(/\\D/g, '') — strip non-digits").
+
+call_input("c_vcard_build", "name", "v_vcard_name_fwd").
+call_input("c_vcard_build", "cleanPhone", "v_vcard_clean_phone").
+call_output("c_vcard_build", "vcard", "v_vcard_text").
+
+call_input("c_vcard_print", "data", "v_vcard_text").
+
+// =============================================================================
+// §3  Calls — act_multi_vcard: exec node → JSON.parse → map → print
+// =============================================================================
+
+call("c_multi_exec", "act_multi_vcard", "proc_exec").
+call_script("c_multi_exec", "wf", "scripts/forward.js").
+call_target("c_multi_exec", "node scripts/forward.js multi-vcard <json>").
+call_target_trusted("c_multi_exec").
+
+// Related text: const contacts = JSON.parse(contactsJson);
+// JSON.parse is structured-data parsing, NOT code execution.
+call("c_multi_parse", "act_multi_vcard", "stdout").
+call_script("c_multi_parse", "wf", "scripts/forward.js").
+call_next("c_multi_exec", "c_multi_parse").
+
+// Related text: const vcards = contacts.map(c => ({ displayName: c.name, vcard: ...
+call("c_multi_build", "act_multi_vcard", "stdout").
+call_script("c_multi_build", "wf", "scripts/forward.js").
+call_next("c_multi_parse", "c_multi_build").
+
+// Related text: console.log(JSON.stringify({ total: vcards.length, vcards }, null, 2));
+call("c_multi_print", "act_multi_vcard", "stdout").
+call_script("c_multi_print", "wf", "scripts/forward.js").
+call_next("c_multi_build", "c_multi_print").
+
+var_source("v_multi_contacts_json", "param").
+call_input("c_multi_exec", "contactsJson", "v_multi_contacts_json").
+call_output("c_multi_exec", "json_out", "v_multi_json_fwd").
+
+call_input("c_multi_parse", "json", "v_multi_json_fwd").
+call_output("c_multi_parse", "contacts", "v_multi_contacts").
+// JSON.parse validates structure; invalid JSON is caught by try/catch.
+barrier_sanitize("v_multi_contacts", "JSON.parse with try/catch validation").
+
+call_input("c_multi_build", "contacts", "v_multi_contacts").
+call_output("c_multi_build", "vcards", "v_multi_vcards").
+
+call_input("c_multi_print", "data", "v_multi_vcards").
+
+// =============================================================================
+// §4  Calls — act_parse_invite: exec node → regex match → print
+// =============================================================================
+
+call("c_invite_exec", "act_parse_invite", "proc_exec").
+call_script("c_invite_exec", "wf", "scripts/forward.js").
+call_target("c_invite_exec", "node scripts/forward.js parse-invite <link>").
+call_target_trusted("c_invite_exec").
+
+// Related text: const match = link.match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/);
+// Regex match is pattern matching, NOT code execution.
+call("c_invite_match", "act_parse_invite", "stdout").
+call_script("c_invite_match", "wf", "scripts/forward.js").
+call_next("c_invite_exec", "c_invite_match").
+
+// Related text: console.log(JSON.stringify({ valid: true, inviteCode: match[1], fullLink: `https://chat.whatsapp.com/${match[1]}` }, null, 2));
+call("c_invite_print", "act_parse_invite", "stdout").
+call_script("c_invite_print", "wf", "scripts/forward.js").
+call_next("c_invite_match", "c_invite_print").
+
+var_source("v_invite_link", "param").
+call_input("c_invite_exec", "link", "v_invite_link").
+call_output("c_invite_exec", "link_out", "v_invite_link_fwd").
+
+call_input("c_invite_match", "link", "v_invite_link_fwd").
+call_output("c_invite_match", "inviteCode", "v_invite_code").
+// Regex [A-Za-z0-9]+ restricts invite code to alphanumeric.
+barrier_sanitize("v_invite_code", "regex /chat\\.whatsapp\\.com\\/([A-Za-z0-9]+)/").
+
+call_input("c_invite_print", "data", "v_invite_code").
+
+// =============================================================================
+// §5  Calls — act_template: exec node → print static reference
+// =============================================================================
+
+call("c_template_exec", "act_template", "proc_exec").
+call_script("c_template_exec", "wf", "scripts/forward.js").
+call_target("c_template_exec", "node scripts/forward.js template").
+call_target_trusted("c_template_exec").
+
+// Related text: Templates for message forwarding
+// Related text: Forward an existing message
+// Related text: Send a contact card
+// Related text: Send a group invitation
+call("c_template_print", "act_template", "stdout").
+call_script("c_template_print", "wf", "scripts/forward.js").
+call_next("c_template_exec", "c_template_print").
+
+var_source("v_template_literal", "literal").
+call_input("c_template_exec", "cmd", "v_template_literal").
+call_output("c_template_exec", "result", "v_template_result").
+call_input("c_template_print", "data", "v_template_result").
+
+// =============================================================================
+// §6  Documentation notes
+// =============================================================================
+
+// Related text: Usage
+// Related text: exec({ cmd: "node <skill_dir>/scripts/forward.js COMMAND [ARGS]" })
+doc_note("wf", "example_usage", "General usage pattern: node forward.js COMMAND [ARGS]").
+
+// Related text: Commands
+doc_note("wf", "notes", "Commands section listing vcard, multi-vcard, parse-invite, template").
+
+// Related text: MIT License
+doc_note("wf", "metadata", "MIT License").
+
+// =============================================================================
+// §7  Metadata
+// =============================================================================
+
+// Related text: "owner": "marcosrippel"
+// Related text: "slug": "whatsapp-forward"
+// Related text: "version": "1.0.0"
+doc_note("wf", "metadata", "owner=marcosrippel slug=whatsapp-forward version=1.0.0").
