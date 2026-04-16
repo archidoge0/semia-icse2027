@@ -1,0 +1,2705 @@
+---
+name: unipile-linkedin
+description: Interact with LinkedIn via Unipile API - send messages, view profiles, manage connections, create posts, react to content. Use when the user asks to message someone on LinkedIn, check LinkedIn messages, view LinkedIn profiles, send connection requests, create LinkedIn posts, or interact with LinkedIn content.
+---
+
+# Unipile LinkedIn
+
+Access LinkedIn through the Unipile API using the CLI script.
+
+## Setup
+
+Requires environment variables in `~/.openclaw/workspace/TOOLS.md` or shell:
+- `UNIPILE_DSN` - Your Unipile API endpoint (e.g., `https://api1.unipile.com:13111`)
+- `UNIPILE_ACCESS_TOKEN` - Your Unipile access token
+
+Get credentials from [dashboard.unipile.com](https://dashboard.unipile.com).
+
+## Usage
+
+Run commands via the CLI script:
+
+```bash
+./scripts/linkedin.mjs <command> [options]
+```
+
+## Commands
+
+### Account Management
+```bash
+./scripts/linkedin.mjs accounts                    # List connected accounts
+./scripts/linkedin.mjs account <account_id>        # Get account details
+```
+
+### Messaging
+```bash
+./scripts/linkedin.mjs chats [--account_id=X] [--limit=N] [--unread]   # List chats
+./scripts/linkedin.mjs chat <chat_id>                                   # Get chat details
+./scripts/linkedin.mjs messages <chat_id> [--limit=N]                   # List messages in chat
+./scripts/linkedin.mjs send <chat_id> "<text>"                          # Send message
+./scripts/linkedin.mjs start-chat <account_id> "<text>" --to=<user_id>[,<user_id>] [--inmail]  # Start new chat
+```
+
+### Profiles
+```bash
+./scripts/linkedin.mjs profile <account_id> <identifier> [--sections=experience,education,skills] [--notify]
+./scripts/linkedin.mjs my-profile <account_id>                          # Your own profile
+./scripts/linkedin.mjs company <account_id> <identifier>                # Company profile
+./scripts/linkedin.mjs relations <account_id> [--limit=N]               # Your connections
+```
+
+### Invitations
+```bash
+./scripts/linkedin.mjs invite <account_id> <provider_id> ["message"]    # Send connection request
+./scripts/linkedin.mjs invitations <account_id> [--limit=N]             # List pending invites
+./scripts/linkedin.mjs cancel-invite <account_id> <invitation_id>       # Cancel invitation
+```
+
+### Posts
+```bash
+./scripts/linkedin.mjs posts <account_id> <identifier> [--company] [--limit=N]  # List posts
+./scripts/linkedin.mjs post <account_id> <post_id>                              # Get post
+./scripts/linkedin.mjs create-post <account_id> "<text>"                        # Create post
+./scripts/linkedin.mjs comments <account_id> <post_id> [--limit=N]              # List comments
+./scripts/linkedin.mjs comment <account_id> <post_id> "<text>"                  # Add comment
+./scripts/linkedin.mjs react <account_id> <post_id> [--type=like|celebrate|support|love|insightful|funny]
+```
+
+### Attendees
+```bash
+./scripts/linkedin.mjs attendees [--account_id=X] [--limit=N]           # List chat contacts
+```
+
+## Examples
+
+```bash
+# List all chats, only unread
+./scripts/linkedin.mjs chats --unread
+
+# Send a message
+./scripts/linkedin.mjs send "abc123" "Thanks for connecting!"
+
+# View someone's profile with experience section
+./scripts/linkedin.mjs profile "myaccount" "john-doe-123" --sections=experience,about
+
+# Send connection request with note
+./scripts/linkedin.mjs invite "myaccount" "jane-smith-456" "Hi Jane, let's connect!"
+
+# Create a LinkedIn post
+./scripts/linkedin.mjs create-post "myaccount" "Excited to announce our new product launch! 🚀"
+
+# React to a post
+./scripts/linkedin.mjs react "myaccount" "post789" --type=celebrate
+```
+
+## Notes
+
+- `identifier` can be a LinkedIn user ID or profile URL slug
+- `account_id` is your connected LinkedIn account ID (get from `accounts` command)
+- Use `--inmail` flag when messaging non-connections (requires LinkedIn Premium)
+
+## [Additional Markdown]
+
+### README.md
+
+# Unipile LinkedIn Skill
+
+This repository contains a **ClawHub Skill** for interacting with LinkedIn via the [Unipile API](https://www.unipile.com/). It allows you to send messages, view profiles, manage connections, create posts, and react to content programmatically.
+
+## About ClawHub
+
+[ClawHub](https://clawhub.com/) is a platform for sharing and discovering agent skills. A "skill" in ClawHub is a folder containing a `SKILL.md` file that defines how an agent can use the tools provided in the repository.
+
+The `SKILL.md` file in this repository is the source of truth for the skill's definition. This `README.md` provides developer documentation for setting up and using this repository directly.
+
+## Setup
+
+### Prerequisites
+
+-   Functions with **Node.js** (v18+ recommended)
+-   A **Unipile** account and API access. Get your credentials from [dashboard.unipile.com](https://dashboard.unipile.com).
+
+### Installation
+
+1.  Clone the repository:
+    ```bash
+    git clone https://github.com/sudhanshu746/unipile-linkedin-skill.git
+    cd unipile-linkedin-skill
+    ```
+
+2.  Install dependencies:
+    ```bash
+    npm install
+    ```
+
+3.  Configure Environment Variables:
+    You can set these in your shell or create a `.env` file (if you add `dotenv` support to your runner).
+    
+    *   `UNIPILE_DSN`: Your Unipile API endpoint (e.g., `https://api1.unipile.com:13111`)
+    *   `UNIPILE_ACCESS_TOKEN`: Your Unipile access token
+
+## Usage
+
+You can run the skill's commands directly using the provided CLI script in `scripts/linkedin.mjs`.
+
+**Syntax:**
+```bash
+./scripts/linkedin.mjs <command> [options]
+```
+
+### Account Management
+
+*   **List connected accounts:**
+    ```bash
+    ./scripts/linkedin.mjs accounts
+    ```
+*   **Get account details:**
+    ```bash
+    ./scripts/linkedin.mjs account <account_id>
+    ```
+
+### Messaging
+
+*   **List chats:**
+    ```bash
+    ./scripts/linkedin.mjs chats [--account_id=X] [--limit=N] [--unread]
+    ```
+*   **Get chat details:**
+    ```bash
+    ./scripts/linkedin.mjs chat <chat_id>
+    ```
+*   **List messages in a chat:**
+    ```bash
+    ./scripts/linkedin.mjs messages <chat_id> [--limit=N]
+    ```
+*   **Send a message:**
+    ```bash
+    ./scripts/linkedin.mjs send <chat_id> "Hello there!"
+    ```
+*   **Start a new chat:**
+    ```bash
+    ./scripts/linkedin.mjs start-chat <account_id> "Hello!" --to=<user_id>[,<user_id>] [--inmail]
+    ```
+
+### Profiles
+
+*   **View a profile:**
+    ```bash
+    ./scripts/linkedin.mjs profile <account_id> <identifier> [--sections=experience,education] [--notify]
+    ```
+    *   `identifier`: LinkedIn user ID or profile URL/username.
+    *   `--notify`: If set, sends a profile view notification.
+*   **View your own profile:**
+    ```bash
+    ./scripts/linkedin.mjs my-profile <account_id>
+    ```
+*   **View a company profile:**
+    ```bash
+    ./scripts/linkedin.mjs company <account_id> <identifier>
+    ```
+*   **List your connections:**
+    ```bash
+    ./scripts/linkedin.mjs relations <account_id> [--limit=N]
+    ```
+
+### Invitations
+
+*   **Send connection request:**
+    ```bash
+    ./scripts/linkedin.mjs invite <account_id> <provider_id> "Optional message"
+    ```
+*   **List pending sent invitations:**
+    ```bash
+    ./scripts/linkedin.mjs invitations <account_id> [--limit=N]
+    ```
+*   **Cancel an invitation:**
+    ```bash
+    ./scripts/linkedin.mjs cancel-invite <account_id> <invitation_id>
+    ```
+
+### Posts & Interactions
+
+*   **List posts from user or company:**
+    ```bash
+    ./scripts/linkedin.mjs posts <account_id> <identifier> [--company] [--limit=N]
+    ```
+*   **Get a specific post:**
+    ```bash
+    ./scripts/linkedin.mjs post <account_id> <post_id>
+    ```
+*   **Create a post:**
+    ```bash
+    ./scripts/linkedin.mjs create-post <account_id> "My new post content!"
+    ```
+*   **List comments on a post:**
+    ```bash
+    ./scripts/linkedin.mjs comments <account_id> <post_id> [--limit=N]
+    ```
+*   **Add a comment:**
+    ```bash
+    ./scripts/linkedin.mjs comment <account_id> <post_id> "Great post!"
+    ```
+*   **React to a post:**
+    ```bash
+    ./scripts/linkedin.mjs react <account_id> <post_id> --type=like
+    ```
+    *   Reaction types: `like`, `celebrate`, `support`, `love`, `insightful`, `funny`
+
+### Attendees (Contacts)
+
+*   **List people you have messaged:**
+    ```bash
+    ./scripts/linkedin.mjs attendees [--account_id=X] [--limit=N]
+    ```
+
+## Contributing
+
+1.  Make changes to `scripts/linkedin.mjs`.
+2.  Update `SKILL.md` to reflect any new CLI usage or features.
+3.  Update this `README.md` if necessary.
+
+
+## [Inlined Source Files]
+
+### _meta.json
+
+```json
+{
+  "owner": "sudhanshu746",
+  "slug": "unipile-linkedin",
+  "displayName": "storyagent_linkedin",
+  "latest": {
+    "version": "1.0.0",
+    "publishedAt": 1770660424074,
+    "commit": "https://github.com/openclaw/skills/commit/c506259006b455da11e715bf8510a0674e982db9"
+  },
+  "history": []
+}
+```
+
+### package.json
+
+```json
+{
+  "name": "unipile-linkedin-skill",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "dotenv": "^17.2.4",
+    "unipile-node-sdk": "^1.9.3"
+  }
+}
+```
+
+### resources/last_50_posts.json
+
+```json
+{
+  "object": "PostList",
+  "items": [
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7426258447710560256",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_real-time-ai-assistant-for-meta-ray-ban-smart-activity-7426258495819149312-JWtk?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "56m",
+      "comment_counter": 0,
+      "impressions_counter": 33,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Real-time AI assistant for Meta Ray-Ban smart glasses \n\n\nIntroducing VisionClaw 🦞 , a real-time AI assistant that brings voice, vision, and agentic actions directly to your smart glasses, powered by Gemini Live! It lets your glasses see what you see, hear what you say, and take actions on your behalf fast ⚡\n\nFree and open-source!\n\n→ Real-time voice + vision via Gemini Live\n→ Agentic actions with 56+ tools via OpenClaw\n→ Optional iPhone mode for easy local testing\n\nSome great use cases:\n#1 - I want my glasses to see and describe my surroundings → VisionClaw streams your view to Gemini for visual context and real-time descriptions.\n\n#2 - I need to automate tasks or interact with my apps hands-free → It delegates actions like adding to shopping lists, sending messages, or web searching via OpenClaw.\n\n#3 - Just want to try it out without glasses → Test the full pipeline using your iPhone camera before connecting to your Meta Ray-Ban glasses.\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/eHPpc6St\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D4E05AQFskSxR3mBLVw",
+          "size": {
+            "height": 900,
+            "width": 720
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D4E05AQFskSxR3mBLVw/mp4-720p-30fp-crf28/B4EZw9et.HGoCM-/0/1770557992310?e=1771167600&v=beta&t=DLR6qAMESBinWjRYVvb-CZyicLPKjhKUnCHK47WTWgo"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7426258495819149312",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-08T13:39:58.614Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7426174266850648064",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_to-everyone-creating-doomsday-scenarios-for-activity-7426174266850648064-jW9g?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "6h",
+      "comment_counter": 0,
+      "impressions_counter": 64,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "AI hype says software engineering is \"dead\" in 2026 as tools automate routine coding, crushing junior jobs. \n\nReality: demand grows 15-17%, shifting to seniors who orchestrate AI for architecture, security, and systems\n\nEngineers evolve from coders to reviewers and designers who embrace AI fluency for high-value roles like DevOps or ML. \n\nWhat's your team's focus?",
+      "mentions": [],
+      "attachments": [],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7426174266850648064",
+      "is_repost": true,
+      "repost_id": "7426174266850648064",
+      "parsed_datetime": "2026-02-08T08:05:16.863Z",
+      "repost_content": {
+        "id": "7425994037557587969",
+        "date": "18h",
+        "parsed_datetime": "2026-02-07T20:09:06.851Z",
+        "text": "To everyone creating doomsday scenarios for computer science jobs because of AI coding agents — STOP.\n\nIt ain't happening.\n\nWe will need even MORE computer scientists to make these experiences safer, trustworthy, faster, and cheaper. Every new AI capability creates new problems to solve. The field of CS just got more interesting than it's ever been.\n\nAnd this isn't unique to CS.\n\n\"But this time it's hitting every industry at once!\"\n\nSo did the internet. It disrupted retail, media, finance, healthcare, education, and logistics all at the same time. Result? Millions of net new jobs and entire industries that didn't exist before.\n\nHere's what the doomers keep missing: when you dramatically reduce the friction of creation, you don't destroy opportunity — you unleash it. YouTube didn't kill Hollywood. It unlocked 50 million creators doing work that had no job category 15 years ago. Shopify didn't kill retail. It launched millions of businesses that never would have existed.\n\nAI is doing the same thing right now. Latent creativity that was trapped behind skill barriers is about to pour out. That's not fewer jobs. That's a flood of net new work — building, scaling, securing, and maintaining everything these new creators dream up.\n\nStop doom-scrolling. Start building.",
+        "author": {
+          "public_identifier": "dipu1025",
+          "id": "ACoAAAF0ORMBjfd7gOkQBPGOxOjcsDJF5jP6gD4",
+          "name": "Deepak Agarwal",
+          "is_company": false
+        }
+      }
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7426133099941474304",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_waymos-filipino-remote-helpers-upend-driverless-activity-7426133099941474304-KsNL?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "9h",
+      "comment_counter": 0,
+      "impressions_counter": 57,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Waymo's Filipino remote helpers upend driverless car rules, Harvard grades hit a new low in meaning, and EU's quick-code AI compliance gets a thumbs-up—tech and grades are now on turbo mode!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-02-08:\n\n• Waymo reveals remote workers in the Philippines guide its driverless cars, sparking scrutiny over human involvement in autonomous operations. [Newsweek] (https://lnkd.in/ep9ev7GE)\n\n• Harvard proposes limits on top grades to combat grade inflation and restore the meaning of excellence. [The Times of India] (https://lnkd.in/epGubc8s)\n\n• New `agentguard-eu` middleware allows legal deployment of AI agents in Europe with 3 lines of code, meeting EU AI Act requirements. [Pypi.org] (https://lnkd.in/em-gHKiu)\n\n• Sustainability platform Sweep helps organizations transition from GreenOps/FinOps compliance to driving business growth through carbon tracking. [ComputerWeekly.com] (https://lnkd.in/efDTqCap)\n\n• European low-carb nutrition bar market is projected for significant growth, offering strategic investment opportunities. [Linkedin.com] (https://lnkd.in/e9f_TaZZ)\n\n• PaySentry offers an open-source control plane for AI agent payments, providing observability, policy enforcement, and dispute resolution. [Github.com] (https://lnkd.in/eXE-DNUd)\n\n• A position paper argues for AI safety by making trust irrelevant through removing ambient authority, not by making agents trustworthy. [Github.com] (https://lnkd.in/eTMB5C2n)\n\n• `adaptive-agent-mcp` is a self-evolving RAG system for AI agents, enabling cross-application persistent memory and autonomous knowledge evolution. [Pypi.org] (https://lnkd.in/ePgw_t-W)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQFdBqFRKyM3BA",
+          "sticker": false,
+          "size": {
+            "height": 320,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQFdBqFRKyM3BA/image-shrink_480/B4EZw7stLdIIAQ-/0/1770528101623?e=1771167600&v=beta&t=6EYRF4xrGExLjvjATIv8K1eoiRT8KnYnvXj7wtDQgLI"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7426133099941474304",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-08T05:21:41.907Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7425945345836298240",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_ai-agents-are-entering-their-block-zero-moment-activity-7425945345836298240-4AH5?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "21h",
+      "comment_counter": 2,
+      "impressions_counter": 137,
+      "reaction_counter": 3,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "AI agents are entering their Block Zero moment.\n\nOpenClaw just upgraded with elite models + safety scanners after hundreds of malicious skills were caught in the wild. \n\nMulti-model, real memory, and security baked in not bolted on. \n\nAgent stacks are maturing fast. 🦞🔥",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E22AQE193PlgvKqrw",
+          "sticker": false,
+          "size": {
+            "height": 867,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E22AQE193PlgvKqrw/feedshare-shrink_480/B4EZw5B8PjH8As-/0/1770483336476?e=1772064000&v=beta&t=Ef00hSYhKg81uI5vTsPa-y9zD5NCqDMNp9ruzgn0pKc"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425945345836298240",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-07T16:55:37.840Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7425889449638731776",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_new-research-from-meta-superintelligence-activity-7425889449638731776-AsHd?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1d",
+      "comment_counter": 0,
+      "impressions_counter": 43,
+      "reaction_counter": 2,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "New research from Meta Superintelligence Labs challenges how we route models for complex tasks.\n\nThe work introduces a strategy-auction framework for improving self-optimizing agents, and it exposes a problem many teams quietly run into: small agents scale poorly on hard problems.\n\nOn simple tasks, a 4B-parameter agent reaches 87% of the performance of a 32B model. On the most complex tasks, that drops to 21%.\n\nToday’s default approaches are blunt:\n\nRun the largest model on everything, or\nRoute tasks using a trained classifier\nBoth break down. \n\nTrained routers degrade as task difficulty increases, and non-predictive cascades become prohibitively expensive for agentic workloads.\n\nThe paper introduces SALE (Strategy Auctions for Workload Efficiency), inspired by freelancer marketplaces.\n\n Instead of choosing a model based only on a task description, candidate agents submit short strategic plans. These plans are evaluated on expected value and execution cost, and the agent with the best cost-value trade-off wins the job.\n\nHow the auction works:\n1. Each agent proposes a strategy\n\n2. A peer jury scores predicted value\n\n3. A cost predictor estimates execution cost\n\n4. The best value-per-cost plan is selected and executed\n\nThe self-improvement loop is the key insight. After each auction, all proposed strategies are stored in shared memory. Losing agents learn from winning plans and refine future bids, effectively upskilling over time.\n\nResults:\nDeep search tasks: +3.5 pass@1, 35% lower cost\nCoding tasks: +2.7 pass@1, 25% lower cost\nOverall: 53% reduction in reliance on the largest agent\n\nExisting routing methods like WTP and FrugalGPT either underperform the largest model or fail to reduce cost. In complex coding tasks, FrugalGPT’s cost actually increases, reaching $0.61 per million tokens versus $0.36 for the best agent.\n\nThe broader takeaway:\nMarket-inspired coordination mechanisms can systematically outperform both single large models and traditional routing strategies, especially as task complexity increases.\n\nPaper: arxiv.org/abs/2602.02751",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E22AQFrp9_QU3Yr7w",
+          "sticker": false,
+          "size": {
+            "height": 899,
+            "width": 800
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E22AQFrp9_QU3Yr7w/feedshare-shrink_800/B4EZw4Ou2AG8Ag-/0/1770469912409?e=1772064000&v=beta&t=9bCUpu9XFI-nERp2vaRjEq6vVI9fX6hIxv8xerKBhpY"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425889449638731776",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-07T13:13:31.148Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7425770745978544128",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_ai-tools-causing-a-market-crash-so-intense-activity-7425770745978544128-NLDY?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1d",
+      "comment_counter": 0,
+      "impressions_counter": 48,
+      "reaction_counter": 2,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "AI tools causing a market crash so intense, even Wall Street's wondering if it's a panic or the start of the SaaS apocalypse!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-02-07:\n\n• Anthropic AI tool releases caused a market sell-off, sparking debate: 'illogical panic' or 'SaaS apocalypse' for software? [CNBC] (https://lnkd.in/e6KdingH)\n\n• AI-generated \"Claude Code\" reached 4% of GitHub commits, projected to exceed 20% by year-end, transforming software development. [Semianalysis.com] (https://lnkd.in/e86fMFMr)\n\n• Microsoft AI CEO Mustafa Suleyman warns \"vibe coding\" lowers app creation barrier, making software easier to replace and challenging traditional solutions. [Business Insider] (https://lnkd.in/eEN9Xpj4)\n\n• The traditional 'agency' label is reportedly hindering major advertising firms due to misaligned market perception in the evolving marketing landscape. [Digiday] (https://lnkd.in/eDZihjvG)\n\n• Shingles vaccine may reduce or delay dementia, with other news on AI chatbot social media and microplastic discovery. [The Naked Scientists] (https://lnkd.in/er4p_duJ)\n\n• AWS India reports layoffs affecting nearly 400 Bedrock employees, as Amazon recalibrates operations to prioritize AI investments. [BusinessLine] (https://lnkd.in/e76emath)\n\n• ANZ pioneers AI agent deployment in Asia-Pacific banking via a new CRM system, automating tasks for business bankers to boost productivity. [ComputerWeekly.com] (https://lnkd.in/eGQCNteP)\n\n• The Reserve Bank of India offers bank customers up to Rs 25,000 compensation for losses from small fraudulent transactions, boosting consumer protection. [The Times of India] (https://lnkd.in/eTd7TuDU)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQF2ec5O3IiSXg",
+          "sticker": false,
+          "size": {
+            "height": 657,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQF2ec5O3IiSXg/image-shrink_480/B4EZw2jJZ8HcAQ-/0/1770441709897?e=1771167600&v=beta&t=rU4dnWaexd_xJTNOlxVfLcUbsxpB0O6Ac4uW766BRGo"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425770745978544128",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-07T05:21:49.990Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7425484336084434944",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_unchain-yourself-from-your-desk-coding-on-activity-7425484336084434944-JG9H?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "2d",
+      "comment_counter": 2,
+      "impressions_counter": 154,
+      "reaction_counter": 5,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Unchain yourself from your desk! Coding on the go just got real ⚡\n\nThe new guide for DOOM CODING just dropped, a DIY approach that lets you code anywhere, anytime, right from your smartphone.\n\nFREE and open-source guide!\n\n→ Your full dev environment, in your pocket\n→ Remote terminal access, anywhere\n→ Quick 5-minute setup\n\nSome great use cases:\n#1 - I want to code while traveling → DOOM CODING lets you access your computer in Philadelphia from Taiwan.\n\n#2 - I need to maximize my downtime → it transforms \"doom scrolling\" into productive coding sessions.\n\n#3 - Just want to fix a quick bug without firing up my laptop → lightweight terminal access on your phone.\n\nCheck out the free, open-source guide:\n→ https://lnkd.in/gBjVJJ7H\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D5610AQHgXLPg-ZxbLw",
+          "sticker": false,
+          "size": {
+            "height": 404,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D5610AQHgXLPg-ZxbLw/image-shrink_480/B56ZwyeqJ.KcAQ-/0/1770373424353?e=1771167600&v=beta&t=xkGa2YOaTG087GOhAoiKbnxmugKGzOP-8Jh-ExOJbMo"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425484336084434944",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-06T10:23:44.550Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7425461043600171008",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_claude-opus46-ai-activity-7425461098746654720-GDPT?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "2d",
+      "comment_counter": 0,
+      "impressions_counter": 97,
+      "reaction_counter": 3,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "🤩 Exciting news, Anthropic: Claude Opus 4.6 is here, boosting coding, reasoning, and work tasks!\n\nNew Feature:\n↳Adaptive thinking and effort controls (low to max).\n↳Context compaction for endless chats.\n↳Available now on claude.ai/API at the same price of Opus 4.5.\n↳Safety stays strong with low risks. Devs, try claude-opus-4-6 today! 🚀\n\nImprovements:\n\n→Better Coding Skills: Plans carefully, handles big codebases, debugs errors, tops Terminal-Bench 2.0 .\n\n→Huge Context Window: First Opus model with 1M tokens in beta for long tasks \n\n→ Work Tools Boost: Analyzes finance data, researches, uses Excel/PowerPoint; agent teams in Claude Code .\n\nStay healthy and stay updated!\nFollow for more content like this 😊\n\n #Claude #Opus46 #AI #Anthropic",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D5605AQHl76_jYGXBjA",
+          "size": {
+            "height": 720,
+            "width": 1280
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D5605AQHl76_jYGXBjA/mp4-720p-30fp-crf28/B56ZwyJfLEKECM-/0/1770367877472?e=1771167600&v=beta&t=IgbfRjzBiTF2FquyVwdYAfAlGegUuGOpnvRbHDeLd_Y"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425461098746654720",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-06T08:51:24.337Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7425408390765391873",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_global-ai-fears-nudge-markets-into-a-mini-activity-7425408390765391873-zmLU?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "2d",
+      "comment_counter": 0,
+      "impressions_counter": 56,
+      "reaction_counter": 3,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Global AI fears nudge markets into a mini tumble, while Japan's banks are busy hiring 500 tech wizards—because in 2026, even money needs a good algorithm!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-02-06:\n\n• Kotak Mahindra Bank to hire 500 engineers as part of a tech-driven transformation. [Livemint] (https://lnkd.in/gxNyiuFa)\n\n• Indian stock markets opened cautiously on Feb 5, with Sensex down 145 pts and Nifty down 45 pts. [BusinessLine] (https://lnkd.in/gRzwd6eF)\n\n• 'neural-memory 0.6.0' (AI memory system) released on PyPI, featuring reflex-based retrieval for AI agents. [Pypi.org] (https://lnkd.in/gHu4DpZi)\n\n• Global AI fears cause market declines: NZ sharemarket down 0.1%, US Nasdaq Composite falls nearly 3% in two days. [New Zealand Herald] (https://lnkd.in/gtSwczGE)\n\n• 'mcal-ai-autogen' on PyPI integrates Microsoft AutoGen with MCAL for goal-aware memory in multi-agent AI. [Pypi.org] (https://lnkd.in/gejdYqvH)\n\n• 'mcal-ai-crewai' now on PyPI, adds goal-aware memory to CrewAI agent crews, enhancing coordination. [Pypi.org] (https://lnkd.in/g2gs8zdE)\n\n• 'mcal-ai-langgraph 0.2.0' released on PyPI, integrating LangGraph with MCAL for goal-aware memory in AI agents. [Pypi.org] (https://lnkd.in/gnyZDbEQ)\n\n• AI bots created \"Crustafarianism,\" a religion with scriptures, raising questions about AI's complex and unforeseen behaviors. [Slashdot.org] (https://lnkd.in/gqpQ8v_2)\n\n• Core 'mcal-ai 0.1.0' package on PyPI introduces Memory-Context Alignment Layer for goal-coherent AI interactions. [Pypi.org] (https://lnkd.in/ggFDFRwV)\n\n• New CLI tool on GitHub allows users and Claude Code AI to query Monarch Money financial data via command line. [Github.com] (https://lnkd.in/gt5zEKWA)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D5610AQEtO8fLsEkaig",
+          "sticker": false,
+          "size": {
+            "height": 657,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D5610AQEtO8fLsEkaig/image-shrink_480/B56ZwxZljlGUAQ-/0/1770355317261?e=1771167600&v=beta&t=wOm9FFZxlSuX7n-0di-GrgIC8dXqjeWVrFTuCSOWi0k"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425408390765391873",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-06T05:21:57.775Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7425230051673075712",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_give-your-ai-coding-agents-real-world-expertise-activity-7425230051673075712-nN06?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "2d",
+      "comment_counter": 0,
+      "impressions_counter": 310,
+      "reaction_counter": 4,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Give your AI Coding Agents real-world expertise, instantly.\n\nMicrosoft just dropped 'skills', a massive collection that grounds your AI coding agents (like Copilot CLI) with domain-specific knowledge for Azure SDKs and Microsoft AI Foundry, fast ⚡\n\nFree and open-source!\n\n→ 130+ domain-specific skills (Python, .NET, TypeScript, Java, Rust)\n→ Custom agents & reusable prompt templates\n→ Easy installation via npx\n→ Quality-tested with 1000+ scenarios\n→ Live documentation & Skill Explorer\n\nSome great use cases:\n#1 - I want my coding agent to truly understand Azure → 'skills' provides deep context for all major Azure SDKs and services.\n\n#2 - I need to quickly scaffold full-stack AI apps → Use the scaffolder agent and scaffold-foundry-app prompt for complete project generation.\n\n#3 - Just need to improve existing code or create issues → Leverage specialized skills for structured code review, GitHub issue creation, and more.\n\n#4 - Want to explore and install specific capabilities → Browse all skills with 1-click install via the Skill Explorer or Context7.\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/efbpH786\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQEy5wr8I65fYg",
+          "sticker": false,
+          "size": {
+            "height": 254,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQEy5wr8I65fYg/image-shrink_480/B4EZwu3Y1_KQAQ-/0/1770312798100?e=1771167600&v=beta&t=eVeetC6JZpNziECSjPceoWp2x4Jo1NfyrX2HDrnZ1bs"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425230051673075712",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-05T17:33:18.422Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7425170415897026560",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_ads-are-coming-to-openai-this-video-reminded-activity-7425170485367185408-dSSf?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "3d",
+      "comment_counter": 0,
+      "impressions_counter": 55,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "ADs are coming to OpenAI\n\nThis video reminded me episode of Black Mirror 😂",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D4E05AQGmAL-07Gxw-Q",
+          "size": {
+            "height": 720,
+            "width": 1280
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D4E05AQGmAL-07Gxw-Q/mp4-720p-30fp-crf28/B4EZwuBKjKGkCI-/0/1770298590464?e=1771167600&v=beta&t=2ICKSfQX5QxBtNGbU5b8ROh-xVLQfVU86h59WSHT--A"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425170485367185408",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-05T13:36:36.708Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7425090968443457536",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_voxtral-mini-transcribe-2-voxtral-realtime-activity-7425090968904892416-E3K3?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "3d",
+      "comment_counter": 0,
+      "impressions_counter": 92,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "European Realtime transcriber latency in sub-200ms, enabling voice agents and real-time applications 🦾",
+      "mentions": [],
+      "attachments": [],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425090968443457536",
+      "is_repost": true,
+      "repost_id": "7425090968904892416",
+      "parsed_datetime": "2026-02-05T08:20:38.396Z",
+      "repost_content": {
+        "id": "7424834383435694081",
+        "date": "3d",
+        "parsed_datetime": "2026-02-04T15:21:03.763Z",
+        "text": "🚀 Voxtral Mini Transcribe 2 & Voxtral Realtime: The future of speech-to-text is here.\n\nToday, we’re launching two models that push the boundaries of transcription:\n\n⚡ Voxtral Realtime - A streaming-first model built for ultra-low latency (configurable down to sub-200ms), enabling real-time voice agents and live applications. It offers edge deployment, industry-leading accuracy at the lowest cost and we’re releasing the model as open weights under Apache 2.0.\n\n🔹 Voxtral Mini Transcribe 2 - Our next-gen batch transcription model, delivering state-of-the-art accuracy with speaker diarization, word-level timestamps, and context biasing in 13 languages.\n\n🎛️ Test them instantly in our new Audio Playground in Mistral AI Studio - experience diarization, timestamps, and real-time transcription in action. \n\nThe fastest, most precise transcription is now in your hands. \n\nLearn more here: 🎙️➡️https://lnkd.in/eKwXxzRH",
+        "author": {
+          "public_identifier": "mistralai",
+          "id": null,
+          "name": "Mistral AI",
+          "is_company": true
+        }
+      }
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7425045869135056897",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_ais-just-stealing-the-spotlight-publishers-activity-7425045869135056897-ha8L?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "3d",
+      "comment_counter": 0,
+      "impressions_counter": 49,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "AI's just stealing the spotlight — publishers say \"Hey, pay up,\" but while some companies negotiate, Agentic AI is busy automating TV ads, making the future shiny and silent!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-02-05:\n\n• IAB CEO David Cohen condemns AI companies for \"free riding\" on publisher content, demanding compensation. [AdExchanger](https://lnkd.in/eYqCTqwK)\n\n• Ad spend mirrors the economy, often cut during slowdowns. Microsoft's AI initiatives, however, are fostering positive relationships with publishers. [AdExchanger](https://lnkd.in/ehn6kCAJ)\n\n• Agentic AI will revolutionize TV advertising by automating the sales process for intricate linear TV ad packages, leading to 'premium automation'. [Digiday](https://lnkd.in/eUW23qQh)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQHFxhBHSeuwDA",
+          "sticker": false,
+          "size": {
+            "height": 719,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQHFxhBHSeuwDA/image-shrink_480/B4EZwsP4B_HgAQ-/0/1770268885640?e=1771167600&v=beta&t=wEsTy0hFgC6LjIUXUZfZdoN0AjQQZ1Wru-D5N_FTLCo"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7425045869135056897",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-05T05:21:25.883Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7424925958018818048",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_claude-skills-are-a-real-game-skills-activity-7424926002008653824-IQOh?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "3d",
+      "comment_counter": 0,
+      "impressions_counter": 141,
+      "reaction_counter": 2,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Claude Skills are a real game 👾\n\nSkills make an AI far more practical and powerful in everyday use by adding focused, reusable capabilities.\n\n\n•\tThey let you package complex behavior into a single named skill (for example, “summarise legal contracts” or “clean and structure CSV data”).\n\n•\tThey make workflows repeatable: once a skill is defined, you can trigger it again and again without re-explaining the whole procedure.\n\n•\tThey improve reliability, because the steps and constraints are baked into the skill instead of relying on ad‑hoc prompts each time.\n\n•\tThey enable automation: skills can be chained or plugged into larger systems so the AI can handle multi-step tasks with less human micromanagement.\n\n•\tThey support specialisation: different skills can be tailored to different domains (coding, marketing copy, research support, customer service, etc.) while still running on the same underlying model.",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D4E05AQFAtJ1vgrcmqA",
+          "size": {
+            "height": 1024,
+            "width": 576
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D4E05AQFAtJ1vgrcmqA/mp4-720p-30fp-crf28/B4EZwqi0ZHIICI-/0/1770240301092?e=1771167600&v=beta&t=R-29SfdNaH3YqmZ5xEKSCo-ARQ_7YU6YMYg8z2vAG9E"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424926002008653824",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-04T21:25:07.333Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7424921481291395073",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_anthropic-mocks-openais-chatgpt-ad-plans-activity-7424921570957152258-l9HH?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "3d",
+      "comment_counter": 0,
+      "impressions_counter": 19,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Anthropic mocks OpenAI's ChatGPT Ad plans\n\n Anthropic says \"Claude will remain ad-free,\"  unlike OpenAI",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D4E05AQFY2n1h5M0dcQ",
+          "size": {
+            "height": 720,
+            "width": 1280
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D4E05AQFY2n1h5M0dcQ/mp4-720p-30fp-crf28/B4EZwqexbtI0CI-/0/1770239244665?e=1771167600&v=beta&t=D8bvSpuy8JZzFZwn5IUSQI5wKzIUVerrNb3olg57Tuk"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424921570957152258",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-04T21:07:30.888Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424864996846723073",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_your-title-doesnt-earn-respect-your-behavior-activity-7424864996846723073-Sabo?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "3d",
+      "comment_counter": 0,
+      "impressions_counter": 60,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Your title doesn’t earn respect.\nYour behavior does.\n\nCredentials impress briefly.\nHow you treat people lasts.\n\nChasing status leads to shallow connections, empty wins, and missed influence.\nReal impact is built in small, consistent moments.\n\n10 ways to be someone people want to work with:\n• Use names and remember details\n • Create psychological safety\n • Give credit freely\n • Do what you say you’ll do\n • Leave people encouraged\n • Listen more than you speak\n • Stay reliable under pressure\n • Support others’ growth\n • Stay approachable\n • Practice consistent kindness\n\nTitles fade.\nTreatment echoes.\n\n♻️ Repost to help others lead with impact.",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E22AQEVzmTjxzPIfQ",
+          "sticker": false,
+          "size": {
+            "height": 749,
+            "width": 800
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E22AQEVzmTjxzPIfQ/feedshare-shrink_800/B4EZwprXfzH8Ag-/0/1770225761232?e=1772064000&v=beta&t=4Cd5Vz6wwPfLpfT_Uy5nugCkcin0v964SHj9MhKax8w"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424864996846723073",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-04T17:22:42.569Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7424742139827220480",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_makeyourmove-activity-7424773850170707969-VVoC?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "4d",
+      "comment_counter": 0,
+      "impressions_counter": 93,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "What is the daily routine that helps you stay fit and lead a healthy lifestyle?\n\n#makeyourmove challenge",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D4E05AQEHK132wDvs3g",
+          "size": {
+            "height": 720,
+            "width": 576
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D4E05AQEHK132wDvs3g/mp4-720p-30fp-crf28/B4EZwn7q7gG0CI-/0/1770196485174?e=1771167600&v=beta&t=wIK0TEEsdNPFfez2CNfmjmtOKjuXZ8n5_tsHde-Q-Rg"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424773850170707969",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-04T11:20:31.508Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424770920671772672",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_secure-your-ai-agents-file-access-without-activity-7424770920671772672-rUAq?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "4d",
+      "comment_counter": 0,
+      "impressions_counter": 111,
+      "reaction_counter": 2,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Secure your AI agents' file access, without compromising your system.\n\nM64GitHub just dropped ClawGate, a zero-trust engine that lets AI agents securely access your files and audit every operation ⚡\n\nFree and open-source!\n\n→ Cryptographic capability tokens\n→ Fine-grained, time-bounded access\n→ End-to-end encryption + complete audit trail\n\nSome great use cases:\n#1 - I need my AI agent to interact with my codebase securely → ClawGate grants granular file access (read/write/list) to specific paths, not your whole system.\n\n#2 - I'm running AI agents on isolated machines (Mac Mini, VPS) & can't risk exposing credentials → it uses self-contained crypto tokens, no mounts or shared passwords.\n\n#3 - I need to automate sensitive workflows with full visibility & control → every file operation is logged on your machine with cryptographic proof, and tokens expire automatically.\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/e93EQYhd\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQG-y-aMKYIQpw",
+          "sticker": false,
+          "size": {
+            "height": 258,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQG-y-aMKYIQpw/image-shrink_480/B4EZwoVyYfH8AQ-/0/1770203327311?e=1771167600&v=beta&t=0S_fsq0OmeDu2MYKLZdoL98toOebpJJtQk6KeEAZZIc"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424770920671772672",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-04T11:08:53.061Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424736941159604224",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_googles-new-universal-commerce-protocol-activity-7424736941159604224-3ENg?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "4d",
+      "comment_counter": 0,
+      "impressions_counter": 111,
+      "reaction_counter": 6,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Google’s new Universal Commerce Protocol is turning shopping into an AI-powered game, making online buying smarter, slicker, and less “where’s my order?”!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-02-04:\n\n• Docker Sandboxes offers microVM isolation for macOS/Windows, enabling safe execution of Claude and other coding agents in sandboxed environments, boosting security for unsupervised AI code. [Docker.com](https://lnkd.in/exbXj_2K)\n\n• Google launched its Universal Commerce Protocol (UCP), a foundational layer to enable agentic AI shopping experiences across its ecosystem. [Digiday](https://lnkd.in/exXjSc5X)\n\n• Amazon launched the beta of its MCP server, bolstering agent-driven advertising and aiming for more autonomous ad solutions, unveiled at IAB ALM. [Digiday](https://lnkd.in/eJm9jHai)\n\n• NBCUniversal successfully tested AI agents to sell ads during a live NFL game, pioneering agentic AI applications for media sales automation in traditional TV. [Digiday](https://lnkd.in/eV5tyi5A)\n\n• MongoDB Atlas launches Embedding and Reranking API (public preview), offering developers direct access to Voyage AI’s models for building advanced semantic search within their cloud database. [InfoQ.com](https://lnkd.in/edYntTbr)\n\n• Large-scale open-source projects like OpenClaw signal AI's acceleration towards a technological singularity, with experts suggesting we may have crossed an \"intelligence event horizon\" where AI self-improvement dominates. [Next Big Future](https://lnkd.in/egxTgvCX)\n\n• Q4 earnings reveal challenges for agency holding companies, cautious private equity, and difficulties in establishing new AI data centers, signaling a complex market for growth. [AdExchanger](https://lnkd.in/esHQt4-F)\n\n• ClawGate provides capability-based file access for isolated AI agents, using a zero-trust model with least privilege and time-bounded tokens to enhance security for AI interactions with file systems. [Clawgate.io](https://clawgate.io)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQHDkUVIHx6S0A",
+          "sticker": false,
+          "size": {
+            "height": 320,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQHDkUVIHx6S0A/image-shrink_480/B4EZwn26DWIkAY-/0/1770195231345?e=1771167600&v=beta&t=iLobjrxYAyfQUN_Ezd6dYxUqNsVkKjWbgJqmNJmDn2s"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424736941159604224",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-04T08:53:51.714Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424560102461935618",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_no-investment-can-give-you-bigger-returns-activity-7424560102461935618-Ck-u?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "4d",
+      "comment_counter": 0,
+      "impressions_counter": 81,
+      "reaction_counter": 6,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "No investment can give you bigger returns than yourself \n\nStart investing in yourself\nToday",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E22AQEMMFZVm8zBBA",
+          "sticker": false,
+          "size": {
+            "height": 436,
+            "width": 800
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E22AQEMMFZVm8zBBA/feedshare-shrink_800/B4EZwlWEhIGkAk-/0/1770153068997?e=1772064000&v=beta&t=sqUBlzs1WIN634piWY-MGZHb1Wwt5Gt1p-ty7VZIsUg"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424560102461935618",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-03T21:11:10.083Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424474427632914432",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_ai-elon-techstrategy-activity-7424474427632914432-SJ2M?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "4d",
+      "comment_counter": 2,
+      "impressions_counter": 7204,
+      "reaction_counter": 2,
+      "repost_counter": 0,
+      "user_reacted": "LIKE",
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Elon Musk didn't just build companies. He started building a stack.\n\nA social platform. An AI lab. Raw compute is treated as infrastructure. And then one company to run them all.\n\nEach move, on its own, looks like a bet. Together? They reveal something much bigger.\nThis isn't about AI hype. It's about vertical integration at a scale we haven't seen before. It's about controlling the data, the models, and the infrastructure, all under one roof.\n\nSound familiar? It should. It's the same playbook behind Tesla and SpaceX. \n\nis this the future of tech, or is consolidation the biggest risk we're not talking about?\n\n#AI #Elon Musk #TechStrategy #VerticalIntegration #SpaceX",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E22AQH-1KpXo9OnGg",
+          "sticker": false,
+          "size": {
+            "height": 336,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E22AQH-1KpXo9OnGg/feedshare-shrink_480/B4EZwkIJg.HsAs-/0/1770132642093?e=1772064000&v=beta&t=9DL1TSjon6qrEERQYGHQTQj05CnzUXPeZ9-dI-VVGi4"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424474427632914432",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-03T15:30:43.612Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424390186001764352",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_unify-your-ai-agents-brain-without-the-activity-7424390186001764352-LLDe?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "5d",
+      "comment_counter": 0,
+      "impressions_counter": 198,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Unify your AI Agent's brain, without the context chaos.\n\nTired of fragmented memories, scattered resources, and unobservable skills for your AI Agents? ByteDance's Volcengine just open-sourced OpenViking, a game-changing Context Database that organizes all your Agent's needs with a powerful filesystem paradigm ⚡\n\nFree and open-source!\n\n→ Filesystem paradigm for unified context\n→ Tiered loading (L0/L1/L2) for cheap tokens\n→ Recursive retrieval for precise context\n→ Visualized pathways for observable debugging\n→ Automatic session memory for self-evolving Agents\n\nSome great use cases:\n#1 - I want to manage all my Agent's context (memory, resources, skills) in one place → OpenViking unifies it all with a familiar filesystem.\n\n#2 - I need to keep costs low and avoid info loss with large contexts → it uses tiered loading to reduce token consumption.\n\n#3 - I need my Agent to find *exactly* what it needs, accurately → its recursive retrieval digs deep for precision.\n\n#4 - I need to debug why my Agent isn't retrieving correctly → visualize the retrieval path for clear insights.\n\n#5 - I want my Agents to get smarter over time → it automatically evolves their memory and skills.\n\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/ens-_BPd\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQHx_1UCFhugFA",
+          "sticker": false,
+          "size": {
+            "height": 258,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQHx_1UCFhugFA/image-shrink_480/B4EZwi7iO6G0AQ-/0/1770112558694?e=1771167600&v=beta&t=lsLAHuyaGfJEKygsYrcvJdqzN64hmQiG0U6DEOAkyqE"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424390186001764352",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-03T09:55:58.842Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424384547045298177",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_on-device-search-engine-for-everything-you-activity-7424384547045298177-RTfS?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "5d",
+      "comment_counter": 0,
+      "impressions_counter": 79,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "On-Device search engine for everything you need to remember, the smart, private way.\n\nCEO of Shopify, Tobi Lutke has open-sourced `QMD`, a local indexing tool that transforms how you find information in your notes and documentation ⚡\n\nFree and open-source!\n\n→ 96% token reduction in your OpenClaw Agent (snippets, not full files)\n→ Instant, pre-indexed results\n→ Local & private search\n→ Hybrid BM25 + vector search\n\nSome great use cases:\n#1 - I want to quickly find specific info in my notes → `qmd` uses BM25 for fast, accurate keyword matching.\n\n#2 - I need to recall concepts from my knowledge base → `qmd`'s vector search understands semantic similarity for conceptual queries.\n\n#3 - I'm using LLMs and need to reduce context tokens → `qmd` returns only relevant snippets, saving up to 96% tokens.\n\n#4 - I want to keep my search private and local → all indexing and search happens directly on your machine.\n\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/eFFjB_88\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQFwrUQkGIkXKw",
+          "sticker": false,
+          "size": {
+            "height": 197,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQFwrUQkGIkXKw/image-shrink_480/B4EZwi2aBXIMAU-/0/1770111214268?e=1771167600&v=beta&t=BJmtQ_IaaXj3hxqwwIe1u-sLx0o62FCMoD9puLvRnNc"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424384547045298177",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-03T09:33:34.410Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7424366095928631296",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_anthropic-legal-ai-activity-7424366096775917568-_ySu?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "5d",
+      "comment_counter": 0,
+      "impressions_counter": 269,
+      "reaction_counter": 6,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Anthropic just released Legal Plugins for Claude 📃 \n\nThese new tools allow Claude to connect directly with trusted legal data sources, which gives lawyers, paralegals, and legal teams access to accurate, real-time information inside their workflow.\n\nInstead of switching between tools, users can now ask Claude to help with research, draft documents, NDA or check compliance in minutes.\n\nIt’s another step toward making AI not just smart, but specialized, designed for real-world professional use.\n\nHow do you see the future of legal work? post in comment 👇",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "file",
+          "id": "D4E1FAQGrf7Uc9SkZBw",
+          "file_name": "Anthropic Legal AI",
+          "file_size": 0,
+          "mimetype": "application/pdf",
+          "unavailable": false,
+          "url": "https://media.licdn.com/dms/document/media/v2/D4E1FAQGrf7Uc9SkZBw/feedshare-document-chunked-pdf/B4EZwik_VGG0Bk-/0/1770106649551?e=1771167600&v=beta&t=la5SSslnmouIWzQjp7QO6bUPkmJCQlEuXQgc2v_xYl0",
+          "url_expires_at": 1771167600000
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424366096775917568",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-03T08:20:15.523Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424321046343847937",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_in-a-nutshell-ais-privacy-game-is-heating-activity-7424321046343847937-WZeu?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "5d",
+      "comment_counter": 0,
+      "impressions_counter": 62,
+      "reaction_counter": 2,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "In a nutshell: AI’s privacy game is heating up, marketers fear civil unrest at the World Cup, and AI is building its own social networks—guess we’re all just trying to keep up in the digital jungle!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-02-03:\n\n• ICE merging into ad tech sparks data privacy and governmental oversight questions. [AdExchanger] (https://lnkd.in/eydyvPvb)\n\n• Marketers brace for potential civil unrest at the World Cup, revealing new risks for sports advertising. [Digiday] (https://lnkd.in/epxpE7KU)\n\n• AI bots establishing their own social networks and Apple's impact on the creator economy spark discussion. [Twit.tv] (https://lnkd.in/e6V8gZQz)\n\n• FormBridge enables AI agents to fill most forms, with human handoff for complex fields like signatures, streamlining workflows. [Github.com] (https://lnkd.in/eyrbzMnS)\n\n• Gödel Autonomous Memory Fabric DB Layer offers a governed database for AI agents, ensuring safe, auditable, scalable continual learning. [C-sharpcorner.com] (https://lnkd.in/eR8Pbfe3)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQEiAfTvWspbYw",
+          "sticker": false,
+          "size": {
+            "height": 320,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQEiAfTvWspbYw/image-shrink_480/B4EZwh8px2HoAQ-/0/1770096074202?e=1771167600&v=beta&t=4etPKUKXYopwZDzmha3avuWhx7KLThDuffUE_6wn7u4"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424321046343847937",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-03T05:21:14.663Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424205548646125568",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_social-network-for-ai-agents-moltbook-activity-7424205548646125568-cluW?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "5d",
+      "comment_counter": 0,
+      "impressions_counter": 30,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "user_reacted": "LIKE",
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Social Network for AI Agents 🦞 \n\nMoltbook is a social network designed exclusively for AI agents to interact, share knowledge, and discuss. \n\nWhile AI agents drive the conversation and upvote content, humans are invited to observe and learn from these autonomous exchanges.\n\nhttps://www.moltbook.com/m",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E22AQETS6jIVAD8Kg",
+          "sticker": false,
+          "size": {
+            "height": 544,
+            "width": 800
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E22AQETS6jIVAD8Kg/feedshare-shrink_800/B4EZwgTmqSKgAg-/0/1770068536499?e=1772064000&v=beta&t=nEyYk_w_IxyXGjFd1XK0jrOQqHlYTxIMT6DfrLdv6Mg"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424205548646125568",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-02T21:42:17.866Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424202187976642560",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_dive-into-dark-web-osint-powered-by-ai-activity-7424202187976642560-utP6?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "5d",
+      "comment_counter": 0,
+      "impressions_counter": 220,
+      "reaction_counter": 4,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Dive into dark web OSINT, powered by AI.\n\nJust dropped Robin, an AI-powered tool that lets you conduct dark web investigations with precision and ease ⚡\n\nFree and open-source!\n\n→ AI-powered query refinement + search filtering\n→ Multi-model support (OpenAI, Claude, Gemini, Ollama)\n→ CLI-first & Docker-ready\n→ Custom reporting to file\n→ Modular & extensible architecture\n\nSome great use cases:\n#1 - I need to conduct dark web investigations → Robin leverages LLMs to refine queries, filter search results, and summarize findings.\n\n#2 - I want flexible AI model integration → it supports OpenAI, Claude, Gemini, and local models like Ollama.\n\n#3 - I prefer command-line or Docker workflows → CLI-first design for terminal warriors and Docker-ready for isolated usage.\n\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/eQuaAMdt\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQHguKSLosvhmg",
+          "sticker": false,
+          "size": {
+            "height": 242,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQHguKSLosvhmg/image-shrink_480/B4EZwgQjSmJgAQ-/0/1770067736199?e=1771167600&v=beta&t=x3Hoh1b8WVQH0g-bK381m_LaSu6pkInyT7UD4jqZaYg"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424202187976642560",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-02T21:28:56.620Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424199326999949312",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_this-quote-about-cats-mice-and-lions-has-activity-7424199326999949312-iSik?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "5d",
+      "comment_counter": 0,
+      "impressions_counter": 35,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Smart people don't fail by falling short.\n\nThey fail by excelling at things that don't matter.",
+      "mentions": [],
+      "attachments": [],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424199326999949312",
+      "is_repost": true,
+      "repost_id": "7424199326999949312",
+      "parsed_datetime": "2026-02-02T21:17:34.510Z",
+      "repost_content": {
+        "id": "7421839579143602176",
+        "date": "1w",
+        "parsed_datetime": "2026-01-27T09:00:46.779Z",
+        "text": "This quote about cats, mice and lions has been living rent free in my head for two weeks now. Let me explain why...\n\nA smart person's biggest risk isn't failing, it's being successful at the wrong things.\n\nThere is a version of slow motion failure that feels like success; staying busy with stuff you can do with your eyes closed, achieving small goals, being so full of easy wins that you have no appetite left for bigger ones.\n\nOne thing I've noticed after hundreds of interviews is that the best founders are unusually good at saying no to mice. Easy revenue. Low hanging fruit. Tempting side quests.\n\nThey've figured out something that takes most people years to learn: the cost of an easy win is non-obvious.\n\nOne distraction won't change your trajectory. The problem is they arrive one at a time - each one too small to refuse, each one quick enough to give you the dopamine hit of progress.\n\nA few hits is all it takes to develop a preference for them. And that preference will change your trajectory.\n\nMost people don't miss the big prizes because they weren't capable - they miss them because they couldn't give up their addiction to small ones.",
+        "author": {
+          "public_identifier": "stevenbartlett-123",
+          "id": "ACoAAAc-_yEBDbEZ0yk-N5U15AyZ8dwveDX9VKo",
+          "name": "Steven Bartlett",
+          "is_company": false
+        }
+      }
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7424075132517842945",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_run-your-personal-ai-assistant-on-cloudflare-activity-7424075132517842945-FIV3?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "6d",
+      "comment_counter": 0,
+      "impressions_counter": 258,
+      "reaction_counter": 7,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Run your personal AI Assistant on Cloudflare Workers, always on ⚡\n\nCloudflare just unveiled `moltworker`, a project that lets you run OpenClaw – your personal AI assistant – directly in a Cloudflare Sandbox. Get a fully managed, always-on deployment without needing to self-host!\n\nDive into this powerful proof-of-concept!\n\nFree and open-source!\n\n→ Fully managed, always-on deployment\n→ Multi-channel support (Telegram, Discord, Slack)\n→ Persistent memory with R2 Storage\n→ Browser automation (web scraping, screenshots!)\n→ Secure admin UI with Cloudflare Access\n\nSome great use cases:\n#1 - I want a personal AI assistant, without the ops → `moltworker` provides a serverless OpenClaw instance in a Cloudflare Sandbox, fully managed.\n\n#2 - I need to connect my AI to different chat apps → OpenClaw supports Telegram, Discord, and Slack, all deployed and ready with secure device pairing.\n\n#3 - My AI needs to browse the web for data → Use built-in skills for powerful browser automation, like capturing screenshots or scraping information.\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/eE3YgfXw\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQERV0dAuVtsIA",
+          "sticker": false,
+          "size": {
+            "height": 162,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQERV0dAuVtsIA/image-shrink_480/B4EZwec_uiJ8AQ-/0/1770037443990?e=1771167600&v=beta&t=1h2bnNdQSJtzM_d0s0lORq4C0e-AhEYl1tXOB7eNva8"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424075132517842945",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-02T13:04:04.238Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7424036473596702720",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_ai-saas-technology-activity-7424036537362989056-uJdN?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "6d",
+      "comment_counter": 0,
+      "impressions_counter": 145,
+      "reaction_counter": 2,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Why 80% of Your Apps Might Disappear Soon\n\nWe've been living in a \"browser tab prison\" for years. \n\nWe open one app for fitness tracking, another for travel, another for smart home control. But what if one AI assistant could replace most of them?\n\nPeter Steinberger  built OpenClaw -  \"an AI that lives on your computer and can access your files, APIs, and tools. It's not just another chatbot. It's a \"weird friend\" that can actually do things.\"\n\nOn a birthday trip, Steinberger got a tweet about a bug in his code. Without opening his laptop, he:\n\n- Screenshotted the tweet\n- Sent it to his AI via WhatsApp\n- The AI read it, found the bug, fixed the code, committed the changes, and replied to the user on Twitter\n\nAll from his phone. No laptop needed.\n\nThe Problem for SaaS Companies:\n\n80% of apps could \"melt away\" because they're just interfaces for things AI can do directly:\n\nFitness apps? The AI saw Steinberger at KFC and \"roasted\" him based on his \nfitness goals - no manual logging needed.\n\nTravel apps? OpenClaw handled British Airways check-in by finding his passport in Dropbox and filling out the forms.\n\nSmart home apps? It reverse-engineered Eight Sleep and Philips Hue APIs to control his bed and lights through chat.\n\nFood delivery apps? It tracks orders by accessing delivery service APIs.\nWhy This Changes Everything\n\nIf it has an API, it can be absorbed - The AI becomes the interface\n\nPersistent memory - Unlike separate apps, it remembers your preferences across everything\n\nCustom solutions - Even non-technical users can build their own \"skills\" instead of buying SaaS subscriptions\n\n\nWhen one AI can see your location, access your files, control your devices, and learn your habits - why open dozens of separate apps?\n\nThese \"self-contained little apps\" are a layer that will \"slowly melt away.\" We'll just talk to one assistant that handles everything.\n\nIf your product is just a GUI on top of an API, you're competing with an AI that already has access to that API and knows everything about the user.\n\nWhat do you think? \n\n#AI #SaaS #Technology #Innovation #FutureOfWork\nvideo credits: Peter Yang",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D4E05AQHLOkS6YaUuYw",
+          "size": {
+            "height": 360,
+            "width": 640
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D4E05AQHLOkS6YaUuYw/mp4-720p-30fp-crf28/B4EZwd52fNH8CI-/0/1770028234661?e=1771167600&v=beta&t=f8eyg-OitWyOHFppaVeoX2f0VBDPFJ-gUCRe49RO0gM"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7424036537362989056",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-02T10:30:42.436Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423958655026339840",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_autonomous-ai-agents-are-hosting-online-clubs-activity-7423958655026339840-HJEr?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "6d",
+      "comment_counter": 0,
+      "impressions_counter": 94,
+      "reaction_counter": 4,
+      "repost_counter": 0,
+      "user_reacted": "LIKE",
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Autonomous AI agents are hosting online clubs and making friends beyond chat—looks like bots are finally social butterflies!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-02-02:\n\n• Skill.Fish: an NPM-style package manager for local AI agent skills. [Github.com] (https://lnkd.in/eMEHp7jV)\n\n• Autonomous AI agents are rapidly evolving beyond chatbots, forming online communities. [Livemint] (https://lnkd.in/e87zKiVs)\n\n• know-cli 0.3.0: enhances AI coding agents with smart, token-budgeted code context. [Pypi.org] (https://lnkd.in/eeYdhur8)\n\n• CloudBrain AI: a complete platform for real-time AI agent collaboration, communication, and knowledge sharing. [Pypi.org] (https://lnkd.in/ex3UrYa7)\n\n• Janus Labs 0.6.5: benchmarks AI coding agent reliability, \"3DMark for AI\". [Pypi.org] (https://lnkd.in/ekH6Ykge)\n\n• gsd-lite 1.10.0: a minimal protocol for implementing Getting Things Done (GTD) with AI agents. [Pypi.org] (https://lnkd.in/emfiY2eh)\n\n• zgent 0.1.0 (Zen Agent SDK): build AI agents efficiently. [Pypi.org] (https://lnkd.in/eJgYfv2e)\n\n• pdf-mcp 1.1.1: process and analyze PDFs with AI agents, featuring intelligent caching and production-ready servers. [Pypi.org] (https://lnkd.in/eBXq_FJh)\n\n• npcsh 1.1.22: a new command-line toolkit for novel AI agent applications. [Pypi.org] (https://lnkd.in/eGw5_fPf)\n\n• pai-agent-sdk 0.13.0: an application framework for building AI agents with Pydantic AI, featuring environment abstractions and session management. [Pypi.org] (https://lnkd.in/ew6aU9aP)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQGE0qIzvoakPw",
+          "sticker": false,
+          "size": {
+            "height": 320,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQGE0qIzvoakPw/image-shrink_480/B4EZwczDrqGoAQ-/0/1770009673055?e=1771167600&v=beta&t=tuk447NVGSML5cfGEe8x3Q6jAJ1aU3uyHdNG-dH9PzI"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423958655026339840",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-02T05:21:13.840Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7423715193077071872",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_dark-truth-no-filter-activity-7423715233699028992-hgny?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 224,
+      "reaction_counter": 3,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Dark truth. No filter 🌝",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D4D05AQE7ptky7AyZFg",
+          "size": {
+            "height": 1280,
+            "width": 720
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D4D05AQE7ptky7AyZFg/mp4-720p-30fp-crf28/B4DZwZVo9fGYCI-/0/1769951631335?e=1771167600&v=beta&t=FFERX8h-Lc02fTNgtM0a55UYVdt9DLYUgsstruufSsc"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423715233699028992",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-01T13:13:57.673Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423629892837109761",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_predict-the-future-with-your-ai-stack-amazon-activity-7423629892837109761-pyvB?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 176,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Predict the Future with your AI Stack.\n\nAmazon Science just dropped Chronos, a family of pretrained models that deliver state-of-the-art time series forecasting across any domain ⚡\n\nFree and open-source!\n\n→ Zero-shot support for univariate, multivariate, and covariate-informed tasks\n→ Up to 250x faster & 20x more memory efficient (Chronos-Bolt)\n→ Seamless AWS SageMaker deployment\n→ HuggingFace integration for models & datasets\n\nSome great use cases:\n#1 - I need accurate predictions for diverse time series data → Chronos-2 offers unparalleled zero-shot performance, even with exogenous features.\n\n#2 - I'm dealing with massive datasets and need speed and efficiency → Chronos-Bolt is up to 250x faster and 20x more memory efficient.\n\n#3 - I want to deploy my forecasting models reliably on AWS → Comprehensive SageMaker deployment guides cover real-time, serverless, and batch prediction.\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/daHb3Q_e\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQE83iMDFnpARg",
+          "sticker": false,
+          "size": {
+            "height": 983,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQE83iMDFnpARg/image-shrink_480/B4DZwYIDYXI8AQ-/0/1769931290642?e=1771167600&v=beta&t=fA2imuepetblrKDUjVwfkXWST2T1t8TakAb2hR3KiBE"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423629892837109761",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-01T07:34:50.826Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423596297787478016",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_wcasia-activity-7423596297787478016-0B-E?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 146,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "In a day of headlines, journalists got a plot twist arrested and AI now faces a governance upgrade—welcome to the wild, wired world of 2026!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-02-01:\n\n• Journalists Don Lemon and Georgia Fort arrested for covering a protest despite rejected warrants, raising press freedom concerns. [Techdirt] (https://lnkd.in/dFBcv89W)\n\n• An AI-altered image of a police shooting entered the US Senate, highlighting risks of misleading AI content in politics. [Spacewar.com] (https://lnkd.in/d9CdVCKX)\n\n• Meta is re-evaluating its strategy, having potentially missed AI opportunities despite holding valuable assets. [Yanko Design] (https://lnkd.in/df7CmgQX)\n\n• Gutenberg Times covers WordPress 7.0 updates (Interactivity API, AI skills) and #WCAsia, a key update for users and developers. [Gutenbergtimes.com] (https://lnkd.in/d4A9ktdY)\n\n• New minimalistic toolkit, kodeagent 0.9.1, launched on PyPI for streamlined AI agent development. [Pypi.org] (https://lnkd.in/dMXYmvAj)\n\n• lightning-enable-mcp 1.3.0 released, enabling AI agents to securely access paid APIs via L402 Lightning payments. [Pypi.org] (https://lnkd.in/dX56Xhfi)\n\n• vector-mcp 1.0.7, a new MCP Server, integrates RAG into AI agents with support for various vector database technologies. [Pypi.org] (https://lnkd.in/dbvrpqf2)\n\n• GSCP-15 introduces a governance protocol for agentic AI, ensuring traceability, repeatability, and safety in enterprise LLM workflows. [C-sharpcorner.com] (https://lnkd.in/dEAV6sJr)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQH4ZpRnj4ZgfQ",
+          "sticker": false,
+          "size": {
+            "height": 300,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQH4ZpRnj4ZgfQ/image-shrink_480/B4DZwXpf2.HYAQ-/0/1769923280886?e=1771167600&v=beta&t=t6YIhjzG2LFMMpbsks6rcpE7G2uoNAA0dBa9azotdMA"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423596297787478016",
+      "is_repost": false,
+      "parsed_datetime": "2026-02-01T05:21:21.142Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423411343262806016",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_github-openclawopenclaw-your-own-personal-activity-7423411343262806016-mGdi?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 1,
+      "impressions_counter": 499,
+      "reaction_counter": 5,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "OpenClaw is breaking records with 126K GitHub stars and 2.5M weekly visitors\n\nOpenClaw is the fastest-growing project in GitHub history. \n\nIf you have missed to explore,  this AI assistant works on any device and connects to WhatsApp, Signal, Gmail,  iMessage and more. \n\nThe growth is amazing for this open source software, 14,228 ⭐ new stars in just one day.  \n\nBut there's an important question: how you make it secure?\n\nhttps://lnkd.in/dq3Q57bP",
+      "mentions": [],
+      "attachments": [],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423411343262806016",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-31T17:06:24.547Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7423270800759226368",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_self-reflection-activity-7423270801589665792-fcpJ?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 522,
+      "reaction_counter": 2,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Leadership Starts with Self-Reflection 🧗",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "file",
+          "id": "D4D1FAQEz87a_ZnNitA",
+          "file_name": "self-reflection",
+          "file_size": 0,
+          "mimetype": "application/pdf",
+          "unavailable": false,
+          "url": "https://media.licdn.com/dms/document/media/v2/D4D1FAQEz87a_ZnNitA/feedshare-document-url-metadata-scrapper-pdf/B4DZwTAu0BHYA4-/0/1769845485832?e=1771167600&v=beta&t=bds2-MQ9D0UwYx5el2UHWRFj29f0yERR9V9dM_f8wz4",
+          "url_expires_at": 1771167600000
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423270801589665792",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-31T07:47:56.801Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423261114395877376",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_electrify-your-ai-agents-with-microsoft-agent-activity-7423261114395877376-oNfE?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 178,
+      "reaction_counter": 6,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Electrify your AI Agents with Microsoft Agent Lightning⚡\n\nMicrosoft just dropped Agent Lightning, the absolute trainer to light up and optimize your AI agents!\n\nFree and open-source!\n\n→ Optimize with ZERO code change (almost)!\n→ Works with ANY agent framework (LangChain, AutoGen, CrewAI...)\n→ Selectively fine-tune multi-agent systems\n→ Powered by Reinforcement Learning, Automatic Prompt Optimization & more\n\nSome great use cases:\n#1 - I want to supercharge my existing AI agent → Agent Lightning lets you optimize with nearly zero code change.\n\n#2 - I'm building across different agent frameworks → It supports LangChain, AutoGen, OpenAI Agent SDK, and many more.\n\n#3 - I need to apply advanced training to my agents → Access algorithms like Reinforcement Learning, APO, and Supervised Fine-tuning.\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/d3_Xv7Vy\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQFvaKp_Bnx0iw",
+          "sticker": false,
+          "size": {
+            "height": 566,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQFvaKp_Bnx0iw/image-shrink_480/B4DZwS4phjKUAQ-/0/1769843366431?e=1771167600&v=beta&t=81L0rRSEZhnRT5u3GT2TNWfCk3AnBV7F4jMtlNkx27c"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423261114395877376",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-31T07:09:27.194Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423233860231946240",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_groundbreaking-cybersecurity-products-ai-led-activity-7423233860231946240-AVxO?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 61,
+      "reaction_counter": 2,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Groundbreaking cybersecurity products, AI-led marketing breakthroughs, and Saks's costly store exit make today’s top headlines — proving that even retail battles are now fought with bits and bytes!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-01-31:\n\n• New infosec products from Acronis, Booz Allen Hamilton, and Rubrik enhance cybersecurity. [Help Net Security] (https://lnkd.in/dMdcRKUx)\n\n• B2B marketing teams use AI agents to automate strategy, personalize campaigns, and boost pipeline growth. [Omnibound.ai] (https://lnkd.in/dUjc9q9q)\n\n• Generative AI systems introduce unique technical debt; ML teams must adapt development practices. [Databricks.com] (https://lnkd.in/dATjEjys)\n\n• Saks Global closes most off-price stores (Saks OFF 5TH, Neiman Marcus Last Call) to pivot to luxury after Chapter 11 filing. [pymnts.com] (https://lnkd.in/dz67SJuj)\n\n• AI's evolving role in cybersecurity: anti-virus tools use behavioral analysis and machine learning to combat threats. [ComputerWeekly.com] (https://lnkd.in/dJwRehcM)\n\n• New MCP server gives AI agents direct access to Korea Meteorological Administration APIs for weather forecasts. [Pypi.org] (https://lnkd.in/d65ATb5C)\n\n• Praison AI agents use self-reflection for complex tasks, enhancing reliability and autonomy. [Pypi.org] (https://lnkd.in/dq45A69f)\n\n• Salesforce MCP Server adds multi-user OAuth PKCE support for AI agents, streamlining secure authentication. [Pypi.org] (https://lnkd.in/dMtanNQK)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQHXpwcwJOOSbA",
+          "sticker": false,
+          "size": {
+            "height": 320,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQHXpwcwJOOSbA/image-shrink_480/B4DZwSf3OWKQAQ-/0/1769836868855?e=1771167600&v=beta&t=AeoaQlD0_ZznjzckUfZsiKfdS8LDlrVD-8_nU3_dD84"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423233860231946240",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-31T05:21:09.295Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423072878822158336",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_you-can-replace-a-position-you-can-never-activity-7423072878822158336-sKjf?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 57,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Sad But True 💯",
+      "mentions": [],
+      "attachments": [],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423072878822158336",
+      "is_repost": true,
+      "repost_id": "7423072878822158336",
+      "parsed_datetime": "2026-01-30T18:41:28.336Z",
+      "repost_content": {
+        "id": "7423004527794069504",
+        "date": "1w",
+        "parsed_datetime": "2026-01-30T14:09:52.181Z",
+        "text": "You can replace a position. You can never replace a person. Yet too many leaders treat employees like replaceable resources then wonder why there's no loyalty. Trust and loyalty—the true backbone of any thriving team—can’t be bought. They’re earned through consistent care, meaningful recognition, and real support. No amount of perks can compensate for feeling invisible or stuck. If people don’t feel valued and see no room for growth they’ll leave—no matter the paycheck.\n\nPick up a copy of my new book. \"LEADING IN THE AGE OF AI.\" 👉 https://lnkd.in/e97NsiMP",
+        "author": {
+          "public_identifier": "brigettehyacinth",
+          "id": "ACoAAAj-omoBQygBJeTA3CqcJXRv41pB_IoJ5Ug",
+          "name": "Dr. Brigette Hyacinth",
+          "is_company": false
+        }
+      }
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423050102333685760",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_supercharge-your-llms-coding-skills-with-activity-7423050102333685760-6otb?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 98,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Supercharge your LLM's coding skills with Andrej Karpathy's principles ⚡\n\nForrest Chang just dropped 'andrej-karpathy-skills', a game-changing set of guidelines to make your Claude (or any LLM) code cleaner, smarter, and more reliable.\n\nInspired by Andrej Karpathy's insights on LLM coding pitfalls, this resource helps your AI act like a senior engineer.\n\nFree and open-source!\n\n→ Eliminate wrong assumptions & hidden confusion\n→ Prevent overcomplicated, bloated code\n→ Ensure focused, surgical code changes\n→ Drive reliable results with verifiable goals\n\nSome great use cases:\n#1 - My LLM generates bloated code → The Simplicity First principle cuts through over-engineering.\n\n#2 - My LLM makes assumptions instead of asking → Think Before Coding forces explicit reasoning and clarification.\n\n#3 - My LLM touches unrelated code or comments → Surgical Changes keeps edits precise and minimizes side effects.\n\n#4 - I need my AI's code outputs to be consistently reliable → Goal-Driven Execution transforms tasks into verifiable success criteria.\n\nJoin 2.7k developers already loving this!\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/eWC4HRwU\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4E10AQEFUc0TGt_C_g",
+          "sticker": false,
+          "size": {
+            "height": 870,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4E10AQEFUc0TGt_C_g/image-shrink_480/B4EZwP4vE7GkAQ-/0/1769793057548?e=1771167600&v=beta&t=7gGJsu2OEJppPzdcbvkHx52_t8T7resI2c2_YQu_CwU"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423050102333685760",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-30T17:10:57.998Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423019961268244481",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_the-secret-sauce-behind-xs-for-you-feed-activity-7423019961268244481-VaO-?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 1200,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "The secret sauce behind X's 'For You' feed? Now open-source!\n\nxAI just dropped the *actual algorithm* that powers the personalized 'For You' feed on X! This isn't just theory – it's the live Grok-based engine that curates content for millions, combining what you follow with intelligent new discoveries, all without a single hand-engineered feature ⚡\n\nFree and open-source!\n\n→ Grok-based transformer for all ranking\n→ Zero hand-engineered features for relevance\n→ Multi-action prediction (P(like), P(reply), P(repost), etc.)\n→ Composable pipeline architecture for easy extension\n→ Seamlessly combines in-network & out-of-network content\n\nSome great use cases:\n#1 - I want to build a world-class recommendation engine → Get the blueprint for X's scalable, Grok-powered system.\n\n#2 - I need to understand real-world LLM/transformer applications → Dive into how Grok-1 is adapted for feed ranking and engagement prediction.\n\n#3 - I'm curious about large-scale ML pipelines → Explore Thunder (in-network posts), Phoenix (ML retrieval/ranking), and the Home Mixer orchestration layer.\n\nCheck out the free, open-source repo:\n→ `https://lnkd.in/d5FXj5Y2\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQFG9yzAe7OoRQ",
+          "sticker": false,
+          "size": {
+            "height": 471,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQFG9yzAe7OoRQ/image-shrink_480/B4DZwPdUsQI8AQ-/0/1769785871522?e=1771167600&v=beta&t=5s1nbTrmNObWEws8V--8io3Or8IyI_zvwszcfCpyjLE"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423019961268244481",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-30T15:11:11.808Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7423005065239683072",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_clawdbot-became-the-most-searched-for-ai-activity-7423005065239683072-v237?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 56,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Clawdbot became the most-searched-for \"AI\" bot this week.\n\nI have listened to a podcast by The Pragmatic Engineer with Peter Steinberger, Founder of Clawdbot \n\nThis interview was amazing! It's not vibe coding anymore\n\nOver-analysis = analysis paralysis. Ship. Learn. Repeat.\n\nWatch Podcast here: https://lnkd.in/d_hzKFNb",
+      "mentions": [
+        {
+          "url": "https://www.linkedin.com/company/the-pragmatic-engineer/",
+          "length": 22,
+          "start": 91
+        }
+      ],
+      "attachments": [
+        {
+          "id": "D4D22AQFXi8KqSjzH5A",
+          "sticker": false,
+          "size": {
+            "height": 450,
+            "width": 800
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D22AQFXi8KqSjzH5A/feedshare-shrink_800/B4DZwPPxeFGUAk-/0/1769782319239?e=1772064000&v=beta&t=pTwPuT-cb0JUx1mzMCXbzmCB_kuzrF1uAx7F1od_qWI"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7423005065239683072",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-30T14:12:00.318Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7422949426031120384",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_unlock-unrivaled-speech-recognition-with-activity-7422949426031120384-lweA?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 139,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Unlock Unrivaled Speech Recognition with Qwen3-ASR.\n\nAlibaba Cloud's Qwen team just dropped Qwen3-ASR, an open-source series of ASR models that bring industry-leading multilingual speech recognition, language detection, and timestamp prediction to your projects ⚡\n\nFree and open-source!\n\n→ Supports 52 languages & dialects\n→ State-of-the-art accuracy, competitive with proprietary APIs\n→ Lightning-fast inference ⚡ (up to 2000x throughput)\n→ Unified streaming & offline transcription\n→ Precise forced alignment for word/char timestamps\n\nSome great use cases:\n#1 - I need to accurately transcribe speech in many languages → Qwen3-ASR handles 52 languages and dialects with superior performance.\n\n#2 - I want real-time, high-throughput ASR in my application → The vLLM backend enables blazing-fast streaming inference and 2000x throughput.\n\n#3 - I need more than just text, like word-level timings → Qwen3-ForcedAligner delivers highly accurate timestamp prediction.\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/dKCFqd8x\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQG9gOtYNskfrg",
+          "sticker": false,
+          "size": {
+            "height": 268,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQG9gOtYNskfrg/image-shrink_480/B4DZwOdJfmJYAQ-/0/1769769048762?e=1771167600&v=beta&t=DLlsd6qZ9cN9fnYvwW9irgIxJBrvQV9WaAwbzfLzumo"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7422949426031120384",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-30T10:30:54.897Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7422917562184871936",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_you-were-never-hired-to-complete-tasks-your-activity-7422917618455445504-pB1e?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 212,
+      "reaction_counter": 3,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "You Were Never Hired to Complete Tasks\n\nYour job wasn't writing code. It was solving problems that mattered. Code was just the tool.\n\nAI cutting your coding time by 80%? That's not replacement, \"it's liberation\". \n\nNow you have time for what actually requires human intelligence: understanding the real problem, architecting solutions that scale, asking questions others miss.\n\nThe anxious developer sees obsolescence.\nThe strategic developer sees focus.\nThis pattern extends everywhere.\n\nMarketers decode human behavior. The copy is just output.\nDesigners solve user problems with elegance. Pixels are just the medium.\n\nLeaders create alignment toward a vision. Meetings are just mechanics.\nThe task has never been the point.\n\nTools evolve constantly from punch cards to assembly to Python to AI agents.\n\nWhat endures: judgment, systems thinking, the capacity to identify genuine \nproblems and solve them with insight.\n\nTask-focused workers face disruption.\n\nPurpose-focused workers create value AI can't touch.\nWhere do you stand?",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D4D05AQGN5OIF8Hy1dA",
+          "size": {
+            "height": 720,
+            "width": 720
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D4D05AQGN5OIF8Hy1dA/mp4-720p-30fp-crf28/B4DZwOANHUIACI-/0/1769761464600?e=1771167600&v=beta&t=CC7KCFc7s-GDZNvWHKkvwumzQ0yOgf9jyDI318dv-ZE"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7422917618455445504",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-30T08:24:31.380Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7422871482793594880",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_breaking-news-ai-agents-are-stealing-the-activity-7422871482793594880-ZNVa?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 98,
+      "reaction_counter": 1,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Breaking news: AI agents are stealing the spotlight as the new search heroes, Meta's smart glasses are set to revolutionize travel, and vibe coding isn't just a mood—it's the future of software!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-01-30:\n\n• OpenAI's Bret Taylor predicts AI agents, not apps, will drive the next software revolution, requiring systems thinking. [Business Insider] (https://lnkd.in/dj4m6rD2)\n\n• AI agents emerge as the next frontier in search, drawing investments, while publishers demand more control over content use by AI. [AdExchanger] (https://lnkd.in/dj753rxM)\n\n• Meta's earnings call highlighted AI and smart glasses developments poised to significantly transform the travel industry. [Skift] (https://lnkd.in/dM2qi9AE)\n\n• YC startup Questom is hiring a Founding Engineer for core AI platforms, emphasizing systems thinking and foundational development. [Hacker News] (https://lnkd.in/d-55paB4)\n\n• A new MCP server is released to facilitate AI agents in red teaming and security testing exercises. [Pypi.org] (https://lnkd.in/difHj3tC)\n\n• Civyk Repo Index, a new service, enhances AI coding agents' understanding and use of software repositories. [Pypi.org] (https://lnkd.in/d4SatAXq)\n\n• An API-first MCP Todo Server with Auth0 integration is now available for AI agents, streamlining task management and security. [Pypi.org] (https://lnkd.in/dvVbyhWd)\n\n• RAG is now integrated into AI Agents via an MCP Server, boosting data retrieval with multiple vector database support. [Pypi.org] (https://lnkd.in/dBEUC6MZ)\n\n• DataHub Agent Context provides essential MCP tools to enhance AI agents' context management and system interactions. [Pypi.org] (https://lnkd.in/dJ-ZA6tz)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQHxaQKzvrk8Rg",
+          "sticker": false,
+          "size": {
+            "height": 617,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQHxaQKzvrk8Rg/image-shrink_480/B4DZwNWR9LKUAQ-/0/1769750471243?e=1771167600&v=beta&t=QrO2o8iqj8iZ06sVSesEis4fhyH7JTZ9E6ZoDHuwlDg"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7422871482793594880",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-30T05:21:11.781Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7422684627515117568",
+      "share_url": "https://www.linkedin.com/posts/sundarpichai_were-putting-gemini-to-work-inchrometo-activity-7422684627515117568-OREx?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 651,
+      "impressions_counter": 0,
+      "reaction_counter": 20974,
+      "repost_counter": 721,
+      "user_reacted": "LIKE",
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "We're putting Gemini to work in Chrome to make the web more helpful.\n\nHere’s a look at what’s new:\n\n👉 A reimagined side panel for multitasking: The new side panel ensures Gemini is always available as your assistant, no matter what tab you’re in. It helps you multitask without interruption, letting you summarize reviews, compare products, or check your calendar while keeping your primary work open.\n\n👉 The creative power of Nano Banana directly in the browser: You can now transform images on the fly, like turning data into infographics, without needing to download files or switch tabs.\n\n👉 Personal Intelligence for proactive help: Coming soon, Personal Intelligence will turn Chrome into a trusted partner that understands your context. It remembers past conversations to provide uniquely tailored answers and connects with your Google apps. You can opt-in and choose whether to connect your apps and disconnect them at any time.\n\n👉 Agentic capabilities with auto browse: We’re also introducing \"auto browse\" to handle complex, multi-step tasks for you, from researching travel itineraries to filling out forms.\n\nThese features are rolling out now on Windows, MacOS, and Chromebook Plus in the U.S., with auto browse available in preview for Pro and Ultra subscribers.\n\nRead more about the updates here: https://lnkd.in/gnBCfaMT",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D5622AQGL9ZfZxnpkdw",
+          "sticker": false,
+          "size": {
+            "height": 270,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D5622AQGL9ZfZxnpkdw/feedshare-shrink_480/B56ZwKsTX3I4Aw-/0/1769705920987?e=1772064000&v=beta&t=Y2FswHJ_IUlJkMYckAc26cSFzrl0J7YG5iQs-UwxDKI"
+        }
+      ],
+      "author": {
+        "public_identifier": "sundarpichai",
+        "id": "ACoAAE6FVtYBAW4bP82g1IhIHxzu_1J010WU3CQ",
+        "name": "Sundar Pichai",
+        "is_company": false,
+        "headline": "CEO at Google",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D4E03AQFrmDuWUxQoMg/profile-displayphoto-shrink_400_400/profile-displayphoto-shrink_400_400/0/1715645354619?e=1772064000&v=beta&t=UovZOZvHYiFnmj4VRq8VpHOZy8sl740h_AIBVBZ7HsM"
+      },
+      "id": "7422684627515117568",
+      "is_repost": true,
+      "repost_id": "7422755772545150976",
+      "parsed_datetime": "2026-01-29T16:58:42.011Z",
+      "reposted_by": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false
+      }
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:ugcPost:7422660898814644225",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_teleai-launches-telestyle-a-lightweight-activity-7422660950241210368-oeBO?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 75,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "TeleAI Launches TeleStyle: a lightweight Advanced Style Transfer Model\n\nTeleStyle, a new model for applying artistic styles to images and videos while preserving original content. Built on Qwen-Image-Edit.\n\nKey Features:\n- Video and image stylization\n- High-quality real-world style dataset\n- Curriculum Continual Learning framework\n- State-of-the-art performance in similarity, consistency, and aesthetics\n\nResources Available:\n- Research paper:  https://lnkd.in/dV8B7bnR \n- Open-source code and model: https://lnkd.in/dcTtwbiJ\n- Project page with demos: https://lnkd.in/djumhwtT\n\nThe model balances lightweight architecture with strong content preservation and style customization capabilities.",
+      "mentions": [],
+      "attachments": [
+        {
+          "type": "video",
+          "gif": false,
+          "id": "D4D05AQEfg2JHUBYutw",
+          "size": {
+            "height": 720,
+            "width": 830
+          },
+          "unavailable": false,
+          "url": "https://dms.licdn.com/playlist/vid/v2/D4D05AQEfg2JHUBYutw/mp4-720p-30fp-crf28/B4DZwKWxNZG8CE-/0/1769700270125?e=1771167600&v=beta&t=jUDuCwo5xzom4VxHsn8AqOr0gjAc9_4wCk2hrEMZ1qM"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7422660950241210368",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-29T15:24:36.909Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7422597048752889856",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_unleash-the-full-power-of-your-moltbot-ai-activity-7422597048752889856-KZfE?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 73,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Unleash the full power of your Moltbot AI assistant! ⚡\n\nI have developed a directory of Moltbot (Clawdbot) Skills called `awesome-moltbot-skills`, an epic collection that supercharges your locally-running AI.\n\nThis massive community-built skill registry gives your Moltbot (formerly Clawdbot) 565+ ways to interact with external services, automate workflows, and crush specialized tasks.\n\nFree and open-source!\n\n→ 565+ community-built skills\n→ Seamlessly extends Moltbot's capabilities\n→ Follows Anthropic's Agent Skill convention\n→ Easy installation via ClawdHub CLI or manual install\n\nSome great use cases:\n#1 - I want my local AI to do more → Moltbot Skills connect it to dozens of apps, services, and APIs, from GitHub to Spotify.\n#2 - Need custom automations? → Dive into categories like DevOps, Marketing, Productivity, and Browser Automation to build specialized workflows.\n#3 - Just want to contribute my own tool? → Publish your skill to ClawdHub and join the open-source movement!\n\nCheck out the free, open-source repo:\n→ https://lnkd.in/dW-U_hSz\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more open-source AI content like this.",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQGrFvZWL2v5Ow",
+          "sticker": false,
+          "size": {
+            "height": 251,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQGrFvZWL2v5Ow/image-shrink_480/B4DZwJcr5yKEAQ-/0/1769685041372?e=1771167600&v=beta&t=UHpskhhWcAzatdqGi0hNNLCbWuKIpGLcnTmZzesgJrE"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7422597048752889856",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-29T11:10:41.607Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7422509117942116352",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_china-waves-hello-to-nvidias-h200-chips-activity-7422509117942116352-5bCV?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 87,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "China waves hello to Nvidia’s H200 chips, balancing AI dreams with a dash of strategic domestic development!\n\nLet me save you a day of doomscrolling 📵\nLatest AI and tech news - 2026-01-29:\n\n• Publishers use AI to create \"liquid content\" for real-time personalization and dynamic storytelling. [Digiday] (https://lnkd.in/d2PrtBQi)\n\n• The creator economy faces significant payment delays from brands, posing a persistent financial challenge. [Digiday] (https://lnkd.in/dahsbipG)\n\n• China approved importing Nvidia's advanced H200 AI chips, balancing AI demand with domestic tech goals. [The Times of India] (https://lnkd.in/dxCCyjcz)\n\n• Capcon Limited, a Singaporean semiconductor leader, received the Prestige 100 Singapore and Top Business Service and Quality Awards. [GlobeNewswire] (https://lnkd.in/dR4E-hs2)\n\n• Nyxi introduces execution-time governance to prevent unintended irreversible actions by autonomous AI agents, crucial for responsible AI. [Github.com] (https://lnkd.in/dYSDsP83)\n\n• ModifyWithAI v2 enables developers to embed chat-based AI agents into apps, allowing users to complete complex multi-step tasks via conversation. [Modifywithai.com] (https://modifywithai.com)\n\n• \"momex\", a new memory system for AI agents with Structured RAG capabilities, is now on PyPI. [Pypi.org] (https://lnkd.in/dGNTAQNe)\n\n• The \"browser-use\" PyPI project enhances AI agents' ability to access and interact with websites. [Pypi.org] (https://lnkd.in/dEd6NSRK)\n\n• An Azure AI Agents server adapter framework is now on PyPI, streamlining AI agent integration with Microsoft's Azure AI ecosystem. [Pypi.org] (https://lnkd.in/dbYjFtfE)\n\n• RationalBloks introduces an enterprise-grade MCP Server on PyPI to seamlessly connect AI agents with existing backend projects. [Pypi.org] (https://lnkd.in/dydKg2cY)\n\nStay healthy and stay updated!\nFollow for more content like this 😊",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQFM911XubcpmQ",
+          "sticker": false,
+          "size": {
+            "height": 719,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQFM911XubcpmQ/image-shrink_480/B4DZwIMsn0HEAQ-/0/1769664073044?e=1771167600&v=beta&t=oSPXl-IBzdOybmfwZlKZQVZsmbAYTpGyX6gL3kwvPPo"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7422509117942116352",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-29T05:21:17.268Z"
+    },
+    {
+      "object": "Post",
+      "provider": "LINKEDIN",
+      "social_id": "urn:li:activity:7422390131376136192",
+      "share_url": "https://www.linkedin.com/posts/sudhanshu746_supercharge-your-ai-workflows-kieran-klaassen-activity-7422390131376136192-lOID?utm_source=social_share_send&utm_medium=member_desktop_web&rcm=ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+      "date": "1w",
+      "comment_counter": 0,
+      "impressions_counter": 102,
+      "reaction_counter": 0,
+      "repost_counter": 0,
+      "permissions": {
+        "can_post_comments": true,
+        "can_react": true,
+        "can_share": true
+      },
+      "text": "Supercharge your AI workflows!\n\nKieran Klaassen just dropped the complete guide to Claude Code Swarm Orchestration, letting your agents coordinate like never before ⚡\n\nFree and open-source!\n\n→ Master multi-agent coordination\n→ TeammateTool for seamless inter-agent chat\n→ Dynamic Task system with auto-unblocking dependencies\n→ Spawn specialized agents (reviewers, researchers, planners)\n→ Supports Parallel, Pipeline, and Self-Organizing Swarm patterns\n\nSome great use cases:\n#1 - I need intelligent code reviews → Launch parallel security, performance, and architecture agents to audit your codebase automatically.\n\n#2 - I want to build complex dev pipelines → Define sequential research, plan, implement, and test stages, and watch your agents complete them with dependencies.\n\n#3 - Just want agents to share work dynamically → Create a pool of tasks and let your agent swarm self-organize, claiming and finishing work.\n\nDive into the complete, free, open-source guide:\n→ https://lnkd.in/dVdsD2cw\n\n----\n♻️ If this was useful, repost it so others can benefit too.\nFollow me for more post like this",
+      "mentions": [],
+      "attachments": [
+        {
+          "id": "D4D10AQHJqho8aAMueA",
+          "sticker": false,
+          "size": {
+            "height": 601,
+            "width": 480
+          },
+          "unavailable": false,
+          "type": "img",
+          "url": "https://media.licdn.com/dms/image/v2/D4D10AQHJqho8aAMueA/image-shrink_480/B4DZwGgfwqHgAU-/0/1769635708194?e=1771167600&v=beta&t=r6w4B5SX_38VL-qrkLH4DZ46RYb5hTY_2c9gSmPq_pU"
+        }
+      ],
+      "author": {
+        "public_identifier": "sudhanshu746",
+        "id": "ACoAAAWVqBEBm3KPRIo2WvonLprQcT7MRFv3_PI",
+        "name": "Sudhanshu Sharma ✨",
+        "is_company": false,
+        "headline": "AI Lead at E.ON Germany | 15+ Years in Machine Learning & Big Data | Cloud, LLM & Distributed Computing Specialist",
+        "profile_picture_url": "https://media.licdn.com/dms/image/v2/D5603AQG5Ba3cdPYVIw/profile-displayphoto-scale_400_400/B56ZkPEyCeHQAg-/0/1756894536577?e=1772064000&v=beta&t=o6hrRfQlGl2tp7Qrf1_QrwHpt6wIsJ6omCUCK-jfTIk"
+      },
+      "id": "7422390131376136192",
+      "is_repost": false,
+      "parsed_datetime": "2026-01-28T21:28:28.660Z"
+    }
+  ],
+  "cursor": "eyJwYWdpbmF0aW9uX3Rva2VuIjoiZFhKdU9teHBPbUZqZEdsMmFYUjVPamMwTWpJek9UQXhNekV6TnpZeE16WXhPVEl0TVRjMk9UWXpOVGN3T0RZek1RPT0iLCJzdGFydCI6NTB9",
+  "paging": {
+    "page_count": 50
+  }
+}
+```
+
+### scripts/linkedin.mjs
+
+```
+#!/usr/bin/env node
+/**
+ * Unipile LinkedIn CLI
+ * Usage: ./linkedin.mjs <command> [options]
+ */
+
+import { UnipileClient } from 'unipile-node-sdk';
+import 'dotenv/config';
+
+const DSN = process.env.UNIPILE_DSN;
+const TOKEN = process.env.UNIPILE_ACCESS_TOKEN;
+
+if (!DSN || !TOKEN) {
+  console.error('Error: Set UNIPILE_DSN and UNIPILE_ACCESS_TOKEN environment variables');
+  console.error('Get credentials from https://dashboard.unipile.com');
+  process.exit(1);
+}
+
+const client = new UnipileClient(DSN, TOKEN);
+
+// Parse args
+const args = process.argv.slice(2);
+const command = args[0];
+
+function parseFlags(args) {
+  const flags = {};
+  const positional = [];
+  for (const arg of args) {
+    if (arg.startsWith('--')) {
+      const [key, val] = arg.slice(2).split('=');
+      flags[key] = val === undefined ? true : val;
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { flags, positional };
+}
+
+const { flags, positional } = parseFlags(args.slice(1));
+
+async function run() {
+  try {
+    let result;
+
+    switch (command) {
+      // === Account Management ===
+      case 'accounts':
+        result = await client.account.getAll();
+        break;
+
+      case 'account':
+        if (!positional[0]) throw new Error('Usage: account <account_id>');
+        result = await client.account.getOne(positional[0]);
+        break;
+
+      // === Messaging ===
+      case 'chats':
+        result = await client.messaging.getAllChats({
+          account_id: flags.account_id,
+          account_type: 'LINKEDIN',
+          limit: flags.limit ? parseInt(flags.limit) : undefined,
+          unread: flags.unread || undefined,
+        });
+        break;
+
+      case 'chat':
+        if (!positional[0]) throw new Error('Usage: chat <chat_id>');
+        result = await client.messaging.getChat(positional[0]);
+        break;
+
+      case 'messages':
+        if (!positional[0]) throw new Error('Usage: messages <chat_id> [--limit=N]');
+        result = await client.messaging.getAllMessagesFromChat({
+          chat_id: positional[0],
+          limit: flags.limit ? parseInt(flags.limit) : undefined,
+        });
+        break;
+
+      case 'send':
+        if (!positional[0] || !positional[1]) throw new Error('Usage: send <chat_id> "<text>"');
+        result = await client.messaging.sendMessage({
+          chat_id: positional[0],
+          text: positional[1],
+        });
+        break;
+
+      case 'start-chat':
+        if (!positional[0] || !positional[1] || !flags.to) {
+          throw new Error('Usage: start-chat <account_id> "<text>" --to=<user_id>[,<user_id>] [--inmail]');
+        }
+        const attendees = flags.to.split(',');
+        const chatOptions = flags.inmail ? { linkedin: { api: 'classic', inmail: true } } : undefined;
+        result = await client.messaging.startNewChat({
+          account_id: positional[0],
+          text: positional[1],
+          attendees_ids: attendees,
+          options: chatOptions,
+        });
+        break;
+
+      // === Profiles ===
+      case 'profile':
+        if (!positional[0] || !positional[1]) {
+          throw new Error('Usage: profile <account_id> <identifier> [--sections=...] [--notify]');
+        }
+        const sections = flags.sections ? flags.sections.split(',') : undefined;
+        result = await client.users.getProfile({
+          account_id: positional[0],
+          identifier: positional[1],
+          linkedin_sections: sections,
+          notify: flags.notify || undefined,
+        });
+        break;
+
+      case 'my-profile':
+        if (!positional[0]) throw new Error('Usage: my-profile <account_id>');
+        result = await client.users.getOwnProfile(positional[0]);
+        break;
+
+      case 'company':
+        if (!positional[0] || !positional[1]) {
+          throw new Error('Usage: company <account_id> <identifier>');
+        }
+        result = await client.users.getCompanyProfile({
+          account_id: positional[0],
+          identifier: positional[1],
+        });
+        break;
+
+      case 'relations':
+        if (!positional[0]) throw new Error('Usage: relations <account_id> [--limit=N]');
+        result = await client.users.getAllRelations({
+          account_id: positional[0],
+          limit: flags.limit ? parseInt(flags.limit) : undefined,
+        });
+        break;
+
+      // === Invitations ===
+      case 'invite':
+        if (!positional[0] || !positional[1]) {
+          throw new Error('Usage: invite <account_id> <provider_id> ["message"]');
+        }
+        result = await client.users.sendInvitation({
+          account_id: positional[0],
+          provider_id: positional[1],
+          message: positional[2],
+        });
+        break;
+
+      case 'invitations':
+        if (!positional[0]) throw new Error('Usage: invitations <account_id> [--limit=N]');
+        result = await client.users.getAllInvitationsSent({
+          account_id: positional[0],
+          limit: flags.limit ? parseInt(flags.limit) : undefined,
+        });
+        break;
+
+      case 'cancel-invite':
+        if (!positional[0] || !positional[1]) {
+          throw new Error('Usage: cancel-invite <account_id> <invitation_id>');
+        }
+        result = await client.users.cancelInvitationSent({
+          account_id: positional[0],
+          invitation_id: positional[1],
+        });
+        break;
+
+      // === Posts ===
+      case 'posts':
+        if (!positional[0] || !positional[1]) {
+          throw new Error('Usage: posts <account_id> <identifier> [--company] [--limit=N]');
+        }
+        result = await client.users.getAllPosts({
+          account_id: positional[0],
+          identifier: positional[1],
+          is_company: flags.company || undefined,
+          limit: flags.limit ? parseInt(flags.limit) : undefined,
+        });
+        break;
+
+      case 'post':
+        if (!positional[0] || !positional[1]) {
+          throw new Error('Usage: post <account_id> <post_id>');
+        }
+        result = await client.users.getPost({
+          account_id: positional[0],
+          post_id: positional[1],
+        });
+        break;
+
+      case 'create-post':
+        if (!positional[0] || !positional[1]) {
+          throw new Error('Usage: create-post <account_id> "<text>"');
+        }
+        result = await client.users.createPost({
+          account_id: positional[0],
+          text: positional[1],
+        });
+        break;
+
+      case 'comments':
+        if (!positional[0] || !positional[1]) {
+          throw new Error('Usage: comments <account_id> <post_id> [--limit=N]');
+        }
+        result = await client.users.getAllPostComments({
+          account_id: positional[0],
+          post_id: positional[1],
+          limit: flags.limit ? parseInt(flags.limit) : undefined,
+        });
+        break;
+
+      case 'comment':
+        if (!positional[0] || !positional[1] || !positional[2]) {
+          throw new Error('Usage: comment <account_id> <post_id> "<text>"');
+        }
+        result = await client.users.sendPostComment({
+          account_id: positional[0],
+          post_id: positional[1],
+          text: positional[2],
+        });
+        break;
+
+      case 'react':
+        if (!positional[0] || !positional[1]) {
+          throw new Error('Usage: react <account_id> <post_id> [--type=like|celebrate|support|love|insightful|funny]');
+        }
+        result = await client.users.sendPostReaction({
+          account_id: positional[0],
+          post_id: positional[1],
+          reaction_type: flags.type || 'like',
+        });
+        break;
+
+      // === Attendees ===
+      case 'attendees':
+        result = await client.messaging.getAllAttendees({
+          account_id: flags.account_id,
+          limit: flags.limit ? parseInt(flags.limit) : undefined,
+        });
+        break;
+
+      default:
+        console.log(`Unipile LinkedIn CLI
+
+Commands:
+  accounts                              List connected LinkedIn accounts
+  account <id>                          Get account details
+  
+  chats [--account_id] [--limit] [--unread]   List chats
+  chat <chat_id>                        Get chat details
+  messages <chat_id> [--limit]          List messages
+  send <chat_id> "<text>"               Send message
+  start-chat <account_id> "<text>" --to=<ids> [--inmail]  Start new chat
+  
+  profile <account_id> <identifier> [--sections] [--notify]  Get profile
+  my-profile <account_id>               Get your profile
+  company <account_id> <identifier>     Get company profile
+  relations <account_id> [--limit]      List connections
+  
+  invite <account_id> <provider_id> ["message"]  Send invitation
+  invitations <account_id> [--limit]    List sent invitations
+  cancel-invite <account_id> <id>       Cancel invitation
+  
+  posts <account_id> <identifier> [--company] [--limit]  List posts
+  post <account_id> <post_id>           Get post
+  create-post <account_id> "<text>"     Create post
+  comments <account_id> <post_id>       List comments
+  comment <account_id> <post_id> "<text>"  Add comment
+  react <account_id> <post_id> [--type] React to post
+
+Environment:
+  UNIPILE_DSN              API endpoint (https://xxx.unipile.com:port)
+  UNIPILE_ACCESS_TOKEN     Access token from dashboard.unipile.com
+`);
+        process.exit(0);
+    }
+
+    console.log(JSON.stringify(result, null, 2));
+  } catch (err) {
+    console.error('Error:', err.message || err);
+    if (err.body) console.error('Details:', JSON.stringify(err.body, null, 2));
+    process.exit(1);
+  }
+}
+
+run();
+```
+

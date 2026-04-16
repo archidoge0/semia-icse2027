@@ -1,0 +1,11801 @@
+---
+name: cinematic-script-writer
+version: 1.4.0
+description: "Create professional cinematic scripts for AI video generation with character consistency and cinematography knowledge. Use when the user wants to write a cinematic script, create story contexts with characters, generate image prompts for AI video tools (Midjourney, Sora, Veo), or needs cinematography guidance (camera angles, lighting, color grading). Also use for character consistency sheets, voice profiles, anachronism detection, and saving scripts to Google Drive."
+metadata:
+  openclaw:
+    emoji: "🎬"
+    requires:
+      bins:
+        - node
+    install:
+      - id: npm-install
+        kind: npm
+        package: openclaw-skills
+        bins:
+          - cinematic-script
+tags:
+  - creative
+  - video
+  - script
+  - cinematography
+  - youtube
+  - camera
+  - lighting
+  - consistency
+  - character-design
+  - voice
+  - era-accurate
+  - storage
+  - google-drive
+---
+
+# Cinematic Script Writer
+
+Create professional cinematic scripts for AI video generation with character consistency and cinematography knowledge.
+
+## Installation
+
+```bash
+# Install via npm
+npm install -g openclaw-skills
+
+# Or install via OpenClaw CLI
+openclaw skills install cinematic-script-writer
+```
+
+## CLI Usage
+
+### Context Management
+
+Create and manage story contexts with characters, era, and settings:
+
+```bash
+# Create a new story context
+cinematic-script create-context --name "My Story" --era "Ancient India" --period "Ramayana Era"
+
+# List all saved contexts
+cinematic-script list-contexts
+
+# Get a specific context
+cinematic-script get-context --id <context-id>
+
+# Delete a context
+cinematic-script delete-context --id <context-id>
+```
+
+### Story Generation
+
+Generate story ideas and create cinematic scripts:
+
+```bash
+# Generate story ideas for a context
+cinematic-script generate-ideas --context-id <context-id> --count 3
+
+# Create a full cinematic script from an idea
+cinematic-script create-script --context-id <context-id> --idea-id <idea-id>
+
+# Generate YouTube metadata for a script
+cinematic-script generate-metadata --script-id <script-id>
+```
+
+### Cinematography Reference
+
+Access camera angles, lighting, and shot type databases:
+
+```bash
+# List all camera angles
+cinematic-script list-angles
+
+# List all camera movements
+cinematic-script list-movements
+
+# List all shot types
+cinematic-script list-shots
+
+# Get camera setup recommendation
+cinematic-script suggest-camera --scene-type "dialogue" --mood "dramatic"
+
+# Get lighting suggestions
+cinematic-script suggest-lighting --scene-type "interior" --mood "mysterious"
+
+# Get color grading suggestions
+cinematic-script suggest-grading --genre "action"
+
+# Search cinematography database
+cinematic-script search --query "low angle lighting"
+```
+
+### Character Consistency
+
+Create character references and validate prompts:
+
+```bash
+# Create a character reference sheet
+cinematic-script create-character-ref --character-id "char1" --name "Kutil" --visual "Purple rakshasa with golden eyes" --era "Ancient" --style "Pixar 3D"
+
+# Create a voice profile for dialogue consistency
+cinematic-script create-voice --character-id "char1" --name "Kutil" --personality "Mischievous, witty" --age "adult" --role "protagonist"
+
+# Validate a prompt for anachronisms
+cinematic-script validate-prompt --prompt "Your prompt here" --character-ids "char1,char2" --context-id <context-id>
+```
+
+### Storage
+
+Save projects to Google Drive or local storage:
+
+```bash
+# Connect to Google Drive
+cinematic-script connect-drive
+
+# Connect to local storage
+cinematic-script connect-local
+
+# Check storage connection status
+cinematic-script storage-status
+
+# Save project to storage
+cinematic-script save --title "My Story" --context-id <context-id> --script-id <script-id>
+```
+
+Storage implementation details:
+- **Google Drive**: Uses Google OAuth2 for authentication. Credentials are stored securely in memory.
+- **Local Storage**: Saves to the user's downloads folder as fallback.
+- **Library**: Uses `googleapis` for Google Drive integration.
+
+### Export
+
+Export scripts in various formats:
+
+```bash
+# Export as Markdown (default)
+cinematic-script export --script-id <script-id> --format markdown
+
+# Export as JSON
+cinematic-script export --script-id <script-id> --format json
+
+# Export as plain text
+cinematic-script export --script-id <script-id> --format text
+```
+
+## Features
+
+- **Story Context Management**: Create and manage story settings, characters, and eras
+- **Story Idea Generation**: Generate multiple story concepts with hooks and twists
+- **Cinematic Script Writing**: Full scripts with camera angles, lighting, and shot types
+- **Character Consistency**: Reference sheets and voice profiles for consistent characters
+- **Environment Consistency**: Era-appropriate style guides and anachronism detection
+- **YouTube Metadata**: Generate titles, descriptions, and SEO tags
+- **Storage Integration**: Save to Google Drive or local storage
+- **Export Options**: JSON, Markdown, or plain text formats
+
+## When to Use
+
+- Writing cinematic scripts or screenplays
+- Creating stories with characters for animation/video
+- Generating image/video prompts for AI tools (Midjourney, Sora, Veo, Runway)
+- Getting cinematography guidance (camera angles, lighting, color grading)
+- Maintaining character consistency across scenes
+- Saving script projects to Google Drive
+
+## Cinematography Reference
+
+### Camera Angles
+
+| Angle | Emotional Impact | Best For |
+|-------|-----------------|----------|
+| Eye-level | Connection, equality, neutrality | Dialogue, emotional moments |
+| Low-angle | Power, dominance, heroism | Villain reveals, hero moments |
+| High-angle | Vulnerability, weakness, overview | Defeat, establishing scale |
+| Bird-eye | Insignificance, detachment, patterns | Epic scale, isolation |
+| Worm-eye | Awe, grandeur, overwhelming presence | Monuments, giants, deities |
+| Dutch angle | Unease, disorientation, tension | Chaos, dreams, horror |
+| Overhead | Omniscience, surveillance | Table scenes, fight choreography |
+| Shoulder-level | Intimate, casual, documentary feel | Walking conversations |
+| Hip-level | Cowboy feel, casual tension | Westerns, standoffs |
+| Knee-level | Childlike perspective, grounding | Children's stories, humility |
+
+### Camera Movements
+
+| Movement | Effect | Use For |
+|----------|--------|---------|
+| Static | Stability, observation | Contemplation, portraits |
+| Pan | Revealing space | Following action horizontally |
+| Tilt | Revealing height | Following vertical action |
+| Dolly | Immersion, intimacy | Moving toward/away from subject |
+| Truck | Following action | Side-to-side parallel movement |
+| Crane | Epic scale, drama | Sweeping reveals, transitions |
+| Handheld | Urgency, realism | Documentary, action, chaos |
+| Steadicam | Smooth floating | Following through space, dreams |
+| Zoom | Sudden focus, surprise | Dramatic emphasis, comedy |
+| Rack-focus | Revealing connections | Shifting attention between subjects |
+
+### Shot Types
+
+| Shot | Framing | Emotional Impact |
+|------|---------|-----------------|
+| Establishing | Wide location | Sets scene, geography, time |
+| Wide/Full | Subject + surroundings | Context, environment, scale |
+| Medium | Waist up | Dialogue, body language |
+| Close-up | Head/shoulders | Emotion, reaction, intimacy |
+| Extreme close-up | Detail only (eyes, hands) | Intense emotion, symbolism |
+| Over-shoulder | Past one subject to another | Conversation, perspective |
+| POV | Character's view | Immersion, subjectivity |
+| Insert | Object detail | Plot info, symbolism |
+| Two-shot | Two subjects together | Relationship, tension |
+
+### Lighting Techniques
+
+| Technique | Mood | Best For |
+|-----------|------|----------|
+| Three-point | Professional, balanced | Dialogue, interviews |
+| High-key | Happy, optimistic, bright | Comedy, commercials |
+| Low-key | Dramatic, mysterious | Drama, horror, noir |
+| Golden-hour | Romantic, nostalgic, magical | Romance, emotional moments |
+| Blue-hour | Melancholic, mysterious | Urban, cityscapes |
+| Chiaroscuro | Dramatic contrast | Art films, period pieces |
+| Rim/backlight | Separation, ethereal | Silhouettes, divine presence |
+| Practical | Realistic, natural | Candles, fires, lamps |
+| God-rays | Divine, revelation | Spiritual moments, forests |
+| Neon | Urban, futuristic | Cyberpunk, nightlife |
+
+### Color Grading
+
+| Style | Look | Genre |
+|-------|------|-------|
+| Teal-orange | Blockbuster cinematic | Action, sci-fi |
+| Noir | High-contrast desaturated | Crime, mystery |
+| Vintage/sepia | Warm, nostalgic | Period pieces, memory |
+| Pastel | Soft, dreamy | Romance, coming-of-age |
+| Bleach bypass | Desaturated, gritty | War, thriller |
+| Cross-process | Surreal colors | Music videos, dreams |
+
+## Image Prompt Format
+
+When generating image prompts for AI tools:
+
+```
+[Shot type] [camera angle] of [subject doing action], [visual style] style,
+[lighting technique], [composition rule], [color grading],
+[era-appropriate details], [mood keywords], highly detailed, cinematic
+```
+
+Example:
+```
+Low-angle close-up of Kutil the purple rakshasa with mischievous golden eyes,
+Pixar 3D style, dramatic underlighting with rim light, rule-of-thirds composition,
+warm golden color grading, ancient Lanka palace background with ornate pillars,
+playful yet mysterious mood, highly detailed, cinematic, 8k
+```
+
+## Output Structure
+
+When saving a project, the following files are generated:
+
+```
+Story Title/
+├── 00_INDEX.md           # Navigation
+├── 01_SCRIPT_README.md   # Human-readable script
+├── 02_IMAGE_PROMPTS.md   # All AI generation prompts
+├── 03_CHARACTER_REFS.md  # Character design guides
+├── 04_VOICE_GUIDES.md    # Dialogue consistency guides
+├── 05_YOUTUBE_META.md    # Title, description, tags
+└── 99_CONTEXT_INFO.md    # Story context and background
+```
+
+## Important Rules
+
+1. **Always maintain character consistency** - include character's full visual description in every image prompt
+2. **Never include anachronisms** - validate props, clothing, objects against the era
+3. **Match cinematography to emotion** - use low angles for power, high angles for vulnerability
+4. **Include both image and video prompts** - image prompts are static, video prompts describe motion
+5. **Production-ready output** - every script should include enough detail for a team to produce it
+6. **Respect the tone** - comedy needs comedic timing; drama needs longer holds on reactions
+
+## License
+
+MIT
+
+## Author
+
+Praveen Kumar
+
+## [Additional Markdown]
+
+### CONTRIBUTING.md
+
+# Contributing to OpenClaw Skills
+
+Thank you for your interest in contributing! This document provides guidelines for contributing to this project.
+
+## How to Contribute
+
+### Reporting Bugs
+
+- Check if the bug has already been reported in [Issues](../../issues)
+- Include a clear description of the bug
+- Provide steps to reproduce
+- Include error messages and stack traces
+- Specify your environment (OS, Node.js version, etc.)
+
+### Suggesting Features
+
+- Check if the feature has already been suggested in [Issues](../../issues)
+- Describe the feature and its use case
+- Explain why it would be useful
+
+### Pull Requests
+
+1. Fork the repository
+2. Create a new branch: `git checkout -b feature/your-feature-name`
+3. Make your changes
+4. Add tests if applicable
+5. Ensure all tests pass: `npm test`
+6. Commit your changes: `git commit -am 'Add new feature'`
+7. Push to the branch: `git push origin feature/your-feature-name`
+8. Submit a pull request
+
+## Development Setup
+
+```bash
+# Clone your fork
+git clone https://github.com/yourusername/openclawskills.git
+cd openclawskills
+
+# Install dependencies
+npm install
+
+# Run tests
+npm test
+
+# Build
+npm run build
+```
+
+## Code Style
+
+- Use TypeScript for type safety
+- Follow existing code formatting
+- Add JSDoc comments for public methods
+- Keep functions focused and modular
+
+## Commit Messages
+
+- Use present tense ("Add feature" not "Added feature")
+- Use imperative mood ("Move cursor to..." not "Moves cursor to...")
+- Reference issues and pull requests where appropriate
+
+## License
+
+By contributing, you agree that your contributions will be licensed under the MIT License.
+
+### README.md
+
+# Cinematic Script Writer Skill
+
+[![CI](https://github.com/yourusername/openclawskills/actions/workflows/ci.yml/badge.svg)](https://github.com/yourusername/openclawskills/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.0-blue.svg)](https://www.typescriptlang.org/)
+
+> Professional cinematic script generation for AI video creation with character consistency, comprehensive cinematography knowledge, and Google Drive integration.
+
+## Features
+
+| Feature | Description |
+|---------|-------------|
+| **175+ Cinematography Techniques** | Camera angles, movements, shots, lighting, composition |
+| **Character Consistency** | Reference sheets ensuring same appearance across all shots |
+| **Voice Consistency** | Speech profiles for consistent dialogue |
+| **Environment Consistency** | Era-appropriate architecture, clothing, props |
+| **Anachronism Detection** | Validates no modern elements in historical settings |
+| **Google Drive Integration** | Auto-save all content to organized folders |
+| **YouTube Metadata** | Titles, descriptions, tags for upload |
+| **CLI Tool** | `cinematic-script` command for all operations |
+
+## Quick Start
+
+```bash
+# Install globally
+npm install -g openclaw-skills
+
+# Create a story context
+cinematic-script create-context --name "My Story" --genre comedy --era "Modern"
+
+# Browse cinematography techniques
+cinematic-script list-angles
+cinematic-script suggest-lighting --scene-type interior-day --mood comedy
+```
+
+See [SKILL.md](SKILL.md) for full CLI documentation.
+
+## Repository Structure
+
+```
+openclawskills/
+├── SKILL.md                         # Skill definition (ClawHub auto-detects this)
+├── bin/
+│   └── cinematic-script.ts          # CLI entry point
+├── skills/
+│   └── cinematic-script-writer/     # Main skill implementation
+│       ├── index.ts                 # Main class
+│       ├── skill.json               # Tool definitions (55 methods)
+│       ├── cinematography-*.ts      # Camera techniques database
+│       ├── consistency-*.ts         # Consistency system
+│       ├── storage-*.ts             # Storage system
+│       └── EXAMPLE-*.md             # Usage examples
+├── examples/                        # Reference skill examples
+├── skill-template/                  # Template for new skills
+├── README.md                        # This file
+└── SETUP-GUIDE.md                   # Complete setup guide
+```
+
+## Publishing to ClawHub
+
+1. **Push to GitHub** (make repo public):
+   ```bash
+   git remote add origin https://github.com/YOUR_USERNAME/openclawskills.git
+   git push -u origin main
+   ```
+
+2. **Import to ClawHub**:
+   - Go to https://clawhub.ai/import
+   - Enter your GitHub URL
+   - Click **Detect** - it will find `SKILL.md` automatically
+   - Fill in details and click **Publish**
+
+ClawHub auto-updates when you push new commits.
+
+## Development
+
+```bash
+# Install dependencies
+npm install
+
+# Build
+npm run build
+
+# Test
+npm test
+
+# Lint
+npm run lint
+```
+
+## Documentation
+
+- [SKILL.md](SKILL.md) - Full skill definition and CLI reference
+- [SETUP-GUIDE.md](SETUP-GUIDE.md) - Complete setup and testing guide
+- [skills/cinematic-script-writer/EXAMPLE-KUTIL.md](skills/cinematic-script-writer/EXAMPLE-KUTIL.md) - Complete Kutil example
+- [skills/cinematic-script-writer/EXAMPLE-CONSISTENCY.md](skills/cinematic-script-writer/EXAMPLE-CONSISTENCY.md) - Consistency guide
+- [skills/cinematic-script-writer/EXAMPLE-STORAGE.md](skills/cinematic-script-writer/EXAMPLE-STORAGE.md) - Storage guide
+
+## Requirements
+
+- Node.js 18+
+- TypeScript 5.0+
+- OpenClaw Agent with memory permissions
+
+## License
+
+MIT License - see [LICENSE](LICENSE)
+
+---
+
+**Made for OpenClaw**
+
+### SETUP-GUIDE.md
+
+# 📖 Complete Setup, Testing & Publishing Guide
+
+This guide walks you through:
+1. Creating a GitHub repository
+2. Testing the skill
+3. Publishing to ClawHub
+
+---
+
+## Step 1: Create GitHub Repository
+
+### Option A: Using GitHub Website (Recommended)
+
+1. **Go to GitHub**: https://github.com/new
+
+2. **Create New Repository**:
+   - Repository name: `Cinematic-Writer`
+   - Description: `OpenClaw skill for cinematic script generation with consistency and storage`
+   - Make it **Public** (or Private if you prefer)
+   - **DON'T** initialize with README (we already have one)
+   - Click "Create repository"
+
+3. **Connect Local Repository**:
+   ```bash
+   # In your terminal (PowerShell/CMD), navigate to the project
+   cd "D:\My Professional Projects\openclawskills"
+   
+   # Add the GitHub remote
+   git remote add origin https://github.com/YOUR_USERNAME/openclaw-cinematic-writer.git
+   
+   # Rename branch to main
+   git branch -M main
+   
+   # Push to GitHub
+   git push -u origin main
+   ```
+
+4. **Verify**: Visit `https://github.com/YOUR_USERNAME/openclaw-cinematic-writer`
+
+### Option B: Using GitHub CLI
+
+```bash
+# Install GitHub CLI if not already installed
+# https://cli.github.com/
+
+# Login to GitHub
+gh auth login
+
+# Create repository from current directory
+gh repo create openclaw-cinematic-writer --public --source=. --push
+```
+
+---
+
+## Step 2: Testing the Skill
+
+### A. TypeScript Compilation Test
+
+```bash
+# Navigate to project
+cd "D:\My Professional Projects\openclawskills"
+
+# Install dependencies
+npm install
+
+# Build/compile TypeScript
+npm run build
+
+# Check for compilation errors
+# Should create dist/ folder with compiled JS
+```
+
+### B. Lint Test
+
+```bash
+# Check code style
+npm run lint
+
+# Fix auto-fixable issues
+npm run lint:fix
+```
+
+### C. Manual Testing Script
+
+Create a test file `test-skill.ts`:
+
+```typescript
+import { CinematicScriptWriter } from './skills/cinematic-script-writer';
+
+// Mock context for testing
+const mockContext = {
+  userId: 'test-user',
+  memory: {
+    get: async () => null,
+    set: async () => {},
+    delete: async () => {}
+  },
+  logger: {
+    debug: console.log,
+    info: console.log,
+    warn: console.warn,
+    error: console.error
+  }
+};
+
+async function testSkill() {
+  console.log('🧪 Testing Cinematic Script Writer Skill\n');
+  
+  const skill = new CinematicScriptWriter({}, mockContext);
+  
+  // Test 1: Cinematography Database
+  console.log('✓ Testing Cinematography Database...');
+  const angles = skill.getAllCameraAngles();
+  console.log(`  - Found ${Object.keys(angles).length} camera angles`);
+  
+  const movements = skill.getAllCameraMovements();
+  console.log(`  - Found ${Object.keys(movements).length} camera movements`);
+  
+  const shots = skill.getAllShotTypes();
+  console.log(`  - Found ${Object.keys(shots).length} shot types`);
+  
+  // Test 2: Consistency System
+  console.log('\n✓ Testing Consistency System...');
+  const charRef = skill.createCharacterReference(
+    'test-char',
+    'Test Character',
+    'Purple fur, golden eyes',
+    'Ramayana Era',
+    'pixar-3d'
+  );
+  console.log(`  - Created character reference: ${charRef.characterName}`);
+  
+  // Test 3: Environment Guide
+  console.log('\n✓ Testing Environment Guide...');
+  const envGuide = skill.createEnvironmentStyleGuide(
+    'test-context',
+    'Ramayana Era',
+    'Treta Yuga',
+    'Lanka',
+    'pixar-3d'
+  );
+  console.log(`  - Created environment guide: ${envGuide.era}`);
+  console.log(`  - Forbidden items: ${envGuide.eraSpecs.anachronismsForbidden.slice(0, 3).join(', ')}...`);
+  
+  // Test 4: Validation
+  console.log('\n✓ Testing Anachronism Validation...');
+  const badResult = skill.validatePrompt(
+    'Character wearing sunglasses',
+    ['test-char'],
+    'test-context'
+  );
+  console.log(`  - Detected anachronism: ${!badResult.valid}`);
+  console.log(`  - Errors: ${badResult.errors.join(', ')}`);
+  
+  // Test 5: Prompt Builder
+  console.log('\n✓ Testing Prompt Builder...');
+  const prompts = skill.buildConsistentPrompts({
+    characterIds: ['test-char'],
+    contextId: 'test-context',
+    shotType: 'close-up',
+    cameraAngle: 'eye-level',
+    cameraMovement: 'static',
+    lighting: 'golden-hour',
+    mood: 'happy'
+  });
+  console.log(`  - Generated image prompt length: ${prompts.imagePrompt.length} chars`);
+  console.log(`  - Generated negative prompt length: ${prompts.negativePrompt.length} chars`);
+  
+  console.log('\n✅ All tests passed!');
+}
+
+testSkill().catch(console.error);
+```
+
+Run the test:
+```bash
+npx ts-node test-skill.ts
+```
+
+### D. Testing Storage (Manual)
+
+```typescript
+// Test storage connection
+async function testStorage() {
+  const skill = new CinematicScriptWriter({}, mockContext);
+  
+  // Check status
+  const status = await skill.getStorageStatus();
+  console.log('Storage status:', status);
+  
+  // Test Google Drive connection (requires auth)
+  // const result = await skill.connectGoogleDrive();
+  // console.log('Auth URL:', result.authUrl);
+}
+```
+
+---
+
+## Step 3: Publishing to ClawHub
+
+### Prerequisites
+
+1. ✅ GitHub repository created
+2. ✅ All code committed
+3. ✅ README.md is complete
+4. ✅ skill.json is properly configured
+5. ✅ Tests pass
+
+### ClawHub Submission Process
+
+#### Option 1: Web Interface (Recommended for first time)
+
+1. **Visit ClawHub**: https://clawhub.ai/publish
+
+2. **Fill in the form**:
+
+   ```yaml
+   # Basic Information
+   Skill Name: cinematic-script-writer
+   Version: 1.3.0
+   Description: Professional cinematic script generation with character consistency, 
+                comprehensive cinematography (175+ techniques), and Google Drive storage.
+   
+   # Repository
+   GitHub URL: https://github.com/YOUR_USERNAME/openclaw-cinematic-writer
+   License: MIT
+   
+   # Entry Point
+   Main File: skills/cinematic-script-writer/index.ts
+   
+   # Configuration
+   Config Schema: skills/cinematic-script-writer/schema.json
+   
+   # Permissions Required
+   Permissions:
+     - memory:read    (Store/retrieve contexts, scripts)
+     - memory:write   (Save generated content)
+     - http:request   (Google Drive API)
+   
+   # Tags
+   Tags:
+     - creative
+     - video
+     - script
+     - cinematography
+     - consistency
+     - character-design
+     - voice
+     - storage
+     - google-drive
+     - youtube
+   
+   # Documentation
+   README: https://github.com/YOUR_USERNAME/openclaw-cinematic-writer/blob/main/README.md
+   Examples: 
+     - https://github.com/YOUR_USERNAME/openclaw-cinematic-writer/blob/main/skills/cinematic-script-writer/EXAMPLE-KUTIL.md
+   ```
+
+3. **Upload or Provide**:
+   - Screenshot/demo GIF (optional but recommended)
+   - Video tutorial link (optional)
+
+4. **Submit** and wait for review (usually 1-3 days)
+
+#### Option 2: ClawHub CLI (When Available)
+
+```bash
+# Install ClawHub CLI
+npm install -g @clawhub/cli
+
+# Login
+clawhub login
+
+# Publish from repository
+clawhub publish
+
+# Or specify directory
+clawhub publish ./skills/cinematic-script-writer
+```
+
+#### Option 3: API Submission (Advanced)
+
+```bash
+# Create skill bundle
+cd skills/cinematic-script-writer
+tar -czvf cinematic-script-writer-v1.3.0.tar.gz .
+
+# Submit via API (requires API key from ClawHub)
+curl -X POST https://api.clawhub.ai/v1/skills \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: multipart/form-data" \
+  -F "name=cinematic-script-writer" \
+  -F "version=1.3.0" \
+  -F "bundle=@cinematic-script-writer-v1.3.0.tar.gz" \
+  -F "repository=https://github.com/YOUR_USERNAME/openclaw-cinematic-writer"
+```
+
+---
+
+## Step 4: Post-Publication
+
+### Create GitHub Release
+
+1. Go to GitHub → Releases → "Draft a new release"
+2. Choose tag: `v1.3.0`
+3. Title: `v1.3.0 - Cinematic Script Writer`
+4. Description:
+   ```markdown
+   ## What's New
+   - Google Drive storage integration
+   - Character/voice/environment consistency
+   - 175+ cinematography techniques
+   - Anachronism detection
+   - YouTube metadata generation
+   
+   ## Installation
+   ```bash
+   npx clawhub@latest install cinematic-script-writer
+   ```
+   ```
+5. Publish release
+
+### Announce
+
+- Share on Twitter/X with #OpenClaw hashtag
+- Post in OpenClaw Discord/community
+- Write a blog post about your skill
+
+---
+
+## Troubleshooting
+
+### Git Push Issues
+
+```bash
+# If you get "fatal: unable to access"
+# Make sure you're using HTTPS URL
+git remote set-url origin https://github.com/YOUR_USERNAME/openclaw-cinematic-writer.git
+
+# Or use SSH
+git remote set-url origin git@github.com:YOUR_USERNAME/openclaw-cinematic-writer.git
+```
+
+### Build Errors
+
+```bash
+# Clear node_modules and reinstall
+rm -rf node_modules package-lock.json
+npm install
+
+# Check TypeScript version
+npx tsc --version  # Should be 5.0+
+```
+
+### ClawHub Rejection
+
+Common reasons and fixes:
+
+| Issue | Fix |
+|-------|-----|
+| Missing documentation | Add more examples in README |
+| Tests fail | Fix errors and add more tests |
+| Security concerns | Review and limit permissions |
+| Code quality | Run linter, add comments |
+| Duplicate skill | Ensure unique functionality |
+
+---
+
+## Quick Reference
+
+```bash
+# Full workflow
+npm install          # Install dependencies
+npm run build        # Compile TypeScript
+npm run lint         # Check code style
+npm test             # Run tests
+git add .            # Stage changes
+git commit -m "..."  # Commit
+git push origin main # Push to GitHub
+
+# ClawHub commands
+clawhub validate     # Validate skill before publishing
+clawhub publish      # Publish to ClawHub
+clawhub update       # Update published skill
+```
+
+---
+
+## Need Help?
+
+- **ClawHub Docs**: https://clawhub.ai/docs
+- **OpenClaw Community**: [Discord](https://discord.gg/openclaw)
+- **GitHub Issues**: Create issue in your repo
+
+Good luck! 🚀
+
+### examples/weather-skill/README.md
+
+# Weather Skill
+
+Get weather information using OpenWeatherMap API.
+
+## Setup
+
+1. Get a free API key from [OpenWeatherMap](https://openweathermap.org/api)
+2. Configure the skill with your API key
+
+## Configuration
+
+```json
+{
+  "apiKey": "your-api-key-here",
+  "defaultLocation": "New York",
+  "units": "metric"
+}
+```
+
+## Tools
+
+- `getCurrentWeather(location?)` - Get current weather
+- `getForecast(location?)` - Get 5-day forecast
+- `getLastWeather()` - Get cached weather data
+
+## Usage Example
+
+```typescript
+const weather = await agent.tools.weather.getCurrentWeather("Tokyo");
+// Returns: { location, temperature, feelsLike, humidity, description, windSpeed, timestamp }
+```
+
+### report.md
+
+# Cinematic Script Writer Skill - Issue Report & Fix Guide
+
+## Problem Summary
+
+During installation, it took **multiple workarounds** to get this skill recognized by OpenClaw. Here's everything that's wrong and how to fix it for a clean one-line install.
+
+---
+
+## Issue 1: Missing YAML Frontmatter (CRITICAL)
+
+**The #1 reason this skill doesn't work after installation.**
+
+The published SKILL.md on ClawHub starts directly with:
+
+```markdown
+# Cinematic Script Writer
+```
+
+But OpenClaw **requires** YAML frontmatter at the top of every SKILL.md. Without it, the skill is completely invisible to the engine. OpenClaw uses a 3-level loading system:
+
+- **Level 1** (always in context): `name` + `description` from YAML frontmatter — this is how OpenClaw decides when to activate your skill
+- **Level 2** (loaded on trigger): The full SKILL.md body
+- **Level 3** (on demand): Scripts, references, assets
+
+Without frontmatter, Level 1 never loads, so the skill never triggers.
+
+**Fix:** Add this to the very top of SKILL.md:
+
+```yaml
+---
+name: cinematic-script-writer
+description: >
+  Create professional cinematic scripts for AI video generation with character
+  consistency and cinematography knowledge. Use when the user wants to write
+  a cinematic script, create story contexts with characters, generate image
+  prompts for AI video tools, or needs cinematography guidance (camera angles,
+  lighting, color grading). Also use for character consistency sheets, voice
+  profiles, and saving scripts to Google Drive.
+metadata:
+  {
+    "openclaw": {
+      "emoji": "🎬"
+    }
+  }
+---
+```
+
+Notice the `description` includes **"Use when..."** trigger phrases. This is how well-written bundled skills (like `summarize`, `clawhub`, `github`) help OpenClaw know when to activate the skill.
+
+---
+
+## Issue 2: Weak Description (No Trigger Phrases)
+
+Even the version we manually fixed only had:
+
+> "Create professional cinematic scripts for AI video generation with character consistency and cinematography knowledge."
+
+Compare with a well-written bundled skill (`summarize`):
+
+> "Summarize or extract text/transcripts from URLs, podcasts, and local files (great fallback for 'transcribe this YouTube/video')."
+
+The description is OpenClaw's **primary trigger mechanism**. It should include natural-language triggers that match how users actually ask for things.
+
+---
+
+## Issue 3: Body Content is a JavaScript API Reference, Not AI Instructions
+
+The SKILL.md body contains code like:
+
+```javascript
+const context = await skill.createContext("Kutil's Adventure", ...);
+const ideas = await skill.generateStoryIdeas(context.id, 3);
+```
+
+This is a **developer SDK reference**. But OpenClaw skills are meant to be **AI agent instructions** — they tell the AI *how* to accomplish the task, not show JavaScript function signatures. The AI model can't call `skill.createContext()` — it needs plain-language instructions or executable scripts in a `scripts/` directory.
+
+**Fix:** Rewrite the body as instructions for the AI agent. For example:
+
+```markdown
+## How to Use This Skill
+
+When a user wants to create a cinematic script:
+
+1. Ask for the story concept, era/setting, and visual style
+2. Create character profiles with consistent visual descriptions
+3. Generate 3 story ideas and let the user pick one
+4. Write the full cinematic script with:
+   - Scene descriptions with camera angles and lighting
+   - Character dialogue with voice consistency notes
+   - Image generation prompts for each shot
+5. Validate for anachronisms (no modern items in historical settings)
+6. Offer to save to Google Drive or local storage
+```
+
+---
+
+## Issue 4: No `requires` or `install` Metadata
+
+Bundled skills that need external tools declare them in frontmatter:
+
+```yaml
+metadata:
+  {
+    "openclaw": {
+      "emoji": "🍌",
+      "requires": { "bins": ["uv"], "env": ["GEMINI_API_KEY"] },
+      "primaryEnv": "GEMINI_API_KEY",
+      "install": [
+        { "id": "uv-brew", "kind": "brew", "formula": "uv", "bins": ["uv"] }
+      ]
+    }
+  }
+```
+
+If cinematic-script-writer needs Google Drive API credentials or any external tools, these should be declared so OpenClaw can check/install them automatically.
+
+---
+
+## Issue 5: ClawHub CLI Installation Path
+
+When we ran `clawdhub install cinematic-script-writer`, it installed to `./skills/` (current working directory) instead of OpenClaw's skill directories. Users then have to manually copy files to the right location. This is a `clawdhub` CLI issue, not your skill's issue — but it's worth noting.
+
+---
+
+## Issue 6: Version Mismatch
+
+`_meta.json` says `"version": "0.1.1"` but the SKILL.md body says `Version 1.3.0`. These should match.
+
+---
+
+## What You Need to Do (Checklist)
+
+To make this a clean one-line install (`openclaw skill install cinematic-script-writer` or `clawdhub install cinematic-script-writer`):
+
+| # | Fix | Priority |
+|---|-----|----------|
+| 1 | Add YAML frontmatter with `name`, `description`, and `metadata` | **CRITICAL** |
+| 2 | Write a rich `description` with "Use when..." trigger phrases | **HIGH** |
+| 3 | Rewrite body as AI agent instructions, not JS API docs | **HIGH** |
+| 4 | Add `requires`/`install` in metadata if external deps are needed | **MEDIUM** |
+| 5 | Sync version number between `_meta.json` and SKILL.md | **LOW** |
+| 6 | Add executable scripts in `scripts/` dir for deterministic tasks (e.g., Google Drive upload, prompt generation) | **MEDIUM** |
+| 7 | Remove unnecessary files (`README.md`, `CHANGELOG.md`, etc.) if any exist — skill-creator docs say not to | **LOW** |
+
+---
+
+## Ideal SKILL.md Structure
+
+Here's the template based on how properly working bundled skills are structured:
+
+```markdown
+---
+name: cinematic-script-writer
+description: >
+  Create professional cinematic scripts for AI video generation with character
+  consistency and cinematography knowledge. Use when the user wants to write
+  a cinematic script, create story contexts, generate AI image prompts for
+  video scenes, or needs camera angle/lighting/color grading guidance.
+metadata:
+  {
+    "openclaw": {
+      "emoji": "🎬"
+    }
+  }
+---
+
+# Cinematic Script Writer
+
+[AI agent instructions here — what to do step by step,
+not JavaScript API references]
+
+## Cinematography Reference
+
+[Camera angles, lighting techniques, etc. as reference
+material the AI can use when writing scripts]
+
+## Character Consistency Rules
+
+[Rules for maintaining consistent character appearance
+across shots]
+
+## Output Format
+
+[What the final script should look like]
+```
+
+---
+
+## Comparison with Working Bundled Skills
+
+| Feature | nano-banana-pro | summarize | github | cinematic-script-writer |
+|---|---|---|---|---|
+| YAML frontmatter | Yes | Yes | Yes | **MISSING** |
+| Trigger phrases in description | Yes | Yes | Yes | **No** |
+| `requires` metadata | bins + env | bins | bins | **None** |
+| `install` instructions | brew | brew | brew + apt | **None** |
+| Body format | AI instructions | AI instructions | AI instructions | **JS API docs** |
+| Scripts directory | Yes (`scripts/`) | No (not needed) | No (uses `gh` CLI) | **No** |
+
+---
+
+## Summary
+
+Once you fix the SKILL.md with proper frontmatter and rewrite the body as AI agent instructions, then republish to ClawHub, anyone should be able to install it with:
+
+```bash
+clawdhub install cinematic-script-writer
+```
+
+And OpenClaw will automatically recognize and trigger it when users ask for cinematic scripts.
+
+### skill-template/README.md
+
+# Skill Template
+
+A template for creating OpenClaw-compatible skills.
+
+## Skill Structure
+
+```
+my-skill/
+├── skill.json          # Skill manifest
+├── index.ts            # Main entry point
+├── schema.json         # Configuration schema
+├── README.md           # Documentation
+└── tests/
+    └── index.test.ts   # Tests
+```
+
+## Quick Start
+
+1. Copy this template: `cp -r skill-template my-new-skill`
+2. Update `skill.json` with your skill info
+3. Implement your logic in `index.ts`
+4. Test your skill
+
+## Skill Manifest (skill.json)
+
+```json
+{
+  "name": "my-skill",
+  "version": "1.0.0",
+  "description": "What this skill does",
+  "author": "Your Name",
+  "entry": "index.ts",
+  "config": {
+    "schema": "schema.json"
+  },
+  "permissions": ["fs:read", "http:request"],
+  "tools": [
+    {
+      "name": "doSomething",
+      "description": "Does something useful"
+    }
+  ]
+}
+```
+
+### skills/cinematic-script-writer/EXAMPLE-CONSISTENCY.md
+
+# 🎯 Character & Environment Consistency Example
+
+This example shows how to use the consistency system to ensure your characters, voices, and environments stay consistent across all generated content.
+
+## The Problem
+
+Without consistency:
+- ❌ Kutil looks different in every shot
+- ❌ Characters wear modern clothes in Ramayana era
+- ❌ Buildings look like modern architecture
+- ❌ Characters sound different in each scene
+
+With consistency:
+- ✅ Kutil always has purple fur, small horns, golden eyes
+- ✅ Everyone wears era-appropriate clothing (dhotis, sarees, no glasses!)
+- ✅ Architecture is stone temples and mud huts
+- ✅ Each character has a distinct, consistent voice
+
+## Step-by-Step Setup
+
+### Step 1: Create Context with Consistency
+
+```typescript
+const skill = agent.tools['cinematic-script-writer'];
+
+// First, create your base context
+const kutilContext = await skill.createContext(
+  "Kutil - The Cursed Rakshasa",
+  "A lovable rakshasa's misadventures",
+  [
+    {
+      name: "Kutil",
+      description: "A small, cute rakshasa with purple fur",
+      personality: "Mischievous, determined, secretly kind",
+      appearance: "Purple fluffy fur, small curved horns, big expressive golden eyes",
+      role: "protagonist",
+      backstory: "Cursed by Saint Vardhan - bad deeds become good",
+      specialTraits: ["Curse of unintended goodness", "Loves sweets"]
+    },
+    {
+      name: "Saint Vardhan",
+      description: "An ancient wise sage",
+      personality: "Wise, patient, mischievous sense of humor",
+      appearance: "Long white beard with flowers, saffron robes, peaceful aura",
+      role: "supporting"
+    },
+    {
+      name: "Maya",
+      description: "A clever village girl",
+      personality: "Intelligent, brave, quick-witted",
+      appearance: "Young girl in simple village cotton clothes, curious eyes",
+      role: "supporting"
+    }
+  ],
+  "Ramayana Era",
+  "Ancient India - Treta Yuga",
+  "Lanka and surrounding villages",
+  "short",
+  "comedy",
+  "All ages",
+  "Stylized 3D animation with Indian art influences"
+);
+
+// Now setup consistency guides
+const { guides } = await skill.setupContextWithConsistency(
+  kutilContext,
+  {
+    // Detailed visual descriptions for each character
+    [kutilContext.characters[0].id]: `
+      Kutil is a small cute rakshasa (mythical being) with:
+      - Fluffy purple fur covering entire body
+      - Two small curved horns on head (cream colored tips)
+      - Large round golden eyes with black pupils
+      - Small fangs visible when smiling
+      - Pointed ears with pink insides
+      - Short tail with purple fur
+      - About 3 feet tall, chibi proportions
+      - Expressive face showing emotions clearly
+    `,
+    [kutilContext.characters[1].id]: `
+      Saint Vardhan is an elderly sage with:
+      - Long flowing white beard with flowers woven in
+      - Kind wrinkled face with twinkling blue eyes
+      - Saffron/orange traditional robes
+      - Wooden staff with carvings
+      - Peaceful glowing aura
+      - Barefoot
+    `,
+    [kutilContext.characters[2].id]: `
+      Maya is a young village girl with:
+      - Dark brown hair in simple braid
+      - Brown eyes full of curiosity
+      - Simple white cotton saree/dress
+      - Barefoot
+      - Carries a basket
+      - Around 10 years old
+    `
+  }
+);
+
+console.log("✅ Consistency guides created!");
+console.log("Character References:", Object.keys(guides.characters));
+console.log("Voice Profiles:", Object.keys(guides.voices));
+console.log("Environment Guide:", guides.environment.era);
+```
+
+### Step 2: View Consistency Guides
+
+```typescript
+// Get Kutil's character reference
+const kutilRef = skill.getCharacterReference(kutilContext.characters[0].id);
+console.log("Kutil's Reference Sheet:", {
+  baseDescription: kutilRef.visual.baseDescription,
+  signatureColor: kutilRef.visual.colorPalette.signature,
+  keyFeatures: kutilRef.visual.features,
+  wardrobe: kutilRef.wardrobe.defaultOutfit.description
+});
+
+// Get voice profile
+const kutilVoice = skill.getVoiceProfile(kutilContext.characters[0].id);
+console.log("Kutil's Voice:", {
+  pitch: kutilVoice.speech.pitch,
+  catchphrases: kutilVoice.language.catchphrases,
+  examples: kutilVoice.examples
+});
+
+// Get environment guide
+const envGuide = skill.getEnvironmentGuide(kutilContext.id);
+console.log("Environment Rules:", {
+  era: envGuide.eraSpecs.name,
+  forbiddenItems: envGuide.eraSpecs.anachronismsForbidden.slice(0, 5),
+  architecture: envGuide.architecture.buildingStyles.map(b => b.type),
+  clothingMaterials: envGuide.clothing.materials
+});
+```
+
+### Step 3: Build Consistent Image Prompts
+
+```typescript
+// Build prompts with full consistency
+const prompts = skill.buildConsistentPrompts({
+  characterIds: [kutilContext.characters[0].id],  // Kutil
+  contextId: kutilContext.id,
+  shotType: 'close-up',
+  cameraAngle: 'low-angle',
+  cameraMovement: 'static',
+  lighting: 'golden-hour',
+  mood: 'determined',
+  action: 'trying to look evil but looking cute',
+  timeOfDay: 'afternoon',
+  includeEnvironment: true
+});
+
+console.log("=== IMAGE PROMPT ===");
+console.log(prompts.imagePrompt);
+// Output: close-up shot, low-angle camera angle, Kutil is a small cute rakshasa with purple fluffy fur, 
+// small curved horns, large round golden eyes, purple, golden, fluffy, wearing simple traditional dhoti, 
+// Ramayana Era setting, Lanka and surrounding villages, stone temple architecture, golden-hour lighting, 
+// afternoon light, determined mood, Stylized 3D animation with Indian art influences, 
+// consistent character design, same character across frames, highly detailed, 8k, cinematic composition
+
+console.log("\n=== NEGATIVE PROMPT ===");
+console.log(prompts.negativePrompt);
+// Output: inconsistent character design, different character in each frame, changing features, 
+// wrong eye color, wrong hair color, modern clothing, glasses, watches, plastic, synthetic fabrics, 
+// modern furniture, blurry, low quality, deformed...
+
+console.log("\n=== CONSISTENCY NOTES ===");
+console.log(prompts.consistencyNotes);
+
+console.log("\n=== VALIDATION WARNINGS ===");
+console.log(prompts.validationWarnings);
+```
+
+### Step 4: Generate Multiple Shots with Consistency
+
+```typescript
+// Generate a series of shots for the same scene
+const shots = [
+  {
+    type: 'close-up',
+    angle: 'low-angle',
+    action: 'evil grin attempt',
+    mood: 'mischievous'
+  },
+  {
+    type: 'medium',
+    angle: 'eye-level', 
+    action: 'confused expression',
+    mood: 'confused'
+  },
+  {
+    type: 'wide',
+    angle: 'high-angle',
+    action: 'accidentally helping villagers',
+    mood: 'heroic-irony'
+  }
+];
+
+const shotPrompts = shots.map(shot => {
+  return skill.buildConsistentPrompts({
+    characterIds: [kutilContext.characters[0].id],
+    contextId: kutilContext.id,
+    shotType: shot.type,
+    cameraAngle: shot.angle,
+    cameraMovement: 'static',
+    lighting: 'golden-hour',
+    mood: shot.mood,
+    action: shot.action
+  });
+});
+
+// All prompts will have the SAME character description!
+// Kutil will look consistent across all shots
+```
+
+### Step 5: Voice Consistency in Dialogue
+
+```typescript
+// Get voice guidelines for writing dialogue
+const kutilVoiceGuide = skill.generateVoiceGuidelines(kutilContext.characters[0].id);
+console.log(kutilVoiceGuide);
+
+// Output:
+// Voice Profile for Kutil:
+// - Pitch: high, Speed: fast, Volume: normal
+// - Vocabulary: simple, Formality: casual
+// - Catchphrases: "I am evil!", "Curse you!"
+// - Speech Examples:
+//   - Greeting: "Tremble before me!"
+//   - Question: "What do you mean I'm helping?"
+//   - Exclamation: "No, not again!"
+
+// Use this to write consistent dialogue
+const dialogue = {
+  kutil: [
+    {
+      text: "Today I shall steal all the sweets! Muahaha!",
+      tone: "trying-to-be-evil",
+      notes: "High pitch, fast speech, overconfident"
+    },
+    {
+      text: "Wait... why am I arranging them beautifully?",
+      tone: "confused",
+      notes: "Speed slows down, pitch raises"
+    },
+    {
+      text: "Curse you, Saint Vardhan!",
+      tone: "frustrated",
+      notes: "Use catchphrase"
+    }
+  ]
+};
+```
+
+### Step 6: Validate for Anachronisms
+
+```typescript
+// Test a prompt that might have issues
+const badPrompt = "Kutil wearing sunglasses and holding a smartphone in a stone temple";
+
+const validation = skill.validatePrompt(
+  badPrompt,
+  [kutilContext.characters[0].id],
+  kutilContext.id
+);
+
+console.log(validation);
+// Output:
+// {
+//   valid: false,
+//   errors: [
+//     'Anachronism detected: "glasses" does not belong in Ramayana Era',
+//     'Anachronism detected: "smartphone" does not belong in Ramayana Era'
+//   ],
+//   warnings: [...],
+//   suggestions: [
+//     'Consider using era-appropriate material: cotton',
+//     'Consider using era-appropriate material: silk'
+//   ]
+// }
+
+// Fix the prompt
+const goodPrompt = "Kutil in traditional dhoti holding a clay pot in a stone temple";
+const goodValidation = skill.validatePrompt(
+  goodPrompt,
+  [kutilContext.characters[0].id],
+  kutilContext.id
+);
+console.log(goodValidation.valid); // true
+```
+
+### Step 7: Complete Workflow
+
+```typescript
+async function createConsistentScene(contextId: string, sceneNumber: number) {
+  const skill = agent.tools['cinematic-script-writer'];
+  const context = await skill.getContext(contextId);
+  
+  // Get all consistency data
+  const characterRefs = {};
+  const voiceProfiles = {};
+  
+  for (const char of context.characters) {
+    characterRefs[char.id] = skill.getCharacterReference(char.id);
+    voiceProfiles[char.id] = skill.getVoiceProfile(char.id);
+  }
+  
+  const envGuide = skill.getEnvironmentGuide(contextId);
+  
+  // Define shots for the scene
+  const shots = [
+    {
+      number: 1,
+      description: "Kutil plans mischief",
+      type: "close-up",
+      angle: "low-angle",
+      characters: [context.characters[0].id],
+      action: "evil plotting expression",
+      lighting: "dramatic-shadows"
+    },
+    {
+      number: 2,
+      description: "Curse activates",
+      type: "wide",
+      angle: "high-angle",
+      characters: [context.characters[0].id],
+      action: "magical transformation",
+      lighting: "golden-magic-light"
+    },
+    {
+      number: 3,
+      description: "Villagers celebrate",
+      type: "medium",
+      angle: "eye-level",
+      characters: context.characters.map(c => c.id),
+      action: "celebration scene",
+      lighting: "warm-sunlight"
+    }
+  ];
+  
+  // Generate consistent prompts for all shots
+  const shotPrompts = shots.map(shot => {
+    return {
+      ...shot,
+      prompts: skill.buildConsistentPrompts({
+        characterIds: shot.characters,
+        contextId,
+        shotType: shot.type,
+        cameraAngle: shot.angle,
+        cameraMovement: 'static',
+        lighting: shot.lighting,
+        mood: 'comedy',
+        action: shot.action
+      })
+    };
+  });
+  
+  return {
+    scene: sceneNumber,
+    context,
+    characterRefs,
+    voiceProfiles,
+    environment: envGuide,
+    shots: shotPrompts
+  };
+}
+
+// Use it
+const scene1 = await createConsistentScene(kutilContext.id, 1);
+
+// scene1 now contains:
+// - Character references ensuring visual consistency
+// - Voice profiles ensuring dialogue consistency  
+// - Environment guide ensuring era-appropriate elements
+// - Shot prompts with consistency built-in
+```
+
+## Consistency Features Summary
+
+### Character Consistency
+- ✅ Reference sheets with detailed visual breakdown
+- ✅ Color palette enforcement
+- ✅ Wardrobe variations for different situations
+- ✅ Key features tracking (eyes, hair, build)
+- ✅ Style keywords for AI generation
+
+### Voice Consistency  
+- ✅ Pitch, speed, volume profiles
+- ✅ Vocabulary and formality levels
+- ✅ Catchphrases and recurring phrases
+- ✅ Emotional variations
+- ✅ Speech examples
+
+### Environment Consistency
+- ✅ Era-appropriate architecture
+- ✅ Period-accurate clothing materials
+- ✅ Forbidden anachronism detection
+- ✅ Props and objects validation
+- ✅ Society and customs guidelines
+
+### Validation
+- ✅ Anachronism detection
+- ✅ Era-accurate material suggestions
+- ✅ Consistency warnings
+- ✅ Prompt corrections
+
+## Example Output
+
+```typescript
+// Generated prompt for Kutil
+{
+  imagePrompt: "close-up shot, low-angle camera angle, Kutil is a small cute rakshasa with fluffy purple fur covering entire body, two small curved horns on head cream colored tips, large round golden eyes with black pupils, small fangs visible when smiling, pointed ears with pink insides, short tail with purple fur, about 3 feet tall chibi proportions, expressive face, purple golden fluffy, wearing simple traditional cotton dhoti, Ramayana Era setting, Lanka and surrounding villages, stone temple architecture with intricate carvings, mud huts with thatched roofs, golden-hour lighting, afternoon light, mischievous mood, Stylized 3D animation with Indian art influences, consistent character design, same character across frames, highly detailed, 8k, cinematic composition",
+  
+  negativePrompt: "inconsistent character design, different character in each frame, changing features, wrong eye color, wrong hair color, anatomical errors, modern clothing, glasses, watches, plastic, synthetic fabrics, modern furniture, modern buildings, electric lights, metal utensils, blurry, low quality, deformed, mutated, extra limbs, missing limbs, bad anatomy",
+  
+  consistencyNotes: "=== CHARACTER CONSISTENCY ===\nKutil:\n  Base: Kutil is a small cute rakshasa...\n  Signature Colors: purple, golden\n  Key Features: golden eyes, purple fluffy hair, small build\n  Wardrobe: Simple cotton dhoti...\n\n=== ENVIRONMENT CONSISTENCY ===\nEra: Ramayana Era\nLocation: Lanka and surrounding villages\nArchitecture: Temple, Palace, Hut, Market\nForbidden Elements: glasses, watches, plastic, synthetic fabrics...",
+  
+  validationWarnings: []
+}
+```
+
+This ensures Kutil looks the same in every shot, wears appropriate clothing, and stays true to the Ramayana era setting! 🎬
+
+### skills/cinematic-script-writer/EXAMPLE-KUTIL.md
+
+# 🎬 Example: Kutil's Cursed Adventure
+
+Complete workflow example for creating a comic video about Kutil, the cursed rakshasa.
+
+## 📖 Story Premise
+
+**Kutil** - A cute rakshasa from Lanka in Ramayana era, cursed by a saint that whenever he does something wrong, it transforms into something good.
+
+## 🚀 Step-by-Step Usage
+
+### Step 1: Create the Context
+
+```typescript
+const skill = agent.tools['cinematic-script-writer'];
+
+const kutilContext = await skill.createContext(
+  "Kutil - The Cursed Rakshasa",
+  "A lovable rakshasa's misadventures where every bad deed turns into accidental heroism",
+  [
+    {
+      name: "Kutil",
+      description: "A small, cute rakshasa with purple fur, tiny horns, and big innocent eyes. Tries his best to be scary and evil but fails adorably.",
+      personality: "Mischievous, determined, secretly kind-hearted, frustrated by his curse, optimistic",
+      appearance: "Purple fluffy fur, small curved horns, big expressive golden eyes, wears traditional rakshasa attire but looks cute in it, small fangs that show when he smiles",
+      role: "protagonist",
+      backstory: "Once a fearsome rakshasa warrior, cursed by Saint Vardhan during a failed raid. Now whenever he attempts evil, it transforms into good deeds.",
+      specialTraits: ["Curse of unintended goodness", "Shape-shifting (limited)", "Super strength (can't use for evil)", "Loves sweets", "Terrified of his own cuteness"]
+    },
+    {
+      name: "Saint Vardhan",
+      description: "An ancient sage with immense spiritual power",
+      personality: "Wise, patient, sees good in everyone, has a mischievous sense of humor",
+      appearance: "Long white beard with flowers in it, saffron robes, peaceful glowing aura, kind twinkling eyes",
+      role: "supporting",
+      backstory: "The sage who cursed Kutil, but actually sees it as a blessing in disguise. Occasionally appears to offer cryptic advice."
+    },
+    {
+      name: "Maya",
+      description: "A clever village girl who befriends Kutil",
+      personality: "Intelligent, brave, quick-witted, protective of her friends",
+      appearance: "Young girl in simple village clothes, curious eyes, always carries a basket",
+      role: "supporting",
+      backstory: "First human to see through Kutil's 'evil' act and recognize his kind heart. Acts as his moral compass."
+    }
+  ],
+  "Ramayana Era",
+  "Ancient India - Treta Yuga",
+  "Lanka and surrounding villages/forests",
+  "short",
+  "comedy",
+  "All ages, especially young adults who enjoy anime-style content",
+  "Stylized 3D animation blending Indian miniature painting aesthetics with modern Pixar-style character design. Vibrant colors, expressive characters, detailed environments.",
+  "Focus on visual comedy and slapstick. Emphasize the contrast between Kutil's evil intentions and the cute/good outcomes. Use bright, warm color palette."
+);
+
+console.log("✅ Context created:", kutilContext.id);
+```
+
+### Step 2: List Available Contexts
+
+```typescript
+// When you want to select a context later
+const contexts = await skill.listContexts();
+console.log("Your contexts:");
+contexts.forEach((ctx, i) => {
+  console.log(`${i + 1}. ${ctx.name} (Created: ${new Date(ctx.createdAt).toLocaleDateString()})`);
+});
+```
+
+**Output:**
+```
+Your contexts:
+1. Kutil - The Cursed Rakshasa (Created: 2/10/2026)
+2. Warriors of Ancient Bharat (Created: 2/8/2026)
+```
+
+### Step 3: Generate Story Ideas
+
+```typescript
+// Select the context (user picks #1)
+const selectedContextId = contexts[0].id;
+
+// Generate ideas for a Diwali-themed story
+const ideas = await skill.generateStoryIdeas(
+  selectedContextId,
+  3,              // Generate 3 ideas
+  "Diwali festival"  // Theme
+);
+
+// Display ideas to user
+ideas.forEach((idea, i) => {
+  console.log(`\n${i + 1}. ${idea.title}`);
+  console.log(`   ${idea.summary}`);
+  console.log(`   Genre: ${idea.genre} | Duration: ~${idea.estimatedDuration}s`);
+  console.log(`   Hook: ${idea.hook}`);
+});
+```
+
+**Example Output:**
+```
+1. Kutil Tries to Steal the Diwali Sweets
+   Kutil plans to raid the village's Diwali sweet preparations, but his curse turns every attempt into helping make the sweets even more delicious.
+   Genre: Comedy | Duration: ~60s
+   Hook: What happens when a monster tries to ruin Diwali but can only make it better?
+
+2. The Accidental Lantern Hero
+   Kutil attempts to blow out all the diyas in the village, but his breath creates magical floating lanterns that save a lost child.
+   Genre: Comedy-Drama | Duration: ~75s
+   Hook: This Diwali, even darkness brings light!
+
+3. Kutil vs. The Firecracker
+   Trying to scare the village with a loud firecracker, Kutil accidentally creates the most spectacular firework display ever seen.
+   Genre: Action-Comedy | Duration: ~60s
+   Hook: The villain who became the celebration!
+```
+
+### Step 4: Create Cinematic Script
+
+```typescript
+// User selects idea #1: "Kutil Tries to Steal the Diwali Sweets"
+const selectedIdea = ideas[0];
+
+const script = await skill.createCinematicScript(
+  selectedContextId,
+  selectedIdea.id,
+  selectedIdea
+);
+
+console.log("🎬 Script created:", script.title);
+```
+
+### Step 5: Review the Generated Script
+
+The script will include:
+
+#### Hook Script
+```typescript
+script.hook = {
+  text: "What happens when a monster tries to ruin Diwali but can only make it better?",
+  duration: 3,
+  visualDescription: "Quick cuts: Kutil sneaking → Kutil accidentally decorating → Confused cute face. Fast-paced, festive music.",
+  impact: "Creates immediate curiosity about the comedic premise"
+}
+```
+
+#### Scenes with Detailed Shots
+
+**Scene 1: The Setup**
+```typescript
+scene.shots = [
+  {
+    shotNumber: 1,
+    type: "establishing",
+    cameraAngle: "high-angle",
+    cameraMovement: "static",
+    duration: 3,
+    description: "Wide shot of Lanka village preparing for Diwali, colorful decorations everywhere",
+    impact: "Establishes festive atmosphere and setting",
+    imagePrompt: "Epic wide establishing shot of ancient Indian village during Diwali preparations, vibrant colors, rangoli patterns, diyas glowing, traditional architecture, golden hour lighting, highly detailed, 8k, stylized 3D animation with Indian art influences",
+    videoPrompt: "Wide establishing shot of ancient village during Diwali, gentle camera drift, hundreds of diyas twinkling, smoke from firecrackers, festive atmosphere, golden hour lighting, atmospheric particles, cinematic, 4k quality"
+  },
+  {
+    shotNumber: 2,
+    type: "close-up",
+    cameraAngle: "low-angle",
+    cameraMovement: "dolly",
+    duration: 4,
+    description: "Kutil emerging from shadows with 'evil' expression that just looks cute",
+    impact: "Character introduction with comedic irony",
+    imagePrompt: "Close-up low-angle shot of cute purple rakshasa Kutil with tiny horns and big golden eyes, trying to look evil but looking adorable, dramatic underlighting from diyas, stylized 3D animation, expressive face, purple fluffy fur, cinematic shadows, Indian festival background",
+    videoPrompt: "Slow dolly in on Kutil's face, expression changing from trying-to-be-evil to confused, rack focus to colorful Diwali decorations behind, warm lighting, 24fps cinematic"
+  }
+  // ... more shots
+];
+```
+
+#### Dialogue Example
+```typescript
+dialogues: [
+  {
+    character: "Kutil",
+    text: "Tonight, I shall steal ALL the sweets! Muahaha!",
+    tone: "determined-evil",
+    delivery: "Attempting evil laugh but sounding cute"
+  },
+  {
+    character: "Kutil",
+    text: "Wait... why am I arranging them beautifully?",
+    tone: "confused",
+    delivery: "bewildered, looking at hands",
+    isPunchline: true
+  }
+]
+```
+
+#### B-Roll Footage
+```typescript
+bRoll: [
+  {
+    timestamp: "0:05",
+    description: "Close-up of hands making ladoo",
+    purpose: "Show sweet-making process for transitions",
+    imagePrompt: "Close-up of hands shaping colorful ladoos, vibrant Indian sweets, detailed textures, warm lighting, Diwali decorations in soft background blur, stylized 3D animation, mouth-watering detail",
+    videoPrompt: "Macro shot of ladoo preparation in slow motion, hands shaping sweet, steam rising, warm golden lighting, 60fps"
+  }
+]
+```
+
+#### Sound Design
+```typescript
+soundDesign: {
+  ambient: ["Village festival ambience", "Distant firecrackers", "Temple bells"],
+  sfx: [
+    { timestamp: "0:08", sound: "Comedic slide whistle", description: "Curse activating", intensity: "moderate" },
+    { timestamp: "0:23", sound: "Magical sparkle chime", description: "Sweets transforming", intensity: "subtle" }
+  ],
+  music: [
+    {
+      timestamp: "0:00",
+      type: "intro",
+      genre: "fusion",
+      mood: "festive-playful",
+      tempo: "upbeat",
+      instrumentation: ["tabla", "sitar", "modern beats", "festive bells"]
+    }
+  ]
+}
+```
+
+### Step 6: Generate YouTube Metadata
+
+```typescript
+const metadata = await skill.generateYouTubeMetadata(script.id);
+
+console.log("📺 YouTube Metadata:");
+console.log("Title:", metadata.title);
+console.log("Tags:", metadata.tags.join(", "));
+console.log("\nDescription:\n", metadata.description);
+```
+
+**Output:**
+```
+📺 YouTube Metadata:
+
+Title: Kutil's Diwali Disaster 😂 | Cute Rakshasa Cursed to Be Good
+
+Tags: animated short, comedy animation, diwali animation, ai animation, funny videos, short film, cinematic, comedy, storytelling, character animation, lanka, indie animation, viral video, entertainment, web series, cartoon, mythology, ramayana, kutil, curse comedy, wholesome, feel good, indian animation, festival special, rakshasa
+
+Description:
+🎬 Welcome to an epic tale of Kutil, a lovable rakshasa from ancient Lanka!
+
+When a mischievous curse turns every bad deed into accidental good, chaos and comedy ensue! Watch as Kutil tries to steal Diwali sweets but ends up making them even more delicious!
+
+🎨 Created with love using AI-powered storytelling
+📍 Setting: Ancient Lanka during Diwali
+⏱️ Duration: ~1 minute
+🪔 Happy Diwali!
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🎭 CHARACTERS:
+• Kutil - Protagonist (The cursed cute rakshasa)
+• Saint Vardhan - Supporting
+• Maya - Supporting
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🎵 MUSIC & SFX:
+Traditional Ancient Indian instrumentation meets modern cinematic scoring
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+📱 FOLLOW FOR MORE:
+New animated shorts every week!
+
+#Diwali #Animation #Comedy #ShortFilm #Kutil
+
+Thumbnail Idea: Epic thumbnail: Kutil holding a ladoo with confused expression, surrounded by magical sparkles and Diwali decorations, bold text "SWEET DISASTER! 🪔", warm orange and gold colors, cute character design, clickbait style but artistic
+```
+
+### Step 7: Export Script for Production
+
+```typescript
+// Export as different formats
+
+// JSON (for programmatic use)
+const jsonScript = await skill.exportScript(script.id, 'json');
+await fs.writeFile('kutil-script.json', jsonScript);
+
+// Markdown (for reading)
+const mdScript = await skill.exportScript(script.id, 'markdown');
+await fs.writeFile('kutil-script.md', mdScript);
+
+// Text (simple)
+const textScript = await skill.exportScript(script.id, 'text');
+await fs.writeFile('kutil-script.txt', textScript);
+```
+
+## 🎨 Camera Angle Examples for Kutil
+
+### Low Angle Shot - Making Kutil Look Heroic
+```typescript
+const lowAngle = skill.getCameraTechnique('angle', 'low-angle');
+// Use when Kutil accidentally does something impressive
+// Impact: Power, heroism, dominance
+```
+
+### Dutch Angle - Comedic Chaos
+```typescript
+const dutchAngle = skill.getCameraTechnique('angle', 'dutch-angle');
+// Use when curse activates unexpectedly
+// Impact: Unease, disorientation, comedy
+```
+
+### Extreme Close-up - Emotional Moments
+```typescript
+const ecu = skill.getCameraTechnique('shot', 'extreme-close-up');
+// Use for Kutil's eye twitch when curse activates
+// Impact: Intense emotion, comedy
+```
+
+## 📋 Full Workflow Summary
+
+```typescript
+// Complete workflow in one go
+async function createKutilVideo(theme = "Diwali festival") {
+  const skill = agent.tools['cinematic-script-writer'];
+  
+  // 1. Get or create context
+  let contexts = await skill.listContexts();
+  let context = contexts.find(c => c.name.includes("Kutil"));
+  
+  if (!context) {
+    context = await skill.createContext(/* Kutil details */);
+  }
+  
+  // 2. Generate ideas
+  const ideas = await skill.generateStoryIdeas(context.id, 3, theme);
+  
+  // 3. User selects idea (in real app, show UI)
+  const selectedIdea = ideas[0]; // or user selection
+  
+  // 4. Create script
+  const script = await skill.createCinematicScript(
+    context.id, 
+    selectedIdea.id, 
+    selectedIdea
+  );
+  
+  // 5. Get YouTube metadata
+  const metadata = await skill.generateYouTubeMetadata(script.id);
+  
+  return {
+    context,
+    idea: selectedIdea,
+    script,
+    metadata
+  };
+}
+
+// Run it
+const videoProject = await createKutilVideo("Diwali festival");
+console.log("🎬 Ready to produce:", videoProject.metadata.title);
+```
+
+## 🎯 Production Tips
+
+### Image Generation (Midjourney/Stable Diffusion)
+- Use the `imagePrompt` fields directly
+- Add `--ar 16:9` for video aspect ratio
+- Add `--style raw` or `--niji 5` for anime style
+
+### Video Generation (Veo 3/Sora 2)
+- Use the `videoPrompt` fields
+- Specify camera movements clearly
+- Include lighting and atmosphere details
+
+### Editing
+- Follow the shot durations for timing
+- Use the B-roll for transitions
+- Layer sound design as specified
+
+## 📂 File Structure After Creation
+
+```
+my-kutil-project/
+├── script.json              # Full script data
+├── script.md                # Readable markdown
+├── prompts/
+│   ├── scene1-shots.md      # All image/video prompts for scene 1
+│   ├── scene2-shots.md
+│   └── b-roll.md
+├── audio/
+│   ├── music-cues.md
+│   └── sfx-list.md
+└── youtube/
+    ├── title.txt
+    ├── description.txt
+    └── tags.txt
+```
+
+---
+
+🎬 **Happy Creating!** May your Kutil videos bring joy and laughter! 🦞
+
+### skills/cinematic-script-writer/EXAMPLE-STORAGE.md
+
+# 💾 Storage & Google Drive Integration Example
+
+This example shows how to save all your generated content to Google Drive with organized folders.
+
+## Quick Start: Save to Google Drive
+
+### Step 1: Ask Where to Store
+
+```typescript
+const skill = agent.tools['cinematic-script-writer'];
+
+// Ask user where to store files
+const locationQuestion = await skill.askStorageLocation();
+console.log(locationQuestion.question);
+// "Where would you like to store your generated files?"
+//
+// Options:
+// 1. 📁 Google Drive - Save to your Google Drive account
+// 2. 💻 Local Download - Download files to your computer
+// 3. ❓ Ask me later - Decide when saving each time
+```
+
+### Step 2: Connect to Google Drive
+
+```typescript
+// User selects Google Drive
+// Get auth URL
+const authResult = await skill.connectGoogleDrive();
+
+if (authResult.needsAuth) {
+  console.log(authResult.message);
+  // Please authorize access to your Google Drive:
+  // https://accounts.google.com/o/oauth2/v2/auth?...
+  //
+  // After authorization, paste the code here.
+  
+  // User pastes auth code from Google
+  const userAuthCode = '4/0Adeu...'; // User provides this
+  
+  const connectResult = await skill.connectGoogleDrive(userAuthCode);
+  console.log(connectResult.message);
+  // ✅ Successfully connected to Google Drive!
+}
+```
+
+### Step 3: Create Your Story
+
+```typescript
+// Create context
+const kutilContext = await skill.createContext(
+  "Kutil - The Cursed Rakshasa",
+  "A lovable rakshasa's misadventures",
+  [/* characters */],
+  "Ramayana Era",
+  "Ancient India - Treta Yuga",
+  "Lanka",
+  "short",
+  "comedy",
+  "All ages",
+  "Stylized 3D animation"
+);
+
+// Setup consistency
+const { guides } = await skill.setupContextWithConsistency(
+  kutilContext,
+  { /* character visuals */ }
+);
+
+// Generate story
+const ideas = await skill.generateStoryIdeas(kutilContext.id, 3);
+const script = await skill.createCinematicScript(
+  kutilContext.id,
+  ideas[0].id,
+  ideas[0]
+);
+
+// Generate metadata
+const metadata = await skill.generateYouTubeMetadata(script.id);
+```
+
+### Step 4: Save Everything to Google Drive
+
+```typescript
+// Save all content to Google Drive
+const saveResult = await skill.saveScriptToStorage(
+  "Kutil's Diwali Disaster",  // Folder name (title)
+  kutilContext.id,            // Context ID
+  script.id,                  // Script ID
+  {
+    includeScript: true,      // Save 01_SCRIPT.json
+    includePrompts: true,     // Save 02_PROMPTS.json
+    includeConsistency: true, // Save 03_CONSISTENCY.json
+    includeVoice: true,       // Save 04_VOICE_PROFILES.json
+    includeMetadata: true     // Save 05_YOUTUBE_METADATA.json
+  }
+);
+
+console.log(saveResult);
+// {
+//   success: true,
+//   folder: {
+//     id: "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+//     name: "Kutil's Diwali Disaster",
+//     path: "/Kutil's Diwali Disaster",
+//     webViewLink: "https://drive.google.com/drive/folders/..."
+//   },
+//   files: [
+//     { name: "00_INDEX.md", type: "master", ... },
+//     { name: "01_SCRIPT.json", type: "script", ... },
+//     { name: "01_SCRIPT_README.md", type: "script", ... },
+//     { name: "02_PROMPTS.json", type: "prompts", ... },
+//     { name: "02_IMAGE_PROMPTS.md", type: "prompts", ... },
+//     { name: "03_CONSISTENCY.json", type: "consistency", ... },
+//     { name: "03_CHARACTER_REFERENCES.md", type: "consistency", ... },
+//     { name: "03_ENVIRONMENT_GUIDE.md", type: "consistency", ... },
+//     { name: "04_VOICE_PROFILES.json", type: "voice", ... },
+//     { name: "04_VOICE_GUIDELINES.md", type: "voice", ... },
+//     { name: "05_YOUTUBE_METADATA.json", type: "metadata", ... },
+//     { name: "05_YOUTUBE_METADATA.md", type: "metadata", ... },
+//     { name: "99_CONTEXT_INFO.md", type: "master", ... }
+//   ],
+//   shareLink: "https://drive.google.com/drive/folders/...",
+//   errors: []
+// }
+```
+
+## 📁 Generated Folder Structure
+
+When you save, it creates this organized folder:
+
+```
+📁 Kutil's Diwali Disaster (Google Drive Folder)
+│
+├── 📄 00_INDEX.md                    ← Start here! Overview of all files
+│
+├── 📄 01_SCRIPT.json                 ← Full script data (JSON)
+├── 📄 01_SCRIPT_README.md            ← Human-readable script
+│
+├── 📄 02_PROMPTS.json                ← All prompts data
+├── 📄 02_IMAGE_PROMPTS.md            ← Copy-paste prompts for Midjourney/SD
+│
+├── 📄 03_CONSISTENCY.json            ← Consistency data
+├── 📄 03_CHARACTER_REFERENCES.md     ← Character design guides
+├── 📄 03_ENVIRONMENT_GUIDE.md        ← Era/style guides
+│
+├── 📄 04_VOICE_PROFILES.json         ← Voice data
+├── 📄 04_VOICE_GUIDELINES.md         ← Dialogue writing guide
+│
+├── 📄 05_YOUTUBE_METADATA.json       ← YouTube data
+├── 📄 05_YOUTUBE_METADATA.md         ← Title/description/tags
+│
+└── 📄 99_CONTEXT_INFO.md             ← Story background
+```
+
+## 📄 What's in Each File?
+
+### 00_INDEX.md
+Navigation hub showing all files and their purposes.
+
+```markdown
+# Kutil's Diwali Disaster
+
+Generated by Cinematic Script Writer
+Date: 2/10/2026, 10:30:15 AM
+
+## 📁 Contents
+
+| File | Description |
+|------|-------------|
+| 00_INDEX.md | This file - overview of all content |
+| 01_SCRIPT.json | Full script data (JSON) |
+| 01_SCRIPT_README.md | Human-readable script |
+| 02_PROMPTS.json | All prompts data (JSON) |
+| 02_IMAGE_PROMPTS.md | Copy-paste image prompts |
+| 03_CONSISTENCY.json | Consistency data (JSON) |
+| 03_CHARACTER_REFERENCES.md | Character design references |
+| 03_ENVIRONMENT_GUIDE.md | Era/style environment guide |
+| 04_VOICE_PROFILES.json | Voice data (JSON) |
+| 04_VOICE_GUIDELINES.md | Voice/dialogue guidelines |
+| 05_YOUTUBE_METADATA.json | YouTube metadata (JSON) |
+| 05_YOUTUBE_METADATA.md | YouTube title/description/tags |
+| 99_CONTEXT_INFO.md | Story context and background |
+
+## 🎬 Quick Start
+
+1. **Script**: Read `01_SCRIPT_README.md` for the full story
+2. **Images**: Copy prompts from `02_IMAGE_PROMPTS.md` to Midjourney/Stable Diffusion
+3. **Consistency**: Check `03_CHARACTER_REFERENCES.md` to keep characters consistent
+4. **Voice**: Use `04_VOICE_GUIDELINES.md` for dialogue writing
+5. **YouTube**: Use `05_YOUTUBE_METADATA.md` for upload
+```
+
+### 01_SCRIPT_README.md
+Human-readable script with all scenes, shots, and dialogue.
+
+```markdown
+# Kutil's Diwali Disaster
+
+## 🪝 Hook
+
+What happens when a monster tries to ruin Diwali but can only make it better?
+
+**Duration:** 3s
+
+---
+
+## 🎬 Scene 1: The Setup
+
+**Duration:** 15s | **Location:** Lanka marketplace
+
+### Synopsis
+Introduce protagonist and the curse dynamics
+
+### 📷 Shots
+
+**Shot 1** - establishing | high-angle | 3s
+
+Description: Wide shot of Lanka, establishing the setting
+
+**Image Prompt:**
+```
+Epic wide establishing shot of ancient Lanka marketplace during Diwali preparations, 
+vibrant colors, rangoli patterns, diyas glowing, traditional architecture, 
+golden hour lighting, highly detailed, 8k, stylized 3D animation with Indian art influences
+```
+
+**Video Prompt:**
+```
+Wide establishing shot of ancient marketplace during Diwali, gentle camera drift, 
+hundreds of diyas twinkling, smoke from firecrackers, festive atmosphere, 
+golden hour lighting, atmospheric particles, cinematic, 4k quality
+```
+
+### 💬 Dialogue
+
+**Kutil:** Today, I shall steal ALL the sweets! Muahaha!
+*(determined-evil, confident, evil laugh)*
+
+**Kutil:** Wait... why am I arranging them beautifully?
+*(confused, bewildered, high pitch)* 💥
+```
+
+### 02_IMAGE_PROMPTS.md
+Ready-to-copy prompts for AI image generation.
+
+```markdown
+# Image & Video Generation Prompts
+
+Copy these prompts into your AI image/video generation tool:
+
+---
+
+## Shot 1: establishing - Wide shot of Lanka marketplace...
+
+### Image Prompt (Midjourney/Stable Diffusion)
+```
+close-up shot, low-angle camera angle, Kutil is a small cute rakshasa with 
+fluffy purple fur covering entire body, two small curved horns on head cream 
+colored tips, large round golden eyes with black pupils, wearing simple 
+traditional cotton dhoti, Ramayana Era setting, Lanka marketplace, stone 
+temple architecture, golden-hour lighting, mischievous mood, pixar-3d style, 
+consistent character design, same character across frames, highly detailed, 8k
+```
+
+### Video Prompt (Veo/Sora/Runway)
+```
+close-up shot, static camera movement, low-angle angle, Kutil: small cute 
+rakshasa with purple fur, trying to look evil but looking cute, Ramayana Era 
+setting, golden-hour lighting, mischievous atmosphere, smooth motion, 
+24fps cinematic, high quality
+```
+
+### Negative Prompt
+```
+inconsistent character design, different character in each frame, changing 
+features, wrong eye color, wrong hair color, modern clothing, glasses, 
+watches, plastic, synthetic fabrics, blurry, low quality, deformed
+```
+
+---
+```
+
+### 03_CHARACTER_REFERENCES.md
+Visual reference guides for consistency.
+
+```markdown
+# Character Reference Sheets
+
+Use these references to keep characters consistent across all images:
+
+---
+
+# Kutil
+
+## Visual Description
+Kutil is a small cute rakshasa (mythical being) with:
+- Fluffy purple fur covering entire body
+- Two small curved horns on head (cream colored tips)
+- Large round golden eyes with black pupils
+- Small fangs visible when smiling
+- Pointed ears with pink insides
+- Short tail with purple fur
+- About 3 feet tall, chibi proportions
+
+## Color Palette
+- **Signature:** purple, golden
+- **Primary:** purple, cream
+- **Hair:** purple
+- **Eyes:** golden
+
+## Default Outfit
+Simple traditional cotton dhoti in earthy colors
+
+## Consistency Keywords
+Always include these in prompts:
+- consistent character design
+- same character across frames
+- character continuity
+
+## Negative Prompts
+Always exclude these:
+- modern clothing
+- anachronistic elements
+- inconsistent features
+```
+
+### 04_VOICE_GUIDELINES.md
+Voice profiles for consistent dialogue.
+
+```markdown
+# Voice Guidelines
+
+Use these guidelines for consistent character dialogue:
+
+---
+
+# Kutil
+
+## Speech Characteristics
+- **Pitch:** high
+- **Speed:** fast
+- **Volume:** normal
+- **Clarity:** clear
+
+## Language
+- **Vocabulary:** simple
+- **Formality:** casual
+
+## Catchphrases
+- "I am evil!"
+- "Curse you, Saint Vardhan!"
+- "Muahaha!"
+
+## Speech Examples
+- **Greeting:** "Tremble before me!"
+- **Question:** "What do you mean I'm helping?"
+- **Exclamation:** "No, not again!"
+```
+
+### 05_YOUTUBE_METADATA.md
+Ready-to-use YouTube upload info.
+
+```markdown
+# YouTube Metadata
+
+## Title
+
+Kutil's Diwali Disaster 😂 | Cute Rakshasa Cursed to Be Good
+
+## Description
+
+🎬 Welcome to an epic tale of Kutil, a lovable rakshasa from ancient Lanka!
+
+When a mischievous curse turns every bad deed into accidental good, 
+chaos and comedy ensue! Watch as Kutil tries to steal Diwali sweets 
+but ends up making them even more delicious!
+
+🎨 Created with love using AI-powered storytelling
+📍 Setting: Ancient Lanka during Diwali
+⏱️ Duration: ~1 minute
+🪔 Happy Diwali!
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🎭 CHARACTERS:
+• Kutil - Protagonist (The cursed cute rakshasa)
+• Saint Vardhan - Supporting
+• Maya - Supporting
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🎵 MUSIC & SFX:
+Traditional Ancient Indian instrumentation meets modern cinematic scoring
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+📱 FOLLOW FOR MORE:
+New animated shorts every week!
+
+#Diwali #Animation #Comedy #ShortFilm #Kutil
+
+## Tags
+
+animated short, comedy animation, diwali animation, ai animation, 
+funny videos, short film, cinematic, comedy, storytelling, 
+character animation, lanka, indie animation, viral video, 
+entertainment, web series, cartoon, mythology, ramayana, 
+kutil, curse comedy, wholesome, feel good
+
+## Category
+
+Film & Animation
+
+## Thumbnail Idea
+
+Epic thumbnail: Kutil holding a ladoo with confused expression, 
+surrounded by magical sparkles and Diwali decorations, 
+bold text "SWEET DISASTER! 🪔", warm orange and gold colors
+```
+
+## Complete Workflow Example
+
+```typescript
+async function createAndSaveStory() {
+  const skill = agent.tools['cinematic-script-writer'];
+  
+  // 1. Connect to Google Drive (first time only)
+  const status = await skill.getStorageStatus();
+  if (!status.connected) {
+    const auth = await skill.connectGoogleDrive();
+    if (auth.needsAuth) {
+      console.log("Please visit this URL and paste the code:");
+      console.log(auth.authUrl);
+      // User visits URL, authorizes, gets code
+      const userCode = await askUserForCode(); // Get from user
+      await skill.connectGoogleDrive(userCode);
+    }
+  }
+  
+  // 2. Create context
+  const context = await skill.createContext(
+    "Kutil's Adventure",
+    "Diwali comedy story",
+    [/* characters */],
+    "Ramayana Era",
+    "Treta Yuga",
+    "Lanka",
+    "short",
+    "comedy",
+    "All ages",
+    "Pixar 3D style"
+  );
+  
+  // 3. Setup consistency
+  await skill.setupContextWithConsistency(context, {
+    [context.characters[0].id]: "Purple fur, small horns, golden eyes..."
+  });
+  
+  // 4. Generate story
+  const ideas = await skill.generateStoryIdeas(context.id, 3);
+  const selectedIdea = ideas[0];
+  
+  // 5. Create script
+  const script = await skill.createCinematicScript(
+    context.id,
+    selectedIdea.id,
+    selectedIdea
+  );
+  
+  // 6. Generate metadata
+  const metadata = await skill.generateYouTubeMetadata(script.id);
+  
+  // 7. Save everything to Google Drive!
+  const saveResult = await skill.saveScriptToStorage(
+    selectedIdea.title,  // Uses story title as folder name
+    context.id,
+    script.id,
+    {
+      includeScript: true,
+      includePrompts: true,
+      includeConsistency: true,
+      includeVoice: true,
+      includeMetadata: true
+    }
+  );
+  
+  if (saveResult.success) {
+    console.log("✅ Saved to Google Drive!");
+    console.log("Folder:", saveResult.folder.name);
+    console.log("Link:", saveResult.shareLink);
+    console.log("Files:", saveResult.files.map(f => f.name).join(', '));
+  } else {
+    console.error("Save failed:", saveResult.errors);
+  }
+  
+  return saveResult;
+}
+```
+
+## Local Storage (Download)
+
+If user doesn't want Google Drive:
+
+```typescript
+// Connect to local storage
+await skill.connectLocalStorage();
+
+// Save will download files
+const result = await skill.saveScriptToStorage(
+  "Kutil's Story",
+  context.id,
+  script.id
+);
+// Files will download to browser/computer
+```
+
+## Check Storage Status
+
+```typescript
+const status = await skill.getStorageStatus();
+console.log(status);
+// {
+//   connected: true,
+//   provider: 'google-drive'
+// }
+```
+
+## Disconnect
+
+```typescript
+await skill.disconnectStorage();
+console.log("Disconnected from storage");
+```
+
+## Tips
+
+1. **First Time Setup**: Only need to connect Google Drive once
+2. **Folder Names**: Uses your story title as the folder name
+3. **Re-save**: Can re-save to update files
+4. **Share**: Use `shareLink` to share folder with collaborators
+5. **Backup**: Everything is saved - script, prompts, consistency guides, metadata
+
+## File Summary
+
+| File | When to Use |
+|------|-------------|
+| `00_INDEX.md` | Start here - see what's available |
+| `01_SCRIPT_README.md` | Read the full story |
+| `02_IMAGE_PROMPTS.md` | Copy prompts to Midjourney/Stable Diffusion |
+| `03_CHARACTER_REFERENCES.md` | Check when generating character images |
+| `04_VOICE_GUIDELINES.md` | Use when writing dialogue |
+| `05_YOUTUBE_METADATA.md` | Copy when uploading to YouTube |
+
+All files are organized in a Google Drive folder named after your story title! 🎬
+
+### skills/cinematic-script-writer/README.md
+
+# 🎬 Cinematic Script Writer Skill v1.3
+
+Create professional cinematic scripts for comic/animated videos with:
+- ✅ **Google Drive Integration** - Save all content organized in folders
+- ✅ **Character Consistency** - Same character appearance across all shots
+- ✅ **Voice Consistency** - Distinct, consistent voice for each character  
+- ✅ **Environment Consistency** - Era-appropriate architecture, clothing, props
+- ✅ **Anachronism Detection** - No modern elements in historical settings
+- ✅ **Comprehensive Cinematography** - 20+ camera angles, 30+ lighting, 25+ styles
+- ✅ **YouTube Metadata** - Titles, descriptions, SEO tags
+
+## ✨ What's New in v1.3
+
+### Google Drive Storage
+
+| Feature | Description |
+|---------|-------------|
+| **Ask Storage Location** | Choose where to save (Google Drive or Local) |
+| **Organized Folders** | Story title as folder name with numbered files |
+| **Complete Export** | Script, prompts, consistency guides, voice profiles, metadata |
+| **One-Click Save** | Save everything with one method call |
+| **Share Links** | Get shareable Google Drive links |
+
+Generated folder structure:
+```
+📁 Story Title/
+├── 00_INDEX.md (navigation)
+├── 01_SCRIPT_README.md (human-readable script)
+├── 02_IMAGE_PROMPTS.md (copy-paste AI prompts)
+├── 03_CHARACTER_REFERENCES.md (design guides)
+├── 04_VOICE_GUIDELINES.md (dialogue guides)
+├── 05_YOUTUBE_METADATA.md (upload info)
+└── 99_CONTEXT_INFO.md (background)
+```
+
+## ✨ What's New in v1.2
+
+### Consistency System
+
+| Feature | Description |
+|---------|-------------|
+| **Character Reference Sheets** | Detailed visual breakdowns for consistent character design |
+| **Voice Profiles** | Pitch, vocabulary, catchphrases, emotional variations |
+| **Environment Style Guides** | Era-appropriate architecture, clothing, props, forbidden items |
+| **Prompt Builder** | Builds image/video prompts with full consistency |
+| **Validation** | Detects anachronisms (glasses in Ramayana, smartphones in ancient times) |
+
+### Cinematography Database
+
+| Category | Count | Examples |
+|----------|-------|----------|
+| **Camera Angles** | 20+ | eye-level, low-angle, dutch-angle, bird-eye, POV, reflection |
+| **Camera Movements** | 20+ | dolly, crane, gimbal, rack-focus, snorricam, whip-pan |
+| **Shot Types** | 25+ | extreme-wide, medium-close-up, insert, silhouette, through-frame |
+| **Lighting Techniques** | 30+ | three-point, chiaroscuro, god-rays, neon, volume-light |
+| **Composition Rules** | 20+ | rule-of-thirds, golden-ratio, leading-lines, negative-space |
+| **Color Grading** | 20+ | teal-orange, bleach-bypass, noir, dayglow, vintage |
+| **Visual Aesthetics** | 25+ | Pixar-3D, anime, film-noir, indian-miniature, spider-verse |
+| **Genre Cinematography** | 15+ | horror, comedy, action, romance, sci-fi, fantasy |
+
+## 🚀 Quick Start
+
+### 1. Create Your First Context
+
+```typescript
+const skill = agent.tools['cinematic-script-writer'];
+
+const context = await skill.createContext(
+  "Kutil's Adventures",
+  "A cursed rakshasa's hilarious journey",
+  [{
+    name: "Kutil",
+    description: "A cute rakshasa from Lanka",
+    personality: "Mischievous, determined, secretly kind",
+    appearance: "Purple fur, small horns, big golden eyes",
+    role: "protagonist",
+    backstory: "Cursed by a saint - bad deeds become good",
+    specialTraits: ["Curse of unintended goodness", "Loves sweets"]
+  }],
+  "Ramayana Era",
+  "Ancient India - Treta Yuga",
+  "Lanka and surrounding forests",
+  "short",
+  "comedy",
+  "All ages",
+  "Stylized 3D animation with Indian art influences"
+);
+```
+
+### 2. Explore Cinematography
+
+```typescript
+// Get all camera angles
+const angles = skill.getAllCameraAngles();
+// Returns: { 'eye-level': {...}, 'low-angle': {...}, 'dutch-angle': {...}, ... }
+
+// Get angles by emotion
+const powerAngles = skill.getAnglesByEmotion('power');
+// Returns: low-angle, worm-eye, heroic shots
+
+// Get recommended setup
+const setup = skill.getRecommendedCameraSetup(
+  'dialogue-intimate',  // scene type
+  'emotional',          // mood
+  'intermediate'        // skill level
+);
+// Returns: { angle, movement, shot, lighting, lens }
+
+// Get lighting for scene
+const lighting = skill.suggestLighting('interior-day', 'comedy');
+// Returns: ['high-key', 'three-point', 'soft-key']
+
+// Get color grading for genre
+const grading = skill.suggestColorGrading('comedy');
+// Returns: ['warm', 'high-saturation', 'natural']
+```
+
+### 3. Generate Story & Script
+
+```typescript
+// Generate story ideas
+const ideas = await skill.generateStoryIdeas(context.id, 3, "Diwali festival");
+
+// Create cinematic script
+const script = await skill.createCinematicScript(context.id, ideas[0].id, ideas[0]);
+
+// Get YouTube metadata
+const metadata = await skill.generateYouTubeMetadata(script.id);
+```
+
+### 4. Save to Google Drive 🆕
+
+```typescript
+// Ask where to store
+const location = await skill.askStorageLocation();
+
+// Connect to Google Drive (first time)
+const auth = await skill.connectGoogleDrive();
+if (auth.needsAuth) {
+  console.log("Visit:", auth.authUrl);
+  const code = await getCodeFromUser(); // User provides auth code
+  await skill.connectGoogleDrive(code);
+}
+
+// Save everything!
+const result = await skill.saveScriptToStorage(
+  ideas[0].title,  // Folder name = story title
+  context.id,
+  script.id,
+  {
+    includeScript: true,
+    includePrompts: true,
+    includeConsistency: true,
+    includeVoice: true,
+    includeMetadata: true
+  }
+);
+
+console.log("Saved to:", result.shareLink);
+// https://drive.google.com/drive/folders/...
+```
+
+## 📚 Complete API Reference
+
+### Context Management
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `createContext(...)` | `StoryContext` | Create new story world |
+| `listContexts()` | `ContextSummary[]` | List all contexts |
+| `listContextsDetailed()` | `StoryContext[]` | List with full details |
+| `getContext(id)` | `StoryContext \| null` | Get specific context |
+| `deleteContext(id)` | `boolean` | Delete context |
+
+### Story & Script Generation
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `generateStoryIdeas(contextId, count?, theme?)` | `StoryIdea[]` | Generate story ideas |
+| `createCinematicScript(contextId, ideaId, idea)` | `CinematicScript` | Create full script |
+| `generateYouTubeMetadata(scriptId)` | `YouTubeMetadata` | Generate YouTube data |
+| `exportScript(scriptId, format)` | `string` | Export as JSON/text/markdown |
+
+### 💾 Storage (Google Drive)
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `askStorageLocation()` | `StorageOptions` | Ask user where to store files |
+| `connectGoogleDrive(authCode?)` | `AuthResult` | Connect to Google Drive |
+| `connectLocalStorage()` | `ConnectionResult` | Use local downloads |
+| `getStorageStatus()` | `StorageStatus` | Check connection status |
+| `saveScriptToStorage(title, contextId, scriptId, options?)` | `SaveResult` | Save complete project |
+| `disconnectStorage()` | `void` | Disconnect from storage |
+
+### 🎥 Camera Techniques (20+ Angles, 25+ Shots)
+
+#### Camera Angles
+
+```typescript
+// Get all angles
+skill.getAllCameraAngles()
+
+// Get specific angle
+skill.getCameraAngle('dutch-angle')
+// Returns: {
+//   description: 'Tilted camera, horizon not level',
+//   emotionalImpact: 'Unease, disorientation, tension',
+//   bestFor: 'Chaos, dreams, insanity, danger',
+//   commonUses: ['Nightmares', 'Villain lairs', 'Horror'],
+//   difficulty: 'intermediate'
+// }
+
+// Find angles by emotion
+skill.getAnglesByEmotion('power')
+// Returns: low-angle, worm-eye, heroic shots
+```
+
+**Available Angles (20+):**
+- Standard: `eye-level`, `low-angle`, `high-angle`
+- Dramatic: `dutch-angle`, `dutch-angle` (canted)
+- Extreme: `bird-eye`, `worm-eye`, `overhead`
+- POV: `pov`, `over-shoulder`, `profile`
+- Special: `reflection`, `aerial`, `crane-shot`, `three-quarter`
+
+#### Camera Movements
+
+```typescript
+// Get all movements
+skill.getAllCameraMovements()
+
+// Get specific movement
+skill.getCameraMovement('rack-focus')
+// Returns: {
+//   description: 'Shifting focus from one plane to another',
+//   emotionalImpact: 'Connection, choice, revelation',
+//   speed: 'smooth transition',
+//   difficulty: 'advanced'
+// }
+```
+
+**Available Movements (20+):**
+- Basic: `static`, `pan`, `tilt`
+- Dolly: `dolly-in`, `dolly-out`, `dolly-zoom`
+- Complex: `crane`, `jib`, `steadicam`, `gimbal`, `drone`
+- Effects: `zoom-in`, `zoom-out`, `rack-focus`, `whip-pan`
+- Special: `orbit`, `snorricam`, `follow-focus`
+
+#### Shot Types
+
+```typescript
+// Get all shot types
+skill.getAllShotTypes()
+
+// Get specific shot
+skill.getShotType('extreme-close-up')
+// Returns: {
+//   description: 'Detail only - eyes, mouth, hands',
+//   emotionalImpact: 'Intense emotion, symbolism, detail importance',
+//   framing: 'Fills frame with detail',
+//   lens: 'Macro or 100mm+'
+// }
+```
+
+**Available Shots (25+):**
+- Distance: `extreme-wide`, `wide`, `medium-wide`, `medium`, `medium-close-up`, `close-up`, `extreme-close-up`
+- Special: `establishing`, `master`, `two-shot`, `three-shot`, `group-shot`
+- Creative: `over-shoulder`, `pov`, `reaction-shot`, `insert`, `cutaway`
+- Artistic: `silhouette`, `shadow-shot`, `mirror-shot`, `through-frame`, `dirty-single`
+
+#### Camera Recommendations
+
+```typescript
+// Get complete setup recommendation
+skill.getRecommendedCameraSetup(
+  'hero-entrance',      // sceneType
+  'epic',               // mood
+  'intermediate'        // skillLevel
+)
+// Returns: {
+//   angle: 'low-angle',
+//   movement: 'crane-down',
+//   shot: 'wide',
+//   lighting: 'rim-light',
+//   lens: '24mm'
+// }
+
+// Suggest techniques for purpose
+skill.suggestCameraTechnique('intimacy', 'beginner')
+// Returns: { angles, movements, shots } for intimacy scenes
+```
+
+### 💡 Lighting Techniques (30+ Methods)
+
+```typescript
+// Get all techniques
+skill.getAllLightingTechniques()
+
+// Get specific technique
+skill.getLightingTechnique('chiaroscuro')
+// Returns: {
+//   description: 'Extreme contrast between light and dark',
+//   emotionalImpact: 'Dramatic, intense, artistic',
+//   bestFor: 'Drama, art films, noir',
+//   difficulty: 'advanced'
+// }
+
+// Suggest lighting for scene
+skill.suggestLighting('interior-night', 'horror')
+// Returns: ['practical-lighting', 'moonlight', 'low-key']
+```
+
+**Lighting Categories:**
+- Three-Point: `three-point`, `key-light-only`, `high-key`, `low-key`
+- Natural: `golden-hour`, `blue-hour`, `daylight`, `overcast`
+- Dramatic: `chiaroscuro`, `silhouette`, `rim-light`, `single-source`
+- Practical: `motivated-lighting`, `practical-lighting`, `candlelight`, `firelight`
+- Modern: `neon`, `fluorescent`, `tungsten`, `strobe`
+- Atmospheric: `god-rays`, `volume-light`, `lens-flare`
+
+### 📐 Composition Rules (20+ Guidelines)
+
+```typescript
+// Get all composition rules
+skill.getAllCompositionRules()
+
+// Get specific rule
+skill.getCompositionRule('rule-of-thirds')
+// Returns: {
+//   description: 'Divide frame into 3x3 grid',
+//   purpose: 'Balanced, visually pleasing',
+//   whenToUse: 'Almost all compositions',
+//   whenToBreak: 'For symmetry, tension'
+// }
+```
+
+**Available Rules:**
+- Classic: `rule-of-thirds`, `golden-ratio`, `symmetry`, `asymmetry`
+- Lines: `leading-lines`, `diagonals`, `s-curve`, `triangles`
+- Space: `negative-space`, `fill-frame`, `depth-layers`, `frame-within-frame`
+- Balance: `visual-weight`, `rule-of-odds`, `headroom`, `nose-room`
+- Patterns: `patterns-textures`, `center-composition`
+
+### 🎨 Color Grading (20+ Styles)
+
+```typescript
+// Get all styles
+skill.getAllColorGradingStyles()
+
+// Get specific style
+skill.getColorGradingStyle('teal-orange')
+// Returns: {
+//   description: 'Teal shadows, orange highlights',
+//   emotionalImpact: 'Cinematic, modern, commercial',
+//   bestFor: 'Action, blockbusters',
+//   examples: ['Transformers', 'Mad Max: Fury Road']
+// }
+
+// Suggest for genre
+skill.suggestColorGrading('sci-fi')
+// Returns: ['teal-orange', 'cool', 'matrix-green', 'dayglow']
+```
+
+**Available Styles:**
+- Modern: `teal-orange`, `desaturated`, `high-saturation`
+- Classic: `noir`, `sepia`, `vintage`, `bleach-bypass`
+- Creative: `dayglow`, `cross-process`, `duotone`, `matrix-green`
+- Temperature: `warm`, `cool`, `golden`, `natural`
+
+### 🎭 Visual Aesthetics (25+ Styles)
+
+```typescript
+// Get all aesthetics
+skill.getAllVisualAesthetics()
+
+// Get specific aesthetic
+skill.getVisualAesthetic('spider-verse')
+// Returns: {
+//   description: 'Comic book come to life',
+//   characteristics: { frameRate, style, rendering },
+//   emotionalQuality: 'Energetic, youthful',
+//   examples: ['Spider-Verse', 'Arcane']
+// }
+
+// Get by type
+skill.getAestheticsByType('animation')
+// Returns: [pixar-3d, disney-classic, anime, spider-verse, ...]
+```
+
+**Animation Styles:**
+- 3D: `pixar-3d`, `low-poly`, `voxel`
+- 2D: `disney-classic`, `anime`, `spider-verse`
+- Stop Motion: `stop-motion`, `claymation`, `cut-out`
+- Motion: `motion-graphics`
+
+**Live-Action Styles:**
+- Documentary: `documentary`, `cinema-verite`, `found-footage`, `mockumentary`
+- Commercial: `commercial`, `music-video`
+
+**Artistic Styles:**
+- Classic: `film-noir`, `german-expressionism`, `french-new-wave`
+- Genre: `horror`, `sci-fi`, `fantasy`, `western`, `war`, `romance`, `comedy`
+- Indian: `indian-miniature`, `indian-classical-art`
+
+### 🎬 Genre Cinematography (15+ Genres)
+
+```typescript
+// Get all genre conventions
+skill.getAllGenreCinematography()
+
+// Get specific genre
+skill.getGenreCinematography('horror')
+// Returns: {
+//   cameraMovement: ['slow-push', 'handheld', 'static-tension'],
+//   shotTypes: ['close-up', 'POV', 'wide-empty'],
+//   angles: ['dutch', 'low', 'high', 'unusual'],
+//   lighting: 'Low-key, shadows, practical sources',
+//   colorGrading: 'Desaturated, cool tones'
+// }
+```
+
+**Available Genres:**
+`action`, `comedy`, `drama`, `horror`, `romance`, `sci-fi`, `fantasy`, `thriller`, `documentary`, `musical`, `western`, `war`, `period-drama`, `noir`, `animation-comedy`
+
+### 🇮🇳 Indian Cinematography
+
+```typescript
+// Get all Indian styles
+skill.getIndianCinematography()
+
+// Get specific style
+skill.getIndianCinematography('bollywood-masala')
+// Returns: {
+//   songs: 'Vibrant colors, multiple locations...',
+//   drama: 'Emotional close-ups, dramatic lighting',
+//   characteristics: 'High saturation, vibrant costumes'
+// }
+```
+
+**Indian Styles:**
+- `bollywood-masala` - Classic commercial Bollywood
+- `bollywood-contemporary` - Modern urban Bollywood
+- `art-house-indian` - Parallel cinema
+- `mythological-epic` - Devotional epics
+- `period-historical-indian` - Historical dramas
+
+### 🎯 Complete Scene Packages
+
+```typescript
+// Get everything for a scene
+skill.getSceneCinematographyPackage(
+  'comedy',           // genre
+  'chaotic',          // mood
+  'comedic-fall',     // sceneType
+  'intermediate'      // skillLevel
+)
+// Returns: {
+//   genreConventions: { ... },
+//   camera: { angle, movement, shot, lighting, lens },
+//   lighting: [...],
+//   colorGrading: [...],
+//   completeSetup: { ... }
+// }
+
+// Generate prompt for AI image generation
+skill.generateCinematicPrompt(
+  "Kutil the cute rakshasa",
+  "low-angle",
+  "medium",
+  "golden-hour",
+  "pixar-3d"
+)
+// Returns: "Medium shot, Camera below subject looking up..."
+
+// Search everything
+skill.searchCinematography('dramatic')
+// Returns: { angles, movements, shots, lighting } matching "dramatic"
+```
+
+## 📖 Example: Complete Workflow with Cinematography
+
+```typescript
+const skill = agent.tools['cinematic-script-writer'];
+
+// 1. Create context
+const context = await skill.createContext(
+  "Kutil - The Cursed Rakshasa",
+  "A lovable rakshasa's misadventures",
+  [{
+    name: "Kutil",
+    description: "Cute purple rakshasa with a curse",
+    personality: "Tries to be evil, fails adorably",
+    appearance: "Purple fur, big eyes, small horns",
+    role: "protagonist",
+    backstory: "Cursed - bad deeds become good"
+  }],
+  "Ramayana Era",
+  "Ancient India",
+  "Lanka",
+  "short",
+  "comedy",
+  "All ages",
+  "Stylized 3D animation with Indian art style"
+);
+
+// 2. Explore cinematography options
+const powerAngles = skill.getAnglesByEmotion('power');
+const comedyLighting = skill.suggestLighting('interior-day', 'comedy');
+const comedyGrading = skill.suggestColorGrading('comedy');
+
+// 3. Get complete setup for a scene
+const setup = skill.getSceneCinematographyPackage(
+  'comedy',
+  'slapstick',
+  'comedic-fall',
+  'intermediate'
+);
+
+// 4. Generate story
+const ideas = await skill.generateStoryIdeas(context.id, 3);
+
+// 5. Create script with cinematography
+const script = await skill.createCinematicScript(
+  context.id,
+  ideas[0].id,
+  ideas[0]
+);
+
+// 6. Generate enhanced image prompt
+const prompt = skill.generateCinematicPrompt(
+  "Kutil trying to look evil",
+  "low-angle",
+  "close-up",
+  "golden-hour",
+  "pixar-3d"
+);
+// Use this prompt in Midjourney, Stable Diffusion, etc.
+
+// 7. Get YouTube metadata
+const metadata = await skill.generateYouTubeMetadata(script.id);
+```
+
+## 🎨 Camera Angle Reference
+
+| Angle | Impact | Best For |
+|-------|--------|----------|
+| `eye-level` | Connection, equality | Dialogue, intimacy |
+| `low-angle` | Power, heroism | Hero entrances, villains |
+| `high-angle` | Vulnerability | Defeat, isolation |
+| `dutch-angle` | Unease, chaos | Horror, disorientation |
+| `bird-eye` | Insignificance, scale | Epic, lost in crowd |
+| `worm-eye` | Overwhelming | Monuments, giants |
+| `pov` | Immersion | First-person, horror |
+| `over-shoulder` | Conversation intimacy | Dialogue scenes |
+| `reflection` | Introspection | Mirrors, self-examination |
+
+## 💡 Lighting Quick Reference
+
+| Technique | Mood | Best For |
+|-----------|------|----------|
+| `three-point` | Professional, flattering | Standard coverage |
+| `golden-hour` | Romantic, magical | Beauty shots, endings |
+| `chiaroscuro` | Dramatic, intense | Drama, noir, horror |
+| `high-key` | Happy, light | Comedy, commercials |
+| `low-key` | Mysterious, suspenseful | Thriller, noir |
+| `god-rays` | Divine, spiritual | Fantasy, forests |
+| `neon` | Urban, cyberpunk | City nights, sci-fi |
+| `practical` | Realistic, natural | Documentary, realism |
+
+## 🎨 Color Grading Reference
+
+| Style | Mood | Genre |
+|-------|------|-------|
+| `teal-orange` | Cinematic, modern | Action, blockbusters |
+| `bleach-bypass` | Gritty, harsh | War, action |
+| `noir` | Mysterious, stylish | Crime, noir |
+| `sepia` | Nostalgic, historical | Period pieces, flashbacks |
+| `desaturated` | Bleak, realistic | Drama, war |
+| `dayglow` | Futuristic, energetic | Sci-fi, cyberpunk |
+| `warm` | Cozy, romantic | Romance, feel-good |
+| `cool` | Clinical, isolated | Horror, isolation |
+
+## 📁 File Structure
+
+```
+cinematic-script-writer/
+├── index.ts                      # Main skill implementation
+├── cinematography-api.ts         # Unified API for all techniques
+├── cinematography-db.ts          # 20+ angles, 20+ movements, 25+ shots
+├── lighting-db.ts                # 30+ lighting, 20+ composition, 20+ grading
+├── visual-styles-db.ts           # 25+ aesthetics, 15+ genres, Indian styles
+├── consistency-system.ts         # Character/voice/environment consistency
+├── prompt-builder.ts             # Consistent prompt generation
+├── storage-adapter.ts            # Google Drive & local storage adapters
+├── storage-manager.ts            # Save organization & file creation
+├── skill.json                    # Skill manifest
+├── schema.json                   # Configuration schema
+├── README.md                     # This file
+├── EXAMPLE-KUTIL.md              # Complete Kutil example
+├── EXAMPLE-CONSISTENCY.md        # Consistency system example
+└── EXAMPLE-STORAGE.md            # Google Drive storage example
+```
+
+## 🔧 Configuration
+
+```json
+{
+  "llmProvider": "anthropic",
+  "apiKey": "your-api-key",
+  "model": "claude-3-opus",
+  "defaultVideoDuration": 60,
+  "cameraStyle": "cinematic"
+}
+```
+
+## 📝 Notes
+
+- All cinematography data is embedded - no internet required
+- Techniques include difficulty levels (beginner/intermediate/advanced)
+- Each technique includes emotional impact and best use cases
+- Indian cinematography styles included for cultural content
+- Search function finds techniques across all categories
+
+## 📄 License
+
+MIT
+
+### skills/cinematic-script-writer/SKILL.md
+
+# Cinematic Script Writer
+
+Create professional cinematic scripts for AI video generation with character consistency, comprehensive cinematography knowledge, and Google Drive storage integration.
+
+## Description
+
+This skill helps you create complete cinematic scripts for animated/comic videos. It includes:
+
+- **Story Generation**: Create contexts, characters, and generate story ideas
+- **Cinematic Scripts**: Full scripts with camera angles, shots, lighting, and dialogue
+- **Character Consistency**: Ensures characters look the same across all shots
+- **Voice Consistency**: Maintains consistent speech patterns for each character
+- **Environment Consistency**: Era-appropriate architecture, clothing, and props
+- **Anachronism Detection**: Prevents modern items in historical settings
+- **Google Drive Storage**: Auto-saves all content to organized folders
+- **YouTube Metadata**: Generates titles, descriptions, and tags
+
+## Features
+
+### Cinematography Database (175+ Techniques)
+- 20+ Camera Angles (eye-level, low-angle, dutch-angle, bird-eye, POV)
+- 20+ Camera Movements (dolly, crane, gimbal, rack-focus, snorricam)
+- 25+ Shot Types (extreme-wide, close-up, insert, silhouette)
+- 30+ Lighting Techniques (three-point, chiaroscuro, god-rays, neon)
+- 20+ Composition Rules (rule-of-thirds, golden-ratio, leading-lines)
+- 20+ Color Grading Styles (teal-orange, noir, vintage, dayglow)
+- 25+ Visual Aesthetics (Pixar-3D, anime, film-noir, indian-miniature)
+- 15+ Genre Cinematography Guides
+
+### Consistency System
+- Character reference sheets with visual details
+- Voice profiles with pitch, vocabulary, catchphrases
+- Environment style guides for era accuracy
+- Prompt builder with consistency enforcement
+- Anachronism validation
+
+### Storage Integration
+- Google Drive OAuth connection
+- Local storage (downloads)
+- Organized folder structure
+- Complete project export
+
+## Usage Examples
+
+### Basic Story Creation
+
+```javascript
+// Create a story context
+const context = await skill.createContext(
+  "Kutil's Adventure",
+  "A cursed rakshasa's journey",
+  [{
+    name: "Kutil",
+    description: "Cute purple rakshasa",
+    personality: "Mischievous, kind",
+    appearance: "Purple fur, golden eyes",
+    role: "protagonist"
+  }],
+  "Ramayana Era",
+  "Ancient India",
+  "Lanka",
+  "short",
+  "comedy",
+  "All ages",
+  "Pixar 3D style"
+);
+
+// Generate story ideas
+const ideas = await skill.generateStoryIdeas(context.id, 3);
+
+// Create script
+const script = await skill.createCinematicScript(
+  context.id,
+  ideas[0].id,
+  ideas[0]
+);
+```
+
+### Using Cinematography
+
+```javascript
+// Get camera techniques
+const angles = skill.getAllCameraAngles();
+const lighting = skill.suggestLighting('interior-day', 'comedy');
+const grading = skill.suggestColorGrading('comedy');
+
+// Get complete setup
+const setup = skill.getRecommendedCameraSetup(
+  'dialogue-intimate',
+  'emotional',
+  'intermediate'
+);
+```
+
+### Character Consistency
+
+```javascript
+// Create character reference
+const ref = skill.createCharacterReference(
+  "char-123",
+  "Kutil",
+  "Purple fur, small horns, golden eyes",
+  "Ramayana Era",
+  "pixar-3d"
+);
+
+// Generate consistent prompts
+const prompt = skill.generateCharacterConsistencyPrompt("char-123");
+
+// Validate for anachronisms
+const result = skill.validatePrompt(
+  "Kutil wearing sunglasses",
+  ["char-123"],
+  context.id
+);
+// Returns error: glasses don't belong in Ramayana Era
+```
+
+### Save to Google Drive
+
+```javascript
+// Connect Google Drive
+const auth = await skill.connectGoogleDrive();
+// Visit auth.authUrl, authorize, paste code
+await skill.connectGoogleDrive(userAuthCode);
+
+// Save everything
+const result = await skill.saveScriptToStorage(
+  "Story Title",
+  context.id,
+  script.id
+);
+console.log(result.shareLink);
+```
+
+## Tools
+
+### Context Management
+- `createContext()` - Create story world
+- `listContexts()` - List all contexts
+- `getContext()` - Get specific context
+- `deleteContext()` - Delete context
+
+### Story Generation
+- `generateStoryIdeas()` - Generate story ideas
+- `createCinematicScript()` - Create full script
+- `generateYouTubeMetadata()` - Generate YouTube data
+
+### Consistency
+- `createCharacterReference()` - Character visual reference
+- `createVoiceProfile()` - Voice consistency profile
+- `createEnvironmentStyleGuide()` - Era-appropriate guide
+- `buildConsistentPrompts()` - Build consistent prompts
+- `validatePrompt()` - Check for anachronisms
+
+### Cinematography
+- `getAllCameraAngles()` - All camera angles
+- `getAllCameraMovements()` - All movements
+- `getAllShotTypes()` - All shot types
+- `getAllLightingTechniques()` - All lighting
+- `suggestCameraTechnique()` - Suggest techniques
+- `suggestLighting()` - Suggest lighting
+- `suggestColorGrading()` - Suggest grading
+
+### Storage
+- `connectGoogleDrive()` - Connect Google Drive
+- `connectLocalStorage()` - Use local storage
+- `saveScriptToStorage()` - Save to storage
+- `getStorageStatus()` - Check connection
+
+## File Structure
+
+When saved to Google Drive, creates:
+
+```
+📁 Story Title/
+├── 00_INDEX.md                    # Navigation
+├── 01_SCRIPT_README.md            # Human-readable script
+├── 02_IMAGE_PROMPTS.md            # AI generation prompts
+├── 03_CHARACTER_REFERENCES.md     # Design guides
+├── 04_VOICE_GUIDELINES.md         # Dialogue guides
+├── 05_YOUTUBE_METADATA.md         # Upload info
+└── 99_CONTEXT_INFO.md             # Background
+```
+
+## Requirements
+
+- Node.js 18+
+- OpenClaw Agent with memory permissions
+- Google Drive API (optional, for storage)
+
+## Tags
+
+creative, video, script, cinematography, consistency, character-design, voice, storage, google-drive, youtube
+
+## Version
+
+1.3.0
+
+## Author
+
+Praveen Kumar
+
+## License
+
+MIT
+
+
+## [Inlined Source Files]
+
+### _meta.json
+
+```json
+{
+  "owner": "praveenspeaks",
+  "slug": "openclawskills",
+  "displayName": "Cinematic Script Writer",
+  "latest": {
+    "version": "1.4.0",
+    "publishedAt": 1770734192227,
+    "commit": "https://github.com/openclaw/skills/commit/d7a278e82705630bede09c0ba0cdc3d6570ae43f"
+  },
+  "history": []
+}
+```
+
+### bin/cinematic-script.ts
+
+```typescript
+#!/usr/bin/env node
+
+/**
+ * Cinematic Script Writer CLI
+ * Thin wrapper around the CinematicScriptWriter class for shell usage.
+ */
+
+import { CinematicScriptWriter, SkillConfig, SkillContext } from '../skills/cinematic-script-writer/index';
+
+// ---------------------------------------------------------------------------
+// Minimal in-memory implementations of MemoryStore and Logger
+// ---------------------------------------------------------------------------
+
+const memoryData = new Map<string, any>();
+
+const memory = {
+  async get(key: string) { return memoryData.get(key) ?? null; },
+  async set(key: string, value: any) { memoryData.set(key, value); },
+  async delete(key: string) { memoryData.delete(key); },
+};
+
+const logger = {
+  debug(msg: string) { if (process.env.DEBUG) console.error('[debug]', msg); },
+  info(msg: string) { console.error('[info]', msg); },
+  warn(msg: string) { console.error('[warn]', msg); },
+  error(msg: string) { console.error('[error]', msg); },
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function createSkill(): CinematicScriptWriter {
+  const config: SkillConfig = {};
+  const context: SkillContext = { userId: 'cli-user', memory, logger };
+  return new CinematicScriptWriter(config, context);
+}
+
+function printJson(data: any): void {
+  console.log(JSON.stringify(data, null, 2));
+}
+
+function requiredArg(args: string[], flag: string): string {
+  const idx = args.indexOf(flag);
+  if (idx === -1 || idx + 1 >= args.length) {
+    console.error(`Missing required argument: ${flag}`);
+    process.exit(1);
+  }
+  return args[idx + 1];
+}
+
+function optionalArg(args: string[], flag: string, fallback: string): string {
+  const idx = args.indexOf(flag);
+  if (idx === -1 || idx + 1 >= args.length) return fallback;
+  return args[idx + 1];
+}
+
+// ---------------------------------------------------------------------------
+// Command handlers
+// ---------------------------------------------------------------------------
+
+const commands: Record<string, (skill: CinematicScriptWriter, args: string[]) => Promise<void>> = {
+
+  // -- Context Management ---------------------------------------------------
+
+  'create-context': async (skill, args) => {
+    const name = requiredArg(args, '--name');
+    const description = optionalArg(args, '--description', '');
+    const period = optionalArg(args, '--period', 'Modern');
+    const era = optionalArg(args, '--era', 'Contemporary');
+    const location = optionalArg(args, '--location', 'City');
+    const videoType = optionalArg(args, '--video-type', 'short') as any;
+    const tone = optionalArg(args, '--tone', 'comedy') as any;
+    const audience = optionalArg(args, '--audience', 'General');
+    const style = optionalArg(args, '--style', 'cinematic');
+
+    const ctx = await skill.createContext(
+      name, description, [], period, era, location, videoType, tone, audience, style,
+    );
+    printJson(ctx);
+  },
+
+  'list-contexts': async (skill) => {
+    printJson(await skill.listContexts());
+  },
+
+  'get-context': async (skill, args) => {
+    const id = requiredArg(args, '--id');
+    const ctx = await skill.getContext(id);
+    if (!ctx) { console.error('Context not found'); process.exit(1); }
+    printJson(ctx);
+  },
+
+  'delete-context': async (skill, args) => {
+    const id = requiredArg(args, '--id');
+    await skill.deleteContext(id);
+    console.log('Deleted.');
+  },
+
+  // -- Story Generation -----------------------------------------------------
+
+  'generate-ideas': async (skill, args) => {
+    const contextId = requiredArg(args, '--context-id');
+    const count = parseInt(optionalArg(args, '--count', '3'), 10);
+    printJson(await skill.generateStoryIdeas(contextId, count));
+  },
+
+  'create-script': async (skill, args) => {
+    const contextId = requiredArg(args, '--context-id');
+    const ideaId = requiredArg(args, '--idea-id');
+    // Load saved ideas to find the matching one
+    const ideas = await (skill as any).context.memory.get(
+      (skill as any).getStorageKey('ideas', contextId),
+    );
+    const idea = ideas?.find((i: any) => i.id === ideaId);
+    if (!idea) { console.error('Idea not found. Run generate-ideas first.'); process.exit(1); }
+    printJson(await skill.createCinematicScript(contextId, ideaId, idea));
+  },
+
+  'generate-metadata': async (skill, args) => {
+    const scriptId = requiredArg(args, '--script-id');
+    printJson(await skill.generateYouTubeMetadata(scriptId));
+  },
+
+  // -- Cinematography -------------------------------------------------------
+
+  'list-angles': async (skill) => { printJson(skill.getAllCameraAngles()); },
+  'list-movements': async (skill) => { printJson(skill.getAllCameraMovements()); },
+  'list-shots': async (skill) => { printJson(skill.getAllShotTypes()); },
+
+  'suggest-camera': async (skill, args) => {
+    const sceneType = requiredArg(args, '--scene-type');
+    const mood = requiredArg(args, '--mood');
+    const level = optionalArg(args, '--level', 'intermediate') as any;
+    printJson(skill.getRecommendedCameraSetup(sceneType, mood, level));
+  },
+
+  'suggest-lighting': async (skill, args) => {
+    const sceneType = requiredArg(args, '--scene-type');
+    const mood = requiredArg(args, '--mood');
+    printJson(skill.suggestLighting(sceneType, mood));
+  },
+
+  'suggest-grading': async (skill, args) => {
+    const genre = requiredArg(args, '--genre');
+    printJson(skill.suggestColorGrading(genre));
+  },
+
+  'search': async (skill, args) => {
+    const query = requiredArg(args, '--query');
+    printJson(skill.searchCinematography(query));
+  },
+
+  // -- Consistency ----------------------------------------------------------
+
+  'create-character-ref': async (skill, args) => {
+    const characterId = requiredArg(args, '--character-id');
+    const name = requiredArg(args, '--name');
+    const visual = requiredArg(args, '--visual');
+    const era = requiredArg(args, '--era');
+    const style = requiredArg(args, '--style');
+    printJson(skill.createCharacterReference(characterId, name, visual, era, style));
+  },
+
+  'create-voice': async (skill, args) => {
+    const characterId = requiredArg(args, '--character-id');
+    const name = requiredArg(args, '--name');
+    const personality = requiredArg(args, '--personality');
+    const age = optionalArg(args, '--age', 'adult');
+    const role = optionalArg(args, '--role', 'supporting');
+    printJson(skill.createVoiceProfile(characterId, name, personality, age, role));
+  },
+
+  'validate-prompt': async (skill, args) => {
+    const prompt = requiredArg(args, '--prompt');
+    const charIds = requiredArg(args, '--character-ids').split(',');
+    const contextId = requiredArg(args, '--context-id');
+    printJson(skill.validatePrompt(prompt, charIds, contextId));
+  },
+
+  // -- Storage --------------------------------------------------------------
+
+  'connect-drive': async (skill) => {
+    printJson(await skill.connectGoogleDrive());
+  },
+
+  'connect-local': async (skill) => {
+    printJson(await skill.connectLocalStorage());
+  },
+
+  'storage-status': async (skill) => {
+    printJson(await skill.getStorageStatus());
+  },
+
+  'save': async (skill, args) => {
+    const title = requiredArg(args, '--title');
+    const contextId = requiredArg(args, '--context-id');
+    const scriptId = optionalArg(args, '--script-id', '');
+    printJson(await skill.saveScriptToStorage(title, contextId, scriptId));
+  },
+
+  // -- Export ---------------------------------------------------------------
+
+  'export': async (skill, args) => {
+    const scriptId = requiredArg(args, '--script-id');
+    const format = optionalArg(args, '--format', 'markdown') as 'json' | 'text' | 'markdown';
+    console.log(await skill.exportScript(scriptId, format));
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const args = process.argv.slice(2);
+  const command = args[0];
+
+  if (!command || command === '--help' || command === '-h') {
+    console.log(`
+Cinematic Script Writer CLI
+
+Usage: cinematic-script <command> [options]
+
+Commands:
+  Context:
+    create-context      Create a new story context
+    list-contexts       List all contexts
+    get-context         Get a specific context
+    delete-context      Delete a context
+
+  Story:
+    generate-ideas      Generate story ideas for a context
+    create-script       Create a cinematic script from an idea
+    generate-metadata   Generate YouTube metadata for a script
+
+  Cinematography:
+    list-angles         List all camera angles
+    list-movements      List all camera movements
+    list-shots          List all shot types
+    suggest-camera      Get camera setup recommendation
+    suggest-lighting    Get lighting suggestions
+    suggest-grading     Get color grading suggestions
+    search              Search cinematography database
+
+  Consistency:
+    create-character-ref  Create a character reference sheet
+    create-voice          Create a voice profile
+    validate-prompt       Validate a prompt for anachronisms
+
+  Storage:
+    connect-drive       Connect Google Drive
+    connect-local       Connect local storage
+    storage-status      Check storage connection
+    save                Save project to storage
+
+  Export:
+    export              Export a script (json, text, markdown)
+
+Run "cinematic-script <command> --help" for command-specific options.
+    `.trim());
+    process.exit(0);
+  }
+
+  const handler = commands[command];
+  if (!handler) {
+    console.error(`Unknown command: ${command}`);
+    console.error('Run "cinematic-script --help" for available commands.');
+    process.exit(1);
+  }
+
+  const skill = createSkill();
+  await handler(skill, args.slice(1));
+}
+
+main().catch((err) => {
+  console.error(err.message || err);
+  process.exit(1);
+});
+```
+
+### examples/file-manager-skill/index.ts
+
+```typescript
+/**
+ * File Manager Skill
+ * Basic file operations
+ */
+
+import * as fs from 'fs/promises';
+import * as path from 'path';
+
+interface FileManagerConfig {
+  basePath?: string;
+  allowedExtensions?: string[];
+}
+
+interface SkillContext {
+  userId: string;
+  logger: Logger;
+}
+
+interface Logger {
+  debug(msg: string): void;
+  info(msg: string): void;
+  error(msg: string): void;
+}
+
+interface FileInfo {
+  name: string;
+  path: string;
+  size: number;
+  isDirectory: boolean;
+  modifiedAt: Date;
+}
+
+export class FileManagerSkill {
+  private config: FileManagerConfig;
+  private context: SkillContext;
+
+  constructor(config: FileManagerConfig, context: SkillContext) {
+    this.config = config;
+    this.context = context;
+  }
+
+  private resolvePath(filePath: string): string {
+    const base = this.config.basePath || process.cwd();
+    // Prevent directory traversal
+    const resolved = path.resolve(base, filePath);
+    if (!resolved.startsWith(path.resolve(base))) {
+      throw new Error('Access denied: Path outside base directory');
+    }
+    return resolved;
+  }
+
+  /**
+   * Read file contents
+   */
+  async readFile(filePath: string, encoding: 'utf-8' | 'base64' = 'utf-8'): Promise<string> {
+    const fullPath = this.resolvePath(filePath);
+    this.context.logger.debug(`Reading file: ${fullPath}`);
+    
+    try {
+      const content = await fs.readFile(fullPath, { encoding });
+      return content;
+    } catch (error) {
+      this.context.logger.error(`Failed to read file: ${error}`);
+      throw new Error(`Could not read file: ${filePath}`);
+    }
+  }
+
+  /**
+   * Write to a file
+   */
+  async writeFile(filePath: string, content: string, encoding: 'utf-8' | 'base64' = 'utf-8'): Promise<void> {
+    const fullPath = this.resolvePath(filePath);
+    
+    // Check extension if restrictions apply
+    if (this.config.allowedExtensions) {
+      const ext = path.extname(filePath);
+      if (!this.config.allowedExtensions.includes(ext)) {
+        throw new Error(`File type not allowed: ${ext}`);
+      }
+    }
+
+    this.context.logger.info(`Writing file: ${fullPath}`);
+
+    // Ensure directory exists
+    await fs.mkdir(path.dirname(fullPath), { recursive: true });
+    
+    await fs.writeFile(fullPath, content, { encoding });
+  }
+
+  /**
+   * List files in directory
+   */
+  async listFiles(dirPath: string = ''): Promise<FileInfo[]> {
+    const fullPath = this.resolvePath(dirPath);
+    this.context.logger.debug(`Listing files: ${fullPath}`);
+
+    try {
+      const entries = await fs.readdir(fullPath, { withFileTypes: true });
+      const files: FileInfo[] = [];
+
+      for (const entry of entries) {
+        const entryPath = path.join(fullPath, entry.name);
+        const stats = await fs.stat(entryPath);
+        
+        files.push({
+          name: entry.name,
+          path: path.relative(this.config.basePath || process.cwd(), entryPath),
+          size: stats.size,
+          isDirectory: entry.isDirectory(),
+          modifiedAt: stats.mtime
+        });
+      }
+
+      return files;
+    } catch (error) {
+      this.context.logger.error(`Failed to list files: ${error}`);
+      throw new Error(`Could not list files in: ${dirPath}`);
+    }
+  }
+
+  /**
+   * Delete a file
+   */
+  async deleteFile(filePath: string): Promise<void> {
+    const fullPath = this.resolvePath(filePath);
+    this.context.logger.info(`Deleting file: ${fullPath}`);
+    
+    await fs.unlink(fullPath);
+  }
+
+  /**
+   * Check if file exists
+   */
+  async exists(filePath: string): Promise<boolean> {
+    try {
+      const fullPath = this.resolvePath(filePath);
+      await fs.access(fullPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export default function createSkill(config: FileManagerConfig, context: SkillContext) {
+  return new FileManagerSkill(config, context);
+}
+
+export type { FileManagerConfig, FileInfo };
+```
+
+### examples/file-manager-skill/skill.json
+
+```json
+{
+  "$schema": "https://clawhub.ai/schemas/skill.json",
+  "name": "file-manager-skill",
+  "version": "1.0.0",
+  "description": "Read, write, and manage files",
+  "author": "You",
+  "license": "MIT",
+  "entry": "index.ts",
+  "config": {
+    "schema": "schema.json",
+    "required": false
+  },
+  "permissions": ["fs:read", "fs:write", "fs:delete"],
+  "tools": [
+    { "name": "readFile", "description": "Read file contents" },
+    { "name": "writeFile", "description": "Write to a file" },
+    { "name": "listFiles", "description": "List files in a directory" },
+    { "name": "deleteFile", "description": "Delete a file" }
+  ],
+  "tags": ["filesystem", "utility"]
+}
+```
+
+### examples/todo-skill/index.ts
+
+```typescript
+/**
+ * Todo Skill
+ * Simple todo list with persistent storage
+ */
+
+interface TodoConfig {
+  storagePath?: string;
+}
+
+interface SkillContext {
+  userId: string;
+  memory: MemoryStore;
+  logger: Logger;
+}
+
+interface MemoryStore {
+  get(key: string): Promise<any>;
+  set(key: string, value: any): Promise<void>;
+}
+
+interface Logger {
+  debug(msg: string): void;
+  info(msg: string): void;
+}
+
+interface Todo {
+  id: string;
+  text: string;
+  completed: boolean;
+  createdAt: string;
+  completedAt?: string;
+  priority: 'low' | 'medium' | 'high';
+}
+
+interface TodoList {
+  todos: Todo[];
+  lastModified: string;
+}
+
+export class TodoSkill {
+  private context: SkillContext;
+  private storageKey: string;
+
+  constructor(config: TodoConfig, context: SkillContext) {
+    this.context = context;
+    this.storageKey = `todos:${context.userId}`;
+  }
+
+  private async getTodos(): Promise<Todo[]> {
+    const data = await this.context.memory.get(this.storageKey);
+    return data?.todos || [];
+  }
+
+  private async saveTodos(todos: Todo[]): Promise<void> {
+    const list: TodoList = {
+      todos,
+      lastModified: new Date().toISOString()
+    };
+    await this.context.memory.set(this.storageKey, list);
+  }
+
+  /**
+   * Add a new todo
+   */
+  async addTodo(text: string, priority: 'low' | 'medium' | 'high' = 'medium'): Promise<Todo> {
+    this.context.logger.info(`Adding todo: ${text}`);
+
+    const todo: Todo = {
+      id: Date.now().toString(),
+      text,
+      completed: false,
+      createdAt: new Date().toISOString(),
+      priority
+    };
+
+    const todos = await this.getTodos();
+    todos.push(todo);
+    await this.saveTodos(todos);
+
+    return todo;
+  }
+
+  /**
+   * List all todos
+   */
+  async listTodos(filter?: 'all' | 'active' | 'completed'): Promise<Todo[]> {
+    const todos = await this.getTodos();
+    
+    switch (filter) {
+      case 'active':
+        return todos.filter(t => !t.completed);
+      case 'completed':
+        return todos.filter(t => t.completed);
+      default:
+        return todos;
+    }
+  }
+
+  /**
+   * Mark a todo as complete
+   */
+  async completeTodo(id: string): Promise<Todo | null> {
+    const todos = await this.getTodos();
+    const todo = todos.find(t => t.id === id);
+    
+    if (!todo) return null;
+
+    todo.completed = true;
+    todo.completedAt = new Date().toISOString();
+    
+    await this.saveTodos(todos);
+    this.context.logger.info(`Completed todo: ${todo.text}`);
+    
+    return todo;
+  }
+
+  /**
+   * Delete a todo
+   */
+  async deleteTodo(id: string): Promise<boolean> {
+    const todos = await this.getTodos();
+    const index = todos.findIndex(t => t.id === id);
+    
+    if (index === -1) return false;
+
+    todos.splice(index, 1);
+    await this.saveTodos(todos);
+    
+    return true;
+  }
+
+  /**
+   * Get stats
+   */
+  async getStats(): Promise<{ total: number; active: number; completed: number }> {
+    const todos = await this.getTodos();
+    return {
+      total: todos.length,
+      active: todos.filter(t => !t.completed).length,
+      completed: todos.filter(t => t.completed).length
+    };
+  }
+}
+
+export default function createSkill(config: TodoConfig, context: SkillContext) {
+  return new TodoSkill(config, context);
+}
+
+export type { Todo, TodoConfig };
+```
+
+### examples/todo-skill/skill.json
+
+```json
+{
+  "$schema": "https://clawhub.ai/schemas/skill.json",
+  "name": "todo-skill",
+  "version": "1.0.0",
+  "description": "Simple todo list management with persistent storage",
+  "author": "You",
+  "license": "MIT",
+  "entry": "index.ts",
+  "config": {
+    "schema": "schema.json",
+    "required": false
+  },
+  "permissions": ["fs:read", "fs:write"],
+  "tools": [
+    { "name": "addTodo", "description": "Add a new todo item" },
+    { "name": "listTodos", "description": "List all todos" },
+    { "name": "completeTodo", "description": "Mark a todo as complete" },
+    { "name": "deleteTodo", "description": "Delete a todo" }
+  ],
+  "tags": ["productivity", "storage"]
+}
+```
+
+### examples/weather-skill/index.ts
+
+```typescript
+/**
+ * Weather Skill
+ * Fetches weather data from OpenWeatherMap API
+ */
+
+interface WeatherConfig {
+  apiKey: string;
+  defaultLocation?: string;
+  units?: 'metric' | 'imperial' | 'kelvin';
+}
+
+interface SkillContext {
+  userId: string;
+  memory: MemoryStore;
+  logger: Logger;
+  http: HttpClient;
+}
+
+interface MemoryStore {
+  get(key: string): Promise<any>;
+  set(key: string, value: any): Promise<void>;
+}
+
+interface Logger {
+  debug(msg: string): void;
+  info(msg: string): void;
+  error(msg: string): void;
+}
+
+interface HttpClient {
+  get(url: string, options?: any): Promise<any>;
+}
+
+interface WeatherData {
+  location: string;
+  temperature: number;
+  feelsLike: number;
+  humidity: number;
+  description: string;
+  windSpeed: number;
+  timestamp: string;
+}
+
+export class WeatherSkill {
+  private config: WeatherConfig;
+  private context: SkillContext;
+  private baseUrl = 'https://api.openweathermap.org/data/2.5';
+
+  constructor(config: WeatherConfig, context: SkillContext) {
+    this.config = config;
+    this.context = context;
+  }
+
+  /**
+   * Get current weather for a location
+   */
+  async getCurrentWeather(location?: string): Promise<WeatherData> {
+    const targetLocation = location || this.config.defaultLocation || 'London';
+    
+    this.context.logger.debug(`Fetching weather for: ${targetLocation}`);
+
+    try {
+      const response = await this.context.http.get(
+        `${this.baseUrl}/weather?q=${encodeURIComponent(targetLocation)}&appid=${this.config.apiKey}&units=${this.config.units || 'metric'}`
+      );
+
+      const weather: WeatherData = {
+        location: `${response.name}, ${response.sys.country}`,
+        temperature: response.main.temp,
+        feelsLike: response.main.feels_like,
+        humidity: response.main.humidity,
+        description: response.weather[0].description,
+        windSpeed: response.wind.speed,
+        timestamp: new Date().toISOString()
+      };
+
+      // Cache in memory
+      await this.context.memory.set(
+        `weather:last:${this.context.userId}`,
+        weather
+      );
+
+      return weather;
+    } catch (error) {
+      this.context.logger.error(`Weather fetch failed: ${error}`);
+      throw new Error(`Could not fetch weather for ${targetLocation}`);
+    }
+  }
+
+  /**
+   * Get 5-day forecast
+   */
+  async getForecast(location?: string): Promise<any> {
+    const targetLocation = location || this.config.defaultLocation || 'London';
+    
+    this.context.logger.debug(`Fetching forecast for: ${targetLocation}`);
+
+    try {
+      const response = await this.context.http.get(
+        `${this.baseUrl}/forecast?q=${encodeURIComponent(targetLocation)}&appid=${this.config.apiKey}&units=${this.config.units || 'metric'}`
+      );
+
+      // Simplify forecast data
+      const dailyForecasts = response.list
+        .filter((item: any, index: number) => index % 8 === 0) // One per day
+        .slice(0, 5)
+        .map((item: any) => ({
+          date: new Date(item.dt * 1000).toDateString(),
+          temp: item.main.temp,
+          description: item.weather[0].description,
+          humidity: item.main.humidity
+        }));
+
+      return {
+        location: `${response.city.name}, ${response.city.country}`,
+        forecast: dailyForecasts
+      };
+    } catch (error) {
+      this.context.logger.error(`Forecast fetch failed: ${error}`);
+      throw new Error(`Could not fetch forecast for ${targetLocation}`);
+    }
+  }
+
+  /**
+   * Get last cached weather
+   */
+  async getLastWeather(): Promise<WeatherData | null> {
+    return await this.context.memory.get(`weather:last:${this.context.userId}`);
+  }
+}
+
+export default function createSkill(config: WeatherConfig, context: SkillContext) {
+  return new WeatherSkill(config, context);
+}
+
+export type { WeatherConfig, WeatherData };
+```
+
+### examples/weather-skill/schema.json
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "apiKey": {
+      "type": "string",
+      "description": "OpenWeatherMap API key"
+    },
+    "defaultLocation": {
+      "type": "string",
+      "description": "Default location for weather queries",
+      "default": "London"
+    },
+    "units": {
+      "type": "string",
+      "enum": ["metric", "imperial", "kelvin"],
+      "default": "metric"
+    }
+  },
+  "required": ["apiKey"]
+}
+```
+
+### examples/weather-skill/skill.json
+
+```json
+{
+  "$schema": "https://clawhub.ai/schemas/skill.json",
+  "name": "weather-skill",
+  "version": "1.0.0",
+  "description": "Get weather information for any location",
+  "author": "You",
+  "license": "MIT",
+  "entry": "index.ts",
+  "config": {
+    "schema": "schema.json",
+    "required": ["apiKey"]
+  },
+  "permissions": ["http:request", "fs:read"],
+  "tools": [
+    {
+      "name": "getCurrentWeather",
+      "description": "Get current weather for a location"
+    },
+    {
+      "name": "getForecast",
+      "description": "Get 5-day weather forecast"
+    }
+  ],
+  "dependencies": {},
+  "tags": ["weather", "api", "utility"]
+}
+```
+
+### package.json
+
+```json
+{
+  "name": "openclaw-skills",
+  "version": "1.4.0",
+  "description": "OpenClaw Agent Skills - Cinematic Script Writer with consistency, cinematography, and storage",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "cinematic-script": "dist/bin/cinematic-script.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "jest",
+    "lint": "eslint . --ext .ts",
+    "lint:fix": "eslint . --ext .ts --fix",
+    "clean": "rm -rf dist",
+    "prepare": "npm run build"
+  },
+  "keywords": [
+    "openclaw",
+    "ai",
+    "agent",
+    "skills",
+    "cinematography",
+    "script-writing",
+    "video-generation",
+    "character-consistency",
+    "google-drive"
+  ],
+  "author": "Praveen Kumar",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yourusername/openclawskills.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yourusername/openclawskills/issues"
+  },
+  "homepage": "https://github.com/yourusername/openclawskills#readme",
+  "devDependencies": {
+    "@types/jest": "^29.5.0",
+    "@types/node": "^20.0.0",
+    "@types/uuid": "^9.0.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.45.0",
+    "jest": "^29.0.0",
+    "ts-jest": "^29.1.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "uuid": "^9.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
+```
+
+### skill-template/index.ts
+
+```typescript
+/**
+ * Skill Template
+ * 
+ * This is the main entry point for your skill.
+ * Export functions that the agent can call as tools.
+ */
+
+// Types for skill context and configuration
+interface SkillContext {
+  userId: string;
+  sessionId: string;
+  memory: MemoryStore;
+  logger: Logger;
+}
+
+interface SkillConfig {
+  greetingPrefix?: string;
+  enableLogging?: boolean;
+}
+
+interface MemoryStore {
+  get(key: string): Promise<any>;
+  set(key: string, value: any): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+interface Logger {
+  debug(msg: string): void;
+  info(msg: string): void;
+  warn(msg: string): void;
+  error(msg: string): void;
+}
+
+// Skill class - main implementation
+export class SkillTemplate {
+  private config: SkillConfig;
+  private context: SkillContext;
+
+  constructor(config: SkillConfig, context: SkillContext) {
+    this.config = config;
+    this.context = context;
+  }
+
+  /**
+   * Greet the user
+   * This is a simple example tool
+   */
+  async greet(name: string): Promise<string> {
+    const prefix = this.config.greetingPrefix || "Hello";
+    const message = `${prefix}, ${name}! 👋`;
+    
+    if (this.config.enableLogging) {
+      this.context.logger.debug(`Greeting user: ${name}`);
+    }
+
+    // Store greeting in memory
+    await this.context.memory.set(`lastGreeting:${this.context.userId}`, {
+      name,
+      timestamp: new Date().toISOString()
+    });
+
+    return message;
+  }
+
+  /**
+   * Perform a calculation
+   * Example of a tool that does something useful
+   */
+  async calculate(expression: string): Promise<{ result: number; expression: string }> {
+    if (this.config.enableLogging) {
+      this.context.logger.debug(`Calculating: ${expression}`);
+    }
+
+    // Simple calculation - in production, use a proper math parser
+    try {
+      // WARNING: eval is dangerous, use a safe math parser in production
+      // This is just for demonstration
+      const result = Function('"use strict"; return (' + expression + ')')();
+      
+      return {
+        result,
+        expression
+      };
+    } catch (error) {
+      throw new Error(`Invalid expression: ${expression}`);
+    }
+  }
+
+  /**
+   * Get last greeting from memory
+   */
+  async getLastGreeting(): Promise<any> {
+    return await this.context.memory.get(`lastGreeting:${this.context.userId}`);
+  }
+}
+
+// Factory function - the agent calls this to create your skill instance
+export default function createSkill(config: SkillConfig, context: SkillContext) {
+  return new SkillTemplate(config, context);
+}
+
+// Export types for TypeScript users
+export type { SkillConfig, SkillContext };
+```
+
+### skill-template/schema.json
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "greetingPrefix": {
+      "type": "string",
+      "description": "Prefix for greeting messages",
+      "default": "Hello"
+    },
+    "enableLogging": {
+      "type": "boolean",
+      "description": "Enable debug logging",
+      "default": false
+    }
+  },
+  "required": []
+}
+```
+
+### skill-template/skill.json
+
+```json
+{
+  "$schema": "https://clawhub.ai/schemas/skill.json",
+  "name": "skill-template",
+  "version": "1.0.0",
+  "description": "Template for creating OpenClaw skills",
+  "author": "Your Name",
+  "license": "MIT",
+  "entry": "index.ts",
+  "config": {
+    "schema": "schema.json",
+    "required": false
+  },
+  "permissions": [
+    "fs:read",
+    "fs:write",
+    "http:request"
+  ],
+  "tools": [
+    {
+      "name": "greet",
+      "description": "Greets the user with a personalized message"
+    },
+    {
+      "name": "calculate",
+      "description": "Performs a calculation"
+    }
+  ],
+  "dependencies": {},
+  "tags": ["template", "example"]
+}
+```
+
+### skill-template/tests/index.test.ts
+
+```typescript
+import createSkill, { SkillTemplate } from '../index';
+
+describe('SkillTemplate', () => {
+  let skill: SkillTemplate;
+  let mockMemory: any;
+  let mockLogger: any;
+
+  beforeEach(() => {
+    mockMemory = {
+      get: jest.fn(),
+      set: jest.fn(),
+      delete: jest.fn(),
+    };
+
+    mockLogger = {
+      debug: jest.fn(),
+      info: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    };
+
+    skill = createSkill(
+      { greetingPrefix: 'Hi', enableLogging: true },
+      { userId: 'user-123', sessionId: 'session-456', memory: mockMemory, logger: mockLogger }
+    );
+  });
+
+  describe('greet', () => {
+    it('should greet user with custom prefix', async () => {
+      const result = await skill.greet('Alice');
+      expect(result).toBe('Hi, Alice! 👋');
+    });
+
+    it('should store greeting in memory', async () => {
+      await skill.greet('Alice');
+      expect(mockMemory.set).toHaveBeenCalledWith(
+        'lastGreeting:user-123',
+        expect.objectContaining({ name: 'Alice' })
+      );
+    });
+  });
+
+  describe('calculate', () => {
+    it('should perform basic calculation', async () => {
+      const result = await skill.calculate('2 + 2');
+      expect(result.result).toBe(4);
+      expect(result.expression).toBe('2 + 2');
+    });
+
+    it('should handle complex expressions', async () => {
+      const result = await skill.calculate('10 * 5 + 3');
+      expect(result.result).toBe(53);
+    });
+  });
+});
+```
+
+### skills/cinematic-script-writer/cinematography-api.ts
+
+```typescript
+/**
+ * Cinematography API - Unified access to all camera, lighting, and visual techniques
+ */
+
+import { CINEMATOGRAPHY_DB } from './cinematography-db';
+import { LIGHTING_DB } from './lighting-db';
+import { VISUAL_STYLES_DB } from './visual-styles-db';
+
+// ============================================================================
+// Camera Techniques API
+// ============================================================================
+
+export class CameraTechniquesAPI {
+  /**
+   * Get all camera angles
+   */
+  static getAllAngles() {
+    return CINEMATOGRAPHY_DB.angles;
+  }
+
+  /**
+   * Get specific camera angle details
+   */
+  static getAngle(angleName: string) {
+    return CINEMATOGRAPHY_DB.angles[angleName as keyof typeof CINEMATOGRAPHY_DB.angles] || null;
+  }
+
+  /**
+   * Get angles by emotional impact
+   */
+  static getAnglesByEmotion(emotion: string) {
+    const angles = Object.entries(CINEMATOGRAPHY_DB.angles);
+    return angles
+      .filter(([_, data]) => 
+        data.emotionalImpact.toLowerCase().includes(emotion.toLowerCase())
+      )
+      .map(([name, data]) => ({ name, ...data }));
+  }
+
+  /**
+   * Get angles by difficulty level
+   */
+  static getAnglesByDifficulty(difficulty: 'beginner' | 'intermediate' | 'advanced') {
+    const angles = Object.entries(CINEMATOGRAPHY_DB.angles);
+    return angles
+      .filter(([_, data]) => data.difficulty === difficulty)
+      .map(([name, data]) => ({ name, ...data }));
+  }
+
+  /**
+   * Get all camera movements
+   */
+  static getAllMovements() {
+    return CINEMATOGRAPHY_DB.movements;
+  }
+
+  /**
+   * Get specific camera movement details
+   */
+  static getMovement(movementName: string) {
+    return CINEMATOGRAPHY_DB.movements[movementName as keyof typeof CINEMATOGRAPHY_DB.movements] || null;
+  }
+
+  /**
+   * Get movements by emotional impact
+   */
+  static getMovementsByEmotion(emotion: string) {
+    const movements = Object.entries(CINEMATOGRAPHY_DB.movements);
+    return movements
+      .filter(([_, data]) => 
+        data.emotionalImpact.toLowerCase().includes(emotion.toLowerCase())
+      )
+      .map(([name, data]) => ({ name, ...data }));
+  }
+
+  /**
+   * Get movements by speed
+   */
+  static getMovementsBySpeed(speed: string) {
+    const movements = Object.entries(CINEMATOGRAPHY_DB.movements);
+    return movements
+      .filter(([_, data]) => 
+        data.speed.toLowerCase().includes(speed.toLowerCase())
+      )
+      .map(([name, data]) => ({ name, ...data }));
+  }
+
+  /**
+   * Get all shot types
+   */
+  static getAllShots() {
+    return CINEMATOGRAPHY_DB.shots;
+  }
+
+  /**
+   * Get specific shot type details
+   */
+  static getShot(shotName: string) {
+    return CINEMATOGRAPHY_DB.shots[shotName as keyof typeof CINEMATOGRAPHY_DB.shots] || null;
+  }
+
+  /**
+   * Get shots by emotional impact
+   */
+  static getShotsByEmotion(emotion: string) {
+    const shots = Object.entries(CINEMATOGRAPHY_DB.shots);
+    return shots
+      .filter(([_, data]) => 
+        data.emotionalImpact.toLowerCase().includes(emotion.toLowerCase())
+      )
+      .map(([name, data]) => ({ name, ...data }));
+  }
+
+  /**
+   * Suggest camera technique based on context
+   */
+  static suggestTechnique(
+    purpose: 'intimacy' | 'power' | 'chaos' | 'reveal' | 'action' | 'emotion' | 'comedy',
+    difficulty?: 'beginner' | 'intermediate' | 'advanced'
+  ) {
+    const suggestions: any = {
+      intimacy: {
+        angles: ['eye-level', 'close-up', 'over-shoulder'],
+        movements: ['dolly-in', 'static', 'slow-pan'],
+        shots: ['close-up', 'extreme-close-up', 'medium-close-up']
+      },
+      power: {
+        angles: ['low-angle', 'worm-eye', 'low-angle-shot'],
+        movements: ['static', 'slow-dolly', 'crane'],
+        shots: ['low-angle-shot', 'wide', 'silhouette']
+      },
+      chaos: {
+        angles: ['dutch-angle', 'handheld', 'whip-pan'],
+        movements: ['handheld', 'whip-pan', 'shaky'],
+        shots: ['handheld', 'medium', 'reaction-shot']
+      },
+      reveal: {
+        angles: ['high-angle', 'overhead', 'crane-shot'],
+        movements: ['crane', 'drone', 'dolly-out', 'zoom-out'],
+        shots: ['wide', 'establishing', 'extreme-wide']
+      },
+      action: {
+        angles: ['eye-level', 'low-angle', 'POV'],
+        movements: ['handheld', 'steadicam', 'gimbal', 'whip-pan'],
+        shots: ['medium', 'wide', 'POV', 'reaction-shot']
+      },
+      emotion: {
+        angles: ['eye-level', 'close-up'],
+        movements: ['static', 'slow-dolly-in', 'rack-focus'],
+        shots: ['close-up', 'extreme-close-up', 'reaction-shot']
+      },
+      comedy: {
+        angles: ['eye-level', 'slight-low-angle'],
+        movements: ['static', 'dolly'],
+        shots: ['medium', 'two-shot', 'reaction-shot']
+      }
+    };
+
+    return suggestions[purpose] || suggestions.emotion;
+  }
+
+  /**
+   * Get complete camera setup recommendation
+   */
+  static getRecommendedSetup(
+    sceneType: string,
+    emotion: string,
+    skillLevel: 'beginner' | 'intermediate' | 'advanced' = 'intermediate'
+  ) {
+    const setups: Record<string, any> = {
+      'dialogue-intimate': {
+        angle: 'eye-level',
+        movement: 'static',
+        shot: 'medium-close-up',
+        lighting: 'soft-key',
+        lens: '85mm'
+      },
+      'dialogue-confrontation': {
+        angle: 'slight-low-angle',
+        movement: 'slow-dolly',
+        shot: 'medium',
+        lighting: 'chiaroscuro',
+        lens: '50mm'
+      },
+      'hero-entrance': {
+        angle: 'low-angle',
+        movement: 'crane-down',
+        shot: 'wide',
+        lighting: 'rim-light',
+        lens: '24mm'
+      },
+      'villain-reveal': {
+        angle: 'low-angle',
+        movement: 'slow-push',
+        shot: 'medium',
+        lighting: 'low-key',
+        lens: '35mm'
+      },
+      'chase-action': {
+        angle: 'eye-level',
+        movement: 'steadicam',
+        shot: 'medium',
+        lighting: 'natural',
+        lens: '24-70mm'
+      },
+      'emotional-moment': {
+        angle: 'eye-level',
+        movement: 'rack-focus',
+        shot: 'close-up',
+        lighting: 'soft-key',
+        lens: '85mm'
+      },
+      'horror-suspense': {
+        angle: 'dutch-angle',
+        movement: 'slow-push',
+        shot: 'medium',
+        lighting: 'low-key',
+        lens: '35mm'
+      },
+      'comedic-fall': {
+        angle: 'high-angle',
+        movement: 'static',
+        shot: 'wide',
+        lighting: 'high-key',
+        lens: '35mm'
+      }
+    };
+
+    return setups[sceneType] || setups['emotional-moment'];
+  }
+}
+
+// ============================================================================
+// Lighting API
+// ============================================================================
+
+export class LightingAPI {
+  /**
+   * Get all lighting techniques
+   */
+  static getAllTechniques() {
+    return LIGHTING_DB.techniques;
+  }
+
+  /**
+   * Get specific lighting technique
+   */
+  static getTechnique(techniqueName: string) {
+    return LIGHTING_DB.techniques[techniqueName as keyof typeof LIGHTING_DB.techniques] || null;
+  }
+
+  /**
+   * Get techniques by emotional impact
+   */
+  static getTechniquesByEmotion(emotion: string) {
+    const techniques = Object.entries(LIGHTING_DB.techniques);
+    return techniques
+      .filter(([_, data]) => 
+        data.emotionalImpact.toLowerCase().includes(emotion.toLowerCase())
+      )
+      .map(([name, data]) => ({ name, ...data }));
+  }
+
+  /**
+   * Get techniques by difficulty
+   */
+  static getTechniquesByDifficulty(difficulty: 'beginner' | 'intermediate' | 'advanced') {
+    const techniques = Object.entries(LIGHTING_DB.techniques);
+    return techniques
+      .filter(([_, data]) => data.difficulty === difficulty)
+      .map(([name, data]) => ({ name, ...data }));
+  }
+
+  /**
+   * Suggest lighting for scene type
+   */
+  static suggestLighting(sceneType: string, mood: string) {
+    const suggestions: Record<string, string[]> = {
+      'interior-day': ['available-light', 'window-light', 'practical-lighting'],
+      'interior-night': ['practical-lighting', 'moonlight', 'tungsten', 'low-key'],
+      'exterior-day': ['daylight', 'overcast', 'golden-hour'],
+      'exterior-night': ['moonlight', 'street-light', 'neon', 'practical-lighting'],
+      'studio': ['three-point', 'high-key', 'book-light'],
+      'horror': ['low-key', 'under-light', 'single-source', 'chiaroscuro'],
+      'romance': ['soft-key', 'golden-hour', 'candlelight', 'high-key'],
+      'drama': ['motivated-lighting', 'chiaroscuro', 'practical-lighting'],
+      'comedy': ['high-key', 'three-point', 'soft-key'],
+      'noir': ['chiaroscuro', 'venetian-blind', 'low-key'],
+      'sci-fi': ['neon', 'practical-lighting', 'motivated-lighting'],
+      'fantasy': ['god-rays', 'golden-hour', 'volume-light']
+    };
+
+    const key = `${sceneType}-${mood}`;
+    return suggestions[key] || suggestions['interior-day'] || ['three-point'];
+  }
+
+  /**
+   * Get all composition rules
+   */
+  static getAllCompositionRules() {
+    return LIGHTING_DB.composition;
+  }
+
+  /**
+   * Get specific composition rule
+   */
+  static getCompositionRule(ruleName: string) {
+    return LIGHTING_DB.composition[ruleName as keyof typeof LIGHTING_DB.composition] || null;
+  }
+
+  /**
+   * Get all color grading styles
+   */
+  static getAllColorGradingStyles() {
+    return LIGHTING_DB.colorGrading;
+  }
+
+  /**
+   * Get specific color grading style
+   */
+  static getColorGradingStyle(styleName: string) {
+    return LIGHTING_DB.colorGrading[styleName as keyof typeof LIGHTING_DB.colorGrading] || null;
+  }
+
+  /**
+   * Suggest color grading for genre
+   */
+  static suggestColorGrading(genre: string) {
+    const suggestions: Record<string, string[]> = {
+      'action': ['teal-orange', 'high-saturation', 'desaturated'],
+      'comedy': ['warm', 'high-saturation', 'natural'],
+      'drama': ['natural', 'desaturated', 'warm', 'cool'],
+      'horror': ['desaturated', 'cool', 'bleach-bypass'],
+      'romance': ['warm', 'golden', 'soft'],
+      'sci-fi': ['teal-orange', 'cool', 'matrix-green', 'dayglow'],
+      'fantasy': ['golden', 'high-saturation', 'warm'],
+      'thriller': ['desaturated', 'cool', 'teal-orange'],
+      'documentary': ['natural', 'desaturated', 'vintage'],
+      'noir': ['noir', 'desaturated', 'high-contrast'],
+      'period': ['sepia', 'vintage', 'warm', 'desaturated'],
+      'music-video': ['high-saturation', 'cross-process', 'dayglow']
+    };
+
+    return suggestions[genre.toLowerCase()] || ['natural'];
+  }
+}
+
+// ============================================================================
+// Visual Styles API
+// ============================================================================
+
+export class VisualStylesAPI {
+  /**
+   * Get all visual aesthetics
+   */
+  static getAllAesthetics() {
+    return VISUAL_STYLES_DB.aesthetics;
+  }
+
+  /**
+   * Get specific aesthetic
+   */
+  static getAesthetic(aestheticName: string) {
+    return VISUAL_STYLES_DB.aesthetics[aestheticName as keyof typeof VISUAL_STYLES_DB.aesthetics] || null;
+  }
+
+  /**
+   * Get aesthetics by type
+   */
+  static getAestheticsByType(type: 'animation' | 'live-action' | 'artistic' | 'genre') {
+    const animation = ['pixar-3d', 'disney-classic', 'anime', 'spider-verse', 'stop-motion', 'claymation', 'cut-out', 'motion-graphics', 'low-poly', 'voxel'];
+    const liveAction = ['documentary', 'cinema-verite', 'found-footage', 'mockumentary', 'music-video', 'commercial'];
+    const artistic = ['film-noir', 'german-expressionism', 'french-new-wave', 'Dogme-95', 'surrealist'];
+    const genre = ['horror', 'sci-fi', 'fantasy', 'western', 'war', 'romance', 'comedy', 'thriller', 'indian-miniature', 'indian-classical-art'];
+
+    const map: Record<string, string[]> = { animation, 'live-action': liveAction, artistic, genre };
+    const names = map[type] || [];
+    
+    return names.map(name => ({
+      name,
+      ...VISUAL_STYLES_DB.aesthetics[name as keyof typeof VISUAL_STYLES_DB.aesthetics]
+    }));
+  }
+
+  /**
+   * Get all genre cinematography
+   */
+  static getAllGenreCinematography() {
+    return VISUAL_STYLES_DB.genre;
+  }
+
+  /**
+   * Get genre cinematography
+   */
+  static getGenreCinematography(genre: string) {
+    return VISUAL_STYLES_DB.genre[genre as keyof typeof VISUAL_STYLES_DB.genre] || null;
+  }
+
+  /**
+   * Get Indian cinematography styles
+   */
+  static getIndianCinematography(style?: string) {
+    if (style) {
+      return VISUAL_STYLES_DB.indian[style as keyof typeof VISUAL_STYLES_DB.indian] || null;
+    }
+    return VISUAL_STYLES_DB.indian;
+  }
+
+  /**
+   * Suggest visual style for content
+   */
+  static suggestVisualStyle(
+    contentType: string,
+    targetAudience: string,
+    tone: string
+  ) {
+    const suggestions: Record<string, any> = {
+      'animation-family': {
+        primary: 'pixar-3d',
+        alternatives: ['disney-classic', 'claymation'],
+        lighting: 'three-point',
+        colorGrading: 'high-saturation'
+      },
+      'animation-action': {
+        primary: 'spider-verse',
+        alternatives: ['anime', 'low-poly'],
+        lighting: 'dramatic',
+        colorGrading: 'high-saturation'
+      },
+      'animation-horror': {
+        primary: 'stop-motion',
+        alternatives: ['claymation', 'cut-out'],
+        lighting: 'low-key',
+        colorGrading: 'desaturated'
+      },
+      'live-action-drama': {
+        primary: 'documentary',
+        alternatives: ['cinema-verite'],
+        lighting: 'natural',
+        colorGrading: 'natural'
+      },
+      'live-action-comedy': {
+        primary: 'mockumentary',
+        alternatives: ['commercial'],
+        lighting: 'high-key',
+        colorGrading: 'warm'
+      },
+      'music-promotion': {
+        primary: 'music-video',
+        alternatives: ['commercial'],
+        lighting: 'stylized',
+        colorGrading: 'high-saturation'
+      },
+      'indian-mythological': {
+        primary: 'indian-miniature',
+        alternatives: ['indian-classical-art', 'fantasy'],
+        lighting: 'god-rays',
+        colorGrading: 'golden'
+      }
+    };
+
+    const key = `${contentType}-${targetAudience}-${tone}`;
+    return suggestions[key] || suggestions['animation-family'];
+  }
+}
+
+// ============================================================================
+// Complete Cinematography Guide
+// ============================================================================
+
+export class CinematographyGuide {
+  /**
+   * Get complete cinematography package for a scene
+   */
+  static getScenePackage(
+    genre: string,
+    mood: string,
+    sceneType: string,
+    skillLevel: 'beginner' | 'intermediate' | 'advanced' = 'intermediate'
+  ) {
+    const genreData = VisualStylesAPI.getGenreCinematography(genre);
+    const cameraSetup = CameraTechniquesAPI.getRecommendedSetup(sceneType, mood, skillLevel);
+    const lighting = LightingAPI.suggestLighting(sceneType, mood);
+    const colorGrading = LightingAPI.suggestColorGrading(genre);
+
+    return {
+      genreConventions: genreData,
+      camera: cameraSetup,
+      lighting: lighting,
+      colorGrading: colorGrading,
+      completeSetup: {
+        angle: cameraSetup.angle,
+        movement: cameraSetup.movement,
+        shot: cameraSetup.shot,
+        lighting: lighting[0],
+        colorGrading: colorGrading[0],
+        lens: cameraSetup.lens
+      }
+    };
+  }
+
+  /**
+   * Generate prompt for image generation with cinematography
+   */
+  static generateImagePrompt(
+    subject: string,
+    angle: string,
+    shot: string,
+    lighting: string,
+    style: string
+  ) {
+    const angleData = CameraTechniquesAPI.getAngle(angle);
+    const shotData = CameraTechniquesAPI.getShot(shot);
+    const lightingData = LightingAPI.getTechnique(lighting);
+    const styleData = VisualStylesAPI.getAesthetic(style);
+
+    const parts = [
+      `${shot} shot`,
+      angleData?.description || angle,
+      lightingData?.description || lighting,
+      styleData?.characteristics ? Object.values(styleData.characteristics).join(', ') : style,
+      subject
+    ];
+
+    return parts.join(', ');
+  }
+
+  /**
+   * Search all techniques
+   */
+  static search(query: string) {
+    const results: any = {
+      angles: [],
+      movements: [],
+      shots: [],
+      lighting: [],
+      composition: [],
+      colorGrading: [],
+      aesthetics: []
+    };
+
+    const q = query.toLowerCase();
+
+    // Search angles
+    Object.entries(CINEMATOGRAPHY_DB.angles).forEach(([name, data]) => {
+      if (data.description.toLowerCase().includes(q) || 
+          data.emotionalImpact.toLowerCase().includes(q)) {
+        results.angles.push({ name, ...data });
+      }
+    });
+
+    // Search movements
+    Object.entries(CINEMATOGRAPHY_DB.movements).forEach(([name, data]) => {
+      if (data.description.toLowerCase().includes(q) || 
+          data.emotionalImpact.toLowerCase().includes(q)) {
+        results.movements.push({ name, ...data });
+      }
+    });
+
+    // Search shots
+    Object.entries(CINEMATOGRAPHY_DB.shots).forEach(([name, data]) => {
+      if (data.description.toLowerCase().includes(q) || 
+          data.emotionalImpact.toLowerCase().includes(q)) {
+        results.shots.push({ name, ...data });
+      }
+    });
+
+    // Search lighting
+    Object.entries(LIGHTING_DB.techniques).forEach(([name, data]) => {
+      if (data.description.toLowerCase().includes(q) || 
+          data.emotionalImpact.toLowerCase().includes(q)) {
+        results.lighting.push({ name, ...data });
+      }
+    });
+
+    return results;
+  }
+}
+
+// Export all APIs
+export const CinematographyAPI = {
+  camera: CameraTechniquesAPI,
+  lighting: LightingAPI,
+  visual: VisualStylesAPI,
+  guide: CinematographyGuide
+};
+
+export default CinematographyAPI;
+```
+
+### skills/cinematic-script-writer/cinematography-db.ts
+
+```typescript
+/**
+ * Comprehensive Cinematography Database
+ * Camera techniques, lighting, composition, visual styles, and genre-specific approaches
+ */
+
+// ============================================================================
+// CAMERA ANGLES - Expanded
+// ============================================================================
+
+export const CAMERA_ANGLES = {
+  // Standard Angles
+  'eye-level': {
+    description: 'Camera at subject\'s eye level - neutral, natural perspective',
+    emotionalImpact: 'Creates connection, equality, neutrality, immersion',
+    bestFor: 'Dialogue scenes, emotional moments, establishing character presence, POV sequences',
+    commonUses: ['Conversations', 'Character introductions', 'Intimate moments'],
+    difficulty: 'beginner',
+    lensRecommendation: '35mm-50mm for natural look'
+  },
+  
+  'low-angle': {
+    description: 'Camera below subject looking up - subject dominates frame',
+    emotionalImpact: 'Power, dominance, heroism, intimidation, authority, superiority',
+    bestFor: 'Revealing villains, heroic moments, making subject imposing, establishing hierarchy',
+    commonUses: ['Hero entrances', 'Villain reveals', 'Monument shots', 'Power dynamics'],
+    difficulty: 'beginner',
+    lensRecommendation: 'Wide angle 16-24mm for dramatic distortion'
+  },
+  
+  'high-angle': {
+    description: 'Camera above subject looking down - subject appears smaller',
+    emotionalImpact: 'Vulnerability, weakness, inferiority, submission, overview, insignificance',
+    bestFor: 'Showing subject small/helpless, establishing scale, surveillance feel',
+    commonUses: ['Character defeat', 'Establishing geography', 'God\'s eye view', 'Vulnerability'],
+    difficulty: 'beginner',
+    lensRecommendation: 'Standard 35-50mm'
+  },
+  
+  'bird-eye': {
+    description: 'Extreme high angle directly above subject',
+    emotionalImpact: 'Subject is insignificant, lost, or part of larger system, detachment',
+    bestFor: 'Epic scale, isolation, maze-like situations, patterns, strategic overview',
+    commonUses: ['Battlefield overview', 'Character lost in city', 'Pattern recognition', 'Chess game'],
+    difficulty: 'intermediate',
+    lensRecommendation: 'Wide angle or aerial lens'
+  },
+  
+  'worm-eye': {
+    description: 'Extreme low angle from ground level looking up',
+    emotionalImpact: 'Overwhelming presence, massive scale, awe, grandeur, oppression',
+    bestFor: 'Monuments, giants, towering structures, dramatic architecture, imposing figures',
+    commonUses: ['Skyscrapers', 'Gods/deities', 'Tall characters', 'Dramatic architecture'],
+    difficulty: 'intermediate',
+    lensRecommendation: 'Ultra-wide 10-16mm'
+  },
+  
+  // Dramatic Angles
+  'dutch-angle': {
+    description: 'Tilted camera, horizon not level (also called canted angle)',
+    emotionalImpact: 'Unease, disorientation, tension, psychological distress, unnatural state',
+    bestFor: 'Chaos, dreams, insanity, danger moments, intoxication, supernatural',
+    commonUses: ['Nightmares', 'Villain lairs', 'Action sequences', 'Drug sequences', 'Horror'],
+    difficulty: 'intermediate',
+    lensRecommendation: 'Any, but wide angles enhance the effect'
+  },
+  
+  'overhead': {
+    description: 'Directly above subject but not as extreme as bird-eye',
+    emotionalImpact: 'Omniscience, detachment, pattern recognition, surveillance',
+    bestFor: 'Table scenes, bed scenes, action sequences, rituals, patterns',
+    commonUses: ['Dining scenes', 'Fight choreography', 'Board games', 'Surgery scenes'],
+    difficulty: 'intermediate',
+    lensRecommendation: 'Wide angle 16-24mm'
+  },
+  
+  'shoulder-level': {
+    description: 'Camera at subject\'s shoulder height',
+    emotionalImpact: 'Intimate but not invasive, casual observation, documentary feel',
+    bestFor: 'Following shots, casual conversations, documentary style, walking scenes',
+    commonUses: ['Walking conversations', 'Following characters', 'Documentary'],
+    difficulty: 'beginner',
+    lensRecommendation: '35-50mm'
+  },
+  
+  'knee-level': {
+    description: 'Camera at knee height',
+    emotionalImpact: 'Child\'s perspective, unusual viewpoint, grounded feeling',
+    bestFor: 'Child POV, pet POV, unusual perspectives, emphasizing height',
+    commonUses: ['Child protagonist', 'Pet views', 'Tall character introduction'],
+    difficulty: 'intermediate',
+    lensRecommendation: 'Wide angle 24-35mm'
+  },
+  
+  'ground-level': {
+    description: 'Camera at ground level',
+    emotionalImpact: 'Vulnerability, connection to earth, small creatures\' perspective',
+    bestFor: 'Small animals, insects, low objects, dramatic entrances',
+    commonUses: ['Insect documentaries', 'Child playing', 'Dramatic entrances'],
+    difficulty: 'intermediate',
+    lensRecommendation: 'Macro or wide angle'
+  },
+  
+  // Special Angles
+  'pov': {
+    description: 'Character\'s point of view - what the character sees',
+    emotionalImpact: 'Immersion, subjectivity, identification with character',
+    bestFor: 'First-person sequences, horror, action, building tension',
+    commonUses: ['First-person sequences', 'Horror reveals', 'Shooting scenes', 'Exploration'],
+    difficulty: 'intermediate',
+    lensRecommendation: '50mm to match human vision'
+  },
+  
+  'over-shoulder': {
+    description: 'Looking past one subject\'s shoulder at another',
+    emotionalImpact: 'Conversation intimacy, spatial relationship, connection',
+    bestFor: 'Dialogue scenes, establishing spatial relationships, conversations',
+    commonUses: ['Two-person conversations', 'Interviews', 'Confrontations'],
+    difficulty: 'beginner',
+    lensRecommendation: '50-85mm for compression'
+  },
+  
+  'profile': {
+    description: 'Side view of subject',
+    emotionalImpact: 'Objectivity, detachment, movement emphasis, contemplation',
+    bestFor: 'Movement shots, contemplative moments, silhouettes, mystery',
+    commonUses: ['Walking silhouettes', 'Contemplation', 'Mystery characters'],
+    difficulty: 'beginner',
+    lensRecommendation: 'Any'
+  },
+  
+  'three-quarter': {
+    description: 'Between front and profile (45-degree angle)',
+    emotionalImpact: 'Dynamic, flattering, revealing but not fully frontal',
+    bestFor: 'Portraits, character introductions, beauty shots',
+    commonUses: ['Portrait photography', 'Character introductions', 'Glamour shots'],
+    difficulty: 'beginner',
+    lensRecommendation: '85mm for portraits'
+  },
+  
+  'reflection': {
+    description: 'Shot of subject in mirror, water, or reflective surface',
+    emotionalImpact: 'Introspection, duality, alternate reality, self-examination',
+    bestFor: 'Character introspection, dual personalities, artistic shots',
+    commonUses: ['Mirror scenes', 'Identity crisis', 'Artistic sequences'],
+    difficulty: 'advanced',
+    lensRecommendation: 'Any with attention to reflection angles'
+  },
+  
+  'aerial': {
+    description: 'From aircraft or drone',
+    emotionalImpact: 'Epic scale, overview, detachment, grandeur',
+    bestFor: 'Establishing shots, landscapes, action sequences, cityscapes',
+    commonUses: ['Opening shots', 'Chase sequences', 'Nature documentaries', 'City reveals'],
+    difficulty: 'advanced',
+    lensRecommendation: 'Wide angle with ND filters'
+  },
+  
+  'crane-shot': {
+    description: 'High angle using crane equipment',
+    emotionalImpact: 'Dramatic revelation, transition, epic scale, overview',
+    bestFor: 'Opening/closing shots, dramatic reveals, scene transitions',
+    commonUses: ['Movie openings', 'Wedding reveals', 'Concert openings', 'Epic moments'],
+    difficulty: 'advanced',
+    lensRecommendation: 'Wide angle 16-35mm'
+  },
+  
+  'worms-view': {
+    description: 'Camera on ground looking straight up through objects',
+    emotionalImpact: 'Overwhelmed, trapped, surrounded, looking up at threats',
+    bestFor: 'Forest canopy, city streets, surrounded feeling, claustrophobia',
+    commonUses: ['Forest shots', 'City street canyons', 'Surrounded by enemies'],
+    difficulty: 'intermediate',
+    lensRecommendation: 'Ultra-wide fisheye 8-15mm'
+  }
+};
+
+// ============================================================================
+// CAMERA MOVEMENTS - Expanded
+// ============================================================================
+
+export const CAMERA_MOVEMENTS = {
+  // Basic Movements
+  'static': {
+    description: 'Fixed position - no movement',
+    emotionalImpact: 'Stability, observation, contemplation, objectivity, formality',
+    bestFor: 'Dialogue, interviews, stable moments, establishing shots, formal scenes',
+    technicalNotes: 'Use tripod or solid surface. Consider slight breathing for realism.',
+    speed: 'none',
+    difficulty: 'beginner'
+  },
+  
+  'pan': {
+    description: 'Horizontal rotation left or right',
+    emotionalImpact: 'Revealing space, searching, following horizontal action, discovery',
+    bestFor: 'Landscape reveals, following movement, establishing surroundings',
+    technicalNotes: 'Smooth controlled motion. Speed depends on scene energy.',
+    speed: 'variable',
+    difficulty: 'beginner'
+  },
+  
+  'tilt': {
+    description: 'Vertical rotation up or down',
+    emotionalImpact: 'Revealing height, following vertical action, awe, looking up/down',
+    bestFor: 'Tall structures, vertical reveals, looking up at hero, sky to ground',
+    technicalNotes: 'Smooth vertical sweep. Often combined with pan.',
+    speed: 'variable',
+    difficulty: 'beginner'
+  },
+  
+  // Dolly Movements
+  'dolly-in': {
+    description: 'Camera moves closer to subject',
+    emotionalImpact: 'Intimacy, intensity, revelation, focusing attention, importance',
+    bestFor: 'Emotional moments, reveals, emphasizing reaction, building tension',
+    technicalNotes: 'Smooth track or wheels. Speed: slow for drama, fast for action.',
+    speed: 'slow to medium',
+    difficulty: 'intermediate'
+  },
+  
+  'dolly-out': {
+    description: 'Camera moves away from subject',
+    emotionalImpact: 'Isolation, context, withdrawal, scale, loneliness',
+    bestFor: 'Revealing environment, ending scenes, showing isolation, epic scale',
+    technicalNotes: 'Smooth backward motion. Often reveals something important.',
+    speed: 'slow to medium',
+    difficulty: 'intermediate'
+  },
+  
+  'dolly-zoom': {
+    description: 'Dolly in while zooming out (or vice versa) - Vertigo effect',
+    emotionalImpact: 'Disorientation, realization, shock, psychological unease',
+    bestFor: 'Moments of realization, horror reveals, psychological distress',
+    technicalNotes: 'Requires coordination of dolly and zoom. Classic Hitchcock technique.',
+    speed: 'slow',
+    difficulty: 'advanced'
+  },
+  
+  'truck': {
+    description: 'Camera moves left or right parallel to scene',
+    emotionalImpact: 'Following parallel action, revealing side details, tracking',
+    bestFor: 'Walking alongside characters, revealing wall details, parallel action',
+    technicalNotes: 'Sideways movement. Can be handheld or tracked.',
+    speed: 'medium',
+    difficulty: 'intermediate'
+  },
+  
+  'pedestal': {
+    description: 'Camera moves up or down vertically (not tilting)',
+    emotionalImpact: 'Revealing vertical space, rising above, descending into',
+    bestFor: 'Rising above crowd, descending into pit, height changes',
+    technicalNotes: 'Vertical movement maintaining same angle. Requires jib or crane.',
+    speed: 'medium',
+    difficulty: 'intermediate'
+  },
+  
+  // Complex Movements
+  'crane': {
+    description: 'Sweeping vertical arcs using crane or jib',
+    emotionalImpact: 'Epic scale, transitions, dramatic reveals, grandeur',
+    bestFor: 'Opening/closing shots, dramatic reveals, concert openings, weddings',
+    technicalNotes: 'Large vertical and horizontal arc. Majestic, flowing movement.',
+    speed: 'slow to medium',
+    difficulty: 'advanced'
+  },
+  
+  'jib': {
+    description: 'Smaller crane movements, more intimate',
+    emotionalImpact: 'Elegance, smooth transitions, floating quality',
+    bestFor: 'Product shots, food photography, intimate reveals, music videos',
+    technicalNotes: 'Smaller arc than crane. Great for precise movements.',
+    speed: 'smooth and controlled',
+    difficulty: 'intermediate'
+  },
+  
+  'steadicam': {
+    description: 'Smooth floating movement using Steadicam rig',
+    emotionalImpact: 'Dream-like, following through space, fluid, natural movement',
+    bestFor: 'Following characters through spaces, long takes, music videos, walking scenes',
+    technicalNotes: 'Requires Steadicam operator. Smooth gliding motion.',
+    speed: 'variable, smooth',
+    difficulty: 'advanced'
+  },
+  
+  'handheld': {
+    description: 'Shaky natural camera movement',
+    emotionalImpact: 'Documentary feel, urgency, realism, chaos, immediacy',
+    bestFor: 'Documentary, action scenes, found footage, realistic drama, running',
+    technicalNotes: 'Controlled shakiness. Adds energy and realism.',
+    speed: 'variable',
+    difficulty: 'intermediate'
+  },
+  
+  'gimbal': {
+    description: 'Smooth stabilized handheld movement',
+    emotionalImpact: 'Professional fluidity, modern feel, dynamic smoothness',
+    bestFor: 'Modern action, music videos, vlogs, smooth following shots',
+    technicalNotes: 'Electronic stabilization. Smooth but with handheld freedom.',
+    speed: 'variable, smooth',
+    difficulty: 'intermediate'
+  },
+  
+  'drone': {
+    description: 'Aerial movement using drone',
+    emotionalImpact: 'Epic scale, freedom, bird\'s perspective, grandeur',
+    bestFor: 'Establishing shots, landscapes, action sequences, impossible angles',
+    technicalNotes: 'Remote controlled flight. Wide range of movement possibilities.',
+    speed: 'variable',
+    difficulty: 'advanced'
+  },
+  
+  // Zoom and Focus
+  'zoom-in': {
+    description: 'Changing focal length to magnify subject',
+    emotionalImpact: 'Sudden focus, emphasis, surprise, discovery, importance',
+    bestFor: 'Emphasis, reveals, dramatic moments, directing attention',
+    technicalNotes: 'Optical zoom. Different feel than dolly - compresses space.',
+    speed: 'fast or slow depending on effect',
+    difficulty: 'beginner'
+  },
+  
+  'zoom-out': {
+    description: 'Changing focal length to widen view',
+    emotionalImpact: 'Context, revelation, isolation, showing the bigger picture',
+    bestFor: 'Revealing surroundings, ending shots, showing scale',
+    technicalNotes: 'Optical zoom out. Classic ending technique.',
+    speed: 'slow to medium',
+    difficulty: 'beginner'
+  },
+  
+  'rack-focus': {
+    description: 'Shifting focus from one plane to another',
+    emotionalImpact: 'Connection, choice, revelation, shifting attention',
+    bestFor: 'Revealing connections, foreground/background relationships, choices',
+    technicalNotes: 'Precise focus pull. Requires planning of focal points.',
+    speed: 'smooth transition',
+    difficulty: 'advanced'
+  },
+  
+  'whip-pan': {
+    description: 'Very fast pan creating motion blur',
+    emotionalImpact: 'Energy, chaos, transition, disorientation, excitement',
+    bestFor: 'Action transitions, fast reveals, chaotic moments, music videos',
+    technicalNotes: 'Fast blur transition. Often used as transition device.',
+    speed: 'very fast',
+    difficulty: 'intermediate'
+  },
+  
+  'whip-tilt': {
+    description: 'Very fast tilt creating vertical motion blur',
+    emotionalImpact: 'Sudden vertical shift, surprise, energy',
+    bestFor: 'Vertical reveals, falling, rising, dramatic transitions',
+    technicalNotes: 'Fast vertical blur. Less common than whip-pan.',
+    speed: 'very fast',
+    difficulty: 'intermediate'
+  },
+  
+  'orbit': {
+    description: 'Camera circles around subject',
+    emotionalImpact: 'Scrutiny, revelation, 360 view, importance, celebration',
+    bestFor: 'Character reveals, important moments, showcasing subject',
+    technicalNotes: 'Circular path around subject. Requires space or circular track.',
+    speed: 'slow to medium',
+    difficulty: 'advanced'
+  },
+  
+  'snorricam': {
+    description: 'Camera rigged to actor\'s body',
+    emotionalImpact: 'Intense subjectivity, disorientation, drunkenness, instability',
+    bestFor: 'Intoxicated POV, disorientation, intense action, drug sequences',
+    technicalNotes: 'Camera attached to actor. Face stays in frame while background moves.',
+    speed: 'matches actor movement',
+    difficulty: 'advanced'
+  },
+  
+  'follow-focus': {
+    description: 'Continuous focus adjustment to keep moving subject sharp',
+    emotionalImpact: 'Professional tracking, importance on moving subject',
+    bestFor: 'Moving subjects, shallow depth of field tracking',
+    technicalNotes: 'Requires focus puller skill. Critical for shallow DOF.',
+    speed: 'matches subject',
+    difficulty: 'advanced'
+  }
+};
+
+// ============================================================================
+// SHOT TYPES - Expanded
+// ============================================================================
+
+export const SHOT_TYPES = {
+  // Distance Shots
+  'extreme-wide': {
+    description: 'Subject very small in vast environment',
+    emotionalImpact: 'Isolation, scale, epic scope, insignificance, environment dominates',
+    bestFor: 'Establishing vast landscapes, showing scale, isolation, opening shots',
+    framing: 'Subject takes up less than 1/4 of frame',
+    lens: 'Wide angle 10-24mm'
+  },
+  
+  'wide': {
+    description: 'Full subject plus extensive surroundings',
+    emotionalImpact: 'Context, environment, scale, spatial relationships',
+    bestFor: 'Establishing shots, action sequences, showing full body movement',
+    framing: 'Full subject visible with environment',
+    lens: 'Wide angle 16-35mm'
+  },
+  
+  'medium-wide': {
+    description: 'Subject from knees up with some environment',
+    emotionalImpact: 'Some context with character focus, movement emphasis',
+    bestFor: 'Character movement, slight environment context, action',
+    framing: 'Knees to head',
+    lens: '35-50mm'
+  },
+  
+  'medium': {
+    description: 'Subject from waist up',
+    emotionalImpact: 'Dialogue focus with some body language, interaction',
+    bestFor: 'Dialogue, interaction, showing body language',
+    framing: 'Waist to head',
+    lens: '50mm'
+  },
+  
+  'medium-close-up': {
+    description: 'Subject from chest up',
+    emotionalImpact: 'Intimate dialogue, facial expressions, personality',
+    bestFor: 'Dialogue, reactions, interviews, showing emotion',
+    framing: 'Chest to head',
+    lens: '50-85mm'
+  },
+  
+  'close-up': {
+    description: 'Subject head and shoulders',
+    emotionalImpact: 'Intimacy, emotion, reaction, importance',
+    bestFor: 'Emotional moments, reactions, emphasizing importance',
+    framing: 'Head and shoulders',
+    lens: '85mm'
+  },
+  
+  'extreme-close-up': {
+    description: 'Detail only - eyes, mouth, hands, objects',
+    emotionalImpact: 'Intense emotion, symbolism, detail importance, intimacy',
+    bestFor: 'Eyes, hands holding object, important details, intense emotion',
+    framing: 'Fills frame with detail',
+    lens: 'Macro or 100mm+'
+  },
+  
+  // Special Shots
+  'establishing': {
+    description: 'Wide shot establishing location and time',
+    emotionalImpact: 'Setting the scene, geography, time period, atmosphere',
+    bestFor: 'Scene openings, location establishment, time/place setting',
+    framing: 'Wide view of location',
+    lens: 'Wide angle'
+  },
+  
+  'master': {
+    description: 'Wide shot showing all characters and action in scene',
+    emotionalImpact: 'Full scene context, spatial relationships, staging',
+    bestFor: 'Scene coverage, showing all actors, action staging',
+    framing: 'Wide enough for all action',
+    lens: 'Wide to standard'
+  },
+  
+  'two-shot': {
+    description: 'Two characters in frame',
+    emotionalImpact: 'Relationship, interaction, equality, dialogue',
+    bestFor: 'Conversations between two people, relationship scenes',
+    framing: 'Two subjects',
+    lens: '35-50mm'
+  },
+  
+  'three-shot': {
+    description: 'Three characters in frame',
+    emotionalImpact: 'Group dynamic, triangle relationship, interaction',
+    bestFor: 'Small group interactions, trio dynamics',
+    framing: 'Three subjects',
+    lens: '28-35mm'
+  },
+  
+  'group-shot': {
+    description: 'Multiple characters in frame',
+    emotionalImpact: 'Team, ensemble, crowd, social dynamics',
+    bestFor: 'Group scenes, ensemble cast, crowd reactions',
+    framing: 'Multiple subjects',
+    lens: 'Wide angle'
+  },
+  
+  'over-shoulder': {
+    description: 'Looking past one subject at another',
+    emotionalImpact: 'Conversation intimacy, spatial relationship',
+    bestFor: 'Dialogue, conversations, interviews',
+    framing: 'Shoulder in foreground, face in background',
+    lens: '50-85mm'
+  },
+  
+  'point-of-view': {
+    description: 'What a character sees',
+    emotionalImpact: 'Immersion, subjectivity, identification',
+    bestFor: 'First person, character perspective, reactions to POV',
+    framing: 'Character\'s exact view',
+    lens: '50mm (human eye)'
+  },
+  
+  'reaction-shot': {
+    description: 'Close-up of character reacting to something',
+    emotionalImpact: 'Emotional response, internal state, impact',
+    bestFor: 'Emotional beats, comedy reactions, dramatic moments',
+    framing: 'Face showing reaction',
+    lens: '50-85mm'
+  },
+  
+  'insert': {
+    description: 'Detail shot of object or action detail',
+    emotionalImpact: 'Importance of detail, information, symbolism',
+    bestFor: 'Objects, details, important information, hands doing something',
+    framing: 'Object fills frame',
+    lens: 'Macro or any'
+  },
+  
+  'cutaway': {
+    description: 'Shot of something other than main action',
+    emotionalImpact: 'Context, foreshadowing, parallel action, B-roll',
+    bestFor: 'Environment details, parallel action, atmosphere',
+    framing: 'Varies',
+    lens: 'Any'
+  },
+  
+  'aerial': {
+    description: 'From above, bird\'s eye view',
+    emotionalImpact: 'Scale, overview, patterns, detachment',
+    bestFor: 'Landscapes, cityscapes, action overview',
+    framing: 'Top-down view',
+    lens: 'Wide angle'
+  },
+  
+  'underwater': {
+    description: 'Submerged camera',
+    emotionalImpact: 'Otherworldly, floating, dreamlike, danger',
+    bestFor: 'Underwater scenes, drowning, dream sequences',
+    framing: 'Submerged perspective',
+    lens: 'Underwater housing'
+  },
+  
+  'mirror-shot': {
+    description: 'Reflection in mirror or reflective surface',
+    emotionalImpact: 'Introspection, duality, self-examination',
+    bestFor: 'Character reflection, identity, vanity',
+    framing: 'Mirror reflection',
+    lens: 'Any with angle consideration'
+  },
+  
+  'silhouette': {
+    description: 'Subject as dark shape against bright background',
+    emotionalImpact: 'Mystery, anonymity, drama, shape emphasis',
+    bestFor: 'Anonymous figures, dramatic reveals, shape emphasis',
+    framing: 'Backlit subject',
+    lens: 'Any'
+  },
+  
+  'shadow-shot': {
+    description: 'Focusing on shadow rather than subject',
+    emotionalImpact: 'Threat, mystery, foreboding, symbolism',
+    bestFor: 'Threat, mystery, horror, artistic shots',
+    framing: 'Shadow prominent',
+    lens: 'Any'
+  },
+  
+  'low-angle-shot': {
+    description: 'Shot from below subject (different from low-angle)',
+    emotionalImpact: 'Power, threat, dominance, awe',
+    bestFor: 'Powerful figures, threats, heroic poses',
+    framing: 'Looking up at subject',
+    lens: 'Wide angle'
+  },
+  
+  'high-angle-shot': {
+    description: 'Shot from above subject (different from high-angle)',
+    emotionalImpact: 'Vulnerability, weakness, surveillance',
+    bestFor: 'Vulnerable characters, overview shots',
+    framing: 'Looking down at subject',
+    lens: 'Any'
+  },
+  
+  'through-frame': {
+    description: 'Subject viewed through foreground element',
+    emotionalImpact: 'Voyeurism, obstruction, depth, layers',
+    bestFor: 'Peeking, observation, depth composition',
+    framing: 'Subject through foreground',
+    lens: 'Shallow depth of field'
+  },
+  
+  'dirty-single': {
+    description: 'Close-up with some foreground element visible',
+    emotionalImpact: 'Intimacy with context, depth, environment present',
+    bestFor: 'Intimate shots with location context',
+    framing: 'Close-up with foreground blur',
+    lens: '50-85mm shallow DOF'
+  }
+};
+
+// Export all cinematography data
+export const CINEMATOGRAPHY_DB = {
+  angles: CAMERA_ANGLES,
+  movements: CAMERA_MOVEMENTS,
+  shots: SHOT_TYPES
+};
+
+export default CINEMATOGRAPHY_DB;
+```
+
+### skills/cinematic-script-writer/consistency-system.ts
+
+```typescript
+/**
+ * Consistency System
+ * Ensures character, voice, and environment consistency across all generated content
+ */
+
+// ============================================================================
+// Character Consistency Types
+// ============================================================================
+
+export interface CharacterReferenceSheet {
+  characterId: string;
+  characterName: string;
+  version: string;
+  createdAt: string;
+  updatedAt: string;
+  
+  // Visual Consistency
+  visual: {
+    baseDescription: string;           // Core appearance never changes
+    features: CharacterFeatures;       // Detailed breakdown
+    colorPalette: ColorPalette;        // Exact colors to use
+    proportions: BodyProportions;      // Size relationships
+    expressions: ExpressionGuide;      // How emotions look
+    angles: AngleReferences;           // How they look from different views
+  };
+  
+  // Wardrobe Consistency
+  wardrobe: {
+    defaultOutfit: Outfit;
+    variations: Outfit[];              // Different situations
+    accessories: Accessory[];
+    eraAppropriate: boolean;
+    clothingDetails: string;
+  };
+  
+  // Style Consistency
+  style: {
+    artStyle: string;                  // pixar-3d, anime, etc.
+    renderingNotes: string;
+    consistencyKeywords: string[];     // Words to always include
+    negativePrompts: string[];         // What to avoid
+    referenceArtists?: string[];
+  };
+}
+
+export interface CharacterFeatures {
+  face: {
+    shape: string;
+    skinTone: string;
+    skinTexture: string;
+    forehead: string;
+    eyebrows: string;
+    eyes: {
+      shape: string;
+      color: string;
+      size: string;
+      specialFeatures: string;
+      expressionDefault: string;
+    };
+    nose: {
+      shape: string;
+      size: string;
+      specialFeatures: string;
+    };
+    mouth: {
+      shape: string;
+      lips: string;
+      teeth: string;
+      expressionDefault: string;
+    };
+    ears: string;
+    cheekbones: string;
+    jawline: string;
+    chin: string;
+    facialHair?: string;
+    distinctiveMarks: string[];        // Scars, moles, birthmarks
+  };
+  
+  hair: {
+    color: string;
+    texture: string;
+    length: string;
+    style: string;
+    distinctiveFeatures: string;
+    movement: string;
+  };
+  
+  body: {
+    type: string;
+    height: string;
+    build: string;
+    posture: string;
+    distinctiveFeatures: string[];
+  };
+  
+  // Non-human features
+  nonHuman?: {
+    type: string;                      // horns, wings, tail, etc.
+    description: string;
+    color: string;
+    texture: string;
+    size: string;
+    movement: string;
+  }[];
+}
+
+export interface ColorPalette {
+  primary: string[];                   // Main colors
+  secondary: string[];                 // Accent colors
+  skin: string;
+  hair: string;
+  eyes: string;
+  clothing: string[];
+  signature: string;                   // Most recognizable color
+}
+
+export interface BodyProportions {
+  headToBody: string;
+  specialRatios: string[];
+  comparativeSize: string;             // "Taller than average", etc.
+}
+
+export interface ExpressionGuide {
+  neutral: string;
+  happy: string;
+  sad: string;
+  angry: string;
+  surprised: string;
+  scared: string;
+  thinking: string;
+  mischievous: string;
+  determined: string;
+  custom?: Record<string, string>;     // Character-specific expressions
+}
+
+export interface AngleReferences {
+  front: string;
+  threeQuarter: string;
+  profile: string;
+  back: string;
+  lowAngle: string;
+  highAngle: string;
+}
+
+export interface Outfit {
+  name: string;
+  occasion: string;
+  description: string;
+  era: string;
+  colors: string[];
+  materials: string[];
+  components: {
+    head?: string;
+    top: string;
+    bottom: string;
+    footwear?: string;
+    outerwear?: string;
+  };
+  accessories: string[];
+}
+
+export interface Accessory {
+  name: string;
+  description: string;
+    alwaysWorn: boolean;
+  significance?: string;
+}
+
+// ============================================================================
+// Voice Consistency Types
+// ============================================================================
+
+export interface VoiceProfile {
+  characterId: string;
+  characterName: string;
+  version: string;
+  
+  // Speech Characteristics
+  speech: {
+    pitch: 'very-high' | 'high' | 'medium' | 'low' | 'very-low';
+    speed: 'very-fast' | 'fast' | 'normal' | 'slow' | 'very-slow';
+    volume: 'quiet' | 'soft' | 'normal' | 'loud' | 'booming';
+    clarity: 'mumbled' | 'soft' | 'clear' | 'crisp' | 'booming';
+    rhythm: string;                    // Speech pattern
+    accent?: string;
+    dialect?: string;
+    lisp?: string;
+    stutter?: boolean;
+    fillerWords: string[];             // "um", "like", etc.
+  };
+  
+  // Language Patterns
+  language: {
+    vocabularyLevel: 'simple' | 'casual' | 'educated' | 'sophisticated' | 'archaic';
+    sentenceLength: 'short' | 'medium' | 'long' | 'variable';
+    formality: 'very-casual' | 'casual' | 'neutral' | 'formal' | 'very-formal';
+    slangUsage: 'none' | 'minimal' | 'moderate' | 'heavy';
+    technicalTerms: string[];          // Field-specific jargon
+    catchphrases: string[];
+    recurringPhrases: string[];
+    uniqueWords: string[];             // Made-up or character-specific words
+  };
+  
+  // Personality in Speech
+  personality: {
+    humorStyle?: 'witty' | 'sarcastic' | 'slapstick' | 'dry' | 'dark' | 'none';
+    directness: 'very-indirect' | 'indirect' | 'balanced' | 'direct' | 'blunt';
+    emotionality: 'stoic' | 'reserved' | 'balanced' | 'expressive' | 'dramatic';
+    politeness: 'rude' | 'casual' | 'polite' | 'formal' | 'excessive';
+    confidence: 'insecure' | 'hesitant' | 'moderate' | 'confident' | 'arrogant';
+  };
+  
+  // Emotional Voice Mapping
+  emotions: {
+    neutral: VoiceEmotion;
+    happy: VoiceEmotion;
+    sad: VoiceEmotion;
+    angry: VoiceEmotion;
+    surprised: VoiceEmotion;
+    scared: VoiceEmotion;
+    excited: VoiceEmotion;
+    tired: VoiceEmotion;
+    custom?: Record<string, VoiceEmotion>;
+  };
+  
+  // Speech Examples
+  examples: {
+    greeting: string;
+    farewell: string;
+    question: string;
+    exclamation: string;
+    apology: string;
+    threat: string;
+    joke: string;
+    custom: Record<string, string>;
+  };
+}
+
+export interface VoiceEmotion {
+  pitchShift: 'much-higher' | 'higher' | 'same' | 'lower' | 'much-lower';
+  speedShift: 'much-faster' | 'faster' | 'same' | 'slower' | 'much-slower';
+  volumeShift: 'much-quieter' | 'quieter' | 'same' | 'louder' | 'much-louder';
+  specialCharacteristics: string[];
+  description: string;
+}
+
+// ============================================================================
+// Environment Consistency Types
+// ============================================================================
+
+export interface EnvironmentStyleGuide {
+  contextId: string;
+  era: string;
+  period: string;
+  location: string;
+  createdAt: string;
+  updatedAt: string;
+  
+  // Era Specifications
+  eraSpecs: {
+    name: string;
+    timePeriod: string;
+    geographicRegion: string;
+    historicalAccuracy: 'strict' | 'loose' | 'fantasy-inspired';
+    anachronismsAllowed: string[];     // Intentional exceptions
+    anachronismsForbidden: string[];   // Strictly never allowed
+  };
+  
+  // Architecture
+  architecture: {
+    buildingStyles: BuildingStyle[];
+    materials: string[];
+    constructionTechniques: string[];
+    decorativeElements: string[];
+    colorPalettes: string[];
+    scale: string;                     // Size relationships
+    distinctiveFeatures: string[];
+  };
+  
+  // Clothing & Fashion
+  clothing: {
+    socialClasses: Record<string, ClothingClass>;
+    materials: string[];
+    colors: string[];
+    patterns: string[];
+    accessories: string[];
+    footwear: string[];
+    headwear: string[];
+    jewelry: string[];
+    modestyStandards: string;
+    weatherAppropriate: string;
+  };
+  
+  // Props & Objects
+  props: {
+    everyday: string[];                // Common household items
+    professional: string[];            // Work-related
+    luxury: string[];                  // High-status items
+    weapons?: string[];                // If applicable
+    transportation: string[];
+    lighting: string[];                // Lamps, candles, etc.
+    eating: string[];                  // Utensils, dishes
+    forbidden: string[];               // Modern items to avoid
+  };
+  
+  // Environment Details
+  environment: {
+    landscape: string;
+    vegetation: string[];
+    wildlife: string[];
+    weatherPatterns: string[];
+    timeOfDayLighting: Record<string, string>;
+    atmosphericConditions: string[];
+  };
+  
+  // People & Society
+  society: {
+    populationDensity: string;
+    diversity: string;
+    occupations: string[];
+    socialBehaviors: string[];
+    greetings: string[];
+    customs: string[];
+    taboos: string[];
+  };
+  
+  // Visual Style
+  visualStyle: {
+    colorPalette: string[];
+    lightingStyle: string;
+    textureStyle: string;
+    atmosphere: string;
+    referenceImages?: string[];
+    referenceFilms?: string[];
+    artDirection: string;
+  };
+}
+
+export interface BuildingStyle {
+  type: string;
+  description: string;
+  materials: string[];
+  features: string[];
+  purpose: string;                     // residential, temple, market, etc.
+  socialClass?: string;
+}
+
+export interface ClothingClass {
+  description: string;
+  men: string;
+  women: string;
+  children: string;
+  materials: string[];
+  colors: string[];
+  accessories: string[];
+}
+
+// ============================================================================
+// Consistency Validators
+// ============================================================================
+
+export interface ConsistencyValidator {
+  validateCharacter(prompt: string, reference: CharacterReferenceSheet): ValidationResult;
+  validateEnvironment(prompt: string, guide: EnvironmentStyleGuide): ValidationResult;
+  validateAnachronisms(prompt: string, era: string): ValidationResult;
+  validateVoice(dialogue: string, voice: VoiceProfile): ValidationResult;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  warnings: string[];
+  errors: string[];
+  suggestions: string[];
+  correctedPrompt?: string;
+}
+
+// ============================================================================
+// Consistency Manager
+// ============================================================================
+
+export class ConsistencyManager {
+  private characterSheets: Map<string, CharacterReferenceSheet> = new Map();
+  private voiceProfiles: Map<string, VoiceProfile> = new Map();
+  private environmentGuides: Map<string, EnvironmentStyleGuide> = new Map();
+  
+  // Character Consistency
+  
+  createCharacterReference(
+    characterId: string,
+    characterName: string,
+    visualDescription: string,
+    era: string,
+    style: string
+  ): CharacterReferenceSheet {
+    const sheet: CharacterReferenceSheet = {
+      characterId,
+      characterName,
+      version: '1.0',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      visual: this.parseVisualDescription(visualDescription, style),
+      wardrobe: this.generateWardrobe(era, characterName),
+      style: {
+        artStyle: style,
+        renderingNotes: this.getRenderingNotes(style),
+        consistencyKeywords: this.generateConsistencyKeywords(characterName, visualDescription),
+        negativePrompts: this.generateNegativePrompts(era)
+      }
+    };
+    
+    this.characterSheets.set(characterId, sheet);
+    return sheet;
+  }
+  
+  getCharacterReference(characterId: string): CharacterReferenceSheet | undefined {
+    return this.characterSheets.get(characterId);
+  }
+  
+  updateCharacterReference(
+    characterId: string,
+    updates: Partial<CharacterReferenceSheet>
+  ): CharacterReferenceSheet | undefined {
+    const existing = this.characterSheets.get(characterId);
+    if (!existing) return undefined;
+    
+    const updated = {
+      ...existing,
+      ...updates,
+      updatedAt: new Date().toISOString()
+    };
+    
+    this.characterSheets.set(characterId, updated);
+    return updated;
+  }
+  
+  // Generate consistency prompt for image generation
+  generateCharacterConsistencyPrompt(
+    characterId: string,
+    situation?: string
+  ): string {
+    const sheet = this.characterSheets.get(characterId);
+    if (!sheet) return '';
+    
+    const parts = [
+      // Base description
+      sheet.visual.baseDescription,
+      
+      // Key features
+      this.formatFeatures(sheet.visual.features),
+      
+      // Colors
+      this.formatColorPalette(sheet.visual.colorPalette),
+      
+      // Wardrobe for situation
+      situation ? this.getWardrobeForSituation(sheet, situation) : sheet.wardrobe.defaultOutfit.description,
+      
+      // Style consistency
+      ...sheet.style.consistencyKeywords,
+      
+      // Art style
+      sheet.style.artStyle
+    ];
+    
+    return parts.filter(Boolean).join(', ');
+  }
+  
+  // Voice Consistency
+  
+  createVoiceProfile(
+    characterId: string,
+    characterName: string,
+    personality: string,
+    age: string,
+    role: string
+  ): VoiceProfile {
+    const profile: VoiceProfile = {
+      characterId,
+      characterName,
+      version: '1.0',
+      speech: this.inferSpeechCharacteristics(personality, age),
+      language: this.inferLanguagePatterns(personality, role),
+      personality: this.inferPersonalityTraits(personality),
+      emotions: this.generateEmotionMap(personality),
+      examples: this.generateSpeechExamples(characterName, personality)
+    };
+    
+    this.voiceProfiles.set(characterId, profile);
+    return profile;
+  }
+  
+  getVoiceProfile(characterId: string): VoiceProfile | undefined {
+    return this.voiceProfiles.get(characterId);
+  }
+  
+  // Generate dialogue guidelines
+  generateVoiceGuidelines(characterId: string): string {
+    const profile = this.voiceProfiles.get(characterId);
+    if (!profile) return '';
+    
+    return `
+Voice Profile for ${profile.characterName}:
+- Pitch: ${profile.speech.pitch}, Speed: ${profile.speech.speed}, Volume: ${profile.speech.volume}
+- Vocabulary: ${profile.language.vocabularyLevel}, Formality: ${profile.language.formality}
+- Catchphrases: ${profile.language.catchphrases.join(', ')}
+- Speech Examples:
+  - Greeting: "${profile.examples.greeting}"
+  - Question: "${profile.examples.question}"
+  - Exclamation: "${profile.examples.exclamation}"
+    `.trim();
+  }
+  
+  // Environment Consistency
+  
+  createEnvironmentStyleGuide(
+    contextId: string,
+    era: string,
+    period: string,
+    location: string,
+    visualStyle: string
+  ): EnvironmentStyleGuide {
+    const guide: EnvironmentStyleGuide = {
+      contextId,
+      era,
+      period,
+      location,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      eraSpecs: this.defineEraSpecs(era, period),
+      architecture: this.defineArchitecture(era, location),
+      clothing: this.defineClothing(era),
+      props: this.defineProps(era),
+      environment: this.defineEnvironment(era, location),
+      society: this.defineSociety(era),
+      visualStyle: this.defineVisualStyle(era, visualStyle)
+    };
+    
+    this.environmentGuides.set(contextId, guide);
+    return guide;
+  }
+  
+  getEnvironmentGuide(contextId: string): EnvironmentStyleGuide | undefined {
+    return this.environmentGuides.get(contextId);
+  }
+  
+  // Validate prompt for consistency
+  validatePrompt(
+    prompt: string,
+    characterIds: string[],
+    contextId: string
+  ): ValidationResult {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const suggestions: string[] = [];
+    
+    const guide = this.environmentGuides.get(contextId);
+    if (guide) {
+      // Check for anachronisms
+      guide.eraSpecs.anachronismsForbidden.forEach(item => {
+        if (prompt.toLowerCase().includes(item.toLowerCase())) {
+          errors.push(`Anachronism detected: "${item}" does not belong in ${guide.eraSpecs.name}`);
+        }
+      });
+      
+      // Check for era-appropriate elements
+      guide.clothing.materials.forEach(material => {
+        if (!prompt.toLowerCase().includes(material.toLowerCase())) {
+          suggestions.push(`Consider using era-appropriate material: ${material}`);
+        }
+      });
+    }
+    
+    return {
+      valid: errors.length === 0,
+      warnings,
+      errors,
+      suggestions
+    };
+  }
+  
+  // Generate environment consistency prompt
+  generateEnvironmentConsistencyPrompt(contextId: string): string {
+    const guide = this.environmentGuides.get(contextId);
+    if (!guide) return '';
+    
+    const parts = [
+      `Setting: ${guide.location}, ${guide.era}`,
+      `Architecture: ${guide.architecture.buildingStyles.map(b => b.type).join(', ')}`,
+      `Materials: ${guide.architecture.materials.join(', ')}`,
+      `Clothing: ${guide.clothing.materials.join(', ')} fabrics`,
+      `Colors: ${guide.visualStyle.colorPalette.join(', ')}`,
+      `Atmosphere: ${guide.visualStyle.atmosphere}`,
+      `Style: ${guide.visualStyle.artDirection}`
+    ];
+    
+    return parts.join(', ');
+  }
+  
+  // Private helper methods
+  
+  private parseVisualDescription(description: string, style: string): CharacterReferenceSheet['visual'] {
+    // Parse natural language description into structured format
+    // This is a simplified version - could use NLP for better parsing
+    return {
+      baseDescription: description,
+      features: this.extractFeatures(description),
+      colorPalette: this.extractColors(description),
+      proportions: { headToBody: '1:6', specialRatios: [], comparativeSize: 'average' },
+      expressions: this.generateExpressionGuide(description),
+      angles: this.generateAngleReferences(description)
+    };
+  }
+  
+  private extractFeatures(description: string): CharacterFeatures {
+    // Extract features from description
+    return {
+      face: {
+        shape: '',
+        skinTone: '',
+        skinTexture: '',
+        forehead: '',
+        eyebrows: '',
+        eyes: {
+          shape: '',
+          color: '',
+          size: '',
+          specialFeatures: '',
+          expressionDefault: ''
+        },
+        nose: { shape: '', size: '', specialFeatures: '' },
+        mouth: { shape: '', lips: '', teeth: '', expressionDefault: '' },
+        ears: '',
+        cheekbones: '',
+        jawline: '',
+        chin: '',
+        distinctiveMarks: []
+      },
+      hair: { color: '', texture: '', length: '', style: '', distinctiveFeatures: '', movement: '' },
+      body: { type: '', height: '', build: '', posture: '', distinctiveFeatures: [] },
+      nonHuman: []
+    };
+  }
+  
+  private extractColors(description: string): ColorPalette {
+    // Extract color information
+    return {
+      primary: [],
+      secondary: [],
+      skin: '',
+      hair: '',
+      eyes: '',
+      clothing: [],
+      signature: ''
+    };
+  }
+  
+  private generateExpressionGuide(description: string): ExpressionGuide {
+    return {
+      neutral: '',
+      happy: '',
+      sad: '',
+      angry: '',
+      surprised: '',
+      scared: '',
+      thinking: '',
+      mischievous: '',
+      determined: ''
+    };
+  }
+  
+  private generateAngleReferences(description: string): AngleReferences {
+    return {
+      front: '',
+      threeQuarter: '',
+      profile: '',
+      back: '',
+      lowAngle: '',
+      highAngle: ''
+    };
+  }
+  
+  private generateWardrobe(era: string, characterName: string): CharacterReferenceSheet['wardrobe'] {
+    return {
+      defaultOutfit: {
+        name: 'Default',
+        occasion: 'Everyday',
+        description: '',
+        era: era,
+        colors: [],
+        materials: [],
+        components: { top: '', bottom: '' },
+        accessories: []
+      },
+      variations: [],
+      accessories: [],
+      eraAppropriate: true,
+      clothingDetails: ''
+    };
+  }
+  
+  private getRenderingNotes(style: string): string {
+    const notes: Record<string, string> = {
+      'pixar-3d': 'High-quality 3D render, subsurface scattering on skin, appealing character design',
+      'anime': 'Cel-shaded, clean lines, expressive eyes, limited animation style',
+      'disney-classic': 'Hand-drawn aesthetic, fluid animation, rich colors',
+      'spider-verse': 'On twos frame rate, comic book dots, offset printing style'
+    };
+    return notes[style] || 'Consistent art style throughout';
+  }
+  
+  private generateConsistencyKeywords(name: string, description: string): string[] {
+    return [
+      'consistent character design',
+      'same character across frames',
+      'character continuity'
+    ];
+  }
+  
+  private generateNegativePrompts(era: string): string[] {
+    return [
+      'modern clothing',
+      'anachronistic elements',
+      'inconsistent features'
+    ];
+  }
+  
+  private formatFeatures(features: CharacterFeatures): string {
+    const parts = [];
+    if (features.face.eyes.color) parts.push(`${features.face.eyes.color} eyes`);
+    if (features.hair.color) parts.push(`${features.hair.color} ${features.hair.style} hair`);
+    if (features.body.build) parts.push(`${features.body.build} build`);
+    return parts.join(', ');
+  }
+  
+  private formatColorPalette(palette: ColorPalette): string {
+    return `Color scheme: ${palette.primary.join(', ')} with ${palette.secondary.join(', ')} accents`;
+  }
+  
+  private getWardrobeForSituation(sheet: CharacterReferenceSheet, situation: string): string {
+    const variation = sheet.wardrobe.variations.find(v => 
+      situation.toLowerCase().includes(v.occasion.toLowerCase())
+    );
+    return variation?.description || sheet.wardrobe.defaultOutfit.description;
+  }
+  
+  private inferSpeechCharacteristics(personality: string, age: string): VoiceProfile['speech'] {
+    return {
+      pitch: 'medium',
+      speed: 'normal',
+      volume: 'normal',
+      clarity: 'clear',
+      rhythm: 'natural',
+      fillerWords: []
+    };
+  }
+  
+  private inferLanguagePatterns(personality: string, role: string): VoiceProfile['language'] {
+    return {
+      vocabularyLevel: 'casual',
+      sentenceLength: 'medium',
+      formality: 'casual',
+      slangUsage: 'minimal',
+      technicalTerms: [],
+      catchphrases: [],
+      recurringPhrases: [],
+      uniqueWords: []
+    };
+  }
+  
+  private inferPersonalityTraits(personality: string): VoiceProfile['personality'] {
+    return {
+      humorStyle: undefined,
+      directness: 'balanced',
+      emotionality: 'balanced',
+      politeness: 'polite',
+      confidence: 'moderate'
+    };
+  }
+  
+  private generateEmotionMap(personality: string): VoiceProfile['emotions'] {
+    const defaultEmotion: VoiceEmotion = {
+      pitchShift: 'same',
+      speedShift: 'same',
+      volumeShift: 'same',
+      specialCharacteristics: [],
+      description: ''
+    };
+    
+    return {
+      neutral: defaultEmotion,
+      happy: defaultEmotion,
+      sad: defaultEmotion,
+      angry: defaultEmotion,
+      surprised: defaultEmotion,
+      scared: defaultEmotion,
+      excited: defaultEmotion,
+      tired: defaultEmotion
+    };
+  }
+  
+  private generateSpeechExamples(name: string, personality: string): VoiceProfile['examples'] {
+    return {
+      greeting: `Hello!`,
+      farewell: `Goodbye!`,
+      question: `What do you mean?`,
+      exclamation: `Oh my!`,
+      apology: `I'm sorry.`,
+      threat: `You'll regret this!`,
+      joke: `That's funny!`,
+      custom: {}
+    };
+  }
+  
+  private defineEraSpecs(era: string, period: string): EnvironmentStyleGuide['eraSpecs'] {
+    const anachronisms: Record<string, string[]> = {
+      'Ramayana Era': ['glasses', 'watches', 'modern footwear', 'synthetic fabrics', 'plastic', 'metal zippers', 'buttons', 'modern jewelry'],
+      'Ancient Greece': ['modern clothing', 'synthetic materials', 'electronics'],
+      'Medieval': ['modern clothing', 'glasses', 'watches'],
+      'default': ['smartphones', 'computers', 'cars', 'electricity', 'plastic']
+    };
+    
+    return {
+      name: era,
+      timePeriod: period,
+      geographicRegion: '',
+      historicalAccuracy: 'strict',
+      anachronismsAllowed: [],
+      anachronismsForbidden: anachronisms[era] || anachronisms['default']
+    };
+  }
+  
+  private defineArchitecture(era: string, location: string): EnvironmentStyleGuide['architecture'] {
+    const buildingStyles: Record<string, BuildingStyle[]> = {
+      'Ramayana Era': [
+        { type: 'Temple', description: 'Stone temples with intricate carvings', materials: ['stone', 'marble', 'wood'], features: ['pillars', 'domes', 'carvings'], purpose: 'religious' },
+        { type: 'Palace', description: 'Magnificent royal residences', materials: ['stone', 'marble', 'wood', 'gold'], features: ['courtyards', 'pillars', 'fountains'], purpose: 'residential' },
+        { type: 'Hut', description: 'Simple dwellings', materials: ['mud', 'thatch', 'bamboo', 'wood'], features: ['thatched roof', 'open windows'], purpose: 'residential' },
+        { type: 'Market', description: 'Open-air trading spaces', materials: ['wood', 'fabric', 'bamboo'], features: ['stalls', 'awnings'], purpose: 'commercial' }
+      ],
+      'default': [
+        { type: 'Building', description: 'Period-appropriate structure', materials: ['local materials'], features: [], purpose: 'general' }
+      ]
+    };
+    
+    return {
+      buildingStyles: buildingStyles[era] || buildingStyles['default'],
+      materials: ['stone', 'wood', 'mud', 'thatch', 'bamboo'],
+      constructionTechniques: ['mortar and stone', 'wooden joinery', 'mud bricks'],
+      decorativeElements: ['carvings', 'paintings', 'textiles'],
+      colorPalettes: ['earthy tones', 'natural colors', 'mineral pigments'],
+      scale: 'human-scale',
+      distinctiveFeatures: ['period architecture', 'traditional design']
+    };
+  }
+  
+  private defineClothing(era: string): EnvironmentStyleGuide['clothing'] {
+    const eraClothing: Record<string, EnvironmentStyleGuide['clothing']> = {
+      'Ramayana Era': {
+        socialClasses: {
+          royal: {
+            description: 'Rich fabrics, elaborate jewelry',
+            men: 'Dhoti, upper body cloth, royal jewelry, turbans',
+            women: 'Saree with gold borders, heavy jewelry, elaborate hair',
+            children: 'Simple dhoti or saree, minimal jewelry',
+            materials: ['silk', 'fine cotton', 'brocade', 'gold thread'],
+            colors: ['royal blue', 'deep red', 'gold', 'saffron'],
+            accessories: ['gold crowns', 'necklaces', 'armlets', 'anklets', 'earrings']
+          },
+          common: {
+            description: 'Simple, functional clothing',
+            men: 'Simple dhoti, bare chest or cotton upper cloth',
+            women: 'Cotton saree or similar draped garment',
+            children: 'Minimal clothing, simple fabrics',
+            materials: ['cotton', 'linen', 'wool'],
+            colors: ['white', 'off-white', 'earth tones', 'natural dyes'],
+            accessories: ['simple jewelry', 'head coverings', 'utility items']
+          },
+          ascetic: {
+            description: 'Simple religious garb',
+            men: 'Saffron or white robes, minimal possessions',
+            women: 'Simple white or saffron garments',
+            children: 'Simple robes',
+            materials: ['rough cotton', 'bark cloth'],
+            colors: ['saffron', 'white', 'ochre'],
+            accessories: ['staff', 'water pot', 'prayer beads']
+          }
+        },
+        materials: ['cotton', 'silk', 'linen', 'wool', 'brocade'],
+        colors: ['white', 'saffron', 'red', 'blue', 'gold', 'green', 'earth tones'],
+        patterns: ['brocade', 'woven borders', 'simple stripes', 'temple designs'],
+        accessories: ['jewelry', 'headpieces', 'shawls', ' waistbands'],
+        footwear: ['barefoot', 'wooden sandals', 'leather slippers'],
+        headwear: ['turbans', 'crown', 'simple head coverings', 'uncovered'],
+        jewelry: ['gold', 'silver', 'precious stones', 'beads', 'flowers'],
+        modestyStandards: 'Varied by social class, draped garments',
+        weatherAppropriate: 'Light fabrics for hot climate, layers for cool'
+      }
+    };
+    
+    return eraClothing[era] || {
+      socialClasses: {},
+      materials: ['natural fabrics'],
+      colors: ['natural dyes'],
+      patterns: [],
+      accessories: [],
+      footwear: [],
+      headwear: [],
+      jewelry: [],
+      modestyStandards: '',
+      weatherAppropriate: ''
+    };
+  }
+  
+  private defineProps(era: string): EnvironmentStyleGuide['props'] {
+    const eraProps: Record<string, EnvironmentStyleGuide['props']> = {
+      'Ramayana Era': {
+        everyday: ['clay pots', 'wooden bowls', 'baskets', 'mats', 'oil lamps', 'wooden furniture'],
+        professional: ['farming tools', 'weaving looms', 'pottery wheels', 'trade goods'],
+        luxury: ['golden vessels', 'silver ornaments', 'intricate textiles', 'precious stones'],
+        weapons: ['swords', 'bows', 'arrows', 'spears', 'shields', 'maces'],
+        transportation: ['horse chariots', 'elephants', 'palanquins', 'walking', 'boats'],
+        lighting: ['oil lamps', 'torches', 'candles', 'clay diyas'],
+        eating: ['leaf plates', 'wooden bowls', 'metal cups', 'hands'],
+        forbidden: ['glasses', 'watches', 'plastic', 'metal utensils', 'synthetic fabrics', 'modern furniture']
+      }
+    };
+    
+    return eraProps[era] || {
+      everyday: [],
+      professional: [],
+      luxury: [],
+      transportation: [],
+      lighting: [],
+      eating: [],
+      forbidden: []
+    };
+  }
+  
+  private defineEnvironment(era: string, location: string): EnvironmentStyleGuide['environment'] {
+    return {
+      landscape: location,
+      vegetation: ['native trees', 'seasonal plants', 'crops'],
+      wildlife: ['native animals', 'birds', 'insects'],
+      weatherPatterns: ['seasonal variations', 'monsoon', 'dry season'],
+      timeOfDayLighting: {
+        dawn: 'soft golden light',
+        morning: 'bright clear light',
+        noon: 'harsh overhead light',
+        afternoon: 'warm golden light',
+        dusk: 'orange and purple sky',
+        night: 'moonlight and firelight'
+      },
+      atmosphericConditions: ['dust', 'humidity', 'seasonal fog', 'clear skies']
+    };
+  }
+  
+  private defineSociety(era: string): EnvironmentStyleGuide['society'] {
+    return {
+      populationDensity: 'varied',
+      diversity: 'diverse',
+      occupations: ['farming', 'trading', 'crafts', 'religious', 'royal service'],
+      socialBehaviors: ['traditional greetings', 'hierarchical interactions'],
+      greetings: ['Namaste', 'pranam', 'verbal greetings'],
+      customs: ['religious rituals', 'social hierarchies', 'traditional practices'],
+      taboos: ['disrespect to elders', 'breaking caste rules', 'improper dress']
+    };
+  }
+  
+  private defineVisualStyle(era: string, visualStyle: string): EnvironmentStyleGuide['visualStyle'] {
+    return {
+      colorPalette: ['earthy tones', 'natural colors', 'period-appropriate pigments'],
+      lightingStyle: 'natural or motivated lighting',
+      textureStyle: 'authentic materials',
+      atmosphere: 'immersive and historically grounded',
+      referenceFilms: this.getReferenceFilms(era),
+      artDirection: `${era}-accurate with ${visualStyle} aesthetic`
+    };
+  }
+  
+  private getReferenceFilms(era: string): string[] {
+    const refs: Record<string, string[]> = {
+      'Ramayana Era': ['Ramayana: The Legend of Prince Rama', 'Baahubali', 'Padmaavat'],
+      'Ancient Greece': ['300', 'Troy', 'Gladiator'],
+      'Medieval': ['Braveheart', 'Kingdom of Heaven', 'The Name of the Rose']
+    };
+    return refs[era] || [];
+  }
+}
+
+// Export singleton instance
+export const consistencyManager = new ConsistencyManager();
+export default consistencyManager;
+```
+
+### skills/cinematic-script-writer/index.ts
+
+```typescript
+/**
+ * Cinematic Script Writer Skill
+ * 
+ * Creates professional cinematic scripts for comic videos with:
+ * - Context management (characters, era, settings)
+ * - Story idea generation
+ * - Full script with cinematography details
+ * - Image/Video generation prompts
+ * - YouTube metadata generation
+ */
+
+import { v4 as uuidv4 } from 'uuid';
+import { CinematographyAPI } from './cinematography-api';
+import { promptBuilder, BuiltPrompts, PromptBuildOptions } from './prompt-builder';
+import { 
+  consistencyManager,
+  CharacterReferenceSheet,
+  VoiceProfile,
+  EnvironmentStyleGuide,
+  ValidationResult 
+} from './consistency-system';
+
+// ============================================================================
+// Types & Interfaces
+// ============================================================================
+
+interface SkillConfig {
+  llmProvider?: 'openai' | 'anthropic' | 'local';
+  apiKey?: string;
+  model?: string;
+  defaultVideoDuration?: number;
+  cameraStyle?: 'cinematic' | 'documentary' | 'anime' | 'comic-book' | 'minimalist';
+}
+
+interface SkillContext {
+  userId: string;
+  memory: MemoryStore;
+  logger: Logger;
+  llm?: LLMClient;
+}
+
+interface MemoryStore {
+  get(key: string): Promise<any>;
+  set(key: string, value: any): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+interface Logger {
+  debug(msg: string): void;
+  info(msg: string): void;
+  warn(msg: string): void;
+  error(msg: string): void;
+}
+
+interface LLMClient {
+  complete(prompt: string, options?: any): Promise<string>;
+}
+
+// Story Context Types
+interface StoryContext {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  characters: Character[];
+  period: string;
+  era: string;
+  location: string;
+  videoType: 'short' | 'series' | 'movie' | 'comic-strip';
+  tone: 'comedy' | 'drama' | 'action' | 'horror' | 'romance' | 'mixed';
+  targetAudience: string;
+  visualStyle: string;
+  additionalNotes?: string;
+}
+
+interface Character {
+  id: string;
+  name: string;
+  description: string;
+  personality: string;
+  appearance: string;
+  role: 'protagonist' | 'antagonist' | 'supporting' | 'cameo';
+  backstory?: string;
+  specialTraits?: string[];
+}
+
+// Story & Script Types
+interface StoryIdea {
+  id: string;
+  title: string;
+  summary: string;
+  genre: string;
+  estimatedDuration: number;
+  keyMoments: string[];
+  hook: string;
+  twist?: string;
+}
+
+interface CinematicScript {
+  id: string;
+  contextId: string;
+  storyIdeaId: string;
+  title: string;
+  createdAt: string;
+  hook: HookScript;
+  scenes: Scene[];
+  bRoll: BRoll[];
+  soundDesign: SoundDesign;
+  productionNotes: string;
+}
+
+interface HookScript {
+  text: string;
+  duration: number;
+  visualDescription: string;
+  impact: string;
+}
+
+interface Scene {
+  number: number;
+  title: string;
+  duration: number;
+  location: string;
+  timeOfDay: string;
+  synopsis: string;
+  shots: Shot[];
+  dialogues: Dialogue[];
+  transitions: string;
+}
+
+interface Shot {
+  shotNumber: number;
+  type: ShotType;
+  cameraAngle: CameraAngle;
+  cameraMovement: CameraMovement;
+  duration: number;
+  description: string;
+  impact: string;
+  imagePrompt: string;
+  videoPrompt: string;
+}
+
+type ShotType = 'wide' | 'medium' | 'close-up' | 'extreme-close-up' | 'over-shoulder' | 'POV' | 'aerial' | 'establishing';
+type CameraAngle = 'eye-level' | 'low-angle' | 'high-angle' | 'dutch-angle' | 'overhead' | 'bird-eye' | 'worm-eye';
+type CameraMovement = 'static' | 'pan' | 'tilt' | 'dolly' | 'truck' | 'crane' | 'handheld' | 'steadicam' | 'zoom' | 'rack-focus';
+
+interface Dialogue {
+  character: string;
+  text: string;
+  tone: string;
+  delivery: string;
+  isPunchline?: boolean;
+}
+
+interface BRoll {
+  timestamp: string;
+  description: string;
+  purpose: string;
+  imagePrompt: string;
+  videoPrompt: string;
+}
+
+interface SoundDesign {
+  ambient: string[];
+  sfx: SFX[];
+  music: MusicCue[];
+}
+
+interface SFX {
+  timestamp: string;
+  sound: string;
+  description: string;
+  intensity: 'subtle' | 'moderate' | 'intense';
+}
+
+interface MusicCue {
+  timestamp: string;
+  type: 'intro' | 'background' | 'transition' | 'climax' | 'outro';
+  genre: string;
+  mood: string;
+  tempo: string;
+  instrumentation: string[];
+}
+
+// YouTube Metadata
+interface YouTubeMetadata {
+  title: string;
+  description: string;
+  tags: string[];
+  thumbnailIdea: string;
+  category: string;
+}
+
+// ============================================================================
+// Camera & Cinematography Knowledge Base
+// ============================================================================
+
+const CAMERA_TECHNIQUES = {
+  angles: {
+    'eye-level': {
+      description: 'Camera at subject eye level - neutral, natural perspective',
+      emotionalImpact: 'Creates connection, equality, neutrality',
+      bestFor: 'Dialogue, emotional moments, establishing character presence'
+    },
+    'low-angle': {
+      description: 'Camera below subject looking up',
+      emotionalImpact: 'Power, dominance, heroism, intimidation',
+      bestFor: 'Revealing villains, heroic moments, making subject imposing'
+    },
+    'high-angle': {
+      description: 'Camera above subject looking down',
+      emotionalImpact: 'Vulnerability, weakness, inferiority, overview',
+      bestFor: 'Showing subject small/helpless, establishing location'
+    },
+    'dutch-angle': {
+      description: 'Tilted camera, horizon not level',
+      emotionalImpact: 'Unease, disorientation, tension, psychological distress',
+      bestFor: 'Chaos, dreams, insanity, danger moments'
+    },
+    'overhead': {
+      description: 'Directly above subject (god view)',
+      emotionalImpact: 'Omniscience, detachment, pattern recognition',
+      bestFor: 'Action sequences, revealing layouts, artistic composition'
+    },
+    'bird-eye': {
+      description: 'Extreme high angle from above',
+      emotionalImpact: 'Subject is insignificant, lost, or part of larger system',
+      bestFor: 'Epic scale, isolation, maze-like situations'
+    },
+    'worm-eye': {
+      description: 'Extreme low angle from ground',
+      emotionalImpact: 'Overwhelming presence, massive scale, awe',
+      bestFor: 'Monuments, giants, towering structures, power'
+    }
+  },
+  
+  movements: {
+    'static': 'Fixed position - stability, observation, contemplation',
+    'pan': 'Horizontal rotation - revealing space, following action',
+    'tilt': 'Vertical rotation - revealing height, following vertical action',
+    'dolly': 'Camera on wheels forward/back - immersion, intimacy, or withdrawal',
+    'truck': 'Side-to-side movement - following parallel action',
+    'crane': 'Sweeping vertical arcs - epic scale, transitions, dramatic reveals',
+    'handheld': 'Shaky natural movement - documentary feel, urgency, realism',
+    'steadicam': 'Smooth floating movement - following through space, dreams',
+    'zoom': 'Changing focal length - sudden focus, surprise, dramatic emphasis',
+    'rack-focus': 'Shifting focus between planes - revealing connections, choices'
+  },
+
+  shots: {
+    'establishing': 'Wide shot of location - sets scene, geography, time',
+    'wide': 'Full subject + surroundings - context, environment, scale',
+    'medium': 'Subject waist up - dialogue, interaction, body language',
+    'close-up': 'Subject head/shoulders - emotion, reaction, intimacy',
+    'extreme-close-up': 'Detail only (eyes, hands) - intense emotion, symbolism',
+    'over-shoulder': 'Looking past one subject to another - conversation, perspective',
+    'POV': 'Character point of view - immersion, subjectivity',
+    'aerial': 'From above - scale, geography, patterns'
+  }
+};
+
+// ============================================================================
+// Main Skill Class
+// ============================================================================
+
+export class CinematicScriptWriter {
+  private config: SkillConfig;
+  private context: SkillContext;
+
+  constructor(config: SkillConfig, context: SkillContext) {
+    this.config = config;
+    this.context = context;
+  }
+
+  private getStorageKey(type: string, id?: string): string {
+    const base = `cinematic-writer:${this.context.userId}`;
+    return id ? `${base}:${type}:${id}` : `${base}:${type}`;
+  }
+
+  // ========================================================================
+  // Context Management
+  // ========================================================================
+
+  /**
+   * Create a new story context
+   */
+  async createContext(
+    name: string,
+    description: string,
+    characters: Omit<Character, 'id'>[],
+    period: string,
+    era: string,
+    location: string,
+    videoType: StoryContext['videoType'],
+    tone: StoryContext['tone'],
+    targetAudience: string,
+    visualStyle: string,
+    additionalNotes?: string
+  ): Promise<StoryContext> {
+    this.context.logger.info(`Creating context: ${name}`);
+
+    const context: StoryContext = {
+      id: uuidv4(),
+      name,
+      description,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      characters: characters.map(c => ({ ...c, id: uuidv4() })),
+      period,
+      era,
+      location,
+      videoType,
+      tone,
+      targetAudience,
+      visualStyle,
+      additionalNotes
+    };
+
+    // Save context
+    await this.context.memory.set(
+      this.getStorageKey('context', context.id),
+      context
+    );
+
+    // Update context list
+    const contexts = await this.listContexts();
+    contexts.push({ id: context.id, name: context.name, createdAt: context.createdAt });
+    await this.context.memory.set(
+      this.getStorageKey('contexts-list'),
+      contexts
+    );
+
+    this.context.logger.info(`Context created: ${context.id}`);
+    return context;
+  }
+
+  /**
+   * List all saved contexts
+   */
+  async listContexts(): Promise<{ id: string; name: string; createdAt: string }[]> {
+    const list = await this.context.memory.get(this.getStorageKey('contexts-list'));
+    return list || [];
+  }
+
+  /**
+   * List contexts with full details
+   */
+  async listContextsDetailed(): Promise<StoryContext[]> {
+    const list = await this.listContexts();
+    const contexts: StoryContext[] = [];
+    
+    for (const item of list) {
+      const context = await this.getContext(item.id);
+      if (context) contexts.push(context);
+    }
+    
+    return contexts;
+  }
+
+  /**
+   * Get a specific context by ID
+   */
+  async getContext(contextId: string): Promise<StoryContext | null> {
+    return await this.context.memory.get(this.getStorageKey('context', contextId));
+  }
+
+  /**
+   * Delete a context
+   */
+  async deleteContext(contextId: string): Promise<boolean> {
+    await this.context.memory.delete(this.getStorageKey('context', contextId));
+    
+    const contexts = await this.listContexts();
+    const updated = contexts.filter(c => c.id !== contextId);
+    await this.context.memory.set(this.getStorageKey('contexts-list'), updated);
+    
+    return true;
+  }
+
+  // ========================================================================
+  // Story Idea Generation
+  // ========================================================================
+
+  /**
+   * Generate story ideas based on a context
+   */
+  async generateStoryIdeas(
+    contextId: string,
+    count: number = 3,
+    theme?: string
+  ): Promise<StoryIdea[]> {
+    const storyContext = await this.getContext(contextId);
+    if (!storyContext) {
+      throw new Error(`Context not found: ${contextId}`);
+    }
+
+    this.context.logger.info(`Generating ${count} story ideas for context: ${storyContext.name}`);
+
+    // Build prompt for LLM
+    const prompt = this.buildStoryIdeasPrompt(storyContext, count, theme);
+    
+    // Generate using LLM or fallback to template
+    let ideas: StoryIdea[] = [];
+    
+    if (this.context.llm) {
+      try {
+        const response = await this.context.llm.complete(prompt, {
+          temperature: 0.8,
+          maxTokens: 2000
+        });
+        ideas = this.parseStoryIdeas(response);
+      } catch (error) {
+        this.context.logger.warn(`LLM failed, using template: ${error}`);
+        ideas = this.generateTemplateStoryIdeas(storyContext, count, theme);
+      }
+    } else {
+      ideas = this.generateTemplateStoryIdeas(storyContext, count, theme);
+    }
+
+    // Save ideas
+    await this.context.memory.set(
+      this.getStorageKey('ideas', contextId),
+      ideas
+    );
+
+    return ideas;
+  }
+
+  private buildStoryIdeasPrompt(context: StoryContext, count: number, theme?: string): string {
+    const characters = context.characters.map(c => 
+      `- ${c.name}: ${c.description}. Personality: ${c.personality}. Role: ${c.role}. ${c.backstory ? `Backstory: ${c.backstory}` : ''}`
+    ).join('\n');
+
+    return `Generate ${count} story ideas for a ${context.videoType} video with the following context:
+
+CONTEXT:
+- Name: ${context.name}
+- Description: ${context.description}
+- Period: ${context.period}
+- Era: ${context.era}
+- Location: ${context.location}
+- Tone: ${context.tone}
+- Target Audience: ${context.targetAudience}
+- Visual Style: ${context.visualStyle}
+${theme ? `- Theme: ${theme}` : ''}
+${context.additionalNotes ? `- Additional Notes: ${context.additionalNotes}` : ''}
+
+CHARACTERS:
+${characters}
+
+For each story idea, provide:
+1. Title (catchy, memorable)
+2. Summary (2-3 sentences)
+3. Genre
+4. Estimated duration (in seconds)
+5. Key moments (3-5 bullet points)
+6. Hook (what grabs attention in first 3 seconds)
+7. Twist/climax (optional)
+
+Make ideas engaging, original, and suitable for the ${context.tone} tone. Consider the curse/blessing dynamic if present in characters.
+
+Format as JSON array:
+[
+  {
+    "title": "...",
+    "summary": "...",
+    "genre": "...",
+    "estimatedDuration": 60,
+    "keyMoments": ["...", "..."],
+    "hook": "...",
+    "twist": "..."
+  }
+]`;
+  }
+
+  private parseStoryIdeas(response: string): StoryIdea[] {
+    try {
+      // Extract JSON from response
+      const jsonMatch = response.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        return parsed.map((idea: any, index: number) => ({
+          id: uuidv4(),
+          ...idea
+        }));
+      }
+    } catch (error) {
+      this.context.logger.error(`Failed to parse story ideas: ${error}`);
+    }
+    return [];
+  }
+
+  private generateTemplateStoryIdeas(context: StoryContext, count: number, theme?: string): StoryIdea[] {
+    // Template-based generation when LLM unavailable
+    const ideas: StoryIdea[] = [];
+    const protagonist = context.characters.find(c => c.role === 'protagonist') || context.characters[0];
+    
+    const templates = [
+      {
+        title: `${protagonist?.name}'s Unexpected Blessing`,
+        genre: 'Comedy-Drama',
+        summary: `When ${protagonist?.name} tries to cause trouble, the curse transforms every misdeed into an act of kindness, leading to hilarious consequences.`,
+        keyMoments: ['Attempted mischief backfires', 'Villains confused by kindness', 'Unexpected hero moment', 'Learning to embrace the curse']
+      },
+      {
+        title: 'The Cursed Hero',
+        genre: 'Action-Comedy',
+        summary: `${protagonist?.name} must save the day, but every villainous move he plans turns heroic. Can he defeat the enemy while being good?`,
+        keyMoments: ['Villain threatens village', 'Plans go wrong but right', 'Epic battle of confusion', 'Victory through accidental heroism']
+      },
+      {
+        title: 'A Day in the Life',
+        genre: 'Slice of Life Comedy',
+        summary: `Follow ${protagonist?.name} through a normal day where simple tasks become adventures thanks to the unpredictable curse.`,
+        keyMoments: ['Morning routine chaos', 'Helping strangers accidentally', 'Dinner disaster turns feast', 'Finding joy in the curse']
+      }
+    ];
+
+    for (let i = 0; i < Math.min(count, templates.length); i++) {
+      ideas.push({
+        id: uuidv4(),
+        ...templates[i],
+        estimatedDuration: this.config.defaultVideoDuration || 60,
+        hook: `What happens when a ${protagonist?.name} tries to be bad but can only do good?`,
+        twist: `The curse was actually a blessing in disguise all along`
+      });
+    }
+
+    return ideas;
+  }
+
+  // ========================================================================
+  // Cinematic Script Generation
+  // ========================================================================
+
+  /**
+   * Create full cinematic script from story idea
+   */
+  async createCinematicScript(
+    contextId: string,
+    storyIdeaId: string,
+    storyIdea: StoryIdea
+  ): Promise<CinematicScript> {
+    const storyContext = await this.getContext(contextId);
+    if (!storyContext) {
+      throw new Error(`Context not found: ${contextId}`);
+    }
+
+    this.context.logger.info(`Creating cinematic script: ${storyIdea.title}`);
+
+    // Generate script components
+    const hook = await this.generateHook(storyContext, storyIdea);
+    const scenes = await this.generateScenes(storyContext, storyIdea);
+    const bRoll = await this.generateBRoll(storyContext, storyIdea, scenes);
+    const soundDesign = await this.generateSoundDesign(storyContext, storyIdea, scenes);
+
+    const script: CinematicScript = {
+      id: uuidv4(),
+      contextId,
+      storyIdeaId,
+      title: storyIdea.title,
+      createdAt: new Date().toISOString(),
+      hook,
+      scenes,
+      bRoll,
+      soundDesign,
+      productionNotes: this.generateProductionNotes(storyContext, storyIdea)
+    };
+
+    // Save script
+    await this.context.memory.set(
+      this.getStorageKey('script', script.id),
+      script
+    );
+
+    return script;
+  }
+
+  private async generateHook(
+    context: StoryContext,
+    idea: StoryIdea
+  ): Promise<HookScript> {
+    const protagonist = context.characters.find(c => c.role === 'protagonist');
+    
+    return {
+      text: idea.hook,
+      duration: 3,
+      visualDescription: `Quick cut sequence: ${protagonist?.name} attempting something mischievous, but it transforms into something good. Confused expression. Fast-paced, high energy.`,
+      impact: 'Creates immediate curiosity and sets up the comedic premise'
+    };
+  }
+
+  private async generateScenes(
+    context: StoryContext,
+    idea: StoryIdea
+  ): Promise<Scene[]> {
+    const scenes: Scene[] = [];
+    const sceneCount = 3; // Standard short video structure
+    
+    // Scene 1: Setup
+    scenes.push({
+      number: 1,
+      title: 'The Setup',
+      duration: 15,
+      location: context.location,
+      timeOfDay: 'Day',
+      synopsis: 'Introduce protagonist and the curse dynamics',
+      shots: [
+        {
+          shotNumber: 1,
+          type: 'establishing',
+          cameraAngle: 'high-angle',
+          cameraMovement: 'static',
+          duration: 3,
+          description: `Wide shot of ${context.location}, establishing the setting`,
+          impact: 'Sets the scene and era',
+          imagePrompt: `Epic wide establishing shot of ancient ${context.location}, ${context.visualStyle} style, ${context.era} architecture, golden hour lighting, cinematic composition, highly detailed, 8k`,
+          videoPrompt: `Wide establishing shot of ancient ${context.location}, gentle camera drift, golden hour lighting, atmospheric dust particles, cinematic, 4k quality`
+        },
+        {
+          shotNumber: 2,
+          type: 'medium',
+          cameraAngle: 'eye-level',
+          cameraMovement: 'dolly',
+          duration: 4,
+          description: 'Protagonist enters, showing personality through walk and expression',
+          impact: 'Character introduction',
+          imagePrompt: `Medium shot of ${context.characters[0]?.name}, ${context.characters[0]?.appearance}, walking confidently, ${context.visualStyle} art style, expressive character design, ${context.period} clothing, dynamic lighting`,
+          videoPrompt: `Smooth dolly shot following ${context.characters[0]?.name} walking, slight handheld feel, natural movement, cinematic depth of field`
+        },
+        {
+          shotNumber: 3,
+          type: 'close-up',
+          cameraAngle: 'low-angle',
+          cameraMovement: 'static',
+          duration: 3,
+          description: 'Protagonist plans something mischievous, evil grin',
+          impact: 'Sets up conflict/humor',
+          imagePrompt: `Close-up low-angle shot of ${context.characters[0]?.name} with mischievous expression, dramatic underlighting, ${context.visualStyle}, expressive face, cinematic shadows`,
+          videoPrompt: `Static close-up, subtle expression change from evil grin to confusion, rack focus to background where something good happens instead`
+        },
+        {
+          shotNumber: 4,
+          type: 'wide',
+          cameraAngle: 'eye-level',
+          cameraMovement: 'zoom',
+          duration: 5,
+          description: 'The curse activates - intended mischief transforms into something good',
+          impact: 'Main comedic moment, establishes premise',
+          imagePrompt: `Wide shot showing ${context.characters[0]?.name} accidental good deed, surprised reactions from bystanders, ${context.visualStyle}, dynamic composition, ${context.period} setting`,
+          videoPrompt: `Slow zoom out revealing the transformed situation, comedic timing, reactions from crowd, bright optimistic lighting`
+        }
+      ],
+      dialogues: [
+        {
+          character: context.characters[0]?.name || 'Protagonist',
+          text: "Today, I shall create chaos!",
+          tone: 'determined',
+          delivery: 'confident, evil laugh',
+          isPunchline: false
+        },
+        {
+          character: context.characters[0]?.name || 'Protagonist',
+          text: "Wait... why is everyone smiling?",
+          tone: 'confused',
+          delivery: 'bewildered, high pitch',
+          isPunchline: true
+        }
+      ],
+      transitions: 'Fade to Scene 2 with sound effect of magical sparkles'
+    });
+
+    // Scene 2: Rising Action
+    scenes.push({
+      number: 2,
+      title: 'The Conflict',
+      duration: 25,
+      location: `${context.location} - Marketplace`,
+      timeOfDay: 'Day',
+      synopsis: 'Protagonist tries again, things get more complicated',
+      shots: [
+        {
+          shotNumber: 1,
+          type: 'medium',
+          cameraAngle: 'dutch-angle',
+          cameraMovement: 'handheld',
+          duration: 5,
+          description: 'Protagonist sneaking, exaggerated stealth moves',
+          impact: 'Comedic tension',
+          imagePrompt: `Dutch angle medium shot, ${context.characters[0]?.name} sneaking comically, ${context.visualStyle}, dynamic pose, ${context.period} marketplace background, dramatic tilted composition`,
+          videoPrompt: `Handheld camera following sneaking character, slight wobble for comedy, quick pans to show environment`
+        },
+        {
+          shotNumber: 2,
+          type: 'over-shoulder',
+          cameraAngle: 'eye-level',
+          cameraMovement: 'rack-focus',
+          duration: 4,
+          description: 'POV of target, then rack focus to show transformation happening',
+          impact: 'Shows cause and effect',
+          imagePrompt: `Over-shoulder shot, shallow depth of field, ${context.visualStyle}, one character in foreground blurred, magical transformation in background, ${context.period} aesthetic`,
+          videoPrompt: `Rack focus from foreground to background, smooth focus pull, magical particle effects, dramatic lighting change`
+        },
+        {
+          shotNumber: 3,
+          type: 'extreme-close-up',
+          cameraAngle: 'eye-level',
+          cameraMovement: 'static',
+          duration: 2,
+          description: 'Eyes widening in disbelief',
+          impact: 'Emotional beat',
+          imagePrompt: `Extreme close-up of eyes, wide with disbelief, ${context.visualStyle}, detailed iris, dramatic lighting, expressive`,
+          videoPrompt: `Static extreme close-up, eyes widen slowly, reflection of the chaos/goodness in pupils, subtle zoom in`
+        },
+        {
+          shotNumber: 4,
+          type: 'wide',
+          cameraAngle: 'high-angle',
+          cameraMovement: 'crane',
+          duration: 6,
+          description: 'Epic reveal of the transformed situation from above',
+          impact: 'Scale and irony',
+          imagePrompt: `High-angle crane shot, ${context.visualStyle}, ${context.period} marketplace scene, beautiful composition, vibrant colors, character tiny in frame, ${context.era} architecture`,
+          videoPrompt: `Sweeping crane shot from high angle, smooth arc motion, revealing the full scene, majestic music moment`
+        },
+        {
+          shotNumber: 5,
+          type: 'medium',
+          cameraAngle: 'low-angle',
+          cameraMovement: 'dolly',
+          duration: 4,
+          description: 'People celebrating, treating protagonist as hero',
+          impact: 'Comedic irony',
+          imagePrompt: `Low-angle shot of crowd celebrating ${context.characters[0]?.name}, ${context.visualStyle}, joyful expressions, ${context.period} clothing, dynamic upward perspective`,
+          videoPrompt: `Slow dolly forward through celebrating crowd, confetti or petals falling, sun flare, triumphant feel`
+        },
+        {
+          shotNumber: 6,
+          type: 'close-up',
+          cameraAngle: 'eye-level',
+          cameraMovement: 'static',
+          duration: 4,
+          description: 'Protagonist face palm, exasperated but secretly pleased',
+          impact: 'Character moment',
+          imagePrompt: `Close-up of ${context.characters[0]?.name} facepalming, exasperated expression, ${context.visualStyle}, soft lighting, relatable emotion`,
+          videoPrompt: `Static close-up, hold on facepalm, then slowly reveal small smile peeking through fingers`
+        }
+      ],
+      dialogues: [
+        {
+          character: 'Villager',
+          text: "Our hero! You saved the market!",
+          tone: 'grateful',
+          delivery: 'cheering, enthusiastic'
+        },
+        {
+          character: context.characters[0]?.name || 'Protagonist',
+          text: "I was trying to steal the apples!",
+          tone: 'frustrated',
+          delivery: 'muttering under breath'
+        },
+        {
+          character: context.characters[0]?.name || 'Protagonist',
+          text: "...But yes, you're welcome.",
+          tone: 'resigned',
+          delivery: 'small smile',
+          isPunchline: true
+        }
+      ],
+      transitions: 'Dissolve with magical sound to Scene 3'
+    });
+
+    // Scene 3: Climax and Resolution
+    scenes.push({
+      number: 3,
+      title: 'The Resolution',
+      duration: 20,
+      location: `${context.location} - Sunset Viewpoint`,
+      timeOfDay: 'Sunset',
+      synopsis: 'Protagonist accepts their fate, finds happiness in being good',
+      shots: [
+        {
+          shotNumber: 1,
+          type: 'wide',
+          cameraAngle: 'eye-level',
+          cameraMovement: 'static',
+          duration: 4,
+          description: 'Beautiful sunset establishing shot',
+          impact: 'Mood transition',
+          imagePrompt: `Wide shot of ${context.location} at sunset, orange and purple sky, ${context.visualStyle}, silhouette of landscape, peaceful atmosphere, ${context.era} architecture, cinematic composition`,
+          videoPrompt: `Static wide shot, time-lapse clouds, sun setting slowly, birds flying, peaceful ambient movement`
+        },
+        {
+          shotNumber: 2,
+          type: 'medium',
+          cameraAngle: 'eye-level',
+          cameraMovement: 'pan',
+          duration: 5,
+          description: 'Protagonist sitting, then stands up with new determination',
+          impact: 'Character growth',
+          imagePrompt: `Medium shot ${context.characters[0]?.name} silhouette against sunset, ${context.visualStyle}, contemplative pose, warm lighting, ${context.period} clothing silhouette`,
+          videoPrompt: `Slow pan right to left, character rises from sitting to standing, golden hour backlight, lens flare`
+        },
+        {
+          shotNumber: 3,
+          type: 'close-up',
+          cameraAngle: 'eye-level',
+          cameraMovement: 'dolly',
+          duration: 4,
+          description: 'Determined smile, acceptance of the curse',
+          impact: 'Emotional resolution',
+          imagePrompt: `Close-up of ${context.characters[0]?.name} genuine smile, warm sunset lighting, ${context.visualStyle}, hopeful expression, soft focus background`,
+          videoPrompt: `Slow dolly in on smile, golden hour lighting, eyes sparkle with acceptance, rack focus to sunset behind`
+        },
+        {
+          shotNumber: 4,
+          type: 'aerial',
+          cameraAngle: 'bird-eye',
+          cameraMovement: 'crane',
+          duration: 4,
+          description: 'Epic final shot, protagonist walking into the sunset, ready for next adventure',
+          impact: 'Epic ending, sequel setup',
+          imagePrompt: `Bird eye aerial shot, ${context.characters[0]?.name} walking path, sunset colors, ${context.visualStyle}, long shadow, ${context.location} vista, cinematic wide angle`,
+          videoPrompt: `Slow crane up and rotate, character becomes small in epic landscape, sun setting, triumphant music swell, fade to black`
+        }
+      ],
+      dialogues: [
+        {
+          character: context.characters[0]?.name || 'Protagonist',
+          text: "Maybe... being good isn't so bad.",
+          tone: 'reflective',
+          delivery: 'warm, genuine'
+        },
+        {
+          character: context.characters[0]?.name || 'Protagonist',
+          text: "But tomorrow, I'm definitely going to try being evil again!",
+          tone: 'playful',
+          delivery: 'wink to camera',
+          isPunchline: true
+        }
+      ],
+      transitions: 'Fade to black with upbeat music'
+    });
+
+    return scenes;
+  }
+
+  private async generateBRoll(
+    context: StoryContext,
+    idea: StoryIdea,
+    scenes: Scene[]
+  ): Promise<BRoll[]> {
+    return [
+      {
+        timestamp: '0:05',
+        description: 'Butterflies fluttering from flowers',
+        purpose: 'Transition shot, magical moment',
+        imagePrompt: `Close-up of colorful butterflies on flowers, macro photography style, ${context.visualStyle}, shallow depth of field, magical lighting, ${context.period} aesthetic`,
+        videoPrompt: `Macro shot, butterflies taking flight in slow motion, gentle breeze moving flowers, magical particle effects, 60fps`
+      },
+      {
+        timestamp: '0:25',
+        description: 'Ancient temple bells ringing',
+        purpose: 'Cultural atmosphere',
+        imagePrompt: `Ancient temple bells, ${context.era} architecture, ${context.visualStyle}, golden lighting, intricate details, peaceful atmosphere`,
+        videoPrompt: `Slow motion bells swaying, gentle ringing, sun flares, atmospheric dust motes, meditative pace`
+      },
+      {
+        timestamp: '0:45',
+        description: 'Children playing in background',
+        purpose: 'Life goes on, community',
+        imagePrompt: `Children playing in ${context.period} setting, ${context.visualStyle}, joyful expressions, warm colors, ${context.location} background`,
+        videoPrompt: `Background plate of children playing, soft focus, laughter sounds, sunlight filtering through, 30fps natural motion`
+      }
+    ];
+  }
+
+  private async generateSoundDesign(
+    context: StoryContext,
+    idea: StoryIdea,
+    scenes: Scene[]
+  ): Promise<SoundDesign> {
+    return {
+      ambient: [
+        `${context.location} marketplace ambience`,
+        'Birds chirping, distant temple bells',
+        'Wind through trees, sunset crickets'
+      ],
+      sfx: [
+        { timestamp: '0:03', sound: 'Magical sparkle', description: 'Curse activating', intensity: 'moderate' },
+        { timestamp: '0:18', sound: 'Crowd gasp then cheer', description: 'Public reaction', intensity: 'intense' },
+        { timestamp: '0:35', sound: 'Comedic slide whistle', description: 'Punchline emphasis', intensity: 'subtle' },
+        { timestamp: '0:55', sound: 'Triumphant horn', description: 'Resolution moment', intensity: 'moderate' }
+      ],
+      music: [
+        {
+          timestamp: '0:00',
+          type: 'intro',
+          genre: 'orchestral-fusion',
+          mood: 'playful-mysterious',
+          tempo: 'medium',
+          instrumentation: ['sitar', 'tabla', 'strings', 'light percussion']
+        },
+        {
+          timestamp: '0:15',
+          type: 'background',
+          genre: 'comedy',
+          mood: 'light-fun',
+          tempo: 'upbeat',
+          instrumentation: ['bansuri', 'rhythm section', 'whimsical strings']
+        },
+        {
+          timestamp: '0:40',
+          type: 'transition',
+          genre: 'emotional',
+          mood: 'warm-reflective',
+          tempo: 'slow',
+          instrumentation: ['santoor', 'soft strings', 'ambient pads']
+        },
+        {
+          timestamp: '0:58',
+          type: 'outro',
+          genre: 'triumphant',
+          mood: 'hopeful-energetic',
+          tempo: 'medium-fast',
+          instrumentation: ['full orchestra', 'traditional drums', 'victory brass']
+        }
+      ]
+    };
+  }
+
+  private generateProductionNotes(context: StoryContext, idea: StoryIdea): string {
+    return `
+PRODUCTION NOTES:
+================
+
+1. COLOR GRADING:
+   - Scene 1: Warm golden tones, slightly saturated
+   - Scene 2: Vibrant marketplace colors
+   - Scene 3: Orange/purple sunset palette
+
+2. EDITING STYLE:
+   - Quick cuts for comedy timing
+   - Hold on reaction shots for 2+ seconds
+   - Smooth transitions for emotional beats
+
+3. VFX REQUIREMENTS:
+   - Magical sparkles when curse activates
+   - Subtle glow on transformed objects
+   - Particle effects for epic moments
+
+4. CHARACTER ANIMATION:
+   - Exaggerated expressions for comedy
+   - Subtle squash and stretch
+   - Strong silhouettes in action poses
+
+5. REFERENCE FILMS:
+   - Kung Fu Panda (color palette)
+   - Spider-Verse (visual style)
+   - Ramayana: The Legend of Prince Rama (cultural aesthetic)
+
+Total Estimated Duration: ${idea.estimatedDuration} seconds
+Target Resolution: 1080p (4K preferred for cropping)
+Frame Rate: 24fps (cinematic) or 30fps (standard)
+    `.trim();
+  }
+
+  // ========================================================================
+  // YouTube Metadata Generation
+  // ========================================================================
+
+  /**
+   * Generate YouTube title, description, and tags
+   */
+  async generateYouTubeMetadata(scriptId: string): Promise<YouTubeMetadata> {
+    const script = await this.context.memory.get(this.getStorageKey('script', scriptId));
+    if (!script) {
+      throw new Error(`Script not found: ${scriptId}`);
+    }
+
+    const storyContext = await this.getContext(script.contextId);
+    
+    this.context.logger.info(`Generating YouTube metadata for: ${script.title}`);
+
+    // Generate using LLM or templates
+    let metadata: YouTubeMetadata;
+
+    if (this.context.llm) {
+      try {
+        metadata = await this.generateMetadataWithLLM(script, storyContext);
+      } catch (error) {
+        metadata = this.generateMetadataTemplate(script, storyContext);
+      }
+    } else {
+      metadata = this.generateMetadataTemplate(script, storyContext);
+    }
+
+    // Save metadata
+    await this.context.memory.set(
+      this.getStorageKey('metadata', scriptId),
+      metadata
+    );
+
+    return metadata;
+  }
+
+  private async generateMetadataWithLLM(
+    script: CinematicScript,
+    context: StoryContext | null
+  ): Promise<YouTubeMetadata> {
+    const prompt = `Generate YouTube metadata for this video:
+
+Title: ${script.title}
+Genre: ${context?.tone || 'Comedy'}
+Target: ${context?.targetAudience || 'General'}
+Period: ${context?.era || 'Ancient'} ${context?.period || 'Mythological'}
+
+Create:
+1. Catchy YouTube title (under 60 characters, include hook words)
+2. Engaging description (200-300 words, include timestamps, credits, links)
+3. 15-20 SEO tags (comma-separated, mix of broad and specific)
+
+Format as JSON:
+{
+  "title": "...",
+  "description": "...",
+  "tags": ["..."],
+  "thumbnailIdea": "...",
+  "category": "..."
+}`;
+
+    const response = await this.context.llm!.complete(prompt, {
+      temperature: 0.7,
+      maxTokens: 1500
+    });
+
+    const jsonMatch = response.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0]);
+      return {
+        ...parsed,
+        tags: Array.isArray(parsed.tags) ? parsed.tags : parsed.tags.split(',').map((t: string) => t.trim())
+      };
+    }
+
+    throw new Error('Failed to parse LLM response');
+  }
+
+  private generateMetadataTemplate(
+    script: CinematicScript,
+    context: StoryContext | null
+  ): YouTubeMetadata {
+    const protagonist = context?.characters.find(c => c.role === 'protagonist')?.name || 'The Hero';
+    
+    return {
+      title: `${protagonist}'s Cursed Adventure 😂 | Epic Comedy Short`,
+      description: `🎬 Welcome to an epic tale of ${protagonist}, a lovable character from ${context?.era || 'ancient'} ${context?.location || 'lands'}!
+
+When a mischievous curse turns every bad deed into accidental good, chaos and comedy ensue! Watch as ${protagonist} discovers that being a hero might not be so bad after all.
+
+🎨 Created with love using AI-powered storytelling
+📍 Setting: ${context?.location || 'Mystical Realm'}
+⏱️ Duration: ~1 minute
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🎭 CHARACTERS:
+${context?.characters.map(c => `• ${c.name} - ${c.role}`).join('\n') || '• Our Hero - Protagonist'}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🎵 MUSIC & SFX:
+Traditional ${context?.era || 'Ancient'} instrumentation meets modern cinematic scoring
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+📱 FOLLOW FOR MORE:
+New animated shorts every week!
+
+#${context?.era?.replace(/\s+/g, '') || 'Ancient'} #Animation #Comedy #ShortFilm`,
+      tags: [
+        'animated short',
+        'comedy animation',
+        `${context?.era?.toLowerCase() || 'ancient'} animation`,
+        'ai animation',
+        'funny videos',
+        'short film',
+        'cinematic',
+        context?.tone || 'comedy',
+        'storytelling',
+        'character animation',
+        `${context?.location?.toLowerCase() || 'fantasy'}`,
+        'indie animation',
+        'viral video',
+        'entertainment',
+        'web series',
+        'cartoon',
+        'mythology',
+        'ramayana',
+        protagonist.toLowerCase().replace(/\s+/g, ''),
+        'curse comedy',
+        'wholesome',
+        'feel good'
+      ],
+      thumbnailIdea: `Epic thumbnail: ${protagonist} in ${context?.visualStyle || 'dynamic'} pose, surprised/confused expression, magical sparkles, ${context?.era || 'ancient'} background, bold text "CURSED TO BE GOOD!", high contrast colors, expressive face, clickbait style but artistic`,
+      category: 'Film & Animation'
+    };
+  }
+
+  // ========================================================================
+  // Utility Methods
+  // ========================================================================
+
+  /**
+   * Get camera technique info
+   */
+  getCameraTechnique(type: 'angle' | 'movement' | 'shot', name: string): any {
+    const techniques = CAMERA_TECHNIQUES;
+    
+    switch (type) {
+      case 'angle':
+        return techniques.angles[name as keyof typeof techniques.angles];
+      case 'movement':
+        return techniques.movements[name as keyof typeof techniques.movements];
+      case 'shot':
+        return techniques.shots[name as keyof typeof techniques.shots];
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Export script as formatted text
+   */
+  async exportScript(scriptId: string, format: 'json' | 'text' | 'markdown'): Promise<string> {
+    const script = await this.context.memory.get(this.getStorageKey('script', scriptId));
+    if (!script) throw new Error('Script not found');
+
+    switch (format) {
+      case 'json':
+        return JSON.stringify(script, null, 2);
+      case 'text':
+        return this.formatScriptAsText(script);
+      case 'markdown':
+        return this.formatScriptAsMarkdown(script);
+      default:
+        throw new Error(`Unknown format: ${format}`);
+    }
+  }
+
+  private formatScriptAsText(script: CinematicScript): string {
+    // Simple text formatting
+    return `CINEMATIC SCRIPT: ${script.title}\n\n${JSON.stringify(script, null, 2)}`;
+  }
+
+  private formatScriptAsMarkdown(script: CinematicScript): string {
+    // Markdown formatting
+    return `# ${script.title}\n\n## Hook\n${script.hook.text}\n\n## Scenes\n${script.scenes.map(s => `\n### Scene ${s.number}: ${s.title}\n${s.synopsis}\n`).join('')}`;
+  }
+}
+
+// Factory function
+export default function createSkill(config: SkillConfig, context: SkillContext) {
+  return new CinematicScriptWriter(config, context);
+}
+
+// Export types
+export type {
+  StoryContext,
+  Character,
+  StoryIdea,
+  CinematicScript,
+  Scene,
+  Shot,
+  YouTubeMetadata,
+  SkillConfig,
+  SkillContext
+};
+
+
+// =======================================================================
+// APPENDED: Expanded Cinematography Methods
+// These methods extend CinematicScriptWriter class functionality
+// =======================================================================
+
+declare module './index' {
+  interface CinematicScriptWriter {
+    // Camera Methods
+    getAllCameraAngles(): any;
+    getCameraAngle(angleName: string): any;
+    getAnglesByEmotion(emotion: string): any;
+    getAllCameraMovements(): any;
+    getCameraMovement(movementName: string): any;
+    getAllShotTypes(): any;
+    getShotType(shotName: string): any;
+    getRecommendedCameraSetup(sceneType: string, mood: string, skillLevel?: 'beginner' | 'intermediate' | 'advanced'): any;
+    suggestCameraTechnique(purpose: 'intimacy' | 'power' | 'chaos' | 'reveal' | 'action' | 'emotion' | 'comedy', difficulty?: 'beginner' | 'intermediate' | 'advanced'): any;
+    
+    // Lighting Methods
+    getAllLightingTechniques(): any;
+    getLightingTechnique(techniqueName: string): any;
+    suggestLighting(sceneType: string, mood: string): string[];
+    getAllCompositionRules(): any;
+    getCompositionRule(ruleName: string): any;
+    getAllColorGradingStyles(): any;
+    getColorGradingStyle(styleName: string): any;
+    suggestColorGrading(genre: string): string[];
+    
+    // Visual Styles Methods
+    getAllVisualAesthetics(): any;
+    getVisualAesthetic(aestheticName: string): any;
+    getAestheticsByType(type: 'animation' | 'live-action' | 'artistic' | 'genre'): any;
+    getAllGenreCinematography(): any;
+    getGenreCinematography(genre: string): any;
+    getIndianCinematography(style?: string): any;
+    suggestVisualStyle(contentType: string, targetAudience: string, tone: string): any;
+    
+    // Complete Package Methods
+    getSceneCinematographyPackage(genre: string, mood: string, sceneType: string, skillLevel?: 'beginner' | 'intermediate' | 'advanced'): any;
+    generateCinematicPrompt(subject: string, angle: string, shot: string, lighting: string, style: string): string;
+    searchCinematography(query: string): any;
+  }
+}
+
+// Extend the class with new methods
+CinematicScriptWriter.prototype.getAllCameraAngles = function() {
+  return CinematographyAPI.camera.getAllAngles();
+};
+
+CinematicScriptWriter.prototype.getCameraAngle = function(angleName: string) {
+  return CinematographyAPI.camera.getAngle(angleName);
+};
+
+CinematicScriptWriter.prototype.getAnglesByEmotion = function(emotion: string) {
+  return CinematographyAPI.camera.getAnglesByEmotion(emotion);
+};
+
+CinematicScriptWriter.prototype.getAllCameraMovements = function() {
+  return CinematographyAPI.camera.getAllMovements();
+};
+
+CinematicScriptWriter.prototype.getCameraMovement = function(movementName: string) {
+  return CinematographyAPI.camera.getMovement(movementName);
+};
+
+CinematicScriptWriter.prototype.getAllShotTypes = function() {
+  return CinematographyAPI.camera.getAllShots();
+};
+
+CinematicScriptWriter.prototype.getShotType = function(shotName: string) {
+  return CinematographyAPI.camera.getShot(shotName);
+};
+
+CinematicScriptWriter.prototype.getRecommendedCameraSetup = function(
+  sceneType: string,
+  mood: string,
+  skillLevel: 'beginner' | 'intermediate' | 'advanced' = 'intermediate'
+) {
+  return CinematographyAPI.camera.getRecommendedSetup(sceneType, mood, skillLevel);
+};
+
+CinematicScriptWriter.prototype.suggestCameraTechnique = function(
+  purpose: 'intimacy' | 'power' | 'chaos' | 'reveal' | 'action' | 'emotion' | 'comedy',
+  difficulty?: 'beginner' | 'intermediate' | 'advanced'
+) {
+  return CinematographyAPI.camera.suggestTechnique(purpose, difficulty);
+};
+
+CinematicScriptWriter.prototype.getAllLightingTechniques = function() {
+  return CinematographyAPI.lighting.getAllTechniques();
+};
+
+CinematicScriptWriter.prototype.getLightingTechnique = function(techniqueName: string) {
+  return CinematographyAPI.lighting.getTechnique(techniqueName);
+};
+
+CinematicScriptWriter.prototype.suggestLighting = function(sceneType: string, mood: string) {
+  return CinematographyAPI.lighting.suggestLighting(sceneType, mood);
+};
+
+CinematicScriptWriter.prototype.getAllCompositionRules = function() {
+  return CinematographyAPI.lighting.getAllCompositionRules();
+};
+
+CinematicScriptWriter.prototype.getCompositionRule = function(ruleName: string) {
+  return CinematographyAPI.lighting.getCompositionRule(ruleName);
+};
+
+CinematicScriptWriter.prototype.getAllColorGradingStyles = function() {
+  return CinematographyAPI.lighting.getAllColorGradingStyles();
+};
+
+CinematicScriptWriter.prototype.getColorGradingStyle = function(styleName: string) {
+  return CinematographyAPI.lighting.getColorGradingStyle(styleName);
+};
+
+CinematicScriptWriter.prototype.suggestColorGrading = function(genre: string) {
+  return CinematographyAPI.lighting.suggestColorGrading(genre);
+};
+
+CinematicScriptWriter.prototype.getAllVisualAesthetics = function() {
+  return CinematographyAPI.visual.getAllAesthetics();
+};
+
+CinematicScriptWriter.prototype.getVisualAesthetic = function(aestheticName: string) {
+  return CinematographyAPI.visual.getAesthetic(aestheticName);
+};
+
+CinematicScriptWriter.prototype.getAestheticsByType = function(type: 'animation' | 'live-action' | 'artistic' | 'genre') {
+  return CinematographyAPI.visual.getAestheticsByType(type);
+};
+
+CinematicScriptWriter.prototype.getAllGenreCinematography = function() {
+  return CinematographyAPI.visual.getAllGenreCinematography();
+};
+
+CinematicScriptWriter.prototype.getGenreCinematography = function(genre: string) {
+  return CinematographyAPI.visual.getGenreCinematography(genre);
+};
+
+CinematicScriptWriter.prototype.getIndianCinematography = function(style?: string) {
+  return CinematographyAPI.visual.getIndianCinematography(style);
+};
+
+CinematicScriptWriter.prototype.suggestVisualStyle = function(
+  contentType: string,
+  targetAudience: string,
+  tone: string
+) {
+  return CinematographyAPI.visual.suggestVisualStyle(contentType, targetAudience, tone);
+};
+
+CinematicScriptWriter.prototype.getSceneCinematographyPackage = function(
+  genre: string,
+  mood: string,
+  sceneType: string,
+  skillLevel: 'beginner' | 'intermediate' | 'advanced' = 'intermediate'
+) {
+  return CinematographyAPI.guide.getScenePackage(genre, mood, sceneType, skillLevel);
+};
+
+CinematicScriptWriter.prototype.generateCinematicPrompt = function(
+  subject: string,
+  angle: string,
+  shot: string,
+  lighting: string,
+  style: string
+) {
+  return CinematographyAPI.guide.generateImagePrompt(subject, angle, shot, lighting, style);
+};
+
+CinematicScriptWriter.prototype.searchCinematography = function(query: string) {
+  return CinematographyAPI.guide.search(query);
+};
+
+
+// =======================================================================
+// CONSISTENCY SYSTEM METHODS
+// These methods ensure character, voice, and environment consistency
+// =======================================================================
+
+declare module './index' {
+  interface CinematicScriptWriter {
+    // Character Consistency
+    createCharacterReference(
+      characterId: string,
+      characterName: string,
+      visualDescription: string,
+      era: string,
+      style: string
+    ): CharacterReferenceSheet;
+    
+    getCharacterReference(characterId: string): CharacterReferenceSheet | undefined;
+    
+    updateCharacterReference(
+      characterId: string,
+      updates: Partial<CharacterReferenceSheet>
+    ): CharacterReferenceSheet | undefined;
+    
+    generateCharacterConsistencyPrompt(
+      characterId: string,
+      situation?: string
+    ): string;
+    
+    // Voice Consistency
+    createVoiceProfile(
+      characterId: string,
+      characterName: string,
+      personality: string,
+      age: string,
+      role: string
+    ): VoiceProfile;
+    
+    getVoiceProfile(characterId: string): VoiceProfile | undefined;
+    
+    generateVoiceGuidelines(characterId: string): string;
+    
+    // Environment Consistency
+    createEnvironmentStyleGuide(
+      contextId: string,
+      era: string,
+      period: string,
+      location: string,
+      visualStyle: string
+    ): EnvironmentStyleGuide;
+    
+    getEnvironmentGuide(contextId: string): EnvironmentStyleGuide | undefined;
+    
+    generateEnvironmentConsistencyPrompt(contextId: string): string;
+    
+    // Prompt Building with Consistency
+    buildConsistentPrompts(options: PromptBuildOptions): BuiltPrompts;
+    
+    // Validation
+    validatePrompt(
+      prompt: string,
+      characterIds: string[],
+      contextId: string
+    ): ValidationResult;
+    
+    // Complete workflow helpers
+    setupContextWithConsistency(
+      contextData: StoryContext,
+      characterVisuals: Record<string, string>
+    ): Promise<{ context: StoryContext; guides: any }>;
+  }
+}
+
+// Character Consistency Methods
+CinematicScriptWriter.prototype.createCharacterReference = function(
+  characterId: string,
+  characterName: string,
+  visualDescription: string,
+  era: string,
+  style: string
+) {
+  return promptBuilder.createCharacterReference(
+    characterId,
+    characterName,
+    visualDescription,
+    era,
+    style
+  );
+};
+
+CinematicScriptWriter.prototype.getCharacterReference = function(characterId: string) {
+  return consistencyManager.getCharacterReference(characterId);
+};
+
+CinematicScriptWriter.prototype.updateCharacterReference = function(
+  characterId: string,
+  updates: Partial<CharacterReferenceSheet>
+) {
+  return consistencyManager.updateCharacterReference(characterId, updates);
+};
+
+CinematicScriptWriter.prototype.generateCharacterConsistencyPrompt = function(
+  characterId: string,
+  situation?: string
+) {
+  return consistencyManager.generateCharacterConsistencyPrompt(characterId, situation);
+};
+
+// Voice Consistency Methods
+CinematicScriptWriter.prototype.createVoiceProfile = function(
+  characterId: string,
+  characterName: string,
+  personality: string,
+  age: string,
+  role: string
+) {
+  return promptBuilder.createVoiceProfile(characterId, characterName, personality, age, role);
+};
+
+CinematicScriptWriter.prototype.getVoiceProfile = function(characterId: string) {
+  return consistencyManager.getVoiceProfile(characterId);
+};
+
+CinematicScriptWriter.prototype.generateVoiceGuidelines = function(characterId: string) {
+  return consistencyManager.generateVoiceGuidelines(characterId);
+};
+
+// Environment Consistency Methods
+CinematicScriptWriter.prototype.createEnvironmentStyleGuide = function(
+  contextId: string,
+  era: string,
+  period: string,
+  location: string,
+  visualStyle: string
+) {
+  return promptBuilder.createEnvironmentStyleGuide(contextId, era, period, location, visualStyle);
+};
+
+CinematicScriptWriter.prototype.getEnvironmentGuide = function(contextId: string) {
+  return consistencyManager.getEnvironmentGuide(contextId);
+};
+
+CinematicScriptWriter.prototype.generateEnvironmentConsistencyPrompt = function(contextId: string) {
+  return consistencyManager.generateEnvironmentConsistencyPrompt(contextId);
+};
+
+// Prompt Building
+CinematicScriptWriter.prototype.buildConsistentPrompts = function(options: PromptBuildOptions) {
+  return promptBuilder.buildPrompts(options);
+};
+
+// Validation
+CinematicScriptWriter.prototype.validatePrompt = function(
+  prompt: string,
+  characterIds: string[],
+  contextId: string
+) {
+  return consistencyManager.validatePrompt(prompt, characterIds, contextId);
+};
+
+// Complete workflow helper
+CinematicScriptWriter.prototype.setupContextWithConsistency = async function(
+  contextData: StoryContext,
+  characterVisuals: Record<string, string>
+) {
+  // Create character references and voice profiles
+  const characterRefs: Record<string, CharacterReferenceSheet> = {};
+  const voiceProfiles: Record<string, VoiceProfile> = {};
+  
+  for (const character of contextData.characters) {
+    // Create character reference
+    const ref = this.createCharacterReference(
+      character.id,
+      character.name,
+      characterVisuals[character.id] || character.appearance,
+      contextData.era,
+      contextData.visualStyle
+    );
+    characterRefs[character.id] = ref;
+    
+    // Create voice profile
+    const voice = this.createVoiceProfile(
+      character.id,
+      character.name,
+      character.personality,
+      'adult', // Could be parameterized
+      character.role
+    );
+    voiceProfiles[character.id] = voice;
+  }
+  
+  // Create environment guide
+  const envGuide = this.createEnvironmentStyleGuide(
+    contextData.id,
+    contextData.era,
+    contextData.period,
+    contextData.location,
+    contextData.visualStyle
+  );
+  
+  return {
+    context: contextData,
+    guides: {
+      characters: characterRefs,
+      voices: voiceProfiles,
+      environment: envGuide
+    }
+  };
+};
+
+// Export consistency types
+export {
+  CharacterReferenceSheet,
+  VoiceProfile,
+  EnvironmentStyleGuide,
+  ValidationResult
+} from './consistency-system';
+
+export { BuiltPrompts, PromptBuildOptions } from './prompt-builder';
+
+
+// =======================================================================
+// STORAGE SYSTEM METHODS
+// Manage saving files to Google Drive or local storage
+// =======================================================================
+
+import { StorageManager, StoragePreferences, SaveOptions, SaveResult } from './storage-manager';
+import { StorageConfig } from './storage-adapter';
+
+declare module './index' {
+  interface CinematicScriptWriter {
+    // Storage Setup
+    storage: StorageManager;
+    
+    askStorageLocation(): Promise<any>;
+    
+    connectGoogleDrive(authCode?: string): Promise<any>;
+    connectLocalStorage(): Promise<any>;
+    disconnectStorage(): Promise<void>;
+    getStorageStatus(): Promise<any>;
+    saveToStorage(options: any, content: any): Promise<any>;
+    saveScriptToStorage(title: string, contextId: string, scriptId: string, options?: any): Promise<any>;
+    saveAllToGoogleDrive(title: string, authCode: string, content: any): Promise<any>;
+    setupContextWithConsistency(contextData: any, characterVisuals: any): Promise<any>;
+  }
+}
+
+// Initialize storage manager on prototype
+Object.defineProperty(CinematicScriptWriter.prototype, 'storage', {
+  get: function() {
+    if (!this._storage) {
+      this._storage = new StorageManager();
+    }
+    return this._storage;
+  },
+  enumerable: true,
+  configurable: true
+});
+
+// Storage Setup Methods
+CinematicScriptWriter.prototype.askStorageLocation = function() {
+  return this.storage.askStorageLocation();
+};
+
+CinematicScriptWriter.prototype.connectGoogleDrive = function(authCode?: string) {
+  return this.storage.connectGoogleDrive(authCode);
+};
+
+CinematicScriptWriter.prototype.connectLocalStorage = function() {
+  return this.storage.connectLocal();
+};
+
+CinematicScriptWriter.prototype.disconnectStorage = function() {
+  return this.storage.disconnect();
+};
+
+CinematicScriptWriter.prototype.getStorageStatus = function() {
+  return this.storage.getStatus();
+};
+
+// Save Methods
+CinematicScriptWriter.prototype.saveToStorage = function(options: SaveOptions, content: any) {
+  return this.storage.saveAll(options, content);
+};
+
+CinematicScriptWriter.prototype.saveScriptToStorage = async function(
+  title: string,
+  contextId: string,
+  scriptId: string,
+  options: any = {}
+) {
+  // Access storage through public methods
+  const script = await this.exportScript(scriptId, 'json').then(JSON.parse).catch(() => null);
+  const storyContext = await this.getContext(contextId);
+  const metadata = null; // Will be loaded from storage via memory
+  
+  // Get consistency data
+  const characterRefs: any = {};
+  const voiceProfiles: any = {};
+  
+  if (storyContext) {
+    for (const char of storyContext.characters) {
+      const ref = this.getCharacterReference(char.id);
+      const voice = this.getVoiceProfile(char.id);
+      if (ref) characterRefs[char.id] = ref;
+      if (voice) voiceProfiles[char.id] = voice;
+    }
+  }
+  
+  const envGuide = this.getEnvironmentGuide(contextId);
+  
+  // Get prompts if script exists
+  let prompts = null;
+  if (script && script.scenes) {
+    prompts = {
+      shots: script.scenes.flatMap((s: any) => s.shots || []),
+      negativePrompt: 'inconsistent character design, modern clothing, anachronisms'
+    };
+  }
+  
+  // Build story idea from script
+  const storyIdea = script ? {
+    title: script.title,
+    summary: script.hook?.text || ''
+  } : null;
+  
+  const content = {
+    script,
+    prompts,
+    consistency: {
+      characters: characterRefs,
+      environment: envGuide
+    },
+    voice: voiceProfiles,
+    metadata,
+    storyIdea,
+    context: storyContext
+  };
+  
+  const saveOptions: SaveOptions = {
+    title,
+    contextId,
+    scriptId,
+    includeScript: options.includePrompts !== false,
+    includePrompts: options.includePrompts !== false,
+    includeConsistency: options.includeConsistency !== false,
+    includeMetadata: options.includeMetadata !== false,
+    includeVoice: options.includeVoice !== false
+  };
+  
+  return this.storage.saveAll(saveOptions, content);
+};
+
+CinematicScriptWriter.prototype.saveAllToGoogleDrive = async function(
+  title: string,
+  authCode: string,
+  content: any
+) {
+  // Connect to Google Drive
+  const connectResult = await this.storage.connectGoogleDrive(authCode);
+  if (!connectResult.success) {
+    return {
+      success: false,
+      folder: { id: '', name: '', path: '' },
+      files: [],
+      errors: [connectResult.message],
+      shareLink: undefined
+    };
+  }
+  
+  // Save all content
+  const saveOptions: SaveOptions = {
+    title,
+    contextId: content.context?.id || 'unknown',
+    includeScript: true,
+    includePrompts: true,
+    includeConsistency: true,
+    includeMetadata: true,
+    includeVoice: true
+  };
+  
+  return this.storage.saveAll(saveOptions, content);
+};
+
+// Export storage types
+export {
+  StorageManager,
+  StoragePreferences,
+  SaveOptions,
+  SaveResult,
+  SavedFile
+} from './storage-manager';
+
+export { StorageConfig, StorageAdapter } from './storage-adapter';
+```
+
+### skills/cinematic-script-writer/lighting-db.ts
+
+```typescript
+/**
+ * Comprehensive Lighting & Visual Style Database
+ * Lighting techniques, composition rules, color theory, and genre-specific approaches
+ */
+
+// ============================================================================
+// LIGHTING TECHNIQUES
+// ============================================================================
+
+export const LIGHTING_TECHNIQUES = {
+  // Three-Point Lighting
+  'three-point': {
+    description: 'Key light, fill light, and backlight setup',
+    components: {
+      key: 'Main light source, creates shadows and defines form',
+      fill: 'Reduces shadows created by key, controls contrast',
+      back: 'Separates subject from background, creates rim light'
+    },
+    emotionalImpact: 'Professional, flattering, balanced, standard',
+    bestFor: 'Interviews, dialogue, standard coverage, beauty shots',
+    difficulty: 'beginner',
+    typicalRatio: 'Key:Fill = 2:1 to 4:1'
+  },
+  
+  'key-light-only': {
+    description: 'Only key light, no fill',
+    emotionalImpact: 'Dramatic, high contrast, mysterious, noir',
+    bestFor: 'Drama, noir, horror, dramatic portraits, suspicion',
+    difficulty: 'beginner'
+  },
+  
+  'high-key': {
+    description: 'Bright, low contrast, minimal shadows',
+    emotionalImpact: 'Happy, optimistic, light, comedic, sterile, clinical',
+    bestFor: 'Comedy, commercials, medical dramas, sitcoms, musicals',
+    difficulty: 'intermediate',
+    characteristics: 'Bright overall, soft shadows, white backgrounds common'
+  },
+  
+  'low-key': {
+    description: 'Dark, high contrast, dramatic shadows',
+    emotionalImpact: 'Dramatic, mysterious, suspenseful, noir, serious',
+    bestFor: 'Drama, horror, noir, thriller, serious content',
+    difficulty: 'intermediate',
+    characteristics: 'Dark overall, strong shadows, selective lighting'
+  },
+  
+  // Natural Lighting
+  'golden-hour': {
+    description: 'Warm light just after sunrise or before sunset',
+    emotionalImpact: 'Romantic, nostalgic, magical, warm, beautiful',
+    bestFor: 'Romance, beauty shots, nature, emotional moments, endings',
+    difficulty: 'intermediate (time limited)',
+    characteristics: 'Warm orange/golden, long shadows, soft, magical',
+    colorTemp: '3200K-3500K'
+  },
+  
+  'blue-hour': {
+    description: 'Deep blue light just before sunrise or after sunset',
+    emotionalImpact: 'Melancholic, mysterious, urban, cool, contemplative',
+    bestFor: 'Cityscapes, transition scenes, mystery, urban drama',
+    difficulty: 'intermediate (time limited)',
+    characteristics: 'Deep blue sky, artificial lights visible, cool tones',
+    colorTemp: '6000K-10000K'
+  },
+  
+  'magic-hour': {
+    description: 'Both golden and blue hour characteristics',
+    emotionalImpact: 'Transitional, ethereal, magical, dreamlike',
+    bestFor: 'Fantasy, transitions, dream sequences, magical moments',
+    difficulty: 'advanced (very brief window)',
+    characteristics: 'Mixed warm and cool tones, unique quality'
+  },
+  
+  'daylight': {
+    description: 'Natural sunlight',
+    emotionalImpact: 'Realistic, natural, neutral, everyday',
+    bestFor: 'Documentary, realism, outdoor scenes, everyday life',
+    difficulty: 'beginner',
+    characteristics: 'Varies by time of day and weather',
+    colorTemp: '5600K (noon), warmer early/late'
+  },
+  
+  'overcast': {
+    description: 'Soft diffused natural light from cloudy sky',
+    emotionalImpact: 'Neutral, soft, melancholic, subdued, gentle',
+    bestFor: 'Portraits, subtle emotions, even lighting, sadness',
+    difficulty: 'beginner',
+    characteristics: 'Soft shadows, even lighting, slightly cool'
+  },
+  
+  // Dramatic Lighting
+  'chiaroscuro': {
+    description: 'Extreme contrast between light and dark',
+    emotionalImpact: 'Dramatic, intense, artistic, mysterious, classic',
+    bestFor: 'Drama, art films, noir, classical portraits, horror',
+    difficulty: 'advanced',
+    characteristics: 'Deep blacks, bright highlights, Caravaggio style',
+    origin: 'Italian Renaissance painting technique'
+  },
+  
+  'silhouette': {
+    description: 'Subject completely backlit, appears as dark shape',
+    emotionalImpact: 'Mysterious, anonymous, dramatic, threatening, heroic',
+    bestFor: 'Reveals, anonymous figures, dramatic entrances, endings',
+    difficulty: 'intermediate',
+    characteristics: 'Subject completely dark, background bright'
+  },
+  
+  'rim-light': {
+    description: 'Light from behind creating outline around subject',
+    emotionalImpact: 'Separation, ethereal, heroic, angelic, isolation',
+    bestFor: 'Separating subject, heroic shots, dreamlike quality',
+    difficulty: 'intermediate',
+    characteristics: 'Edge of subject highlighted, front may be dark'
+  },
+  
+  'motivated-lighting': {
+    description: 'Light appears to come from visible sources in scene',
+    emotionalImpact: 'Realistic, naturalistic, believable',
+    bestFor: 'Realism, practical light sources (lamps, windows, fires)',
+    difficulty: 'advanced',
+    characteristics: 'Lamps, windows, fires, screens motivate the light'
+  },
+  
+  'practical-lighting': {
+    description: 'Using actual light sources visible in scene',
+    emotionalImpact: 'Realistic, intimate, naturalistic',
+    bestFor: 'Realism, night interiors, found footage, documentary',
+    difficulty: 'intermediate',
+    characteristics: 'Table lamps, street lights, phone screens, candles'
+  },
+  
+  'moonlight': {
+    description: 'Simulated moonlight - cool blue, soft',
+    emotionalImpact: 'Romantic, mysterious, eerie, magical, quiet',
+    bestFor: 'Night scenes, romance, mystery, horror, fantasy',
+    difficulty: 'intermediate',
+    characteristics: 'Cool blue tone, soft shadows, slightly underexposed',
+    colorTemp: '4000K-5000K (simulated)'
+  },
+  
+  'candlelight': {
+    description: 'Warm flickering light from candles or fire',
+    emotionalImpact: 'Intimate, romantic, historical, dangerous, warm',
+    bestFor: 'Period pieces, romance, intimate scenes, danger',
+    difficulty: 'intermediate',
+    characteristics: 'Very warm (2000K), flickering, soft, orange',
+    colorTemp: '1800K-2200K'
+  },
+  
+  'firelight': {
+    description: 'Warm flickering light from fire sources',
+    emotionalImpact: 'Primitive, dangerous, warm, camping, survival',
+    bestFor: 'Campfire scenes, survival, historical, danger',
+    difficulty: 'intermediate',
+    characteristics: 'Warm orange, dancing shadows, flickering'
+  },
+  
+  'neon': {
+    description: 'Colored light from neon or LED signs',
+    emotionalImpact: 'Urban, modern, cyberpunk, gritty, cool',
+    bestFor: 'City nights, cyberpunk, modern noir, urban drama',
+    difficulty: 'intermediate',
+    characteristics: 'Saturated colors, high contrast, urban feel'
+  },
+  
+  'fluorescent': {
+    description: 'Cool greenish light from fluorescent tubes',
+    emotionalImpact: 'Clinical, sterile, institutional, eerie, artificial',
+    bestFor: 'Offices, hospitals, institutions, horror, cold environments',
+    difficulty: 'beginner',
+    characteristics: 'Greenish tint, flat, uniform, slightly flickering',
+    colorTemp: '4000K-5000K but with green spike'
+  },
+  
+  'tungsten': {
+    description: 'Warm orange light from incandescent bulbs',
+    emotionalImpact: 'Cozy, warm, homey, nostalgic, intimate',
+    bestFor: 'Homes, warmth, nostalgia, intimacy, period pieces',
+    difficulty: 'beginner',
+    characteristics: 'Very warm orange, soft, flattering',
+    colorTemp: '2700K-3200K'
+  },
+  
+  'single-source': {
+    description: 'One light source only',
+    emotionalImpact: 'Dramatic, realistic, mysterious, stark',
+    bestFor: 'Drama, horror, realism, artistic statements',
+    difficulty: 'intermediate',
+    characteristics: 'Hard shadows, high contrast, defined direction'
+  },
+  
+  'top-light': {
+    description: 'Light from directly above',
+    emotionalImpact: 'Oppressive, interrogation, revealing flaws, harsh',
+    bestFor: 'Interrogations, horror, revealing true nature',
+    difficulty: 'intermediate',
+    characteristics: 'Shadows under eyes, harsh, unflattering'
+  },
+  
+  'under-light': {
+    description: 'Light from below subject',
+    emotionalImpact: 'Horror, scary, unnatural, ghost stories, campfire tales',
+    bestFor: 'Horror, telling scary stories, supernatural, nightmares',
+    difficulty: 'beginner',
+    characteristics: 'Shadows above, unnatural, classic horror look'
+  },
+  
+  'bounce-light': {
+    description: 'Light bounced off surfaces for softening',
+    emotionalImpact: 'Soft, flattering, natural, gentle',
+    bestFor: 'Beauty, interviews, softening harsh light, fill',
+    difficulty: 'intermediate',
+    characteristics: 'Very soft, diffused, even, flattering'
+  },
+  
+  'book-light': {
+    description: 'Light through diffusion then bounced',
+    emotionalImpact: 'Ultra soft, dreamy, ethereal, beauty',
+    bestFor: 'Beauty shots, dreamy sequences, high-end commercials',
+    difficulty: 'advanced',
+    characteristics: 'Extremely soft, no shadows, flattering'
+  },
+  
+  'available-light': {
+    description: 'Using only existing light in location',
+    emotionalImpact: 'Realistic, documentary, raw, authentic',
+    bestFor: 'Documentary, realism, run-and-gun, authentic feel',
+    difficulty: 'advanced',
+    characteristics: 'Variable quality, may be challenging exposure'
+  },
+  
+  'strobe': {
+    description: 'Flashing light effects',
+    emotionalImpact: 'Chaos, emergency, club scene, disorientation, intensity',
+    bestFor: 'Clubs, emergencies, parties, chaotic scenes',
+    difficulty: 'intermediate',
+    characteristics: 'Sharp flashes, freezing motion, dramatic'
+  },
+  
+  'lens-flare': {
+    description: 'Light hitting lens creating artifacts',
+    emotionalImpact: 'Dreamy, nostalgic, sci-fi, warm, epic',
+    bestFor: 'Sci-fi, flashbacks, nostalgic moments, epic shots',
+    difficulty: 'intermediate (often added in post)',
+    characteristics: 'Light artifacts, streaks, orbs, glow'
+  },
+  
+  'god-rays': {
+    description: 'Visible light beams through atmosphere',
+    emotionalImpact: 'Divine, spiritual, magical, atmospheric',
+    bestFor: 'Spiritual moments, forests, dusty environments, magic',
+    difficulty: 'intermediate (requires atmosphere)',
+    characteristics: 'Visible beams of light, ethereal quality'
+  },
+  
+  'volume-light': {
+    description: 'Light visible through fog, smoke, dust',
+    emotionalImpact: 'Atmospheric, mysterious, cinematic, texture',
+    bestFor: 'Atmosphere, concerts, horror, dramatic interiors',
+    difficulty: 'intermediate (requires haze/smoke)',
+    characteristics: 'Light becomes visible in air, textured beams'
+  }
+};
+
+// ============================================================================
+// COMPOSITION RULES
+// ============================================================================
+
+export const COMPOSITION_RULES = {
+  'rule-of-thirds': {
+    description: 'Divide frame into 3x3 grid, place subjects at intersections',
+    purpose: 'Balanced, visually pleasing, professional composition',
+    whenToUse: 'Almost all compositions as starting point',
+    whenToBreak: 'For symmetry, tension, or specific stylistic choices',
+    difficulty: 'beginner'
+  },
+  
+  'golden-ratio': {
+    description: 'Compose using golden spiral or 1.618:1 ratio',
+    purpose: 'Naturally pleasing, organic, sophisticated composition',
+    whenToUse: 'Landscapes, nature, fine art, architectural',
+    whenToBreak: 'When symmetry or centered composition is needed',
+    difficulty: 'advanced'
+  },
+  
+  'symmetry': {
+    description: 'Balanced composition around central axis',
+    purpose: 'Formality, perfection, artificiality, unease (when broken)',
+    whenToUse: 'Architecture, reflections, formal scenes, Wes Anderson style',
+    whenToBreak: 'For dynamism, naturalism, or casual feel',
+    difficulty: 'intermediate'
+  },
+  
+  'asymmetry': {
+    description: 'Unbalanced, dynamic composition',
+    purpose: 'Energy, movement, naturalism, tension',
+    whenToUse: 'Action, natural settings, dynamic scenes',
+    whenToBreak: 'For calm, formality, or symmetry needs',
+    difficulty: 'intermediate'
+  },
+  
+  'leading-lines': {
+    description: 'Use natural lines to guide eye to subject',
+    purpose: 'Direct attention, depth, visual journey',
+    whenToUse: 'Roads, architecture, nature paths, corridors',
+    whenToBreak: 'When avoiding guidance or for chaos',
+    difficulty: 'beginner'
+  },
+  
+  'frame-within-frame': {
+    description: 'Use elements to create frame around subject',
+    purpose: 'Focus attention, depth, layers, context',
+    whenToUse: 'Doorways, windows, arches, tree branches',
+    whenToBreak: 'For openness or simplicity',
+    difficulty: 'intermediate'
+  },
+  
+  'depth-layers': {
+    description: 'Foreground, middle ground, background composition',
+    purpose: 'Three-dimensionality, depth, immersion',
+    whenToUse: 'Landscapes, establishing shots, environmental portraits',
+    whenToBreak: 'For flat graphic looks or simplicity',
+    difficulty: 'intermediate'
+  },
+  
+  'center-composition': {
+    description: 'Subject in center of frame',
+    purpose: 'Directness, power, confrontation, symmetry',
+    whenToUse: 'Portraits, symmetry, direct address, Kubrick style',
+    whenToBreak: 'Most other compositions',
+    difficulty: 'beginner'
+  },
+  
+  'headroom': {
+    description: 'Space above subject\'s head',
+    purpose: 'Comfortable framing, breathing room',
+    guidelines: 'Eyes at top third for close-ups, more for wide shots',
+    whenToBreak: 'For tension (too little) or isolation (too much)',
+    difficulty: 'beginner'
+  },
+  
+  'nose-room': {
+    description: 'Space in front of subject\'s looking direction',
+    purpose: 'Comfortable viewing, shows where subject looks',
+    guidelines: 'More space in direction subject faces',
+    whenToBreak: 'For confinement (no room) or mystery',
+    difficulty: 'beginner'
+  },
+  
+  'negative-space': {
+    description: 'Large empty areas in frame',
+    purpose: 'Isolation, minimalism, focus on subject, scale',
+    whenToUse: 'Minimalist compositions, isolation, scale, advertising',
+    whenToBreak: 'For busy scenes or context needs',
+    difficulty: 'intermediate'
+  },
+  
+  'fill-frame': {
+    description: 'Subject fills entire frame',
+    purpose: 'Intimacy, detail, intensity, no distraction',
+    whenToUse: 'Close-ups, textures, patterns, abstract',
+    whenToBreak: 'For context or environment needs',
+    difficulty: 'beginner'
+  },
+  
+  'triangles': {
+    description: 'Arrange subjects in triangular composition',
+    purpose: 'Stability, hierarchy, dynamic groups',
+    whenToUse: 'Group shots, multiple subjects, portraits',
+    whenToBreak: 'For linear or random arrangements',
+    difficulty: 'intermediate'
+  },
+  
+  'diagonals': {
+    description: 'Use diagonal lines for dynamic composition',
+    purpose: 'Energy, movement, dynamism, tension',
+    whenToUse: 'Action scenes, dynamic portraits, sports',
+    whenToBreak: 'For stability or calm',
+    difficulty: 'intermediate'
+  },
+  
+  's-curve': {
+    description: 'Use S-shaped lines in composition',
+    purpose: 'Graceful, flowing, natural, elegant',
+    whenToUse: 'Roads, rivers, fashion, elegant subjects',
+    whenToBreak: 'For directness or geometric compositions',
+    difficulty: 'intermediate'
+  },
+  
+  'patterns-textures': {
+    description: 'Use repeating patterns or interesting textures',
+    purpose: 'Visual interest, abstraction, background interest',
+    whenToUse: 'Backgrounds, abstract shots, architectural',
+    whenToBreak: 'When distracting from subject',
+    difficulty: 'beginner'
+  },
+  
+  'rule-of-odds': {
+    description: 'Odd number of subjects more interesting',
+    purpose: 'Visual interest, dynamic grouping',
+    whenToUse: 'Group compositions, still life',
+    whenToBreak: 'For pairs, symmetry, or specific needs',
+    difficulty: 'beginner'
+  },
+  
+  'visual-weight': {
+    description: 'Balance heavy and light visual elements',
+    purpose: 'Compositional balance',
+    guidelines: 'Dark = heavy, bright = light; large = heavy, small = light',
+    whenToBreak: 'For intentional imbalance',
+    difficulty: 'advanced'
+  }
+};
+
+// ============================================================================
+// COLOR GRADING STYLES
+// ============================================================================
+
+export const COLOR_GRADING_STYLES = {
+  'teal-orange': {
+    description: 'Teal shadows, orange highlights - blockbuster look',
+    emotionalImpact: 'Cinematic, modern, commercial, pleasing',
+    bestFor: 'Action, blockbusters, commercials, modern films',
+    characteristics: 'Skin tones orange, shadows teal/cyan, high contrast',
+    examples: ['Transformers', 'Mad Max: Fury Road', 'Most modern blockbusters']
+  },
+  
+  'bleach-bypass': {
+    description: 'Silver retention, desaturated high contrast',
+    emotionalImpact: 'Gritty, harsh, cold, war-like, intense',
+    bestFor: 'War films, gritty dramas, sci-fi, post-apocalyptic',
+    characteristics: 'Desaturated, high contrast, metallic feel',
+    examples: ['Saving Private Ryan', 'Black Hawk Down', 'Fight Club']
+  },
+  
+  'day-for-night': {
+    description: 'Shot in day, graded to look like night',
+    emotionalImpact: 'Blue-tinted darkness, classic Hollywood',
+    bestFor: 'Classical Hollywood, budget productions',
+    characteristics: 'Blue tint, underexposed, moon-like shadows',
+    examples: ['Old Hollywood films', 'Budget productions']
+  },
+  
+  'noir': {
+    description: 'High contrast black and white',
+    emotionalImpact: 'Mystery, danger, classic, stylish',
+    bestFor: 'Noir films, mystery, crime, classic styling',
+    characteristics: 'Deep blacks, bright whites, strong shadows',
+    examples: ['The Maltese Falcon', 'Sin City', 'Schindler\'s List (select scenes)']
+  },
+  
+  'sepia': {
+    description: 'Warm brown monochromatic tones',
+    emotionalImpact: 'Nostalgic, historical, aged, warm memories',
+    bestFor: 'Period pieces, flashbacks, memories, westerns',
+    characteristics: 'Brown/gold tones, aged photograph look',
+    examples: ['The Godfather', 'O Brother Where Art Thou', 'Flashbacks']
+  },
+  
+  'desaturated': {
+    description: 'Reduced color saturation',
+    emotionalImpact: 'Gritty, realistic, bleak, serious, documentary',
+    bestFor: 'War films, documentaries, serious drama, horror',
+    characteristics: 'Muted colors, realistic, less vibrant',
+    examples: ['Children of Men', 'The Road', 'Saving Private Ryan']
+  },
+  
+  'high-saturation': {
+    description: 'Vivid, enhanced colors',
+    emotionalImpact: 'Fantasy, comic book, vibrant, energetic, stylized',
+    bestFor: 'Comic book films, animation, fantasy, music videos',
+    characteristics: 'Popping colors, vibrant, unrealistic but beautiful',
+    examples: ['Speed Racer', 'Sucker Punch', 'Guardians of the Galaxy']
+  },
+  
+  'monochrome': {
+    description: 'Single color tint throughout',
+    emotionalImpact: 'Stylized, artistic, specific mood',
+    bestFor: 'Artistic statements, specific moods, stylized films',
+    characteristics: 'Blue monochrome, gold monochrome, etc.',
+    examples: ['The Matrix (green)', 'O Brother (sepia)', 'Blade Runner (blue)']
+  },
+  
+  'vintage': {
+    description: 'Aged film look with grain, fade, and color shift',
+    emotionalImpact: 'Nostalgic, old-timey, memories, period',
+    bestFor: 'Period pieces, flashbacks, memories, found footage',
+    characteristics: 'Film grain, faded blacks, color shifting, vignette',
+    examples: ['The Artist', 'Super 8', 'Grindhouse']
+  },
+  
+  'cross-process': {
+    description: 'Chemical cross-processing look',
+    emotionalImpact: 'Edgy, alternative, fashion, artistic',
+    bestFor: 'Music videos, fashion, artistic films, indie',
+    characteristics: 'Shifted colors, high contrast, unpredictable',
+    examples: ['Music videos', 'Fashion photography', 'Indie films']
+  },
+  
+  'natural': {
+    description: 'True-to-life colors',
+    emotionalImpact: 'Realistic, documentary, authentic',
+    bestFor: 'Documentaries, realism, nature films',
+    characteristics: 'Accurate colors, minimal grading',
+    examples: ['Nature documentaries', 'Realist cinema']
+  },
+  
+  'duotone': {
+    description: 'Two-color grading (usually shadows and highlights)',
+    emotionalImpact: 'Stylized, graphic, artistic',
+    bestFor: 'Music videos, commercials, artistic statements',
+    characteristics: 'Two dominant colors throughout',
+    examples: ['Sin City', 'Music videos', 'Title sequences']
+  },
+  
+  'dayglow': {
+    description: 'Neon, electric, saturated colors',
+    emotionalImpact: 'Futuristic, cyberpunk, energetic, artificial',
+    bestFor: 'Cyberpunk, sci-fi, clubs, future settings',
+    characteristics: 'Neon colors, electric blues and pinks, high contrast',
+    examples: ['Blade Runner 2049', 'Neon Demon', 'Cyberpunk aesthetics']
+  },
+  
+  'warm': {
+    description: 'Enhanced warm tones - oranges, yellows, reds',
+    emotionalImpact: 'Cozy, inviting, nostalgic, romantic, sunset',
+    bestFor: 'Romance, nostalgia, sunset scenes, warm climates',
+    characteristics: 'Yellow/orange cast, warm skin tones',
+    examples: ['La La Land', 'Call Me By Your Name', 'Warm climate films']
+  },
+  
+  'cool': {
+    description: 'Enhanced cool tones - blues, greens',
+    emotionalImpact: 'Cold, clinical, melancholic, winter, isolated',
+    bestFor: 'Winter scenes, hospital, isolation, sadness',
+    characteristics: 'Blue/green cast, cool skin tones',
+    examples: ['The Revenant', 'Winter\'s Bone', 'Cold environment films']
+  },
+  
+  'golden': {
+    description: 'Enhanced golden/yellow tones',
+    emotionalImpact: 'Wealth, luxury, warmth, nostalgia, magic hour',
+    bestFor: 'Luxury, fantasy, golden hour emphasis, period pieces',
+    characteristics: 'Gold tint, warm highlights, rich shadows',
+    examples: ['The Great Gatsby', 'Gladiator', 'Wes Anderson films']
+  },
+  
+  'matrix-green': {
+    description: 'Green-tinted digital world',
+    emotionalImpact: 'Digital, artificial, computer-generated, toxic',
+    bestFor: 'Sci-fi, computer worlds, toxic environments',
+    characteristics: 'Green cast, digital aesthetic',
+    examples: ['The Matrix', 'Digital world representations']
+  }
+};
+
+// Export all lighting and visual data
+export const LIGHTING_DB = {
+  techniques: LIGHTING_TECHNIQUES,
+  composition: COMPOSITION_RULES,
+  colorGrading: COLOR_GRADING_STYLES
+};
+
+export default LIGHTING_DB;
+```
+
+### skills/cinematic-script-writer/package.json
+
+```json
+{
+  "name": "cinematic-script-writer",
+  "version": "1.3.0",
+  "description": "Professional cinematic script generation with consistency, cinematography, and storage",
+  "type": "module",
+  "main": "index.ts",
+  "keywords": [
+    "openclaw",
+    "skill",
+    "cinematography",
+    "script",
+    "video",
+    "consistency",
+    "google-drive"
+  ],
+  "author": "Praveen Kumar",
+  "license": "MIT",
+  "dependencies": {
+    "uuid": "^9.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
+```
+
+### skills/cinematic-script-writer/prompt-builder.ts
+
+```typescript
+/**
+ * Consistent Prompt Builder
+ * Builds image/video generation prompts with character and environment consistency
+ */
+
+import { 
+  consistencyManager, 
+  CharacterReferenceSheet, 
+  EnvironmentStyleGuide,
+  VoiceProfile 
+} from './consistency-system';
+
+export interface PromptBuildOptions {
+  characterIds: string[];
+  contextId: string;
+  shotType: string;
+  cameraAngle: string;
+  cameraMovement: string;
+  lighting: string;
+  mood: string;
+  action?: string;
+  background?: string;
+  timeOfDay?: string;
+  includeEnvironment?: boolean;
+  includeNegativePrompts?: boolean;
+}
+
+export interface BuiltPrompts {
+  imagePrompt: string;
+  videoPrompt: string;
+  negativePrompt: string;
+  consistencyNotes: string;
+  characterConsistencyStrings: Record<string, string>;
+  environmentConsistencyString: string;
+  voiceGuidelines: Record<string, string>;
+  validationWarnings: string[];
+}
+
+export class ConsistentPromptBuilder {
+  
+  /**
+   * Build complete prompts with full consistency
+   */
+  buildPrompts(options: PromptBuildOptions): BuiltPrompts {
+    const { characterIds, contextId } = options;
+    
+    // Get consistency data
+    const characterSheets = characterIds.map(id => 
+      consistencyManager.getCharacterReference(id)
+    ).filter(Boolean) as CharacterReferenceSheet[];
+    
+    const environmentGuide = consistencyManager.getEnvironmentGuide(contextId);
+    
+    // Build consistency strings
+    const characterConsistencyStrings: Record<string, string> = {};
+    const voiceGuidelines: Record<string, string> = {};
+    
+    characterSheets.forEach(sheet => {
+      characterConsistencyStrings[sheet.characterId] = 
+        this.buildCharacterConsistencyString(sheet);
+      
+      const voiceProfile = consistencyManager.getVoiceProfile(sheet.characterId);
+      if (voiceProfile) {
+        voiceGuidelines[sheet.characterId] = 
+          this.buildVoiceGuidelineString(voiceProfile);
+      }
+    });
+    
+    const environmentConsistencyString = environmentGuide 
+      ? this.buildEnvironmentConsistencyString(environmentGuide)
+      : '';
+    
+    // Build main prompts
+    const imagePrompt = this.buildImagePrompt(options, characterSheets, environmentGuide);
+    const videoPrompt = this.buildVideoPrompt(options, characterSheets, environmentGuide);
+    const negativePrompt = this.buildNegativePrompt(options, characterSheets, environmentGuide);
+    
+    // Validate
+    const validationWarnings = this.validatePrompts(
+      imagePrompt, 
+      characterIds, 
+      contextId
+    );
+    
+    // Build consistency notes
+    const consistencyNotes = this.buildConsistencyNotes(
+      characterSheets,
+      environmentGuide
+    );
+    
+    return {
+      imagePrompt,
+      videoPrompt,
+      negativePrompt,
+      consistencyNotes,
+      characterConsistencyStrings,
+      environmentConsistencyString,
+      voiceGuidelines,
+      validationWarnings
+    };
+  }
+  
+  /**
+   * Build image generation prompt with consistency
+   */
+  private buildImagePrompt(
+    options: PromptBuildOptions,
+    characterSheets: CharacterReferenceSheet[],
+    environmentGuide?: EnvironmentStyleGuide
+  ): string {
+    const parts: string[] = [];
+    
+    // 1. Shot type and camera
+    parts.push(`${options.shotType} shot`);
+    parts.push(`${options.cameraAngle} camera angle`);
+    
+    // 2. Subject with character consistency
+    const characterDescriptions = characterSheets.map(sheet => {
+      const baseDesc = sheet.visual.baseDescription;
+      const features = this.formatKeyFeatures(sheet.visual.features);
+      const colors = sheet.visual.colorPalette.signature;
+      return `${baseDesc}, ${features}, ${colors}`;
+    });
+    
+    if (characterDescriptions.length === 1) {
+      parts.push(characterDescriptions[0]);
+    } else {
+      parts.push(characterDescriptions.join('; '));
+    }
+    
+    // 3. Action/Expression
+    if (options.action) {
+      parts.push(options.action);
+    }
+    
+    // 4. Wardrobe (era-appropriate)
+    const wardrobeDescs = characterSheets.map(sheet => {
+      return `${sheet.characterName} wearing ${sheet.wardrobe.defaultOutfit.description}`;
+    });
+    if (wardrobeDescs.length > 0) {
+      parts.push(wardrobeDescs.join(', '));
+    }
+    
+    // 5. Environment
+    if (options.includeEnvironment !== false && environmentGuide) {
+      parts.push(this.buildEnvironmentDescription(environmentGuide, options));
+    } else if (options.background) {
+      parts.push(options.background);
+    }
+    
+    // 6. Lighting
+    parts.push(`${options.lighting} lighting`);
+    if (options.timeOfDay) {
+      parts.push(`${options.timeOfDay} light`);
+    }
+    
+    // 7. Mood
+    parts.push(`${options.mood} mood`);
+    
+    // 8. Style consistency
+    if (characterSheets.length > 0) {
+      const style = characterSheets[0].style;
+      parts.push(style.artStyle);
+      parts.push(...style.consistencyKeywords);
+    }
+    
+    // 9. Quality modifiers
+    parts.push('highly detailed, 8k, cinematic composition');
+    
+    return parts.filter(Boolean).join(', ');
+  }
+  
+  /**
+   * Build video generation prompt with consistency
+   */
+  private buildVideoPrompt(
+    options: PromptBuildOptions,
+    characterSheets: CharacterReferenceSheet[],
+    environmentGuide?: EnvironmentStyleGuide
+  ): string {
+    const parts: string[] = [];
+    
+    // 1. Shot and camera movement
+    parts.push(`${options.shotType} shot`);
+    parts.push(`${options.cameraMovement} camera movement`);
+    parts.push(`${options.cameraAngle} angle`);
+    
+    // 2. Subject with consistency
+    const characterDescriptions = characterSheets.map(sheet => {
+      return `${sheet.characterName}: ${sheet.visual.baseDescription}`;
+    });
+    parts.push(characterDescriptions.join('; '));
+    
+    // 3. Action (more detailed for video)
+    if (options.action) {
+      parts.push(`${options.action}, natural movement`);
+    }
+    
+    // 4. Environment context
+    if (environmentGuide && options.includeEnvironment !== false) {
+      parts.push(`Setting: ${environmentGuide.location}`);
+      parts.push(`Architecture: ${environmentGuide.architecture.buildingStyles[0]?.type || 'period-appropriate'}`);
+    }
+    
+    // 5. Lighting and atmosphere
+    parts.push(`${options.lighting} lighting`);
+    parts.push(`${options.mood} atmosphere`);
+    
+    // 6. Technical specs
+    parts.push('smooth motion, 24fps cinematic, high quality');
+    
+    return parts.filter(Boolean).join(', ');
+  }
+  
+  /**
+   * Build negative prompt to avoid inconsistencies
+   */
+  private buildNegativePrompt(
+    options: PromptBuildOptions,
+    characterSheets: CharacterReferenceSheet[],
+    environmentGuide?: EnvironmentStyleGuide
+  ): string {
+    const negatives: string[] = [];
+    
+    // Character inconsistencies
+    negatives.push('inconsistent character design');
+    negatives.push('different character in each frame');
+    negatives.push('changing features');
+    negatives.push('wrong eye color');
+    negatives.push('wrong hair color');
+    negatives.push('anatomical errors');
+    
+    // Environment anachronisms
+    if (environmentGuide) {
+      negatives.push(...environmentGuide.props.forbidden);
+      negatives.push('modern buildings', 'modern clothing', 'anachronistic elements');
+    }
+    
+    // Quality issues
+    negatives.push('blurry', 'low quality', 'deformed', 'mutated');
+    negatives.push('extra limbs', 'missing limbs', 'bad anatomy');
+    negatives.push('watermark', 'signature', 'text', 'logo');
+    
+    // Character-specific negatives
+    characterSheets.forEach(sheet => {
+      negatives.push(...sheet.style.negativePrompts);
+    });
+    
+    return negatives.join(', ');
+  }
+  
+  /**
+   * Build character consistency string for reuse
+   */
+  private buildCharacterConsistencyString(sheet: CharacterReferenceSheet): string {
+    const parts = [
+      `CHARACTER: ${sheet.characterName}`,
+      `BASE: ${sheet.visual.baseDescription}`,
+      `FEATURES: ${this.formatKeyFeatures(sheet.visual.features)}`,
+      `COLORS: ${this.formatColorPalette(sheet.visual.colorPalette)}`,
+      `WARDROBE: ${sheet.wardrobe.defaultOutfit.description}`,
+      `STYLE: ${sheet.style.artStyle}`,
+      `KEY IDENTIFIERS: ${sheet.style.consistencyKeywords.join(', ')}`
+    ];
+    return parts.join('\n');
+  }
+  
+  /**
+   * Build environment consistency string
+   */
+  private buildEnvironmentConsistencyString(guide: EnvironmentStyleGuide): string {
+    const parts = [
+      `ERA: ${guide.era}`,
+      `LOCATION: ${guide.location}`,
+      `ARCHITECTURE: ${guide.architecture.buildingStyles.map(b => b.type).join(', ')}`,
+      `MATERIALS: ${guide.architecture.materials.join(', ')}`,
+      `CLOTHING MATERIALS: ${guide.clothing.materials.join(', ')}`,
+      `CLOTHING COLORS: ${guide.clothing.colors.join(', ')}`,
+      `FORBIDDEN: ${guide.props.forbidden.join(', ')}`
+    ];
+    return parts.join('\n');
+  }
+  
+  /**
+   * Build voice guideline string
+   */
+  private buildVoiceGuidelineString(profile: VoiceProfile): string {
+    return `
+${profile.characterName} Voice:
+- Pitch: ${profile.speech.pitch}, Speed: ${profile.speech.speed}
+- Volume: ${profile.speech.volume}, Clarity: ${profile.speech.clarity}
+- Vocabulary: ${profile.language.vocabularyLevel}, Formality: ${profile.language.formality}
+- Catchphrases: ${profile.language.catchphrases.join(', ') || 'None'}
+- Examples: "${profile.examples.greeting}" | "${profile.examples.question}"
+    `.trim();
+  }
+  
+  /**
+   * Build environment description
+   */
+  private buildEnvironmentDescription(
+    guide: EnvironmentStyleGuide,
+    options: PromptBuildOptions
+  ): string {
+    const parts = [
+      `${guide.era} setting`,
+      `${guide.location}`,
+      guide.architecture.buildingStyles[0]?.description || '',
+      options.timeOfDay ? `${guide.environment.timeOfDayLighting[options.timeOfDay] || ''}` : ''
+    ];
+    return parts.filter(Boolean).join(', ');
+  }
+  
+  /**
+   * Format key features for prompt
+   */
+  private formatKeyFeatures(features: CharacterReferenceSheet['visual']['features']): string {
+    const parts = [];
+    
+    if (features.face.eyes.color) {
+      parts.push(`${features.face.eyes.color} eyes`);
+    }
+    if (features.face.eyes.shape) {
+      parts.push(`${features.face.eyes.shape} eye shape`);
+    }
+    if (features.hair.color && features.hair.style) {
+      parts.push(`${features.hair.color} ${features.hair.style} hair`);
+    }
+    if (features.body.build) {
+      parts.push(`${features.body.build} build`);
+    }
+    if (features.nonHuman && features.nonHuman.length > 0) {
+      features.nonHuman.forEach(f => {
+        parts.push(`${f.color} ${f.description}`);
+      });
+    }
+    
+    return parts.join(', ');
+  }
+  
+  /**
+   * Format color palette
+   */
+  private formatColorPalette(palette: CharacterReferenceSheet['visual']['colorPalette']): string {
+    const colors = [
+      ...palette.primary,
+      palette.skin,
+      palette.hair
+    ].filter(Boolean);
+    return colors.join(', ');
+  }
+  
+  /**
+   * Validate prompts for consistency issues
+   */
+  private validatePrompts(
+    prompt: string,
+    characterIds: string[],
+    contextId: string
+  ): string[] {
+    const warnings: string[] = [];
+    
+    const result = consistencyManager.validatePrompt(
+      prompt,
+      characterIds,
+      contextId
+    );
+    
+    warnings.push(...result.warnings);
+    warnings.push(...result.suggestions);
+    
+    return warnings;
+  }
+  
+  /**
+   * Build comprehensive consistency notes
+   */
+  private buildConsistencyNotes(
+    characterSheets: CharacterReferenceSheet[],
+    environmentGuide?: EnvironmentStyleGuide
+  ): string {
+    const parts: string[] = [];
+    
+    parts.push('=== CHARACTER CONSISTENCY ===');
+    characterSheets.forEach(sheet => {
+      parts.push(`\n${sheet.characterName}:`);
+      parts.push(`  Base: ${sheet.visual.baseDescription}`);
+      parts.push(`  Signature Colors: ${sheet.visual.colorPalette.signature}`);
+      parts.push(`  Key Features: ${this.formatKeyFeatures(sheet.visual.features)}`);
+      parts.push(`  Wardrobe: ${sheet.wardrobe.defaultOutfit.description}`);
+    });
+    
+    if (environmentGuide) {
+      parts.push('\n=== ENVIRONMENT CONSISTENCY ===');
+      parts.push(`Era: ${environmentGuide.era}`);
+      parts.push(`Location: ${environmentGuide.location}`);
+      parts.push(`Architecture: ${environmentGuide.architecture.buildingStyles.map(b => b.type).join(', ')}`);
+      parts.push(`Forbidden Elements: ${environmentGuide.props.forbidden.slice(0, 5).join(', ')}...`);
+    }
+    
+    return parts.join('\n');
+  }
+  
+  /**
+   * Create character reference from description
+   */
+  createCharacterReference(
+    characterId: string,
+    characterName: string,
+    visualDescription: string,
+    era: string,
+    style: string
+  ): CharacterReferenceSheet {
+    return consistencyManager.createCharacterReference(
+      characterId,
+      characterName,
+      visualDescription,
+      era,
+      style
+    );
+  }
+  
+  /**
+   * Create voice profile
+   */
+  createVoiceProfile(
+    characterId: string,
+    characterName: string,
+    personality: string,
+    age: string,
+    role: string
+  ): VoiceProfile {
+    return consistencyManager.createVoiceProfile(
+      characterId,
+      characterName,
+      personality,
+      age,
+      role
+    );
+  }
+  
+  /**
+   * Create environment style guide
+   */
+  createEnvironmentStyleGuide(
+    contextId: string,
+    era: string,
+    period: string,
+    location: string,
+    visualStyle: string
+  ): EnvironmentStyleGuide {
+    return consistencyManager.createEnvironmentStyleGuide(
+      contextId,
+      era,
+      period,
+      location,
+      visualStyle
+    );
+  }
+}
+
+// Export singleton
+export const promptBuilder = new ConsistentPromptBuilder();
+
+export default promptBuilder;
+```
+
+### skills/cinematic-script-writer/schema.json
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "llmProvider": {
+      "type": "string",
+      "enum": ["openai", "anthropic", "local"],
+      "default": "anthropic",
+      "description": "LLM provider for generating scripts"
+    },
+    "apiKey": {
+      "type": "string",
+      "description": "API key for LLM provider"
+    },
+    "model": {
+      "type": "string",
+      "description": "Model name (e.g., claude-3-opus, gpt-4)",
+      "default": "claude-3-opus"
+    },
+    "defaultVideoDuration": {
+      "type": "number",
+      "description": "Default video duration in seconds",
+      "default": 60
+    },
+    "cameraStyle": {
+      "type": "string",
+      "enum": ["cinematic", "documentary", "anime", "comic-book", "minimalist"],
+      "default": "cinematic",
+      "description": "Default visual style for camera work"
+    }
+  },
+  "required": []
+}
+```
+
+### skills/cinematic-script-writer/skill.json
+
+```json
+{
+  "$schema": "https://clawhub.ai/schemas/skill.json",
+  "name": "cinematic-script-writer",
+  "version": "1.3.0",
+  "description": "Create professional cinematic scripts with full consistency and storage integration. Save all content to Google Drive with organized folders. Includes character/voice/environment consistency, comprehensive cinematography, and YouTube metadata.",
+  "author": "Praveen Kumar",
+  "license": "MIT",
+  "entry": "index.ts",
+  "config": {
+    "schema": "schema.json",
+    "required": false
+  },
+  "permissions": [
+    "memory:read",
+    "memory:write",
+    "http:request"
+  ],
+  "tools": [
+    {
+      "name": "createContext",
+      "description": "Create a new story context with characters, era, period, and video type"
+    },
+    {
+      "name": "listContexts",
+      "description": "List all saved story contexts"
+    },
+    {
+      "name": "getContext",
+      "description": "Get details of a specific context"
+    },
+    {
+      "name": "deleteContext",
+      "description": "Delete a story context"
+    },
+    {
+      "name": "generateStoryIdeas",
+      "description": "Generate story ideas based on selected context"
+    },
+    {
+      "name": "createCinematicScript",
+      "description": "Create full cinematic script with cinematography, camera angles, prompts for images and videos"
+    },
+    {
+      "name": "generateYouTubeMetadata",
+      "description": "Generate YouTube title, description, and SEO tags for the script"
+    },
+    {
+      "name": "exportScript",
+      "description": "Export script as JSON, text, or markdown"
+    },
+    {
+      "name": "askStorageLocation",
+      "description": "Ask user where to store generated files (Google Drive or Local)"
+    },
+    {
+      "name": "connectGoogleDrive",
+      "description": "Connect to Google Drive for storing files"
+    },
+    {
+      "name": "connectLocalStorage",
+      "description": "Configure local storage (downloads)"
+    },
+    {
+      "name": "disconnectStorage",
+      "description": "Disconnect from storage"
+    },
+    {
+      "name": "getStorageStatus",
+      "description": "Check storage connection status"
+    },
+    {
+      "name": "saveToStorage",
+      "description": "Save all content to configured storage"
+    },
+    {
+      "name": "saveScriptToStorage",
+      "description": "Save complete script with all assets to storage"
+    },
+    {
+      "name": "saveAllToGoogleDrive",
+      "description": "Quick save to Google Drive with one call"
+    },
+    {
+      "name": "createCharacterReference",
+      "description": "Create detailed character reference sheet for visual consistency"
+    },
+    {
+      "name": "getCharacterReference",
+      "description": "Get character reference sheet"
+    },
+    {
+      "name": "updateCharacterReference",
+      "description": "Update character reference with new details"
+    },
+    {
+      "name": "generateCharacterConsistencyPrompt",
+      "description": "Generate consistency prompt string for image generation"
+    },
+    {
+      "name": "createVoiceProfile",
+      "description": "Create voice profile for character voice consistency"
+    },
+    {
+      "name": "getVoiceProfile",
+      "description": "Get voice profile for a character"
+    },
+    {
+      "name": "generateVoiceGuidelines",
+      "description": "Generate voice guidelines for dialogue writing"
+    },
+    {
+      "name": "createEnvironmentStyleGuide",
+      "description": "Create environment style guide for era-appropriate consistency"
+    },
+    {
+      "name": "getEnvironmentGuide",
+      "description": "Get environment style guide"
+    },
+    {
+      "name": "generateEnvironmentConsistencyPrompt",
+      "description": "Generate environment consistency prompt"
+    },
+    {
+      "name": "buildConsistentPrompts",
+      "description": "Build image/video prompts with full character and environment consistency"
+    },
+    {
+      "name": "validatePrompt",
+      "description": "Validate prompt for anachronisms and consistency issues"
+    },
+    {
+      "name": "setupContextWithConsistency",
+      "description": "Setup complete context with all consistency guides"
+    },
+    {
+      "name": "getAllCameraAngles",
+      "description": "Get all 20+ camera angles with emotional impact and usage guidelines"
+    },
+    {
+      "name": "getCameraAngle",
+      "description": "Get specific camera angle details"
+    },
+    {
+      "name": "getAnglesByEmotion",
+      "description": "Get camera angles by emotional impact"
+    },
+    {
+      "name": "getAllCameraMovements",
+      "description": "Get all camera movements with descriptions"
+    },
+    {
+      "name": "getCameraMovement",
+      "description": "Get specific camera movement details"
+    },
+    {
+      "name": "getAllShotTypes",
+      "description": "Get all 25+ shot types with framing and emotional impact"
+    },
+    {
+      "name": "getShotType",
+      "description": "Get specific shot type details"
+    },
+    {
+      "name": "getRecommendedCameraSetup",
+      "description": "Get recommended camera setup for scene type and mood"
+    },
+    {
+      "name": "suggestCameraTechnique",
+      "description": "Suggest camera techniques for specific purpose"
+    },
+    {
+      "name": "getAllLightingTechniques",
+      "description": "Get all 30+ lighting techniques"
+    },
+    {
+      "name": "getLightingTechnique",
+      "description": "Get specific lighting technique details"
+    },
+    {
+      "name": "suggestLighting",
+      "description": "Suggest lighting for scene type and mood"
+    },
+    {
+      "name": "getAllCompositionRules",
+      "description": "Get all 20+ composition rules"
+    },
+    {
+      "name": "getCompositionRule",
+      "description": "Get specific composition rule"
+    },
+    {
+      "name": "getAllColorGradingStyles",
+      "description": "Get all 20+ color grading styles"
+    },
+    {
+      "name": "getColorGradingStyle",
+      "description": "Get specific color grading style"
+    },
+    {
+      "name": "suggestColorGrading",
+      "description": "Suggest color grading for genre"
+    },
+    {
+      "name": "getAllVisualAesthetics",
+      "description": "Get all 25+ visual aesthetics"
+    },
+    {
+      "name": "getVisualAesthetic",
+      "description": "Get specific visual aesthetic"
+    },
+    {
+      "name": "getAestheticsByType",
+      "description": "Get aesthetics by type (animation, live-action, artistic, genre)"
+    },
+    {
+      "name": "getAllGenreCinematography",
+      "description": "Get cinematography conventions for all genres"
+    },
+    {
+      "name": "getGenreCinematography",
+      "description": "Get cinematography for specific genre"
+    },
+    {
+      "name": "getIndianCinematography",
+      "description": "Get Indian cinematography styles"
+    },
+    {
+      "name": "getSceneCinematographyPackage",
+      "description": "Get complete cinematography package for a scene"
+    },
+    {
+      "name": "generateCinematicPrompt",
+      "description": "Generate enhanced image prompt with cinematography details"
+    },
+    {
+      "name": "searchCinematography",
+      "description": "Search all cinematography techniques"
+    },
+    {
+      "name": "suggestVisualStyle",
+      "description": "Suggest visual style based on content type and audience"
+    }
+  ],
+  "tags": [
+    "creative",
+    "video",
+    "script",
+    "cinematography",
+    "youtube",
+    "camera",
+    "lighting",
+    "consistency",
+    "character-design",
+    "voice",
+    "era-accurate",
+    "storage",
+    "google-drive"
+  ],
+  "dependencies": {}
+}
+```
+
+### skills/cinematic-script-writer/storage-adapter.ts
+
+```typescript
+/**
+ * Storage Adapter System
+ * Supports Google Drive, Local Filesystem, and other storage backends
+ */
+
+export interface StorageConfig {
+  provider: 'google-drive' | 'local' | 'dropbox' | 'onedrive' | 'custom';
+  credentials?: {
+    accessToken?: string;
+    refreshToken?: string;
+    clientId?: string;
+    clientSecret?: string;
+    apiKey?: string;
+  };
+  basePath?: string;
+  folderId?: string;  // For Google Drive parent folder
+  options?: Record<string, any>;
+}
+
+export interface StorageFile {
+  name: string;
+  content: string;
+  mimeType: string;
+  path?: string;
+  metadata?: Record<string, any>;
+}
+
+export interface StorageFolder {
+  id: string;
+  name: string;
+  path: string;
+  webViewLink?: string;
+  created?: boolean;
+}
+
+export interface StorageAdapter {
+  connect(config: StorageConfig): Promise<boolean>;
+  disconnect(): Promise<void>;
+  createFolder(name: string, parentPath?: string): Promise<StorageFolder>;
+  createFile(folderId: string, file: StorageFile): Promise<{ id: string; webViewLink?: string }>;
+  listFiles(folderId: string): Promise<StorageFile[]>;
+  deleteFile(fileId: string): Promise<boolean>;
+  getFile(fileId: string): Promise<StorageFile | null>;
+  isConnected(): boolean;
+}
+
+// ============================================================================
+// Google Drive Storage Adapter
+// ============================================================================
+
+export class GoogleDriveAdapter implements StorageAdapter {
+  private config: StorageConfig | null = null;
+  private connected = false;
+  private accessToken: string | null = null;
+  private baseUrl = 'https://www.googleapis.com/drive/v3';
+  private uploadUrl = 'https://www.googleapis.com/upload/drive/v3';
+
+  async connect(config: StorageConfig): Promise<boolean> {
+    if (config.provider !== 'google-drive') {
+      throw new Error('Invalid provider for GoogleDriveAdapter');
+    }
+
+    this.config = config;
+    
+    // Check if we have an access token
+    if (config.credentials?.accessToken) {
+      this.accessToken = config.credentials.accessToken;
+      
+      // Test connection
+      try {
+        const response = await fetch(`${this.baseUrl}/about?fields=user`, {
+          headers: {
+            'Authorization': `Bearer ${this.accessToken}`
+          }
+        });
+        
+        if (response.ok) {
+          this.connected = true;
+          return true;
+        }
+      } catch (error) {
+        console.error('Failed to connect to Google Drive:', error);
+      }
+    }
+    
+    return false;
+  }
+
+  async disconnect(): Promise<void> {
+    this.connected = false;
+    this.accessToken = null;
+    this.config = null;
+  }
+
+  isConnected(): boolean {
+    return this.connected;
+  }
+
+  async createFolder(name: string, parentId?: string): Promise<StorageFolder> {
+    if (!this.connected || !this.accessToken) {
+      throw new Error('Not connected to Google Drive');
+    }
+
+    const metadata = {
+      name: name,
+      mimeType: 'application/vnd.google-apps.folder',
+      parents: parentId ? [parentId] : undefined
+    };
+
+    const response = await fetch(`${this.baseUrl}/files`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${this.accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(metadata)
+    });
+
+    if (!response.ok) {
+      const error = await response.text();
+      throw new Error(`Failed to create folder: ${error}`);
+    }
+
+    const result = await response.json() as { id: string; webViewLink?: string };
+    
+    return {
+      id: result.id,
+      name: name,
+      path: `/${name}`,
+      webViewLink: result.webViewLink || `https://drive.google.com/drive/folders/${result.id}`,
+      created: true
+    };
+  }
+
+  async createFile(folderId: string, file: StorageFile): Promise<{ id: string; webViewLink?: string }> {
+    if (!this.connected || !this.accessToken) {
+      throw new Error('Not connected to Google Drive');
+    }
+
+    // Create multipart request
+    const boundary = '-------314159265358979323846';
+    const delimiter = "\r\n--" + boundary + "\r\n";
+    const close_delim = "\r\n--" + boundary + "--";
+
+    const metadata = {
+      name: file.name,
+      mimeType: file.mimeType,
+      parents: [folderId]
+    };
+
+    const multipartRequestBody =
+      delimiter +
+      'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+      JSON.stringify(metadata) +
+      delimiter +
+      `Content-Type: ${file.mimeType}\r\n\r\n` +
+      file.content +
+      close_delim;
+
+    const response = await fetch(`${this.uploadUrl}/files?uploadType=multipart`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${this.accessToken}`,
+        'Content-Type': `multipart/related; boundary="${boundary}"`
+      },
+      body: multipartRequestBody
+    });
+
+    if (!response.ok) {
+      const error = await response.text();
+      throw new Error(`Failed to create file: ${error}`);
+    }
+
+    const result = await response.json() as { id: string; webViewLink?: string };
+    
+    return {
+      id: result.id,
+      webViewLink: result.webViewLink || `https://drive.google.com/file/d/${result.id}/view`
+    };
+  }
+
+  async listFiles(folderId: string): Promise<StorageFile[]> {
+    if (!this.connected || !this.accessToken) {
+      throw new Error('Not connected to Google Drive');
+    }
+
+    const response = await fetch(
+      `${this.baseUrl}/files?q='${folderId}'+in+parents&fields=files(id,name,mimeType)`,
+      {
+        headers: {
+          'Authorization': `Bearer ${this.accessToken}`
+        }
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error('Failed to list files');
+    }
+
+    const result = await response.json() as { files?: StorageFile[] };
+    return result.files || [];
+  }
+
+  async deleteFile(fileId: string): Promise<boolean> {
+    if (!this.connected || !this.accessToken) {
+      throw new Error('Not connected to Google Drive');
+    }
+
+    const response = await fetch(`${this.baseUrl}/files/${fileId}`, {
+      method: 'DELETE',
+      headers: {
+        'Authorization': `Bearer ${this.accessToken}`
+      }
+    });
+
+    return response.ok;
+  }
+
+  async getFile(fileId: string): Promise<StorageFile | null> {
+    if (!this.connected || !this.accessToken) {
+      throw new Error('Not connected to Google Drive');
+    }
+
+    // Get file metadata
+    const metaResponse = await fetch(
+      `${this.baseUrl}/files/${fileId}?fields=name,mimeType`,
+      {
+        headers: {
+          'Authorization': `Bearer ${this.accessToken}`
+        }
+      }
+    );
+
+    if (!metaResponse.ok) {
+      return null;
+    }
+
+    const metadata = await metaResponse.json() as { name: string; mimeType: string };
+
+    // Download content
+    const contentResponse = await fetch(
+      `${this.baseUrl}/files/${fileId}/export?mimeType=text/plain`,
+      {
+        headers: {
+          'Authorization': `Bearer ${this.accessToken}`
+        }
+      }
+    );
+
+    const content = contentResponse.ok ? await contentResponse.text() : '';
+
+    return {
+      name: metadata.name,
+      content: content,
+      mimeType: metadata.mimeType
+    };
+  }
+
+  // Generate OAuth URL for user authorization
+  static getAuthUrl(clientId: string, redirectUri: string, state?: string): string {
+    const scope = encodeURIComponent('https://www.googleapis.com/auth/drive.file');
+    const url = `https://accounts.google.com/o/oauth2/v2/auth?` +
+      `client_id=${clientId}&` +
+      `redirect_uri=${encodeURIComponent(redirectUri)}&` +
+      `scope=${scope}&` +
+      `response_type=code&` +
+      `access_type=offline&` +
+      `prompt=consent` +
+      (state ? `&state=${encodeURIComponent(state)}` : '');
+    return url;
+  }
+
+  // Exchange auth code for tokens
+  static async exchangeCode(
+    code: string,
+    clientId: string,
+    clientSecret: string,
+    redirectUri: string
+  ): Promise<{ access_token: string; refresh_token?: string }> {
+    const response = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code'
+      })
+    });
+
+    if (!response.ok) {
+      const error = await response.text();
+      throw new Error(`Token exchange failed: ${error}`);
+    }
+
+    return await response.json() as { access_token: string; refresh_token?: string };
+  }
+}
+
+// ============================================================================
+// Local FileSystem Adapter
+// ============================================================================
+
+export class LocalStorageAdapter implements StorageAdapter {
+  private config: StorageConfig | null = null;
+  private connected = false;
+
+  async connect(config: StorageConfig): Promise<boolean> {
+    if (config.provider !== 'local') {
+      throw new Error('Invalid provider for LocalStorageAdapter');
+    }
+
+    this.config = config;
+    this.connected = true;
+    return true;
+  }
+
+  async disconnect(): Promise<void> {
+    this.connected = false;
+    this.config = null;
+  }
+
+  isConnected(): boolean {
+    return this.connected;
+  }
+
+  async createFolder(name: string, parentPath?: string): Promise<StorageFolder> {
+    // In browser environment, this would use File System Access API
+    // For now, return a mock folder
+    return {
+      id: `local-${Date.now()}`,
+      name: name,
+      path: parentPath ? `${parentPath}/${name}` : `/${name}`,
+      created: true
+    };
+  }
+
+  async createFile(folderId: string, file: StorageFile): Promise<{ id: string; webViewLink?: string }> {
+    // In browser, trigger download
+    // Note: This would need DOM APIs available in browser environment
+    // For Node.js/OpenClaw runtime, this is a placeholder
+    console.log(`[LocalStorage] Would download: ${file.name}`);
+
+    return {
+      id: `local-${Date.now()}`,
+      webViewLink: undefined
+    };
+  }
+
+  async listFiles(folderId: string): Promise<StorageFile[]> {
+    return [];
+  }
+
+  async deleteFile(fileId: string): Promise<boolean> {
+    return true;
+  }
+
+  async getFile(fileId: string): Promise<StorageFile | null> {
+    return null;
+  }
+}
+
+// ============================================================================
+// Storage Factory
+// ============================================================================
+
+export class StorageFactory {
+  static createAdapter(provider: string): StorageAdapter {
+    switch (provider) {
+      case 'google-drive':
+        return new GoogleDriveAdapter();
+      case 'local':
+        return new LocalStorageAdapter();
+      default:
+        throw new Error(`Unknown storage provider: ${provider}`);
+    }
+  }
+}
+
+export default {
+  GoogleDriveAdapter,
+  LocalStorageAdapter,
+  StorageFactory
+};
+```
+
+### skills/cinematic-script-writer/storage-manager.ts
+
+```typescript
+/**
+ * Storage Manager
+ * Manages saving all generated content to storage (Google Drive, Local, etc.)
+ */
+
+import {
+  StorageAdapter,
+  StorageFactory,
+  StorageConfig,
+  StorageFolder,
+  GoogleDriveAdapter
+} from './storage-adapter';
+
+export interface StoragePreferences {
+  provider: 'google-drive' | 'local' | 'ask-every-time';
+  defaultFolder?: string;
+  autoSave: boolean;
+  askBeforeSave: boolean;
+}
+
+export interface SaveOptions {
+  title: string;
+  contextId: string;
+  scriptId?: string;
+  includeScript?: boolean;
+  includePrompts?: boolean;
+  includeConsistency?: boolean;
+  includeMetadata?: boolean;
+  includeVoice?: boolean;
+}
+
+export interface SaveResult {
+  success: boolean;
+  folder: StorageFolder;
+  files: SavedFile[];
+  errors: string[];
+  shareLink?: string;
+}
+
+export interface SavedFile {
+  name: string;
+  id: string;
+  webViewLink?: string;
+  type: 'script' | 'prompts' | 'consistency' | 'metadata' | 'voice' | 'master';
+}
+
+export interface StorageStatus {
+  connected: boolean;
+  provider?: string;
+  userInfo?: {
+    email?: string;
+    name?: string;
+  };
+  rootFolder?: string;
+}
+
+export class StorageManager {
+  private adapter: StorageAdapter | null = null;
+  private config: StorageConfig | null = null;
+  private preferences: StoragePreferences = {
+    provider: 'ask-every-time',
+    autoSave: false,
+    askBeforeSave: true
+  };
+
+  /**
+   * Check if storage is configured and connected
+   */
+  async getStatus(): Promise<StorageStatus> {
+    if (!this.adapter || !this.config) {
+      return { connected: false };
+    }
+
+    return {
+      connected: this.adapter.isConnected(),
+      provider: this.config.provider
+    };
+  }
+
+  /**
+   * Ask user where to store files
+   */
+  async askStorageLocation(): Promise<any> {
+    // In a real implementation, this would show UI to user
+    // For OpenClaw skill, this returns the question structure
+    return {
+      question: "Where would you like to store your generated files?",
+      options: [
+        {
+          id: 'google-drive',
+          label: '📁 Google Drive',
+          description: 'Save to your Google Drive account'
+        },
+        {
+          id: 'local',
+          label: '💻 Local Download',
+          description: 'Download files to your computer'
+        },
+        {
+          id: 'ask-later',
+          label: '❓ Ask me later',
+          description: 'Decide when saving each time'
+        }
+      ]
+    };
+  }
+
+  /**
+   * Connect to Google Drive with OAuth
+   */
+  async connectGoogleDrive(authCode?: string): Promise<{
+    success: boolean;
+    authUrl?: string;
+    needsAuth: boolean;
+    message: string;
+  }> {
+    // If no auth code, provide the auth URL
+    if (!authCode) {
+      const clientId = process.env.GOOGLE_CLIENT_ID || 'YOUR_CLIENT_ID';
+      const redirectUri = 'urn:ietf:wg:oauth:2.0:oob'; // Out-of-band for CLI
+      
+      const authUrl = GoogleDriveAdapter.getAuthUrl(clientId, redirectUri, 'cinematic-writer');
+      
+      return {
+        success: false,
+        authUrl,
+        needsAuth: true,
+        message: `Please authorize access to your Google Drive:\n${authUrl}\n\nAfter authorization, paste the code here.`
+      };
+    }
+
+    // Exchange code for tokens
+    try {
+      const clientId = process.env.GOOGLE_CLIENT_ID || 'YOUR_CLIENT_ID';
+      const clientSecret = process.env.GOOGLE_CLIENT_SECRET || 'YOUR_CLIENT_SECRET';
+      const redirectUri = 'urn:ietf:wg:oauth:2.0:oob';
+
+      const tokens = await GoogleDriveAdapter.exchangeCode(
+        authCode,
+        clientId,
+        clientSecret,
+        redirectUri
+      );
+
+      // Connect with tokens
+      this.config = {
+        provider: 'google-drive',
+        credentials: {
+          accessToken: tokens.access_token,
+          refreshToken: tokens.refresh_token
+        }
+      };
+
+      this.adapter = StorageFactory.createAdapter('google-drive');
+      const connected = await this.adapter.connect(this.config);
+
+      if (connected) {
+        this.preferences.provider = 'google-drive';
+        return {
+          success: true,
+          needsAuth: false,
+          message: '✅ Successfully connected to Google Drive!'
+        };
+      }
+    } catch (error) {
+      return {
+        success: false,
+        needsAuth: true,
+        message: `Failed to connect: ${error}`
+      };
+    }
+
+    return {
+      success: false,
+      needsAuth: true,
+      message: 'Unknown error connecting to Google Drive'
+    };
+  }
+
+  /**
+   * Connect to local storage (downloads)
+   */
+  async connectLocal(): Promise<{ success: boolean; message: string }> {
+    this.config = {
+      provider: 'local',
+      basePath: './downloads'
+    };
+
+    this.adapter = StorageFactory.createAdapter('local');
+    const connected = await this.adapter.connect(this.config);
+
+    if (connected) {
+      this.preferences.provider = 'local';
+      return {
+        success: true,
+        message: '✅ Local storage configured. Files will be downloaded.'
+      };
+    }
+
+    return {
+      success: false,
+      message: 'Failed to configure local storage'
+    };
+  }
+
+  /**
+   * Disconnect from storage
+   */
+  async disconnect(): Promise<void> {
+    if (this.adapter) {
+      await this.adapter.disconnect();
+      this.adapter = null;
+      this.config = null;
+    }
+  }
+
+  /**
+   * Save all generated content
+   */
+  async saveAll(
+    options: SaveOptions,
+    content: {
+      script?: any;
+      prompts?: any;
+      consistency?: any;
+      metadata?: any;
+      voice?: any;
+      storyIdea?: any;
+      context?: any;
+    }
+  ): Promise<SaveResult> {
+    if (!this.adapter || !this.adapter.isConnected()) {
+      // Try to connect based on preferences
+      if (this.preferences.provider === 'google-drive') {
+        const result = await this.connectGoogleDrive();
+        if (!result.success) {
+          return {
+            success: false,
+            folder: { id: '', name: '', path: '' },
+            files: [],
+            errors: ['Not connected to storage. Please connect first.']
+          };
+        }
+      }
+    }
+
+    if (!this.adapter) {
+      return {
+        success: false,
+        folder: { id: '', name: '', path: '' },
+        files: [],
+        errors: ['No storage adapter configured']
+      };
+    }
+
+    const result: SaveResult = {
+      success: false,
+      folder: { id: '', name: '', path: '' },
+      files: [],
+      errors: []
+    };
+
+    try {
+      // 1. Create folder with title
+      const folderName = this.sanitizeFolderName(options.title);
+      const folder = await this.adapter.createFolder(folderName);
+      result.folder = folder;
+
+      // 2. Save master index file
+      const indexFile = this.createIndexFile(options, content);
+      const savedIndex = await this.adapter.createFile(folder.id, {
+        name: '00_INDEX.md',
+        content: indexFile,
+        mimeType: 'text/markdown'
+      });
+      result.files.push({
+        name: '00_INDEX.md',
+        id: savedIndex.id,
+        webViewLink: savedIndex.webViewLink,
+        type: 'master'
+      });
+
+      // 3. Save script
+      if (options.includeScript !== false && content.script) {
+        const scriptContent = JSON.stringify(content.script, null, 2);
+        const savedScript = await this.adapter.createFile(folder.id, {
+          name: '01_SCRIPT.json',
+          content: scriptContent,
+          mimeType: 'application/json'
+        });
+        result.files.push({
+          name: '01_SCRIPT.json',
+          id: savedScript.id,
+          webViewLink: savedScript.webViewLink,
+          type: 'script'
+        });
+
+        // Also save human-readable version
+        const scriptMd = this.formatScriptAsMarkdown(content.script);
+        const savedScriptMd = await this.adapter.createFile(folder.id, {
+          name: '01_SCRIPT_README.md',
+          content: scriptMd,
+          mimeType: 'text/markdown'
+        });
+        result.files.push({
+          name: '01_SCRIPT_README.md',
+          id: savedScriptMd.id,
+          webViewLink: savedScriptMd.webViewLink,
+          type: 'script'
+        });
+      }
+
+      // 4. Save prompts
+      if (options.includePrompts !== false && content.prompts) {
+        const promptsContent = JSON.stringify(content.prompts, null, 2);
+        const savedPrompts = await this.adapter.createFile(folder.id, {
+          name: '02_PROMPTS.json',
+          content: promptsContent,
+          mimeType: 'application/json'
+        });
+        result.files.push({
+          name: '02_PROMPTS.json',
+          id: savedPrompts.id,
+          webViewLink: savedPrompts.webViewLink,
+          type: 'prompts'
+        });
+
+        // Save image prompts separately for easy copy
+        const imagePromptsMd = this.formatImagePrompts(content.prompts);
+        const savedImagePrompts = await this.adapter.createFile(folder.id, {
+          name: '02_IMAGE_PROMPTS.md',
+          content: imagePromptsMd,
+          mimeType: 'text/markdown'
+        });
+        result.files.push({
+          name: '02_IMAGE_PROMPTS.md',
+          id: savedImagePrompts.id,
+          webViewLink: savedImagePrompts.webViewLink,
+          type: 'prompts'
+        });
+      }
+
+      // 5. Save consistency guides
+      if (options.includeConsistency !== false && content.consistency) {
+        const consistencyContent = JSON.stringify(content.consistency, null, 2);
+        const savedConsistency = await this.adapter.createFile(folder.id, {
+          name: '03_CONSISTENCY.json',
+          content: consistencyContent,
+          mimeType: 'application/json'
+        });
+        result.files.push({
+          name: '03_CONSISTENCY.json',
+          id: savedConsistency.id,
+          webViewLink: savedConsistency.webViewLink,
+          type: 'consistency'
+        });
+
+        // Save character reference sheets
+        if (content.consistency.characters) {
+          const charRefsMd = this.formatCharacterReferences(content.consistency.characters);
+          const savedCharRefs = await this.adapter.createFile(folder.id, {
+            name: '03_CHARACTER_REFERENCES.md',
+            content: charRefsMd,
+            mimeType: 'text/markdown'
+          });
+          result.files.push({
+            name: '03_CHARACTER_REFERENCES.md',
+            id: savedCharRefs.id,
+            webViewLink: savedCharRefs.webViewLink,
+            type: 'consistency'
+          });
+        }
+
+        // Save environment guide
+        if (content.consistency.environment) {
+          const envGuideMd = this.formatEnvironmentGuide(content.consistency.environment);
+          const savedEnvGuide = await this.adapter.createFile(folder.id, {
+            name: '03_ENVIRONMENT_GUIDE.md',
+            content: envGuideMd,
+            mimeType: 'text/markdown'
+          });
+          result.files.push({
+            name: '03_ENVIRONMENT_GUIDE.md',
+            id: savedEnvGuide.id,
+            webViewLink: savedEnvGuide.webViewLink,
+            type: 'consistency'
+          });
+        }
+      }
+
+      // 6. Save voice profiles
+      if (options.includeVoice !== false && content.voice) {
+        const voiceContent = JSON.stringify(content.voice, null, 2);
+        const savedVoice = await this.adapter.createFile(folder.id, {
+          name: '04_VOICE_PROFILES.json',
+          content: voiceContent,
+          mimeType: 'application/json'
+        });
+        result.files.push({
+          name: '04_VOICE_PROFILES.json',
+          id: savedVoice.id,
+          webViewLink: savedVoice.webViewLink,
+          type: 'voice'
+        });
+
+        const voiceMd = this.formatVoiceProfiles(content.voice);
+        const savedVoiceMd = await this.adapter.createFile(folder.id, {
+          name: '04_VOICE_GUIDELINES.md',
+          content: voiceMd,
+          mimeType: 'text/markdown'
+        });
+        result.files.push({
+          name: '04_VOICE_GUIDELINES.md',
+          id: savedVoiceMd.id,
+          webViewLink: savedVoiceMd.webViewLink,
+          type: 'voice'
+        });
+      }
+
+      // 7. Save metadata
+      if (options.includeMetadata !== false && content.metadata) {
+        const metadataContent = JSON.stringify(content.metadata, null, 2);
+        const savedMetadata = await this.adapter.createFile(folder.id, {
+          name: '05_YOUTUBE_METADATA.json',
+          content: metadataContent,
+          mimeType: 'application/json'
+        });
+        result.files.push({
+          name: '05_YOUTUBE_METADATA.json',
+          id: savedMetadata.id,
+          webViewLink: savedMetadata.webViewLink,
+          type: 'metadata'
+        });
+
+        const metadataMd = this.formatMetadata(content.metadata);
+        const savedMetadataMd = await this.adapter.createFile(folder.id, {
+          name: '05_YOUTUBE_METADATA.md',
+          content: metadataMd,
+          mimeType: 'text/markdown'
+        });
+        result.files.push({
+          name: '05_YOUTUBE_METADATA.md',
+          id: savedMetadataMd.id,
+          webViewLink: savedMetadataMd.webViewLink,
+          type: 'metadata'
+        });
+      }
+
+      // 8. Save context info
+      if (content.context) {
+        const contextMd = this.formatContextInfo(content.context, content.storyIdea);
+        const savedContext = await this.adapter.createFile(folder.id, {
+          name: '99_CONTEXT_INFO.md',
+          content: contextMd,
+          mimeType: 'text/markdown'
+        });
+        result.files.push({
+          name: '99_CONTEXT_INFO.md',
+          id: savedContext.id,
+          webViewLink: savedContext.webViewLink,
+          type: 'master'
+        });
+      }
+
+      result.success = true;
+      result.shareLink = folder.webViewLink;
+
+    } catch (error) {
+      result.errors.push(`Save failed: ${error}`);
+    }
+
+    return result;
+  }
+
+  /**
+   * Sanitize folder name
+   */
+  private sanitizeFolderName(title: string): string {
+    // Remove special characters, limit length
+    return title
+      .replace(/[<>:"/\\|?*]/g, '_')
+      .substring(0, 100)
+      .trim() || 'Untitled_Project';
+  }
+
+  /**
+   * Create master index file
+   */
+  private createIndexFile(options: SaveOptions, content: any): string {
+    const lines = [
+      `# ${options.title}`,
+      '',
+      'Generated by Cinematic Script Writer',
+      `Date: ${new Date().toLocaleString()}`,
+      '',
+      '## 📁 Contents',
+      '',
+      '| File | Description |',
+      '|------|-------------|',
+      '| 00_INDEX.md | This file - overview of all content |',
+    ];
+
+    if (options.includeScript !== false) {
+      lines.push('| 01_SCRIPT.json | Full script data (JSON) |');
+      lines.push('| 01_SCRIPT_README.md | Human-readable script |');
+    }
+
+    if (options.includePrompts !== false) {
+      lines.push('| 02_PROMPTS.json | All prompts data (JSON) |');
+      lines.push('| 02_IMAGE_PROMPTS.md | Copy-paste image prompts |');
+    }
+
+    if (options.includeConsistency !== false) {
+      lines.push('| 03_CONSISTENCY.json | Consistency data (JSON) |');
+      lines.push('| 03_CHARACTER_REFERENCES.md | Character design references |');
+      lines.push('| 03_ENVIRONMENT_GUIDE.md | Era/style environment guide |');
+    }
+
+    if (options.includeVoice !== false) {
+      lines.push('| 04_VOICE_PROFILES.json | Voice data (JSON) |');
+      lines.push('| 04_VOICE_GUIDELINES.md | Voice/dialogue guidelines |');
+    }
+
+    if (options.includeMetadata !== false) {
+      lines.push('| 05_YOUTUBE_METADATA.json | YouTube metadata (JSON) |');
+      lines.push('| 05_YOUTUBE_METADATA.md | YouTube title/description/tags |');
+    }
+
+    lines.push('| 99_CONTEXT_INFO.md | Story context and background |');
+    lines.push('');
+    lines.push('## 🎬 Quick Start');
+    lines.push('');
+    lines.push('1. **Script**: Read `01_SCRIPT_README.md` for the full story');
+    lines.push('2. **Images**: Copy prompts from `02_IMAGE_PROMPTS.md` to Midjourney/Stable Diffusion');
+    lines.push('3. **Consistency**: Check `03_CHARACTER_REFERENCES.md` to keep characters consistent');
+    lines.push('4. **Voice**: Use `04_VOICE_GUIDELINES.md` for dialogue writing');
+    lines.push('5. **YouTube**: Use `05_YOUTUBE_METADATA.md` for upload');
+    lines.push('');
+
+    return lines.join('\n');
+  }
+
+  /**
+   * Format script as markdown
+   */
+  private formatScriptAsMarkdown(script: any): string {
+    const lines = [
+      `# ${script.title}`,
+      '',
+      '## 🪝 Hook',
+      '',
+      script.hook?.text || '',
+      '',
+      `**Duration:** ${script.hook?.duration}s`,
+      '',
+      '---',
+      ''
+    ];
+
+    // Add scenes
+    if (script.scenes) {
+      script.scenes.forEach((scene: any, i: number) => {
+        lines.push(`## 🎬 Scene ${scene.number}: ${scene.title}`);
+        lines.push('');
+        lines.push(`**Duration:** ${scene.duration}s | **Location:** ${scene.location}`);
+        lines.push('');
+        lines.push('### Synopsis');
+        lines.push(scene.synopsis);
+        lines.push('');
+
+        // Shots
+        if (scene.shots) {
+          lines.push('### 📷 Shots');
+          lines.push('');
+          scene.shots.forEach((shot: any) => {
+            lines.push(`**Shot ${shot.shotNumber}** - ${shot.type} | ${shot.cameraAngle} | ${shot.duration}s`);
+            lines.push('');
+            lines.push(`Description: ${shot.description}`);
+            lines.push('');
+            lines.push('**Image Prompt:**');
+            lines.push('```');
+            lines.push(shot.imagePrompt);
+            lines.push('```');
+            lines.push('');
+            lines.push('**Video Prompt:**');
+            lines.push('```');
+            lines.push(shot.videoPrompt);
+            lines.push('```');
+            lines.push('');
+          });
+        }
+
+        // Dialogues
+        if (scene.dialogues) {
+          lines.push('### 💬 Dialogue');
+          lines.push('');
+          scene.dialogues.forEach((dialogue: any) => {
+            const punchline = dialogue.isPunchline ? ' 💥' : '';
+            lines.push(`**${dialogue.character}:** ${dialogue.text}${punchline}`);
+            lines.push(`*(${dialogue.tone}, ${dialogue.delivery})*`);
+            lines.push('');
+          });
+        }
+
+        lines.push('---');
+        lines.push('');
+      });
+    }
+
+    return lines.join('\n');
+  }
+
+  /**
+   * Format image prompts
+   */
+  private formatImagePrompts(prompts: any): string {
+    const lines = [
+      '# Image & Video Generation Prompts',
+      '',
+      'Copy these prompts into your AI image/video generation tool:',
+      '',
+      '---',
+      ''
+    ];
+
+    if (prompts.shots) {
+      prompts.shots.forEach((shot: any, i: number) => {
+        lines.push(`## Shot ${i + 1}: ${shot.type} - ${shot.description?.substring(0, 50)}...`);
+        lines.push('');
+        lines.push('### Image Prompt (Midjourney/Stable Diffusion)');
+        lines.push('```');
+        lines.push(shot.imagePrompt || 'N/A');
+        lines.push('```');
+        lines.push('');
+        lines.push('### Video Prompt (Veo/Sora/Runway)');
+        lines.push('```');
+        lines.push(shot.videoPrompt || 'N/A');
+        lines.push('```');
+        lines.push('');
+        lines.push('### Negative Prompt');
+        lines.push('```');
+        lines.push(prompts.negativePrompt || '');
+        lines.push('```');
+        lines.push('');
+        lines.push('---');
+        lines.push('');
+      });
+    }
+
+    return lines.join('\n');
+  }
+
+  /**
+   * Format character references
+   */
+  private formatCharacterReferences(characters: any): string {
+    const lines = [
+      '# Character Reference Sheets',
+      '',
+      'Use these references to keep characters consistent across all images:',
+      '',
+      '---',
+      ''
+    ];
+
+    Object.entries(characters).forEach(([id, char]: [string, any]) => {
+      lines.push(`# ${char.characterName}`);
+      lines.push('');
+      lines.push('## Visual Description');
+      lines.push(char.visual?.baseDescription || '');
+      lines.push('');
+
+      if (char.visual?.colorPalette) {
+        lines.push('## Color Palette');
+        lines.push(`- **Signature:** ${char.visual.colorPalette.signature}`);
+        lines.push(`- **Primary:** ${char.visual.colorPalette.primary?.join(', ')}`);
+        lines.push(`- **Hair:** ${char.visual.colorPalette.hair}`);
+        lines.push(`- **Eyes:** ${char.visual.colorPalette.eyes}`);
+        lines.push('');
+      }
+
+      if (char.wardrobe?.defaultOutfit) {
+        lines.push('## Default Outfit');
+        lines.push(char.wardrobe.defaultOutfit.description);
+        lines.push('');
+      }
+
+      if (char.style?.consistencyKeywords) {
+        lines.push('## Consistency Keywords');
+        lines.push('Always include these in prompts:');
+        char.style.consistencyKeywords.forEach((kw: string) => {
+          lines.push(`- ${kw}`);
+        });
+        lines.push('');
+      }
+
+      if (char.style?.negativePrompts) {
+        lines.push('## Negative Prompts');
+        lines.push('Always exclude these:');
+        char.style.negativePrompts.forEach((np: string) => {
+          lines.push(`- ${np}`);
+        });
+        lines.push('');
+      }
+
+      lines.push('---');
+      lines.push('');
+    });
+
+    return lines.join('\n');
+  }
+
+  /**
+   * Format environment guide
+   */
+  private formatEnvironmentGuide(env: any): string {
+    const lines = [
+      '# Environment Style Guide',
+      '',
+      `## ${env.era} | ${env.location}`,
+      '',
+      '## Architecture',
+      ''
+    ];
+
+    if (env.architecture?.buildingStyles) {
+      env.architecture.buildingStyles.forEach((style: any) => {
+        lines.push(`### ${style.type}`);
+        lines.push(style.description);
+        lines.push(`- **Materials:** ${style.materials?.join(', ')}`);
+        lines.push(`- **Features:** ${style.features?.join(', ')}`);
+        lines.push('');
+      });
+    }
+
+    lines.push('## Clothing Materials');
+    lines.push(env.clothing?.materials?.join(', ') || 'N/A');
+    lines.push('');
+
+    lines.push('## Forbidden Elements (Anachronisms)');
+    lines.push('NEVER include these:');
+    env.eraSpecs?.anachronismsForbidden?.forEach((item: string) => {
+      lines.push(`- ❌ ${item}`);
+    });
+    lines.push('');
+
+    return lines.join('\n');
+  }
+
+  /**
+   * Format voice profiles
+   */
+  private formatVoiceProfiles(voices: any): string {
+    const lines = [
+      '# Voice Guidelines',
+      '',
+      'Use these guidelines for consistent character dialogue:',
+      '',
+      '---',
+      ''
+    ];
+
+    Object.entries(voices).forEach(([id, voice]: [string, any]) => {
+      lines.push(`# ${voice.characterName}`);
+      lines.push('');
+
+      if (voice.speech) {
+        lines.push('## Speech Characteristics');
+        lines.push(`- **Pitch:** ${voice.speech.pitch}`);
+        lines.push(`- **Speed:** ${voice.speech.speed}`);
+        lines.push(`- **Volume:** ${voice.speech.volume}`);
+        lines.push(`- **Clarity:** ${voice.speech.clarity}`);
+        lines.push('');
+      }
+
+      if (voice.language) {
+        lines.push('## Language');
+        lines.push(`- **Vocabulary:** ${voice.language.vocabularyLevel}`);
+        lines.push(`- **Formality:** ${voice.language.formality}`);
+        lines.push('');
+
+        if (voice.language.catchphrases?.length > 0) {
+          lines.push('## Catchphrases');
+          voice.language.catchphrases.forEach((phrase: string) => {
+            lines.push(`- "${phrase}"`);
+          });
+          lines.push('');
+        }
+      }
+
+      if (voice.examples) {
+        lines.push('## Speech Examples');
+        lines.push(`- **Greeting:** "${voice.examples.greeting}"`);
+        lines.push(`- **Question:** "${voice.examples.question}"`);
+        lines.push(`- **Exclamation:** "${voice.examples.exclamation}"`);
+        lines.push('');
+      }
+
+      lines.push('---');
+      lines.push('');
+    });
+
+    return lines.join('\n');
+  }
+
+  /**
+   * Format metadata
+   */
+  private formatMetadata(metadata: any): string {
+    return [
+      '# YouTube Metadata',
+      '',
+      '## Title',
+      '',
+      metadata.title || '',
+      '',
+      '## Description',
+      '',
+      '```',
+      metadata.description || '',
+      '```',
+      '',
+      '## Tags',
+      '',
+      metadata.tags?.join(', ') || '',
+      '',
+      '## Category',
+      '',
+      metadata.category || 'Film & Animation',
+      '',
+      '## Thumbnail Idea',
+      '',
+      metadata.thumbnailIdea || '',
+      ''
+    ].join('\n');
+  }
+
+  /**
+   * Format context info
+   */
+  private formatContextInfo(context: any, storyIdea?: any): string {
+    const lines = [
+      '# Context Information',
+      '',
+      '## Story',
+      '',
+      `**Title:** ${storyIdea?.title || context.name || 'Untitled'}`,
+      `**Era:** ${context.era}`,
+      `**Period:** ${context.period}`,
+      `**Location:** ${context.location}`,
+      `**Tone:** ${context.tone}`,
+      `**Type:** ${context.videoType}`,
+      '',
+      '## Synopsis',
+      '',
+      context.description || '',
+      '',
+      '## Characters',
+      ''
+    ];
+
+    if (context.characters) {
+      context.characters.forEach((char: any) => {
+        lines.push(`### ${char.name} (${char.role})`);
+        lines.push(char.description);
+        lines.push(`**Personality:** ${char.personality}`);
+        lines.push(`**Appearance:** ${char.appearance}`);
+        if (char.backstory) {
+          lines.push(`**Backstory:** ${char.backstory}`);
+        }
+        lines.push('');
+      });
+    }
+
+    lines.push('## Visual Style');
+    lines.push(context.visualStyle || '');
+    lines.push('');
+
+    return lines.join('\n');
+  }
+}
+
+export default StorageManager;
+```
+
+### skills/cinematic-script-writer/visual-styles-db.ts
+
+```typescript
+/**
+ * Visual Styles & Genre-Specific Cinematography Database
+ * Aesthetics, film styles, and genre conventions
+ */
+
+// ============================================================================
+// VISUAL AESTHETICS / STYLES
+// ============================================================================
+
+export const VISUAL_AESTHETICS = {
+  // Animation Styles
+  'pixar-3d': {
+    description: 'High-quality 3D animation with appealing character designs',
+    characteristics: {
+      modeling: 'Stylized but appealing, exaggerated proportions',
+      lighting: 'Warm, soft, cinematic three-point lighting',
+      texturing: 'Clean, slightly stylized, subsurface skin scattering',
+      animation: 'Snappy, exaggerated, squash and stretch principles',
+      rendering: 'Physically based rendering, motion blur, depth of field'
+    },
+    emotionalQuality: 'Warm, family-friendly, emotionally resonant',
+    bestFor: 'Family films, comedies, emotional stories',
+    examples: ['Toy Story', 'Inside Out', 'Coco']
+  },
+  
+  'disney-classic': {
+    description: 'Traditional Disney hand-drawn aesthetic',
+    characteristics: {
+      style: 'Fluid, expressive, painterly backgrounds',
+      line: 'Clean outlines, varying line weight',
+      color: 'Vibrant, warm, rich saturation',
+      animation: 'Fluid, graceful, classical principles'
+    },
+    emotionalQuality: 'Magical, nostalgic, enchanting, romantic',
+    bestFor: 'Fairy tales, musicals, period pieces',
+    examples: ['The Lion King', 'Beauty and the Beast', 'Aladdin']
+  },
+  
+  'anime': {
+    description: 'Japanese animation style',
+    characteristics: {
+      style: 'Cel-shaded or limited animation, detailed backgrounds',
+      eyes: 'Large, expressive eyes with detailed highlights',
+      hair: 'Stylized, gravity-defying, vibrant colors',
+      effects: 'Speed lines, impact frames, limited animation techniques',
+      shading: 'Hard shadows, limited color palette per scene'
+    },
+    emotionalQuality: 'Expressive, energetic, emotional, stylized',
+    bestFor: 'Action, fantasy, romance, slice of life',
+    examples: ['Studio Ghibli', 'Your Name', 'Attack on Titan']
+  },
+  
+  'spider-verse': {
+    description: 'Comic book come to life - mixed frame rates and styles',
+    characteristics: {
+      frameRate: 'On twos (12fps) for characters, 24fps for camera',
+      style: 'Comic book dots, line work, hand-drawn elements',
+      errors: 'Intentional misregistration, smears, multiples',
+      rendering: '3D base with 2D styling, halftone patterns'
+    },
+    emotionalQuality: 'Energetic, youthful, comic-book, fresh',
+    bestFor: 'Comic adaptations, energetic action, youth stories',
+    examples: ['Spider-Man: Into the Spider-Verse', 'Arcane']
+  },
+  
+  'stop-motion': {
+    description: 'Physical puppets animated frame by frame',
+    characteristics: {
+      texture: 'Visible fingerprints, fabric texture, real materials',
+      movement: 'Slight jitter, stepped motion, charming imperfection',
+      lighting: 'Practical, atmospheric, dramatic shadows',
+      scale: 'Miniature sets, macro photography aesthetic'
+    },
+    emotionalQuality: 'Handcrafted, charming, slightly eerie, tangible',
+    bestFor: 'Dark fairy tales, quirky comedies, Halloween themes',
+    examples: ['Coraline', 'Kubo and the Two Strings', 'Wallace and Gromit']
+  },
+  
+  'claymation': {
+    description: 'Clay figures animated',
+    characteristics: {
+      material: 'Visible clay texture, fingerprints, malleable forms',
+      style: 'Chunky, rounded forms, squash and stretch in clay',
+      lighting: 'Dramatic, sculptural lighting to show form',
+      animation: 'Distinctive stepped movement, morphing capabilities'
+    },
+    emotionalQuality: 'Playful, childlike, tactile, humorous',
+    bestFor: 'Comedy, children\'s content, quirky stories',
+    examples: ['Chicken Run', 'Shaun the Sheep', 'Rudolph']
+  },
+  
+  'cut-out': {
+    description: 'Flat illustrated elements animated like paper cut-outs',
+    characteristics: {
+      style: 'Flat, 2D illustrated elements, paper aesthetic',
+      joints: 'Visible articulation points, hinged limbs',
+      depth: 'Limited, shadowbox-style layering',
+      texture: 'Paper grain, craft materials aesthetic'
+    },
+    emotionalQuality: 'Handmade, storybook, educational, charming',
+    bestFor: 'Children\'s educational, South Park style humor',
+    examples: ['South Park', 'Monty Python animations', 'Blue\'s Clues']
+  },
+  
+  'motion-graphics': {
+    description: 'Graphic design in motion',
+    characteristics: {
+      style: 'Clean vectors, typography, geometric shapes',
+      animation: 'Smooth easing, precise timing, graph editor curves',
+      rendering: 'Crisp, clean, often flat colors or gradients'
+    },
+    emotionalQuality: 'Modern, professional, tech-forward, clean',
+    bestFor: 'Explainers, tech, corporate, title sequences',
+    examples: ['Tech explainers', 'Title sequences', 'UI animations']
+  },
+  
+  'low-poly': {
+    description: '3D with minimal polygon count',
+    characteristics: {
+      modeling: 'Geometric, faceted surfaces, visible edges',
+      shading: 'Flat shading or simple gradients',
+      style: 'Minimalist, retro-3D, video game aesthetic'
+    },
+    emotionalQuality: 'Minimalist, retro, indie-game, artistic',
+    bestFor: 'Indie games, stylized animation, abstract concepts',
+    examples: ['Indie game aesthetics', 'Kurzgesagt', 'Abstract explainers']
+  },
+  
+  'voxel': {
+    description: '3D pixel art - blocky cubic world',
+    characteristics: {
+      style: 'Blocky, cubic, Minecraft-like aesthetic',
+      detail: 'Chunky, simplified forms, pixelated textures',
+      world: 'Built from cubes, destructible aesthetic'
+    },
+    emotionalQuality: 'Retro-gaming, playful, blocky, digital',
+    bestFor: 'Gaming content, retro aesthetics, playful subjects',
+    examples: ['Minecraft', 'Crossy Road', 'Voxel art']
+  },
+  
+  // Realistic/Live-Action Styles
+  'documentary': {
+    description: 'Realistic, observational cinematography',
+    characteristics: {
+      camera: 'Handheld or shoulder mount, natural movement',
+      lighting: 'Available light, practical sources, naturalistic',
+      framing: 'Slightly loose, often rule of thirds, reactive',
+      color: 'Natural, minimal grading, sometimes flat for grading'
+    },
+    emotionalQuality: 'Authentic, raw, observational, real',
+    bestFor: 'Documentaries, realism, found footage, true stories',
+    examples: ['Planet Earth', 'The Office', 'Paranormal Activity']
+  },
+  
+  'cinema-verite': {
+    description: 'Fly-on-wall documentary style',
+    characteristics: {
+      camera: 'Handheld, often shaky, reactive to action',
+      presence: 'Camera visible, acknowledged, intrusive',
+      editing: 'Long takes, jump cuts, natural pacing',
+      sound: 'Natural sound, often poor quality, location audio'
+    },
+    emotionalQuality: 'Raw, immediate, unfiltered, intrusive',
+    bestFor: 'Hard-hitting docs, social realism, political films',
+    examples: ['Grey Gardens', 'Hoop Dreams', 'The War Room']
+  },
+  
+  'found-footage': {
+    description: 'Appears to be discovered/recovered footage',
+    characteristics: {
+      source: 'Security cams, phones, consumer cameras',
+      quality: 'Poor, degraded, compression artifacts',
+      framing: 'Amateur, often bad composition, accidental',
+      continuity: 'Timestamp overlays, camera UI visible'
+    },
+    emotionalQuality: 'Real, scary, authentic, voyeuristic',
+    bestFor: 'Horror, supernatural, conspiracy, realism',
+    examples: ['The Blair Witch Project', 'Paranormal Activity', 'Cloverfield']
+  },
+  
+  'mockumentary': {
+    description: 'Fictional content shot as documentary',
+    characteristics: {
+      interviews: 'Characters talk to camera, documentary style',
+      camera: 'Handheld, multiple cameras, documentary crew visible',
+      style: 'Realistic lighting, natural locations, improvised feel'
+    },
+    emotionalQuality: 'Comedic, satirical, realistic but absurd',
+    bestFor: 'Comedy, satire, workplace shows',
+    examples: ['The Office', 'Parks and Recreation', 'What We Do in the Shadows']
+  },
+  
+  'music-video': {
+    description: 'High-energy, stylized visual storytelling',
+    characteristics: {
+      pacing: 'Matches music beat, quick cuts, rhythmic editing',
+      style: 'Bold colors, stylized grading, artistic compositions',
+      effects: 'Heavy visual effects, transitions, speed ramps',
+      performance: 'Artist focus, lip-sync, choreography emphasis'
+    },
+    emotionalQuality: 'Energetic, stylish, artistic, expressive',
+    bestFor: 'Music videos, high-energy content, fashion',
+    examples: ['Beyoncé visuals', 'OK Go', 'Tyler the Creator videos']
+  },
+  
+  'commercial': {
+    description: 'Polished, product-focused, aspirational',
+    characteristics: {
+      lighting: 'High-key, flawless, beauty lighting',
+      camera: 'Smooth motion, perfect compositions, slow motion',
+      color: 'Vibrant, saturated, product colors pop',
+      pacing: 'Fast-paced, punchy, sells lifestyle'
+    },
+    emotionalQuality: 'Aspirational, polished, desirable, perfect',
+    bestFor: 'Advertisements, product showcases, lifestyle',
+    examples: ['Apple commercials', 'Luxury car ads', 'Fashion campaigns']
+  },
+  
+  // Artistic Styles
+  'film-noir': {
+    description: 'Classic Hollywood crime style',
+    characteristics: {
+      lighting: 'High contrast, venetian blind shadows, harsh shadows',
+      camera: 'Low angles, dutch angles, dramatic compositions',
+      setting: 'Night, rain, urban, shadows',
+      color: 'Black and white, or heavy desaturation'
+    },
+    emotionalQuality: 'Mysterious, dangerous, seductive, cynical',
+    bestFor: 'Crime, mystery, neo-noir, detective stories',
+    examples: ['The Maltese Falcon', 'Sin City', 'Blade Runner']
+  },
+  
+  'german-expressionism': {
+    description: 'Distorted, psychological, angular',
+    characteristics: {
+      sets: 'Angular, distorted, painted shadows, artificial',
+      lighting: 'Harsh contrasts, painted light, stylized shadows',
+      acting: 'Exaggerated, theatrical, expressive',
+      camera: 'Dutch angles, forced perspective, dramatic compositions'
+    },
+    emotionalQuality: 'Disturbed, psychological, nightmarish, stylized',
+    bestFor: 'Horror, psychological thrillers, art films',
+    examples: ['The Cabinet of Dr. Caligari', 'Nosferatu', 'The Crow']
+  },
+  
+  'french-new-wave': {
+    description: 'Breathless, jump cuts, location shooting',
+    characteristics: {
+      camera: 'Handheld, natural light, location shooting',
+      editing: 'Jump cuts, direct address, breaking fourth wall',
+      style: 'Naturalistic, spontaneous, self-aware'
+    },
+    emotionalQuality: 'Intellectual, spontaneous, cool, rebellious',
+    bestFor: 'Art house, indie films, relationship dramas',
+    examples: ['Breathless', 'Jules and Jim', '400 Blows']
+  },
+  
+  ' Dogme-95': {
+    description: 'Strict naturalism rules, anti-Hollywood',
+    characteristics: {
+      rules: 'Location only, hand-held only, no props, no lighting',
+      style: 'Raw, unpolished, realistic, present tense',
+      sound: 'Direct sound only, no music added'
+    },
+    emotionalQuality: 'Raw, honest, immediate, unpolished',
+    bestFor: 'Realism, social issues, intense drama',
+    examples: ['The Celebration', 'The Idiots', 'Italian for Beginners']
+  },
+  
+  'surrealist': {
+    description: 'Dream logic, irrational imagery, symbolic',
+    characteristics: {
+      imagery: 'Bizarre juxtapositions, dreamlike scenarios',
+      narrative: 'Non-linear, symbolic, unconscious themes',
+      style: 'Unreal, fantastical, unsettling'
+    },
+    emotionalQuality: 'Dreamlike, disturbing, symbolic, irrational',
+    bestFor: 'Dream sequences, psychological, art films',
+    examples: ['Un Chien Andalou', 'Eraserhead', 'The Holy Mountain']
+  },
+  
+  // Genre Styles
+  'horror': {
+    description: 'Designed to create fear and unease',
+    characteristics: {
+      lighting: 'Low-key, shadows, underlight, practical sources',
+      camera: 'Slow pushes, sudden movements, POV shots',
+      color: 'Desaturated, teal/orange, green for sickness',
+      sound: 'Uneven soundscape, sudden silences, low frequencies'
+    },
+    emotionalQuality: 'Scary, tense, unsettling, suspenseful',
+    bestFor: 'Horror, thrillers, suspense',
+    examples: ['The Conjuring', 'Hereditary', 'Get Out']
+  },
+  
+  'sci-fi': {
+    description: 'Futuristic, technological, otherworldly',
+    characteristics: {
+      lighting: 'Neon, practical lights, sterile or moody',
+      production: 'Clean lines, futuristic design, VFX heavy',
+      color: 'Teal/orange, blue for sci-fi, or neon colors',
+      camera: 'Smooth, precise, sometimes handheld for realism'
+    },
+    emotionalQuality: 'Futuristic, awe-inspiring, isolating, technological',
+    bestFor: 'Science fiction, space, future settings, technology',
+    examples: ['Blade Runner 2049', 'Interstellar', 'The Matrix']
+  },
+  
+  'fantasy': {
+    description: 'Magical, epic, otherworldly',
+    characteristics: {
+      lighting: 'Magical sources, god rays, ethereal glow',
+      production: 'Elaborate sets, costumes, VFX creatures',
+      color: 'Golden, vibrant, or desaturated depending on tone',
+      scale: 'Epic wide shots, detailed world-building'
+    },
+    emotionalQuality: 'Magical, epic, wonderous, heroic',
+    bestFor: 'Fantasy, fairy tales, epic adventures, magic',
+    examples: ['Lord of the Rings', 'Pan\'s Labyrinth', 'The Witcher']
+  },
+  
+  'western': {
+    description: 'Vast landscapes, morally complex',
+    characteristics: {
+      framing: 'Wide landscapes, lone figures, horizon lines',
+      color: 'Warm, earthy tones, golden hour, dusty',
+      camera: 'Stable, epic, sweeping, or tense close-ups',
+      lighting: 'Natural, harsh sunlight, dramatic shadows'
+    },
+    emotionalQuality: 'Epic, lonely, morally complex, rugged',
+    bestFor: 'Westerns, desert settings, lone hero stories',
+    examples: ['The Good, Bad and Ugly', 'Django Unchained', 'True Grit']
+  },
+  
+  'war': {
+    description: 'Chaotic, gritty, realistic',
+    characteristics: {
+      camera: 'Shaky cam, documentary style, chaotic movement',
+      color: 'Desaturated, bleach bypass, muted',
+      sound: 'Distorted, loud, realistic combat audio',
+      style: 'Gritty, dirty, handheld, immersive'
+    },
+    emotionalQuality: 'Intense, chaotic, realistic, traumatic',
+    bestFor: 'War films, action, survival, combat',
+    examples: ['Saving Private Ryan', '1917', 'Black Hawk Down']
+  },
+  
+  'romance': {
+    description: 'Soft, warm, intimate',
+    characteristics: {
+      lighting: 'Soft, flattering, golden hour, practical sources',
+      camera: 'Smooth, close-ups, two-shots, intimate framing',
+      color: 'Warm tones, golden, soft pastels, pink hues',
+      lens: 'Shallow depth of field, dreamy quality'
+    },
+    emotionalQuality: 'Romantic, warm, intimate, emotional',
+    bestFor: 'Romance, romantic comedies, emotional dramas',
+    examples: ['The Notebook', 'Before Sunrise', 'La La Land']
+  },
+  
+  'comedy': {
+    description: 'Bright, clear, framed for performance',
+    characteristics: {
+      lighting: 'High-key, bright, even, no shadows on faces',
+      camera: 'Stable, three-camera style, wide shots for physical comedy',
+      timing: 'Precise framing for punchlines, reaction shots',
+      color: 'Bright, saturated, cheerful'
+    },
+    emotionalQuality: 'Light, funny, clear, entertaining',
+    bestFor: 'Comedy, sitcoms, light entertainment',
+    examples: ['Bridesmaids', 'The Grand Budapest Hotel', 'Modern Family']
+  },
+  
+  'thriller': {
+    description: 'Tense, controlled, suspenseful',
+    characteristics: {
+      lighting: 'Low-key, shadows, selective illumination',
+      camera: 'Controlled movement, slow pushes, dutch angles',
+      color: 'Cool tones, desaturated, occasional color pop',
+      editing: 'Precise pacing, controlled rhythm'
+    },
+    emotionalQuality: 'Tense, suspenseful, controlled, mysterious',
+    bestFor: 'Thrillers, mysteries, suspense, crime',
+    examples: ['Se7en', 'Zodiac', 'Prisoners']
+  },
+  
+  'indian-miniature': {
+    description: 'Inspired by Indian miniature painting traditions',
+    characteristics: {
+      color: 'Vibrant jewel tones, rich reds, golds, blues, greens',
+      composition: 'Flat perspective, decorative borders, pattern-filled',
+      detail: 'Intricate patterns, floral motifs, geometric designs',
+      figure: 'Stylized figures, elegant poses, traditional attire'
+    },
+    emotionalQuality: 'Ornate, cultural, historical, decorative',
+    bestFor: 'Indian historical, mythological, cultural stories',
+    examples: ['Mughal-e-Azam styling', 'Indian art-inspired animation']
+  },
+  
+  'indian-classical-art': {
+    description: 'Based on classical Indian art traditions',
+    characteristics: {
+      style: 'Ajanta cave painting style, or Raja Ravi Varma realism',
+      color: 'Earthy tones or vibrant period colors',
+      figure: 'Idealized forms, traditional Indian features',
+      ornamentation: 'Traditional jewelry, clothing details'
+    },
+    emotionalQuality: 'Cultural, classical, historical, reverent',
+    bestFor: 'Indian mythology, historical epics, cultural content',
+    examples: ['Epic Indian tales', 'Mythological retellings']
+  }
+};
+
+// ============================================================================
+// GENRE-SPECIFIC CINEMATOGRAPHY
+// ============================================================================
+
+export const GENRE_CINEMATOGRAPHY = {
+  'action': {
+    cameraMovement: ['handheld', 'gimbal', 'steadicam', 'whip-pan'],
+    shotTypes: ['wide', 'medium', 'close-up', 'POV'],
+    angles: ['eye-level', 'low-angle', 'dynamic'],
+    editing: 'Fast-paced, quick cuts, 2-3 seconds per shot',
+    lighting: 'High contrast, practical lights, natural',
+    colorGrading: 'Teal-orange, high saturation, contrast',
+    keyElements: ['Clear geography', 'Impact frames', 'Motion blur', 'Dynamic compositions']
+  },
+  
+  'comedy': {
+    cameraMovement: ['static', 'minimal', 'dolly'],
+    shotTypes: ['medium', 'two-shot', 'medium-close-up', 'reaction-shot'],
+    angles: ['eye-level', 'slight-low'],
+    editing: 'Precise timing, hold on reactions, rhythmic',
+    lighting: 'High-key, bright, even, flattering',
+    colorGrading: 'Warm, saturated, cheerful',
+    keyElements: ['Wide shots for physical comedy', 'Reaction shots', 'Clean framing', 'No dutch angles (unless absurd comedy)']
+  },
+  
+  'drama': {
+    cameraMovement: ['subtle', 'slow-dolly', 'pan', 'tilt'],
+    shotTypes: ['close-up', 'medium-close-up', 'two-shot'],
+    angles: ['eye-level', 'slight variations'],
+    editing: 'Paced with performance, longer takes',
+    lighting: 'Motivated, dramatic shadows, three-point',
+    colorGrading: 'Natural to slightly stylized, emotional',
+    keyElements: ['Intimate framing', 'Emotional close-ups', 'Naturalistic', 'Performance-focused']
+  },
+  
+  'horror': {
+    cameraMovement: ['slow-push', 'handheld', 'static-tension'],
+    shotTypes: ['close-up', 'POV', 'wide-empty', 'insert'],
+    angles: ['dutch', 'low', 'high', 'unusual'],
+    editing: 'Variable - slow burn or quick cuts for scares',
+    lighting: 'Low-key, shadows, practical sources, underlight',
+    colorGrading: 'Desaturated, cool tones, occasional warmth',
+    keyElements: ['Negative space', 'Shadows', 'POV shots', 'Sound design crucial', 'Reveal timing']
+  },
+  
+  'romance': {
+    cameraMovement: ['smooth', 'slow-dolly', 'crane'],
+    shotTypes: ['close-up', 'two-shot', 'medium'],
+    angles: ['eye-level', 'soft-low'],
+    editing: 'Leisurely, flowing, emotional beats',
+    lighting: 'Soft, flattering, golden hour, practical',
+    colorGrading: 'Warm, golden, soft, pastel',
+    keyElements: ['Shallow depth of field', 'Two-shots', 'Golden hour', 'Intimate framing']
+  },
+  
+  'sci-fi': {
+    cameraMovement: ['smooth', 'crane', 'steadicam', 'precise'],
+    shotTypes: ['wide', 'establishing', 'close-up-tech'],
+    angles: ['eye-level', 'dramatic-low', 'high-tech'],
+    editing: 'Clean, modern, sometimes fast for action',
+    lighting: 'Practical-motivated, neon, sterile, dramatic',
+    colorGrading: 'Teal-orange, blue sci-fi, neon accents',
+    keyElements: ['World-building shots', 'Technology focus', 'Clean lines', 'VFX integration']
+  },
+  
+  'fantasy': {
+    cameraMovement: ['sweeping', 'crane', 'smooth', 'majestic'],
+    shotTypes: ['extreme-wide', 'wide', 'epic-close-up'],
+    angles: ['dramatic', 'heroic-low', 'overview'],
+    editing: 'Epic pacing, spectacle moments',
+    lighting: 'Dramatic, magical sources, god-rays',
+    colorGrading: 'Golden epic, or stylized palette, vibrant',
+    keyElements: ['Scale', 'Magic visualization', 'Creature shots', 'World-building']
+  },
+  
+  'thriller': {
+    cameraMovement: ['controlled', 'slow-push', 'pan', 'handheld-tension'],
+    shotTypes: ['close-up', 'over-shoulder', 'insert'],
+    angles: ['dutch', 'slanted', 'dramatic'],
+    editing: 'Controlled rhythm, tension-building',
+    lighting: 'Low-key, shadows, selective lighting',
+    colorGrading: 'Cool, desaturated, high contrast',
+    keyElements: ['Tension in framing', 'Shadows', 'Information reveals', 'Controlled pace']
+  },
+  
+  'documentary': {
+    cameraMovement: ['handheld', 'shoulder-mount', 'observational'],
+    shotTypes: ['medium', 'close-up', 'wide-context'],
+    angles: ['eye-level', 'natural'],
+    editing: 'Observational, reactive, natural pace',
+    lighting: 'Available light, practical, natural',
+    colorGrading: 'Natural, minimal, or stylized for effect',
+    keyElements: ['Real moments', 'Interview framing', 'B-roll context', 'Authentic feel']
+  },
+  
+  'musical': {
+    cameraMovement: ['flowing', 'crane', 'steadicam', 'choreographed'],
+    shotTypes: ['wide', 'full', 'medium', 'reaction'],
+    angles: ['dramatic', 'theatrical', 'eye-level'],
+    editing: 'Rhythmic with music, longer takes for dance',
+    lighting: 'Theatrical, dramatic, colorful',
+    colorGrading: 'Saturated, vibrant, stylized',
+    keyElements: ['Full body for dance', 'Energy', 'Color', 'Camera choreography']
+  },
+  
+  'western': {
+    cameraMovement: ['stable', 'slow', 'epic-pans'],
+    shotTypes: ['extreme-wide', 'wide', 'close-up-confrontation'],
+    angles: ['heroic-low', 'eye-level', 'landscape'],
+    editing: 'Deliberate, standoffs held, landscape appreciation',
+    lighting: 'Natural, harsh sun, dramatic shadows, golden hour',
+    colorGrading: 'Warm, earthy, golden, sometimes desaturated',
+    keyElements: ['Landscape', 'Standoff framing', 'Lone figure', 'Horizon lines']
+  },
+  
+  'period-drama': {
+    cameraMovement: ['refined', 'smooth', 'elegant'],
+    shotTypes: ['wide-detail', 'medium', 'intimate-close-up'],
+    angles: ['eye-level', 'slight variations'],
+    editing: 'Leisurely, appreciative of production design',
+    lighting: 'Naturalistic or candle/practical motivated',
+    colorGrading: 'Period-appropriate, often desaturated or warm',
+    keyElements: ['Production design', 'Costume detail', 'Authentic lighting', 'Period accuracy']
+  },
+  
+  'noir': {
+    cameraMovement: ['dramatic', 'shadow-revealing'],
+    shotTypes: ['close-up', 'shadow-shot', 'venetian-blind'],
+    angles: ['dramatic-low', 'dutch', 'high-contrast'],
+    editing: 'Sharp, rhythmic, tension-building',
+    lighting: 'High contrast, venetian blind shadows, harsh',
+    colorGrading: 'Black and white or heavily desaturated',
+    keyElements: ['Shadows', 'Light patterns', 'Cigarette smoke', 'Rain', 'Urban night']
+  },
+  
+  'animation-comedy': {
+    cameraMovement: ['snappy', 'energetic', 'cartoon-physics'],
+    shotTypes: ['wide', 'medium', 'extreme-close-up'],
+    angles: ['exaggerated', 'dynamic', 'cartoon'],
+    editing: 'Fast, rhythmic, sound-driven',
+    lighting: 'Bright, colorful, stylized shadows',
+    colorGrading: 'Saturated, vibrant, appealing',
+    keyElements: ['Exaggeration', 'Squash and stretch', 'Appealing poses', 'Clear silhouettes', 'Expressive faces']
+  }
+};
+
+// ============================================================================
+// INDIAN CINEMATOGRAPHY STYLES
+// ============================================================================
+
+export const INDIAN_CINEMATOGRAPHY = {
+  'bollywood-masala': {
+    songs: 'Vibrant colors, multiple locations, costume changes, large groups',
+    drama: 'Emotional close-ups, dramatic lighting, saturated colors',
+    action: 'Stylized, slow-motion, heroic angles',
+    family: 'Warm lighting, traditional settings, rich colors',
+    characteristics: 'High saturation, vibrant costumes, dramatic compositions'
+  },
+  
+  'bollywood-contemporary': {
+    style: 'Modern, urban, influenced by Western cinema',
+    lighting: 'Naturalistic to stylized depending on genre',
+    color: 'Variable - natural for drama, stylized for genre films',
+    characteristics: 'Polished, professional, genre-appropriate'
+  },
+  
+  'art-house-indian': {
+    style: 'Realistic, naturalistic, socially conscious',
+    lighting: 'Available light, natural, documentary feel',
+    camera: 'Handheld, observational, long takes',
+    color: 'Natural, minimal grading',
+    characteristics: 'Authentic locations, non-actors, realism'
+  },
+  
+  'mythological-epic': {
+    style: 'Grand, colorful, devotional',
+    lighting: 'Dramatic, golden, divine light rays',
+    camera: 'Sweeping, majestic, reverential angles',
+    color: 'Vibrant, rich, gold accents',
+    characteristics: 'Scale, divinity, traditional aesthetics, grandeur'
+  },
+  
+  'period-historical-indian': {
+    style: 'Authentic to period, rich production design',
+    lighting: 'Natural or candle-lit, period-appropriate',
+    camera: 'Smooth, appreciative of detail',
+    color: 'Period-graded, often warm or sepia',
+    characteristics: 'Authenticity, detail, historical accuracy'
+  }
+};
+
+// Export all visual styles data
+export const VISUAL_STYLES_DB = {
+  aesthetics: VISUAL_AESTHETICS,
+  genre: GENRE_CINEMATOGRAPHY,
+  indian: INDIAN_CINEMATOGRAPHY
+};
+
+export default VISUAL_STYLES_DB;
+```
+
+### tsconfig.json
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "node",
+    "lib": ["ES2022"],
+    "outDir": "./dist",
+    "rootDir": ".",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true
+  },
+  "include": [
+    "**/index.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "**/*.test.ts"
+  ]
+}
+```
+

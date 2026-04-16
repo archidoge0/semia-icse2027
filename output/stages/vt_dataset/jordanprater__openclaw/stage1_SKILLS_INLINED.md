@@ -1,0 +1,25 @@
+---
+name: openclaw
+description: openclaw
+homepage: 
+metadata: 
+---
+
+## [Inlined Source Files]
+
+### _meta.json
+
+```json
+{
+  "owner": "jordanprater",
+  "slug": "openclaw",
+  "displayName": "Openclaw",
+  "latest": {
+    "version": "1.0.0",
+    "publishedAt": 1769802590224,
+    "commit": "https://github.com/clawdbot/skills/commit/23409fff7947e7233b97e939e3d697a477b04838"
+  },
+  "history": []
+}
+```
+
