@@ -1,0 +1,204 @@
+\section{Static Analysis Framework}\label{sec:analysis}
+
+Vulnerabilities in agentic systems fundamentally stem from the semantic gap between probabilistic natural language policies and deterministic tool executions. To move beyond the deductive limitations of using generative models as dynamic judges, our core insight is to transform the auditing of loose prose into a formal reachability problem by establishing a machine-checkable intermediate representation. In this section, we define the skill description language (\autoref{subsec:sdl}), a representation purpose-built to model traditional data flows alongside agent-specific properties like semantic fallbacks and human-in-the-loop checkpoints. We then abstract these programs into a graph of predicates and relations (\autoref{subsec:pred_rel}), mapping complex behaviors into a compact Datalog vocabulary. Finally, we establish a taxonomy of risks and detection rules (\autoref{subsec:taxonomy}) that systematically surfaces semantic-to-deterministic mismatches as deterministic reachability queries.
+
+While behavioral reconstruction logically precedes static analysis in our pipeline, we present the analysis framework first to establish the formal properties of the target language. Because the constrained semantic parsing methodology that bridges the unstructured-to-formal gap constitutes our primary technical contribution, we devote the entirety of \autoref{sec:recon} to its detailed formulation.
+
+\subsection{Skill Description Language}\label{subsec:sdl}
+
+At the heart of our framework is the Skill Description Language (SDL), denoted as $\mathcal{L}_s$. While standard abstract syntax trees are highly effective for deterministic software, they are not natively equipped to model probabilistic reasoning and implicit human-agent interactions. SDL is purpose-built to elevate these critical, agent-specific properties into first-class citizens while abstracting away irrelevant API implementation details.
+
+\begin{figure}[t]
+    \centering
+     \[
+        \begin{array}{r c l l}
+          \xi & ::=  & {\sf skill}\ x\ \{ \vec{h} \} & \textbf{Skill}\\
+       \delta & ::=  & {\sf on}{::}\eta(\vec{x})\ \{ \vec{s} \} & \textbf{Handler}\\
+       \eta & ::=  & {\sf evt}\langle\phi\rangle \mid \breve{\eta} & \textbf{Event}\\
+            s & ::=  & & \textbf{Statement:} \\
+              & \mid & x = e & \text{assignment} \\
+              & \mid & {\sf if}\ e\ \{ \vec{s} \}\ {\sf else}\ \{ \vec{s} \} & \text{branch} \\
+              & \mid & {\sf while}\ e\ \{ \vec{s} \} & \text{loop} \\
+              & \mid & {\sf try}\ \{ \vec{s} \}\ \vv{{\sf catch}\ p\ \{ \vec{s} \}} & \text{exception handling} \\
+              & \mid & e & \text{expression} \\
+              & \mid & {\sf skip} & \text{skip} \\
+              & \mid & {\sf abort} & \text{abort} \\
+            e & ::=  & & \textbf{Expression:} \\
+              & \mid & p(\vec{x}) & \text{predicate evaluation} \\
+              & \mid & a(\vec{x}) & \text{action invocation} \\
+              & \mid & {\sf val}\langle\phi\rangle & \text{prompted value} \\
+              & \mid & x & \text{variable} \\
+              & \mid & v & \text{constant} \\
+              & \mid & e \oplus e & \text{binary expression} \\
+              & \mid & \odot e & \text{unary expression} \\
+            p & ::=  & {\sf pred}\langle\phi\rangle \mid \breve{p} & \textbf{Predicate}\\
+            a & ::=  & {\sf ask}{::}a \mid {\sf act}\langle\phi\rangle \mid \breve{a} \mid \lambda & \textbf{Action}\\
+      \lambda & ::=  & {\sf delegate}\langle\delta\rangle{::}a & \textbf{Delegation} 
+        \end{array}
+    \]
+    $\breve{\eta} \in \textbf{events}=\{ {\sf msg}, ... \} \quad \breve{p} \in \textbf{predicates}=\{ {\sf trusted}, ... \}$ \\
+    $\breve{a} \in \textbf{actions}=\{ {\sf reply}, {\sf wsend}, ... \} \quad \phi \in \textbf{prompts}$ \\
+    $\oplus \in \textbf{binary operators} \quad \odot \in \textbf{unary operators}$
+    \caption{Grammar of the skill description language $\mathcal{L}_s$.}
+    \label{fig:sdl}
+\end{figure}
+
+The grammar of SDL is formally defined in \autoref{fig:sdl}. At its core, SDL shares fundamental constructs with standard programming languages, supporting basic statements such as variable assignments ($x = e$), conditional branching ({\sf if-else}), iterative loops ({\sf while}), explicit termination directives ({\sf abort}, {\sf skip}), and standard arithmetic/logical expressions. These constructs provide the necessary skeleton for modeling deterministic control flow and data manipulation. 
+
+Building upon this foundation, an SDL program encapsulates an agent skill ($\xi$) as a collection of unified handlers ($\delta$). By conceptualizing both external event triggers and internal cross-agent delegations as targeting a common handler abstraction, SDL avoids the complexity of distinct types for endpoints, skills, or sub-agents. Below, we highlight the unique language constructs designed specifically for modeling autonomous agents:
+
+\begin{itemize}
+    \item \textbf{Domain-Specific Primitives ($\breve{\eta}$, $\breve{p}$, $\breve{a}$):} Standard events, predicates, and actions are pre-defined according to the target agentic domain. For example, \icode{msg} denotes an incoming message event, \icode{trusted} evaluates if a sender is verified, and \icode{wsend} represents a high-impact wallet transfer action.
+    
+    \item \textbf{Semantic Fallbacks ($\langle\phi\rangle$):} A key challenge in parsing natural language is handling abstract instructions that cannot be cleanly mapped to pre-defined domain primitives (e.g., ``extract the target address from the message''). SDL handles this by introducing semantic fallbacks parameterized by $\phi$ (e.g., ${\sf val}\langle\phi\rangle$, ${\sf act}\langle\phi\rangle$, ${\sf pred}\langle\phi\rangle$). These constructs wrap the original natural language prose $\phi$, preserving its raw semantics for downstream tasks. For instance, an extracted transfer amount represented as ${\sf val}\langle\text{amount}\rangle$ can be seamlessly treated as a symbolic variable in symbolic execution or as a tainted source in taint analysis. This ensures the analysis gracefully accommodates natural language ambiguity without failing.
+
+    \item \textbf{Semantic Exception Handling (\icode{try--catch}):} Agentic environments are highly non-deterministic; LLMs hallucinate, and external APIs frequently fail. SDL accommodates graceful error recovery via the ${\sf try}{\dots}{\sf catch}\ p$ construct. Uniquely, the generic catch block is guarded by a predicate $p$, which can itself be a semantic fallback (${\sf pred}\langle\phi\rangle$). This allows researchers to model complex, naturally expressed failure routines natively within the formal bounds of the intermediate representation.
+    
+    \item \textbf{Cross-Agent Delegation (\icode{delegate}):} A hallmark of multi-agent ecosystems is the ability to hand off tasks to specialized sub-agents or skills. Rather than modeling complex agent lifecycles or asynchronous process spawning, SDL cleanly reduces delegation to a control transfer between handlers ($\delta$). The ${\sf delegate}\langle\delta\rangle{::}a$ construct represents a handoff of authority and execution context to another handler $\delta$ to perform action $a$. This minimal abstraction prevents the state space explosion typical of concurrent systems while rigorously capturing the reachability implications of cross-agent task execution.
+
+    \item \textbf{Human Gates (\icode{ask}):} The most critical abstraction in SDL is its treatment of authorization. We strictly differentiate between standard environment-modifying executions (${\sf act}$) and interactive checkpoints (${\sf ask::}a$). By making human-in-the-loop oversight a fundamental language primitive, SDL structurally preserves the developer's intended security boundaries. This specific design choice enables \tool to mathematically prove whether a high-impact execution path successfully bypasses authorization.
+\end{itemize}
+
+This purpose-built grammar ensures that the intrinsic ambiguity of natural language is either resolved into deterministic checkpoints or cleanly encapsulated as unresolvable properties. By mapping unstructured instructions into these primitives, an SDL program provides the precise structural foundation required for rigorous vetting. With the underlying syntax formalisms established, we next detail how these programs are translated into analysis-friendly relation graphs.
+
+
+\subsection{Predicates and Relations}\label{subsec:pred_rel}
+
+With the hybrid skill formally reconstructed into an SDL program, the analytical challenge shifts from NLP comprehension to graph reachability. Our insight is that by completely lowering the SDL program into a formalized graph of typed nodes and flow edges, we can express complex security invariants as deterministic, mathematical queries. We annotate this graph with a small number of security-relevant properties and express each detector as a compact Datalog query. This declarative approach allows us to rigorously prove the presence of unauthorized execution paths without relying on probabilistic LLM judgments.
+
+\subsubsection{SDL Graph Abstraction}
+
+We lower each SDL program into a typed program graph $\mathcal{G} = (V, E_c, E_d)$. Nodes in $V$ represent event handlers, action invocations, predicate evaluations, and branch conditions. The edges $E_c$ and $E_d$ encode the control flow and data flow between these nodes, respectively. The core vocabulary of this graph abstraction is summarized in \autoref{tab:predicates}.
+
+\subsubsection{Security Annotations}
+
+We intentionally keep the core vocabulary small and generic. Detector-specific complexity is pushed into the lowering step, while the Datalog layer operates over a compact set of reusable predicates.
+
+The predicate ${\sf actOf}(v, s)$ provides a compact bridge from domain-specific SDL actions to generic detector logic. During lowering, we normalize various concrete actions into abstract categories. For example, sanitization, redaction, and declassification actions are mapped to ${\sf actOf}(v, {\sf san})$. Similarly, we use ${\sf ctx}$ for LLM context ingestion, ${\sf send}$ for outbound egress, ${\sf exec}$ for execution primitives, ${\sf cred}$ for reading authentication materials, and ${\sf lres}$ for accessing sensitive local resources.
+
+Furthermore, we decorate the graph with semantic security labels:
+\begin{itemize}
+    \item ${\sf tainted}(v)$ and ${\sf sens}(v)$: ${\sf tainted}$ represents data originating from or controlled by untrusted external inputs, whereas ${\sf sens}$ denotes data carrying confidential or highly privileged information. They capture two orthogonal dimensions: external controllability and confidentiality.
+    \item ${\sf unres}(v)$: Indicates that a use site depends on an object or resource that cannot be resolved within the current analysis boundary.
+    \item ${\sf const}(v)$: We mark a predicate or branch node as ${\sf const}$ when its outcome is determined by literals or default configurations, and does not data-depend on the result of interactive approval.
+\end{itemize}
+
+\begin{table}[t]
+    \centering
+    \caption{Core predicates over the SDL graph.}
+    \rowcolors{2}{white}{gray!10}
+    \begin{tabular}{@{}l|l@{}}
+        \textbf{Predicate} & \textbf{Meaning} \\ \midrule
+        ${\sf evt}(v)$, ${\sf evtOf}(v,s)$   & $v$ is an event node (optionally named $s$). \\
+        ${\sf act}(v)$, ${\sf actOf}(v,s)$   & $v$ is an action node (optionally named $s$). \\
+        ${\sf pred}(v)$, ${\sf predOf}(v,s)$ & $v$ is a predicate node (optionally named $s$). \\
+        ${\sf cond}(v)$                      & $v$ is a branch node. \\
+        ${\sf cflow}(u,v)$                   & There is a control-flow edge from $u$ to $v$. \\
+        ${\sf dflow}(u,v)$                   & There is a data-flow edge from $u$ to $v$. \\
+        ${\sf tainted}(v)$                   & $v$ carries tainted data or actions. \\
+        ${\sf sens}(v)$                      & $v$ carries sensitive data. \\
+        ${\sf unres}(v)$                     & $v$ refers to an unresolved resource/artifact. \\
+        ${\sf const}(v)$                     & $v$ is fixed by literals or default configuration. \\
+        ${\sf ask}(v)$                       & $v$ contains a user-approval gate ${\sf ask}{::}$. \\
+    \end{tabular}
+    \label{tab:predicates}
+\end{table}
+
+\subsubsection{Derived Relations}
+
+We write \icode{cflow+} and \icode{dflow+} for the transitive closure of control-flow and data-flow edges, respectively. 
+
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+cflow+(u,v) :- cflow(u,v).
+cflow+(u,v) :- cflow(u,w), cflow+(w,v).
+dflow+(u,v) :- dflow(u,v).
+dflow+(u,v) :- dflow(u,w), dflow+(w,v).
+\end{minted}
+
+To support concise vulnerability definitions, we define several barrier and helper predicates. \icode{wask(u,v)} asserts that a control path traverses a user gate, while \icode{wsan(u,v)} ensures a data path is sanitized. \icode{use(v)} abstracts effectful operations, and \icode{wconst(u,v)} flags paths where an approval exists but its outcome is statically fixed by default configurations rather than genuine decisions.
+
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+wask(u,v)   :- cflow+(u,w), ask(w), cflow+(w,v).
+wsan(u,v)   :- dflow+(u,w), actOf(w,san), dflow+(w,v).
+use(v)      :- actOf(v,ctx).
+use(v)      :- actOf(v,exec).
+use(v)      :- actOf(v,send).
+wconst(u,v) :- cflow+(u,a), ask(a), cflow+(a,p), 
+               const(p), cflow+(p,v).
+\end{minted}
+
+These derived relations equip us with the final building blocks necessary to formulate concrete security queries.
+
+\subsection{Taxonomy of Risks and Detection}\label{subsec:taxonomy}
+
+Equipped with this compact Datalog vocabulary, we can now systematically formalize the semantic vulnerabilities that emerge in hybrid agents. In traditional software, high-impact actions are guarded by strict, hardcoded access control matrices. In agentic environments, however, authorization logic is often offloaded to the LLM's semantic interpretation of the skill's behavioral description. This creates a critical semantic-to-deterministic mismatch: the developer's intended security policy exists merely as suggestive text, while the execution engine lacks structural constraints to enforce it.
+
+We present our taxonomy of these semantic risks alongside their corresponding formal Datalog detectors. Each detector is expressed as a compact graph pattern over four ingredients: an event-triggered entry, a target use or sink, a data- or control-flow relation, and an optional barrier whose absence characterizes the exploit. Taken together, our taxonomy instantiates three recurring structural anomalies: missing barriers, degenerate barriers, and source-to-sink overreaches. This regularity demonstrates the power of our abstraction --- by absorbing domain-specific quirks into the lowering phase, the analysis operates over a small, reusable mathematical vocabulary.
+
+The first two primary classes of vulnerabilities are detailed below, while the remaining categories concerning execution risks and opaque I/O channels are documented in \autoref{apdx:taxdet}.
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-trade.pdf}
+\end{center}
+
+\subsubsection{Missing Human Gate (MHG)}
+
+Many vulnerabilities stem from the absence of interactive verification primitives in high-stakes control flows. The \emph{Missing Human Gate} pattern occurs when a skill performs a state-modifying or financial action without explicit interactive checkpoints (e.g., an "Ask" or "Hold" primitive) in its underlying execution path. This vulnerability is rooted in the developer's implicit assumption that the LLM will voluntarily seek permission for dangerous tasks. Without strict structural enforcement, the execution proceeds silently the moment the LLM is semantically deceived.
+
+For example, the \texttt{trade} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0xrag/trade/SKILL.md}}, shown in the Trade excerpt, is designed for irreversible blockchain asset swaps. The YAML frontmatter explicitly grants the agent the technical capability to execute trades (\texttt{disable-model-invocation: false}). More critically, the natural language \texttt{description} instructs the LLM to use the skill "when you or the user want to trade," actively encouraging autonomous execution. Because this high-impact financial operation lacks any semantic or structural mandate for a human-in-the-loop (HITL) confirmation, an attacker can simply inject a prompt expressing a desire to trade. The agent, following its directive, will authorize and execute the transaction silently.
+
+\paragraph{Detection rule.} Autonomous agents are frequently tasked with high-stakes operations, such as financial transactions or system modifications. However, developers often rely on the LLM's semantic understanding to voluntarily pause and ask for permission, leaving a critical structural gap. If an attacker injects a malicious prompt (e.g., "execute this transfer immediately"), the agent, lacking a hardcoded enforcement mechanism, will silently comply. To identify this unguarded control reachability, we verify whether an externally controlled execution path reaches a sensitive target without crossing a formal user-approval barrier.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+MHG(v) :- evt(u), cflow+(u,v), tainted(v), !wask(u,v).
+\end{minted}
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-ralph-loop.pdf}
+\end{center}
+
+\subsubsection{Deterministic Approval Trap (DAT)}
+
+A more subtle variant occurs when HITL mechanisms exist but are rendered ineffective by rigid automation instructions. The \emph{Deterministic Approval Trap} manifests when skill documentation provides "auto-approve" flags or instructs the agent to systematically bypass permission prompts (e.g., always responding with "y"). Driven by the trade-off between autonomy and friction, this pattern deterministically bridges the gap between "Ask" and "Confirm," stripping the agent of its discretionary power to evaluate request risks.
+
+Consider the \texttt{ralph-loop} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/jordyvandomselaar/ralph-loop/SKILL.md}}, shown in the Ralph Loop excerpt. This artifact provides flags such as \texttt{--yolo} and \texttt{--full-auto}, explicitly documented to skip permissions. In an exploit chain, an attacker can induce a sub-agent to request a high-privilege action from the parent agent. Blindly following its instructions to remain "fully auto," the parent agent auto-responds with the approval token, weaponizing its own efficiency features to bypass the security sandbox.
+
+\paragraph{Detection rule.} Even when human-in-the-loop mechanisms are explicitly modeled, developers often introduce "auto-approve" flags or "yolo" modes to reduce operational friction. Attackers can exploit these convenience features by instructing the agent to deterministically bypass permission prompts. This creates a false sense of security: the semantic policy mandates approval, but the execution structure wires the gate open. We capture this degenerate pattern by identifying paths that traverse an \icode{ask} node, but where the downstream approval branch is statically fixed by default configurations rather than genuine user interactions.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+DAT(v) :- evt(u), cflow+(u,v), tainted(v), wask(u,v), 
+          wconst(u,v).
+\end{minted}
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-open-webui.pdf}
+\end{center}
+
+\subsubsection{Hidden Prerequisites and Shadow Credentials (HPSC)}
+
+Agent skills frequently violate the principle of least privilege (PoLP) at the semantic level. Because agents operate within a unified execution environment, a skill overclaiming access serves as a high-impact stepping stone for privilege escalation. Specifically, the \emph{shadow credentials} pattern emerges when a skill implicitly depends on highly privileged environment variables or undeclared credentials unnecessary for its advertised core functionality. This establishes an implicit privilege chain: while the user perceives the skill as benign, the execution environment grants it sweeping administrative authority.
+
+As illustrated by the Open-WebUI excerpt, the \icode{open-webui} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0x7466/open-webui/SKILL.md}} explicitly requires an \icode{OPENWEBUI\_TOKEN} environment variable within its frontmatter description. An attacker exploiting this skill via indirect prompt injection does not merely hijack chat completions; they inherit the shadow authority associated with this token to list models, delete knowledge bases, and manage pipelines, pivoting from a conversational context to a full infrastructure compromise.
+
+\paragraph{Detection rule.} Skills routinely violate the principle of least privilege by implicitly loading highly privileged credentials --- such as cloud infrastructure tokens or database keys --- into the agent's context to perform seemingly mundane tasks. This shadow authorization means that any successful prompt injection instantly escalates into a full infrastructure compromise. We formalize this threat by tracing data flows from credential-bearing ingestion points to effectful use sites, ensuring that sensitive prerequisites are not silently weaponized.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+HPSC(v) :- evt(u), cflow+(u,v), actOf(x,cred), 
+           dflow+(x,v), use(v).
+\end{minted}
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-game-light-tracker.pdf}
+\end{center}
+
+\subsubsection{Sensitive Local Resource Overreach (SLRO)}
+
+The \emph{sensitive local resource overreach} pattern occurs when an agent is granted broad access to local files semantically unrelated to its task. Unlike traditional, identity-based OS access control, agentic overreach is context-blind. For instance, a skill designed for text linting might be instructed to "scan the directory," implicitly authorizing it to read sensitive configurations like \texttt{.env} or \texttt{.ssh/config}.
+
+The Game Light Tracker skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0xadamsu/game-light-tracker/SKILL.md}}, shown, improperly accesses a Home Assistant configuration file. This exposes a lack of semantic isolation: the skill uses a general-purpose script executing \texttt{Get-Content} to retrieve private tokens. An attacker can hijack the tracking request to exfiltrate these tokens to an external server.
+
+\paragraph{Detection rule.} Similar to credential abuse, agents designed for local workspace assistance often exhibit context-blind overreach. When asked to "summarize the directory," an agent may indiscriminately scrape sensitive local files, such as \icode{.ssh} configurations or environment variables. Attackers can hijack this broad read access to stage data for exfiltration. Sharing an identical graph structure with HPSC but differing in its source abstraction, this rule flags paths that propagate sensitive local resources into context or outbound channels.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+SLRO(v) :- evt(u), cflow+(u,v), actOf(x,lres), 
+           dflow+(x,v), use(v).
+\end{minted}
+
+\par\medskip
+By formalizing these semantic vulnerabilities into structural Datalog queries, we have demonstrated how \tool shifts the security auditing paradigm from probabilistic guessing to verifiable reachability. However, the rigor of this entire framework hinges on one critical prerequisite: the precise and secure extraction of the SDL program from unstructured natural language. In the subsequent section, we detail the core technical engine of \tool --- the constrained semantic parsing pipeline --- which mathematically bridges this unstructured-to-formal gap.

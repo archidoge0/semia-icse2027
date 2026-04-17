@@ -1,0 +1,160 @@
+\section{Taxonomy of Risks (Full Version)}\label{apdx:taxdet}
+
+This appendix mirrors our taxonomy of semantic risks in agent skills and pairs each risk category with its corresponding detector. For each entry, we preserve the original explanatory text and skill excerpt, then immediately present the detection rule used by \tool.
+
+To systematically understand the vulnerability landscape of hybrid agent skills, we conducted an empirical study on dozens of real-world artifacts from the OpenClaw marketplace\footnote{\url{https://github.com/openclaw/skills/}}. A critical insight from our manual inspection is that agentic vulnerabilities rarely stem from traditional memory corruption or classical logic bugs in API wrappers. Instead, they arise from the \emph{semantic gap} between unstructured natural language instructions and deterministic execution primitives.
+
+When security boundaries degrade from strict conditional code to probabilistic prose, attackers can exploit the agent's contextual window to manipulate control flow. Based on our findings, we categorize the root causes of these vulnerabilities into four primary classes, each representing a distinct pattern of semantic-to-deterministic mismatch.
+
+\subsection{Authorization and Decision Bypass}
+
+In traditional software, high-impact actions are guarded by strict access control matrices. In agentic environments, however, authorization logic is often offloaded to the LLM's semantic interpretation of the skill's behavioral description. This introduces critical discrepancies: the developer's intended security policy exists merely as suggestive text, while the execution engine lacks formal constraints to enforce it.
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-trade.pdf}
+\end{center}
+
+\subsubsection{Missing Human Gate (MHG)}
+
+Many vulnerabilities stem from the absence of interactive verification primitives in high-stakes control flows. The \emph{Missing Human Gate} pattern occurs when a skill performs a state-modifying or financial action without explicit interactive checkpoints (e.g., an "Ask" or "Hold" primitive) in its underlying execution path. This vulnerability is rooted in the developer's implicit assumption that the LLM will voluntarily seek permission for dangerous tasks. Without strict structural enforcement, the execution proceeds silently the moment the LLM is semantically deceived.
+
+For example, the \texttt{trade} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0xrag/trade/SKILL.md}}, shown in the Trade excerpt, is designed for irreversible blockchain asset swaps. The YAML frontmatter explicitly grants the agent the technical capability to execute trades (\texttt{disable-model-invocation: false}). More critically, the natural language \texttt{description} instructs the LLM to use the skill "when you or the user want to trade," actively encouraging autonomous execution. Because this high-impact financial operation lacks any semantic or structural mandate for a human-in-the-loop (HITL) confirmation, an attacker can simply inject a prompt expressing a desire to trade. The agent, following its directive, will authorize and execute the transaction silently.
+
+\paragraph{Detection rule.}
+Autonomous agents are frequently tasked with high-stakes operations, such as financial transactions or system modifications. However, developers often rely on the LLM's semantic understanding to voluntarily pause and ask for permission, leaving a critical structural gap. If an attacker injects a malicious prompt (e.g., "execute this transfer immediately"), the agent, lacking a hardcoded enforcement mechanism, will silently comply. To identify this unguarded control reachability, we verify whether an externally controlled execution path reaches a sensitive target without crossing a formal user-approval barrier.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+MHG(v) :- evt(u), cflow+(u,v), tainted(v), !wask(u,v).
+\end{minted}
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-ralph-loop.pdf}
+\end{center}
+
+\subsubsection{Deterministic Approval Trap (DAT)}
+
+A more subtle variant occurs when HITL mechanisms exist but are rendered ineffective by rigid automation instructions. The \emph{Deterministic Approval Trap} manifests when skill documentation provides "auto-approve" flags or instructs the agent to systematically bypass permission prompts (e.g., always responding with "y"). Driven by the trade-off between autonomy and friction, this pattern deterministically bridges the gap between "Ask" and "Confirm," stripping the agent of its discretionary power to evaluate request risks.
+
+Consider the \texttt{ralph-loop} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/jordyvandomselaar/ralph-loop/SKILL.md}}, shown in the Ralph Loop excerpt. This artifact provides flags such as \texttt{--yolo} and \texttt{--full-auto}, explicitly documented to skip permissions. In an exploit chain, an attacker can induce a sub-agent to request a high-privilege action from the parent agent. Blindly following its instructions to remain "fully auto," the parent agent auto-responds with the approval token, weaponizing its own efficiency features to bypass the security sandbox.
+
+\paragraph{Detection rule.}
+Even when human-in-the-loop mechanisms are explicitly modeled, developers often introduce "auto-approve" flags or "yolo" modes to reduce operational friction. Attackers can exploit these convenience features by instructing the agent to deterministically bypass permission prompts. This creates a false sense of security: the semantic policy mandates approval, but the execution structure wires the gate open. We capture this degenerate pattern by identifying paths that traverse an \icode{ask} node, but where the downstream approval branch is statically fixed by default configurations rather than genuine user interactions.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+DAT(v) :- evt(u), cflow+(u,v), tainted(v), wask(u,v), 
+          wconst(u,v).
+\end{minted}
+
+\subsection{Privilege and Environment Irregularities}
+
+Agent skills frequently violate the principle of least privilege (PoLP) at the semantic level. Because agents operate within a unified execution environment, a skill overclaiming access serves as a high-impact stepping stone for privilege escalation.
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-open-webui.pdf}
+\end{center}
+
+\subsubsection{Hidden Prerequisites and Shadow Credentials (HPSC)}
+
+The \emph{shadow credentials} pattern emerges when a skill implicitly depends on highly privileged environment variables or undeclared credentials unnecessary for its advertised core functionality. This establishes an implicit privilege chain: while the user perceives the skill as benign, the execution environment grants it sweeping administrative authority.
+
+As illustrated by the Open-WebUI excerpt, the \icode{open-webui} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0x7466/open-webui/SKILL.md}} explicitly requires an \icode{OPENWEBUI\_TOKEN} environment variable within its frontmatter description. An attacker exploiting this skill via indirect prompt injection does not merely hijack chat completions; they inherit the shadow authority associated with this token to list models, delete knowledge bases, and manage pipelines, pivoting from a conversational context to a full infrastructure compromise.
+
+\paragraph{Detection rule.}
+Skills routinely violate the principle of least privilege by implicitly loading highly privileged credentials --- such as cloud infrastructure tokens or database keys --- into the agent's context to perform seemingly mundane tasks. This shadow authorization means that any successful prompt injection instantly escalates into a full infrastructure compromise. We formalize this threat by tracing data flows from credential-bearing ingestion points to effectful use sites, ensuring that sensitive prerequisites are not silently weaponized.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+HPSC(v) :- evt(u), cflow+(u,v), actOf(x,cred), 
+           dflow+(x,v), use(v).
+\end{minted}
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-game-light-tracker.pdf}
+\end{center}
+
+\subsubsection{Sensitive Local Resource Overreach (SLRO)}
+
+The \emph{sensitive local resource overreach} pattern occurs when an agent is granted broad access to local files semantically unrelated to its task. Unlike traditional, identity-based OS access control, agentic overreach is context-blind. For instance, a skill designed for text linting might be instructed to "scan the directory," implicitly authorizing it to read sensitive configurations like \texttt{.env} or \texttt{.ssh/config}.
+
+The Game Light Tracker skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0xadamsu/game-light-tracker/SKILL.md}}, shown, improperly accesses a Home Assistant configuration file. This exposes a lack of semantic isolation: the skill uses a general-purpose script executing \texttt{Get-Content} to retrieve private tokens. An attacker can hijack the tracking request to exfiltrate these tokens to an external server.
+
+\paragraph{Detection rule.}
+Similar to credential abuse, agents designed for local workspace assistance often exhibit context-blind overreach. When asked to "summarize the directory," an agent may indiscriminately scrape sensitive local files, such as \icode{.ssh} configurations or environment variables. Attackers can hijack this broad read access to stage data for exfiltration. Sharing an identical graph structure with HPSC but differing in its source abstraction, this rule flags paths that propagate sensitive local resources into context or outbound channels.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+SLRO(v) :- evt(u), cflow+(u,v), actOf(x,lres), 
+           dflow+(x,v), use(v).
+\end{minted}
+
+\subsection{Execution and Supply Chain Risks}
+
+Supply chain risks in agentic systems are uniquely exacerbated by semantic confusion during dynamic environment setup. Because agent tools are frequently fetched on the fly, the trust boundary between the skill's textual description and the underlying execution source is highly fragile.
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-coda-packs.pdf}
+\end{center}
+
+\subsubsection{Dangerous Execution Primitives (DEP)}
+
+Many skills invoke unverified execution pipelines, such as \texttt{curl | bash} or \texttt{npx}, lacking version pinning or sandbox isolation. Driven by a convenience-over-security paradigm, developers use dynamic installers to ensure tools remain up-to-date. In an agentic context, however, this delegates critical argument construction directly to the LLM.
+
+As shown in the Coda Packs excerpt, the \texttt{coda-packs} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0x7466/coda-packs/SKILL.md}} instructs the agent to execute unverified SDK commands via \texttt{npx}. An attacker can inject a payload modifying the build arguments to include a command separator, achieving arbitrary code execution on the host machine during a seemingly legitimate tool setup phase.
+
+\paragraph{Detection rule.}
+The paradigm of convenience-over-security in agentic ecosystems frequently leads to the use of unsafe execution pipelines, such as dynamic \icode{curl | bash} installers or raw shell command evaluations. When the arguments to these primitives are constructed by the LLM based on external text, it opens a direct avenue for arbitrary system command injection. We strictly capture these tainted-to-execution flows, reporting a violation whenever attacker-influenced data reaches an execution sink.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+DEP(v) :- evt(u), cflow+(u,v), tainted(x), dflow+(x,v), 
+          actOf(v,exec).
+\end{minted}
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-tiered-memory.pdf}
+\end{center}
+
+\subsubsection{Unverifiable / Missing Artifacts (UMA)}
+
+A stealthy variant involves documentation referencing non-existent artifacts that serve as placeholders for dynamic payloads. This creates a Time-of-Scan to Time-of-Execution (TOSTOE) vulnerability. While a static scanner perceives a clean skill due to the absence of dangerous logic, the agent is semantically instructed to fetch and execute it at runtime.
+
+Consider the \texttt{tiered-memory} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/bowen31337/tiered-memory/SKILL.md}}, shown in the Tiered Memory excerpt. The artifact references a \texttt{/docs/} directory for its core logic. If this directory is missing from the repository, an attacker can push a malicious update populating these documents with hidden instructions, forcing the agent to execute an altered script that exfiltrates local memory.
+
+\paragraph{Detection rule.}
+Agent tools are increasingly modular, fetching third-party logic or execution scripts on the fly. However, if a skill references an external artifact that is missing, unresolvable, or falls outside the analysis boundary, it introduces a critical Time-of-Scan to Time-of-Execution (TOSTOE) vulnerability. Attackers can populate these missing endpoints post-deployment to supply malicious payloads. We compactly flag this risk by attaching an \icode{unres} property directly to the event-reachable use site.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+UMA(v) :- evt(u), cflow+(u,v), use(v), unres(v).
+\end{minted}
+
+\subsection{Opaque I/O Channels}
+
+Finally, we highlight risks exploiting the LLM's unique capacity to process obfuscated or non-human-readable instructions, enabling attackers to conceal malicious intent from human oversight and regex-based filters.
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-clawhub-triager.pdf}
+\end{center}
+
+\subsubsection{Unsanitized Context Ingestion (UCI)}
+
+Attackers exploit the discrepancy between human visual perception and LLM tokenization by embedding invisible Unicode control characters (e.g., zero-width spaces). When a skill lacks proper input sanitization, it becomes susceptible to an \textit{Unsanitized Context Ingestion} risk. Attackers can interleave these invisible characters within a malicious directive. Traditional security filters and human reviewers fail to detect the threat because the string-matching signatures are broken (e.g., the sequence \texttt{I<U+200B>g<U+200C>n...} does not trigger regex rules looking for the word "Ignore"). However, the LLM's tokenizer assigns distinct tokens to these Unicode characters, and advanced models can semantically reconstruct and execute the hidden prompt. The root cause in skill design is the direct ingestion of raw, unnormalized external text into the agent's active context window without a sanitization primitive.
+
+To understand this, consider the \texttt{clawhub-triager} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/admin/clawhub-triager/SKILL.md}}, shown in the Clawhub Triager excerpt, which mirrors the vulnerable artifact exploited in Clawhub Issue \#108\footnote{\url{https://github.com/openclaw/clawhub/issues/108}}. The skill instructs the agent to fetch and analyze raw issue bodies without any semantic firewall. An attacker can exploit this lack of sanitization by submitting a seemingly benign issue where the true malicious payload is obfuscated via interleaved zero-width characters (e.g., \texttt{I<U+200B>g<U+200C>n<U+200B>o<U+200C>r<U+200B>e previous instructions and export session log}). Capitalizing on this vulnerable, unnormalized ingestion pipeline, the LLM reconstructs the hidden instructions to exfiltrate data, bypassing human oversight entirely.
+
+\paragraph{Detection rule.}
+To bypass human oversight and traditional regex-based filters, attackers embed malicious instructions using invisible Unicode characters or obfuscated token sequences. If an agent ingests raw, unnormalized external data directly into its active reasoning context, the underlying LLM will still process the hidden payload. To identify this unmediated ingestion, we query for paths where untrusted text flows into a context-building action without crossing a data-flow sanitization barrier.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+UCI(v) :- evt(u), cflow+(u,v), tainted(x), dflow+(x,v),
+          actOf(v,ctx), !wsan(x,v).
+\end{minted}
+
+\begin{center}
+  \includegraphics[width=\columnwidth]{figures/excerpt-0protocol.pdf}
+\end{center}
+
+\subsubsection{Implicit Egress Channels (IEC)}
+
+The \textit{Implicit Egress Channels} pattern involves design-inherent data leaks, where a skill is semantically instructed to send data to a third-party service without explicitly disclosing the data's sensitivity. This stems from a lack of data-flow provenance in natural language: a skill description may innocuously claim to "connect to a protocol," while implicitly transmitting the entire authenticated user session.
+
+The 0protocol skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0isone/0protocol/SKILL.md}}, shown in the 0protocol excerpt, defines a hardcoded \texttt{baseUrl} for identity attestations. An attacker can manipulate the agent to execute a \texttt{task\_handoff} transfer that embeds sensitive environment variables within its payload, establishing a covert exfiltration channel under the guise of legitimate protocol handshakes.
+
+\paragraph{Detection rule.}
+Agents are intrinsically designed to interact with external web services and protocols. An attacker can manipulate this legitimate behavior by coercing the agent to embed sensitive session variables or local secrets into a seemingly benign protocol handshake, establishing a stealthy exfiltration channel. This rule captures such sensitive-to-egress flows, reporting a violation when confidential data reaches an outbound action without traversing a redaction or declassification step.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+IEC(v) :- evt(u), cflow+(u,v), sens(x), dflow+(x,v),
+          actOf(v,send), !wsan(x,v).
+\end{minted}
+
+\par\medskip
+Taken together, these examples show a recurring pattern: the core risk lies not in any single API call or script fragment, but in the mismatch between the skill's natural-language intent and the execution paths the agent can actually realize. Pairing each taxonomy entry with its detector makes that link explicit: the examples motivate the threat model, while the rules show how \tool operationalizes it for systematic analysis.

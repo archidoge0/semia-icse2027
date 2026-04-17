@@ -1,0 +1,58 @@
+\section{Behavioral Reconstruction}\label{sec:recon}
+
+The static analysis framework introduced in \autoref{sec:analysis} relies on a skill program written in SDL. However, real-world skills are specified as unstructured, hybrid documents whose operational semantics are scattered across prose, endpoint descriptions, and policy notes. To bridge this gap, we frame the translation of these documents into analyzable abstractions as a constrained semantic parsing problem, which we term \emph{behavioral reconstruction}. Our goal is not mere textual translation, but the synthesis of a formal, machine-checkable program that is strictly faithful to the developer's intent. In this section, we detail the self-supervised refinement loop that \tool employs to iteratively reconstruct these programs (\autoref{subsec:algo_overview}), and we formalize the well-formedness invariants and semantic fidelity objectives that guarantee the structural validity and analytical precision of the resulting abstractions (\autoref{subsec:refinement}).
+
+\subsection{Algorithm Overview}\label{subsec:algo_overview}
+
+\begin{figure*}
+    \centering
+    \includegraphics[width=0.7\linewidth]{figures/refinement-framework.pdf}
+    \caption{The self-supervised refinement loop of behavioral reconstruction for agent skills.}
+    \label{fig:refinement-framework}
+\end{figure*}
+
+\autoref{fig:refinement-framework} illustrates the high-level workflow of behavioral reconstruction. The fundamental insight driving this design is that Large Language Models (LLMs) or similar generative synthesizers often struggle to produce analysis-grade programs in a single ``zero-shot'' pass. When tasked with translating diffuse natural-language boundaries into rigid control flow, single-pass generators can hallucinate API interactions, break data dependency chains, or omit authorization policies. A candidate SDL program is largely ineffective for security verification if it is internally malformed or misrepresents the original intent of the developer.
+
+To mitigate the probabilistic nature of generative synthesis, \tool structures reconstruction as an iterative refinement loop. Given a hybrid source skill $s$, the system proposes a candidate SDL program $p$. Before any semantic comparison occurs, $p$ is subjected to strict, deterministic \emph{well-formedness invariants} that reject structurally broken programs. If $p$ is structurally sound, the system must then evaluate its semantic alignment with $s$. Because directly comparing code to diffuse text is challenging, \tool instead \emph{verbalizes} the candidate program back into a natural-language rendering $V(p)$. This rendered text makes the exact semantics of the SDL program explicit, allowing the system to compute a \emph{semantic fidelity objective} by comparing $V(p)$ against the original specification $s$. 
+
+Viewed operationally, this process behaves as a constrained optimization problem. The well-formedness invariants define the \emph{feasible region} of structurally valid abstractions, while the fidelity objective provides the \emph{selection pressure} to find the most accurate representation of the developer's intent. If a candidate violates invariants or yields a poor fidelity score, the feedback is routed back to the generator to refine the program. This framework elegantly isolates the noise of natural-language understanding from the deterministic rigor required by our downstream static analyses.
+
+\subsection{Refinement of Skill Programs}\label{subsec:refinement}
+
+At a conceptual level, refinement is the process of turning an approximate behavioral guess into an analysis-grade skill program. We formalize this process as a bounded search over the space of all possible SDL programs, denoted as $\mathcal{P}$. Given a natural-language source skill $s$, our goal is to find an optimal reconstructed program $p^\ast \in \mathcal{P}$ that maximizes semantic equivalence while satisfying rigid structural rules. 
+
+Formally, we define the reconstruction task as the constrained optimization problem:
+$$
+p^\ast = \argmax_{p \in \mathcal{P}} \ \mathcal{F}\bigl(s, V(p)\bigr) \quad \text{s.t.} \quad \mathcal{I}(p) = \textsf{true}.
+$$
+Here, $\mathcal{I}: \mathcal{P} \to \{\textsf{true}, \textsf{false}\}$ is a conjunction of well-formedness invariants, $V: \mathcal{P} \to \mathcal{S}$ is a deterministic verbalization function mapping a program back to the space of natural-language text $\mathcal{S}$, and $\mathcal{F}: \mathcal{S} \times \mathcal{S} \to [0, 1]$ is the semantic fidelity scoring function. The remainder of this section details how these formally defined constraints and objectives guarantee the quality of the synthesized abstraction.
+
+\subsubsection{Well-Formedness Invariants}
+
+The predicate $\mathcal{I}(p)$ acts as a hard admissibility criterion. It filters out candidates that, despite potentially high surface-level textual similarity to the source, are structurally broken and unusable for static analysis. We define a program $p$ as a tuple $p = (E, A, D, C)$, where $E$ represents trigger events, $A$ represents actions, $D$ represents data flow edges, and $C$ represents control flow and policy guards. The overall invariant $\mathcal{I}(p)$ is the conjunction of structural properties:
+$$
+\mathcal{I}(p) \triangleq \mathcal{I}_{\text{def}}(p) \land \mathcal{I}_{\text{flow}}(p) \land \mathcal{I}_{\text{auth}}(p).
+$$
+These individual formalisms guarantee distinct properties of the abstraction:
+\begin{itemize}
+    \item \emph{Reference validity ($\mathcal{I}_{\text{def}}$):} Every variable or action referenced in the program must be explicitly defined entirely within the skill's scope. Formally, $\forall v \in \text{Uses}(p), v \in \text{Defs}(p)$. This prevents the synthesizer from hallucinating external state.
+    \item \emph{Data flow continuity ($\mathcal{I}_{\text{flow}}$):} Data flow graphs must be connected from valid sources. If an action $a \in A$ consumes data $d$, there must exist a path in $D$ connecting $d$ either to a trigger event $e \in E$ or a prior deterministic action. This ensures static taint analysis can successfully traverse the graph.
+    \item \emph{Authorization binding ($\mathcal{I}_{\text{auth}}$):} Policy constraints cannot be floating annotations; they must dominantly govern actions. If a condition $c \in C$ is generated to represent an approval step, $\mathcal{I}_{\text{auth}}$ ensures that $c$ strictly dominates the execution path of its target sensitive action $a$.
+\end{itemize}
+
+By enforcing $\mathcal{I}(p) = \textsf{true}$, the refinement loop strictly bounds the search space. Any candidate violating these rules is trivially rejected, ensuring that downstream analyses never encounter degenerate graphs.
+
+\subsubsection{Semantic Fidelity Objective}
+
+While invariants establish the feasible region, the objective function $\mathcal{F}\bigl(s, V(p)\bigr)$ provides the optimization gradient. A reconstructed program $p$ may satisfy $\mathcal{I}(p)$ structurally, yet fail to encode the actual permissions and behaviors specified in $s$ (e.g., omitting an authorization check or targeting the wrong API). 
+
+Because comparing an abstract syntax tree directly to unstructured text is inherently brittle, we leverage the verbalization function $V(p)$. Since $p$ is structurally sound ($\mathcal{I}(p) = \textsf{true}$), $V(p)$ deterministically projects its actions, data dependencies, and control guards into a canonical textual description. The fidelity objective then computes the semantic alignment over $K$ distinct security-relevant semantic dimensions, such as triggers, actions, and policy conditions:
+$$
+\mathcal{F}\bigl(s, V(p)\bigr) = \sum_{k=1}^{K} w_k \cdot \text{sim}_k\Bigl(\text{Extract}_k(s), \text{Extract}_k\bigl(V(p)\bigr)\Bigr),
+$$
+where $w_k$ denotes the weight of the $k$-th dimension, and $\text{sim}_k$ calculates the semantic similarity (e.g., via parameterized embedding distance or LLM-based verification) between the extracted behaviors of the source $s$ and the verbalized program $V(p)$.
+
+This formalized objective inherently penalizes two classes of semantic failure: hallucinations and omissions. Hallucinations are penalized when $V(p)$ verbalizes an action that does not exist in the behavior profile of $s$. Omissions are penalized when $s$ dictates a strict access control policy that is missing from $V(p)$. Consequently, maximizing $\mathcal{F}$ forces the generated SDL program to meticulously replicate the original operational intent, resulting in an abstraction that is simultaneously structurally robust and semantically precise.
+
+\par\medskip
+By mathematically bounding the task of natural language parsing between well-formedness invariants and a semantic fidelity objective, we provide a principled guarantee that the SDL abstractions generated match both the text's intended runtime behaviors and the structural requirements of our Datalog analyzers. Together with the formalism presented in \autoref{sec:analysis}, \tool resolves the semantic-to-deterministic mismatch. We next discuss the systems-level implementation required to execute this end-to-end pipeline in \autoref{sec:impl}.

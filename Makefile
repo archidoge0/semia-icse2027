@@ -1,6 +1,6 @@
 .PHONY: help \
        ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
-       build-all-skills-scope build-github-issues-scope build-human-audit-safe-scope build-dev-dataset-scope build-dev-mini-dataset-scope \
+       build-all-skills-scope build-github-issues-scope build-human-audit-safe-scope build-dev-dataset-scope build-dev-mini-dataset-scope build-vt-dataset-scope build-vt-stratified-scope \
        label-virustotal label-github-issues \
        audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
        mcp-serve \
@@ -35,14 +35,17 @@ parse-clawhub-virustotal: ## Parse ClawHub VirusTotal data
 build-github-issues-scope: ## Build scope file from GitHub issues
 	uv run python scripts/scope/build_github_issues_scope.py
 
-build-human-audit-safe-scope: ## Build fixed scope file for human-audit-safe skills
-	uv run python scripts/scope/build_human_audit_safe_scope.py
-
 build-dev-dataset-scope: ## Build scope file for dev dataset
 	uv run python scripts/scope/build_dev_dataset_scope.py
 
 build-dev-mini-dataset-scope: ## Build scope file for dev mini dataset
 	uv run python scripts/scope/build_dev_mini_dataset_scope.py
+
+build-vt-dataset-scope: ## Build scope file from VirusTotal CSV
+	uv run python scripts/scope/build_vt_dataset_scope.py
+
+build-vt-stratified-scope: ## Build stratified sample scope from VirusTotal CSV
+	uv run python scripts/scope/build_vt_stratified_scope.py
 
 # ── Labeling ─────────────────────────────────────────────────────────
 
