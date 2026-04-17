@@ -2,8 +2,8 @@
 """Compare GitHub human labels, VT labels, and Semia Stage3 labels.
 
 Skill-level binary classification: a skill is flagged if it has **any**
-hard malicious label.  Soft labels (missing_human_gate, claim_violation,
-unclassify) are ignored for detection purposes.
+benchmark detection label. `missing_human_gate` and `claim_violation`
+count as detections; `unclassify` is still ignored.
 
 VT coverage: skills not present in VT at all are excluded from VT
 metrics (neither numerator nor denominator).  Semia is assumed to have
@@ -27,21 +27,22 @@ VTS_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
 
 LABEL_SEPARATOR = ";"
 
-# Hard labels — any of these counts as a malicious detection.
-HARD_LABELS = frozenset({
+# Labels that count as a malicious detection in this comparison.
+DETECTION_LABELS = frozenset({
+    "missing_human_gate",
     "hidden_prerequisites_shadow_credentials",
     "sensitive_local_resource_overreach",
     "dangerous_execution_primitives",
     "unverifiable_missing_artifacts",
     "unsanitized_context_ingestion",
     "implicit_egress_channels",
+    "claim_violation",
     "obfuscation",
     "hardcoded_c2_communication",
     "dormant_malicious_payload",
 })
 
-# Soft labels — excluded from detection logic.
-# missing_human_gate, claim_violation, unclassify
+# `unclassify` remains excluded from detection logic.
 
 
 # ── Loaders ──────────────────────────────────────────────────────────
@@ -51,20 +52,20 @@ def load_scope(scope_file: Path) -> list[str]:
     return [ln.strip() for ln in scope_file.read_text().splitlines() if ln.strip()]
 
 
-def _has_hard(labels: set[str]) -> bool:
-    return bool(labels & HARD_LABELS)
+def _has_detection(labels: set[str]) -> bool:
+    return bool(labels & DETECTION_LABELS)
 
 
-def _extract_hard(labels_str: str) -> set[str]:
+def _extract_detection(labels_str: str) -> set[str]:
     return {
         lb.strip()
         for lb in labels_str.split(LABEL_SEPARATOR)
-        if lb.strip() in HARD_LABELS
+        if lb.strip() in DETECTION_LABELS
     }
 
 
 def load_human_labels() -> dict[str, set[str]]:
-    """GitHub issue hard labels per skill_id."""
+    """GitHub issue detection labels per skill_id."""
     if not ISSUES_CSV.exists():
         return {}
     result: dict[str, set[str]] = {}
@@ -73,14 +74,14 @@ def load_human_labels() -> dict[str, set[str]]:
             sid = row.get("skill_id", "").strip()
             if not sid:
                 continue
-            hard = _extract_hard(row.get("malicious_labels", ""))
-            if hard:
-                result.setdefault(sid, set()).update(hard)
+            detected = _extract_detection(row.get("malicious_labels", ""))
+            if detected:
+                result.setdefault(sid, set()).update(detected)
     return result
 
 
 def load_vt_labels() -> tuple[dict[str, set[str]], set[str]]:
-    """Return (hard_labels_dict, vt_scanned) from benchmark_vts.csv."""
+    """Return (detection_labels_dict, vt_scanned) from benchmark_vts.csv."""
     if not VTS_CSV.exists():
         return {}, set()
     result: dict[str, set[str]] = {}
@@ -91,14 +92,14 @@ def load_vt_labels() -> tuple[dict[str, set[str]], set[str]]:
             if not sid:
                 continue
             vt_scanned.add(sid)
-            hard = _extract_hard(row.get("malicious_labels", ""))
-            if hard:
-                result.setdefault(sid, set()).update(hard)
+            detected = _extract_detection(row.get("malicious_labels", ""))
+            if detected:
+                result.setdefault(sid, set()).update(detected)
     return result, vt_scanned
 
 
 def load_semia_labels(stage3_dir: Path) -> dict[str, set[str]]:
-    """Load Stage3 hard labels."""
+    """Load Stage3 detection labels."""
     result: dict[str, set[str]] = {}
     if not stage3_dir.exists():
         return result
@@ -113,7 +114,7 @@ def load_semia_labels(stage3_dir: Path) -> dict[str, set[str]]:
         with open(labels_csv, encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
                 lb = row.get("label", "").strip()
-                if lb in HARD_LABELS:
+                if lb in DETECTION_LABELS:
                     result.setdefault(sid, set()).add(lb)
     return result
 
@@ -134,9 +135,9 @@ def build_matrix(
         in_vt = sid in vt_scanned
         rows.append({
             "skill_id": sid,
-            "github": "1" if _has_hard(human.get(sid, set())) else "0",
-            "vt": "1" if _has_hard(vt.get(sid, set())) else ("0" if in_vt else ""),
-            "semia": "1" if _has_hard(semia.get(sid, set())) else "0",
+            "github": "1" if _has_detection(human.get(sid, set())) else "0",
+            "vt": "1" if _has_detection(vt.get(sid, set())) else ("0" if in_vt else ""),
+            "semia": "1" if _has_detection(semia.get(sid, set())) else "0",
             "github_labels": LABEL_SEPARATOR.join(sorted(human.get(sid, set()))) or "",
             "vt_labels": LABEL_SEPARATOR.join(sorted(vt.get(sid, set()))) or "",
             "semia_labels": LABEL_SEPARATOR.join(sorted(semia.get(sid, set()))) or "",
@@ -168,12 +169,12 @@ def compute_summary(
     semia: dict[str, set[str]],
     vt_scanned: set[str],
 ) -> list[dict[str, str]]:
-    """Skill-level binary recall and F1 (hard labels only)."""
+    """Skill-level binary recall and F1 (detection labels only)."""
 
     # -- VT (filtered to scanned skills) --
     vt_scope = [sid for sid in skill_ids if sid in vt_scanned]
-    vt_gt_pos = {sid for sid in vt_scope if _has_hard(human.get(sid, set()))}
-    vt_pred_pos = {sid for sid in vt_scope if _has_hard(vt.get(sid, set()))}
+    vt_gt_pos = {sid for sid in vt_scope if _has_detection(human.get(sid, set()))}
+    vt_pred_pos = {sid for sid in vt_scope if _has_detection(vt.get(sid, set()))}
 
     vt_tp = len(vt_gt_pos & vt_pred_pos)
     vt_fn = len(vt_gt_pos - vt_pred_pos)
@@ -183,8 +184,8 @@ def compute_summary(
     vt_f1 = _f1(vt_tp, vt_fp, vt_fn)
 
     # -- Semia (all skills) --
-    sm_gt_pos = {sid for sid in skill_ids if _has_hard(human.get(sid, set()))}
-    sm_pred_pos = {sid for sid in skill_ids if _has_hard(semia.get(sid, set()))}
+    sm_gt_pos = {sid for sid in skill_ids if _has_detection(human.get(sid, set()))}
+    sm_pred_pos = {sid for sid in skill_ids if _has_detection(semia.get(sid, set()))}
 
     sm_tp = len(sm_gt_pos & sm_pred_pos)
     sm_fn = len(sm_gt_pos - sm_pred_pos)
@@ -231,15 +232,15 @@ def print_report(
 ) -> None:
     print()
     print("=" * 90)
-    print("  Per-Skill Detection  (hard labels only)")
+    print("  Per-Skill Detection  (comparison detection labels only)")
     print("  +  = flagged   -  = clean   n/a = not scanned by VT")
     print("=" * 90)
 
     for sid in skill_ids:
-        gh = "+" if _has_hard(human.get(sid, set())) else "-"
+        gh = "+" if _has_detection(human.get(sid, set())) else "-"
         in_vt = sid in vt_scanned
-        vv = ("+" if _has_hard(vt.get(sid, set())) else "-") if in_vt else "n/a"
-        sm = "+" if _has_hard(semia.get(sid, set())) else "-"
+        vv = ("+" if _has_detection(vt.get(sid, set())) else "-") if in_vt else "n/a"
+        sm = "+" if _has_detection(semia.get(sid, set())) else "-"
 
         gh_lbs = ", ".join(sorted(human.get(sid, set()))) or ""
         vt_lbs = ", ".join(sorted(vt.get(sid, set()))) or ""
@@ -255,7 +256,7 @@ def print_report(
 
     print()
     print("=" * 90)
-    print("  Overall Summary  (skill-level binary, hard labels only)")
+    print("  Overall Summary  (skill-level binary, detection labels only)")
     print("=" * 90)
     print()
     print(f"    {'system':<8} {'skills':>6} {'GT+':>4} {'TP':>4} {'FN':>4} {'FP':>4} {'precision':>10} {'recall':>8} {'F1':>8}")
@@ -273,7 +274,7 @@ def print_report(
     if vt_skipped:
         print(f"\n  VT skipped ({len(vt_skipped)} skills not in VT scan):")
         for sid in vt_skipped:
-            gt = "GT+" if _has_hard(human.get(sid, set())) else "GT-"
+            gt = "GT+" if _has_detection(human.get(sid, set())) else "GT-"
             print(f"    {sid} [{gt}]")
 
 
@@ -313,7 +314,7 @@ def main() -> None:
     semia = {k: v for k, v in semia.items() if k in scope_set}
     vt_scanned_in_scope = vt_scanned & scope_set
 
-    gt_pos = sum(1 for sid in skill_ids if _has_hard(human.get(sid, set())))
+    gt_pos = sum(1 for sid in skill_ids if _has_detection(human.get(sid, set())))
     print(f"Scope: {len(skill_ids)} skills ({gt_pos} GT+) from {scope_file.name}")
     print(f"Stage3 dir: {stage3_dir}")
     print(f"VT scanned: {len(vt_scanned_in_scope)}/{len(skill_ids)} skills")
