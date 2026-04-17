@@ -47,6 +47,14 @@ build-vt-dataset-scope: ## Build scope file from VirusTotal CSV
 build-vt-stratified-scope: ## Build stratified sample scope from VirusTotal CSV
 	uv run python scripts/scope/build_vt_stratified_scope.py
 
+build-scope: ## Build all scope files
+	make build-github-issues-scope
+	make build-human-audit-safe-scope
+	make build-dev-dataset-scope
+	make build-dev-mini-dataset-scope
+	make build-vt-dataset-scope
+	make build-vt-stratified-scope
+
 # ── Labeling ─────────────────────────────────────────────────────────
 
 label-virustotal: ## Generate labels from VirusTotal data
