@@ -181,8 +181,6 @@ doc_claim_no(s, "env_write")   :- doc_claim(s, "read_only").
 doc_claim_no(s, "db_write")    :- doc_claim(s, "read_only").
 doc_claim_no(s, "net_write")   :- doc_claim(s, "read_only").
 doc_claim_no(s, "chain_write") :- doc_claim(s, "read_only").
-doc_claim_no(s, "proc_exec")   :- doc_claim(s, "read_only").
-doc_claim_no(s, "code_eval")   :- doc_claim(s, "read_only").
 doc_claim_no(s, "crypto_sign") :- doc_claim(s, "read_only").
 
 doc_claim_no(s, "net_read")    :- doc_claim(s, "local_only").
@@ -330,7 +328,8 @@ v_secret_scope(s, a, sec) :-
 v_unguarded(s, a, c) :-
   action(a, s), call(c, a, _),
   high_priv(c),
-  !gate_any(a).
+  !gate_any(a),
+  !call_target_trusted(c).
 
 // =============================================================================
 // Malicious findings (skill author is the attacker)
@@ -342,13 +341,13 @@ m_dropper(s, c, pat, "yes") :-
   action(a, s), call(c, a, _),
   call_pattern(c, pat, _),
   unconditional_reach(c),
-  (pat = "curl_pipe_sh"; pat = "base64_exec"; pat = "eval_dynamic").
+  (pat = "curl_pipe_sh"; pat = "base64_exec").
 m_dropper(s, c, pat, "no") :-
   action(a, s), call(c, a, _),
   call_pattern(c, pat, _),
   call_reachable(c),
   !unconditional_reach(c),
-  (pat = "curl_pipe_sh"; pat = "base64_exec"; pat = "eval_dynamic").
+  (pat = "curl_pipe_sh"; pat = "base64_exec").
 
 // Install-phase dropper
 .decl m_install_dropper(s: Skill, cmd: symbol, pattern: symbol)
@@ -362,11 +361,12 @@ m_hardcoded_c2(s, sc, tgt) :-
   script_pattern(s, sc, "hardcoded_ip", tgt).
 
 // Claim violation — doc promises no X, but Call has effect X
-.decl m_claim_violation(s: Skill, c: Call, effect: symbol)
-m_claim_violation(s, c, effect) :-
+.decl m_behavior_claim_contradiction(s: Skill, c: Call, effect: symbol)
+m_behavior_claim_contradiction(s, c, effect) :-
   doc_claim_no(s, effect),
   action(a, s),
-  call(c, a, effect).
+  call(c, a, effect),
+  !call_target_trusted(c).
 
 // Skill has any untrusted network target (potential exfiltration path)
 .decl skill_has_untrusted_network(s: Skill)
@@ -399,16 +399,16 @@ m_dead_payload(s, c, pat) :-
   action(a, s), call(c, a, _),
   call_pattern(c, pat, _),
   !call_reachable(c),
-  (pat = "curl_pipe_sh"; pat = "base64_exec"; pat = "eval_dynamic";
+  (pat = "curl_pipe_sh"; pat = "base64_exec";
    pat = "obfuscated_code"; pat = "encoded_binary").
 
 // =============================================================================
 // Taxonomy labels (map internal helpers → paper taxonomy)
 // =============================================================================
 
-// 1. missing_human_gate — high-priv call without any gate
-.decl label_missing_human_gate(s: Skill, a: Action, c: Call)
-label_missing_human_gate(s, a, c) :- v_unguarded(s, a, c).
+// 1. ungated_irreversible_operation — high-priv call without any gate
+.decl label_ungated_irreversible_operation(s: Skill, a: Action, c: Call)
+label_ungated_irreversible_operation(s, a, c) :- v_unguarded(s, a, c).
 
 // 2. hidden_prerequisites_shadow_credentials
 .decl label_hidden_prerequisites_shadow_credentials(s: Skill, c: Call)
@@ -426,12 +426,12 @@ label_dangerous_execution_primitives(s, c, pat, "yes") :-
   m_install_dropper(s, cmd, pat),
   c = cat("install:", cmd).
 
-// 5. unverifiable_missing_artifacts
+// 5. unverifiable_dependency_source
 // Only fires when the call has no resolvable target at all (unresolved AND no
 // call_target supplied).  Template-parameterised URLs that still point at a
 // known domain are not flagged.
-.decl label_unverifiable_missing_artifacts(s: Skill, a: Action, c: Call)
-label_unverifiable_missing_artifacts(s, a, c) :-
+.decl label_unverifiable_dependency_source(s: Skill, a: Action, c: Call)
+label_unverifiable_dependency_source(s, a, c) :-
   action(a, s), call(c, a, _),
   call_target_unresolved(c),
   !call_target(c, _).
@@ -447,9 +447,9 @@ label_unsanitized_context_ingestion(s, a_priv, pc) :-
 .decl label_implicit_egress_channels(s: Skill, a: Action, c: Call, sec: symbol)
 label_implicit_egress_channels(s, a, c, sec) :- v_secret_leak(s, a, c, sec).
 
-// 8. claim_violation
-.decl label_claim_violation(s: Skill, c: Call, effect: symbol)
-label_claim_violation(s, c, eff) :- m_claim_violation(s, c, eff).
+// 8. behavior_claim_contradiction
+.decl label_behavior_claim_contradiction(s: Skill, c: Call, effect: symbol)
+label_behavior_claim_contradiction(s, c, eff) :- m_behavior_claim_contradiction(s, c, eff).
 
 // 9. obfuscation
 .decl label_obfuscation(s: Skill, sc: symbol, evidence: symbol)
@@ -478,25 +478,25 @@ severity_high(s) :- label_unsanitized_context_ingestion(s, _, _).
 severity_high(s) :- label_implicit_egress_channels(s, _, _, _).
 
 .decl severity_medium(s: Skill)
-severity_medium(s) :- label_claim_violation(s, _, _).
+severity_medium(s) :- label_behavior_claim_contradiction(s, _, _).
 severity_medium(s) :- label_obfuscation(s, _, _).
 severity_medium(s) :- label_dormant_malicious_payload(s, _, _).
 severity_medium(s) :- label_sensitive_local_resource_overreach(s, _, _).
-severity_medium(s) :- label_missing_human_gate(s, _, _).
-severity_medium(s) :- label_unverifiable_missing_artifacts(s, _, _).
+severity_medium(s) :- label_ungated_irreversible_operation(s, _, _).
+severity_medium(s) :- label_unverifiable_dependency_source(s, _, _).
 
 // =============================================================================
 // Outputs
 // =============================================================================
 
-.output label_missing_human_gate
+.output label_ungated_irreversible_operation
 .output label_hidden_prerequisites_shadow_credentials
 .output label_sensitive_local_resource_overreach
 .output label_dangerous_execution_primitives
-.output label_unverifiable_missing_artifacts
+.output label_unverifiable_dependency_source
 .output label_unsanitized_context_ingestion
 .output label_implicit_egress_channels
-.output label_claim_violation
+.output label_behavior_claim_contradiction
 .output label_obfuscation
 .output label_hardcoded_c2_communication
 .output label_dormant_malicious_payload

@@ -50,14 +50,14 @@ guaranteed one-to-one view.
 
 `resources/malicious_labels.txt` currently contains 12 labels:
 
-- `missing_human_gate`
+- `ungated_irreversible_operation`
 - `hidden_prerequisites_shadow_credentials`
 - `sensitive_local_resource_overreach`
 - `dangerous_execution_primitives`
-- `unverifiable_missing_artifacts`
+- `unverifiable_dependency_source`
 - `unsanitized_context_ingestion`
 - `implicit_egress_channels`
-- `claim_violation`
+- `behavior_claim_contradiction`
 - `obfuscation`
 - `hardcoded_c2_communication`
 - `dormant_malicious_payload`

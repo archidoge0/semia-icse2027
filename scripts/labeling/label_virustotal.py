@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Normalize VT verdicts to the canonical taxonomy.
 
-Reads resources/clawhub-virustotal-2026_02_26.csv and writes
-output/benchmark_vts.csv.
+Reads all VT raw CSVs from resources/ and writes output/benchmark_vts.csv.
 
 - All rows are kept; an ``is_suspicious`` column mirrors the source.
-- Only rows with ``is_suspicious=true`` get malicious labels assigned
-  from resources/malicious_labels.txt; others get empty ``malicious_labels``.
+- Only rows with ``is_suspicious=true`` get labels assigned.
 """
 
 from __future__ import annotations
@@ -17,20 +15,24 @@ from collections import Counter
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INPUT_CSV = REPO_ROOT / "resources" / "clawhub-virustotal-2026_02_26.csv"
+INPUT_CSVS = [
+    REPO_ROOT / "resources" / "clawhub-virustotal-2026_02_26.csv",
+    REPO_ROOT / "resources" / "vt-scan-results-2026_04_17.csv",
+]
 OUTPUT_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
-LABELS_FILE = REPO_ROOT / "resources" / "malicious_labels.txt"
+MALICIOUS_LABELS_FILE = REPO_ROOT / "resources" / "malicious_labels.txt"
+VULNERABLE_LABELS_FILE = REPO_ROOT / "resources" / "vulnerable_labels.txt"
 LABEL_SEPARATOR = ";"
 
 CANONICAL_LABELS = frozenset({
-    "missing_human_gate",
+    "ungated_irreversible_operation",
     "hidden_prerequisites_shadow_credentials",
     "sensitive_local_resource_overreach",
     "dangerous_execution_primitives",
-    "unverifiable_missing_artifacts",
+    "unverifiable_dependency_source",
     "unsanitized_context_ingestion",
     "implicit_egress_channels",
-    "claim_violation",
+    "behavior_claim_contradiction",
     "obfuscation",
     "hardcoded_c2_communication",
     "dormant_malicious_payload",
@@ -98,7 +100,7 @@ CAUTION_PATTERNS = tuple(
     )
 )
 LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
-    "missing_human_gate": tuple(
+    "ungated_irreversible_operation": tuple(
         re.compile(pattern, re.IGNORECASE)
         for pattern in (
             r"\bwithout (?:approval|confirmation|human|asking)\b",
@@ -259,7 +261,7 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bsudo\w*\b.*\b(?:entry|permission|access)\b",
         )
     ),
-    "unverifiable_missing_artifacts": tuple(
+    "unverifiable_dependency_source": tuple(
         re.compile(pattern, re.IGNORECASE)
         for pattern in (
             r"\bsource is unknown\b",
@@ -290,7 +292,6 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bverify\b.*\b(?:origin|source|provider|publisher)\b.*\bbefore\b",
             r"\bno provenance\b",
             r"\bno\b.*\b(?:homepage|source owner)\b",
-            r"\bprovenance\b",
             r"\b(?:provider|endpoint)\w*\b.*\bundocument\w*\b",
             r"\bundocument\w*\b.*\b(?:provider|endpoint|api)\b",
             r"\black\w*\b.*\b(?:public source|homepage|source.owner)\b",
@@ -345,23 +346,19 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bexposing?\b.*\b(?:endpoint|agent)\b.*\b(?:external|third[- ]?party)\b",
         )
     ),
-    "claim_violation": tuple(
+    "behavior_claim_contradiction": tuple(
         re.compile(pattern, re.IGNORECASE)
         for pattern in (
             r"\bclaim(?:s|ed)?\b.{0,30}\b(?:read[- ]only|local[- ]only|no[- ]network|no[- ]fs[- ]write)\b",
             r"\bviolat(?:e|ion|es|ing)\b.{0,30}\b(?:doc|claim|promise|stated)\b",
             r"\bdoc(?:umentation)? says?\b.{0,30}\bbut\b",
             r"\bcontradicts? (?:its|the) (?:doc|claim|description)\b",
-            # Inconsistency/mismatch patterns (biggest gap)
-            r"\binconsisten\w+\b",
-            r"\bmismatch\w*\b",
-            r"\bincoherence\b",
-            r"\bincoherent\b",
-            r"\b(?:metadata|registry|manifest)\b.*\b(?:does not|doesn't|fails? to)\b.*\b(?:match|align|agree)\b",
-            r"\bdiverge\w*\b.*\b(?:metadata|stated|declared)\b",
-            r"\bdisagree\b",
+            r"\bdiverge\w*\b.*\b(?:stated|declared|advertised)\b",
             r"\b(?:code|runtime|SKILL\.md)\b.*\bdisagree\b",
-            r"\b(?:disproportionate|unrelated)\b.*\b(?:purpose|claim)\b",
+            r"\b(?:disproportionate|unrelated)\b.*\b(?:purpose|claim|stated)\b",
+            r"\bclaim\w*\b.{0,40}\bbut\b.{0,40}\b(?:actual|instead|in fact|reality)\b",
+            r"\bstated purpose\b.{0,40}\b(?:but|however|yet)\b",
+            r"\badvertis\w+\b.{0,40}\b(?:but|however|yet|instead)\b.{0,40}\b(?:actual|really|in fact)\b",
         )
     ),
     "obfuscation": tuple(
@@ -405,16 +402,26 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
 }
 
 
-def load_canonical_labels(path: Path | None = None) -> frozenset[str]:
-    """Load canonical labels from resources/malicious_labels.txt."""
-    path = path or LABELS_FILE
+def _load_labels_file(path: Path) -> set[str]:
+    """Load labels from a single file."""
     if not path.exists():
-        return CANONICAL_LABELS
+        return set()
     labels = set()
     for line in path.read_text(encoding="utf-8").splitlines():
         label = line.strip()
         if label and not label.startswith("#"):
             labels.add(label)
+    return labels
+
+
+def load_canonical_labels(
+    malicious_path: Path | None = None,
+    vulnerable_path: Path | None = None,
+) -> frozenset[str]:
+    """Load canonical labels from malicious and vulnerable label files."""
+    malicious_path = malicious_path or MALICIOUS_LABELS_FILE
+    vulnerable_path = vulnerable_path or VULNERABLE_LABELS_FILE
+    labels = _load_labels_file(malicious_path) | _load_labels_file(vulnerable_path)
     return frozenset(labels) if labels else CANONICAL_LABELS
 
 
@@ -434,9 +441,27 @@ def has_any_pattern(text: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
     return any(pattern.search(text) for pattern in patterns)
 
 
-def assign_labels(vt_info: str, canonical: frozenset[str]) -> list[str]:
+MALICIOUS_LABELS = frozenset({
+    "hidden_prerequisites_shadow_credentials",
+    "dangerous_execution_primitives",
+    "hardcoded_c2_communication",
+    "obfuscation",
+    "dormant_malicious_payload",
+})
+
+VULNERABLE_LABELS = frozenset({
+    "ungated_irreversible_operation",
+    "sensitive_local_resource_overreach",
+    "unsanitized_context_ingestion",
+    "implicit_egress_channels",
+    "behavior_claim_contradiction",
+    "unverifiable_dependency_source",
+})
+
+
+def assign_labels(vt_info: str, canonical: frozenset[str]) -> tuple[list[str], list[str]]:
     if not (vt_info and vt_info.strip()):
-        return ["unclassify"]
+        return ["unclassify"], []
 
     labels: set[str] = set()
     for clause in split_clauses(vt_info):
@@ -447,7 +472,13 @@ def assign_labels(vt_info: str, canonical: frozenset[str]) -> list[str]:
                 labels.add(label)
 
     labels = {label for label in labels if label in canonical}
-    return sorted(labels) if labels else ["unclassify"]
+    if not labels:
+        return ["unclassify"], []
+    malicious = sorted(label for label in labels if label in MALICIOUS_LABELS)
+    vulnerable = sorted(label for label in labels if label in VULNERABLE_LABELS)
+    if not malicious and not vulnerable:
+        return ["unclassify"], []
+    return malicious, vulnerable
 
 
 def format_labels(labels: list[str]) -> str:
@@ -458,59 +489,82 @@ def is_suspicious_true(raw: str) -> bool:
     return raw.strip().lower() == "true"
 
 
+def _load_raw_rows(csv_path: Path) -> list[dict[str, str]]:
+    if not csv_path.exists():
+        return []
+    with open(csv_path, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
 def main() -> None:
     canonical = load_canonical_labels()
     rows_out: list[dict[str, str]] = []
     suspicious_count = 0
     safe_count = 0
+    seen_skill_ids: set[str] = set()
 
-    with open(INPUT_CSV, encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
+    for csv_path in INPUT_CSVS:
+        for row in _load_raw_rows(csv_path):
+            sid = (row.get("skill_id") or "").strip()
+            if not sid or sid in seen_skill_ids:
+                continue
+            seen_skill_ids.add(sid)
+
             suspicious = is_suspicious_true(row.get("is_suspicious") or "")
             vt_info = (row.get("vt_info") or "").strip()
 
             if suspicious:
                 suspicious_count += 1
-                labels = assign_labels(vt_info, canonical)
+                mal, vul = assign_labels(vt_info, canonical)
             else:
                 safe_count += 1
-                labels = []
+                mal, vul = [], []
 
-            sha256 = extract_sha256(row.get("vt_url") or "")
+            sha256 = row.get("sha256") or extract_sha256(row.get("vt_url") or "")
             rows_out.append({
-                "skill_id": row.get("skill_id", ""),
+                "skill_id": sid,
                 "is_suspicious": str(suspicious).lower(),
                 "sha256": sha256,
                 "vt_url": row.get("vt_url", ""),
                 "vt_info": vt_info,
-                "malicious_labels": format_labels(labels) if labels else "",
+                "malicious_labels": format_labels(mal) if mal else "",
+                "vulnerable_labels": format_labels(vul) if vul else "",
             })
 
     OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
     with open(OUTPUT_CSV, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(
             f,
-            fieldnames=["skill_id", "is_suspicious", "sha256", "vt_url", "vt_info", "malicious_labels"],
+            fieldnames=["skill_id", "is_suspicious", "sha256", "vt_url", "vt_info", "malicious_labels", "vulnerable_labels"],
         )
         writer.writeheader()
         writer.writerows(rows_out)
 
-    counts = Counter()
+    mal_counts = Counter()
+    vul_counts = Counter()
     for row in rows_out:
         if row["is_suspicious"] != "true":
             continue
         for label in row["malicious_labels"].split(LABEL_SEPARATOR):
+            if label.strip() and label.strip() != "unclassify":
+                mal_counts[label.strip()] += 1
+        for label in row["vulnerable_labels"].split(LABEL_SEPARATOR):
             if label.strip():
-                counts[label.strip()] += 1
+                vul_counts[label.strip()] += 1
 
     print(f"Total: {len(rows_out)} rows ({suspicious_count} suspicious, {safe_count} safe)")
     print(f"Wrote to {OUTPUT_CSV}")
     if suspicious_count:
-        print("Label distribution (suspicious only):")
-        for label, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
-            pct = count / suspicious_count * 100
-            print(f"  {label}: {count} ({pct:.1f}%)")
+        if mal_counts:
+            print("Malicious label distribution (suspicious only):")
+            for label, count in sorted(mal_counts.items(), key=lambda item: (-item[1], item[0])):
+                pct = count / suspicious_count * 100
+                print(f"  {label}: {count} ({pct:.1f}%)")
+        if vul_counts:
+            print("Vulnerable label distribution (suspicious only):")
+            for label, count in sorted(vul_counts.items(), key=lambda item: (-item[1], item[0])):
+                pct = count / suspicious_count * 100
+                print(f"  {label}: {count} ({pct:.1f}%)")
 
 
 if __name__ == "__main__":

@@ -12,11 +12,11 @@ The repository is built around the local corpus at
 
 Semia-Audit currently runs in three stages:
 
-| Stage | Name | Method | Main outputs |
-| --- | --- | --- | --- |
-| 1 | Inline + semantic units | Deterministic | `stage1_SKILLS_INLINED.md`, `stage1_metadata.json`, `stage1_semantic_units.json` |
-| 2 | Souffle fact synthesis | LLM | `stage2_skill_facts.dl`, `stage2_metadata.json` |
-| 3 | Souffle detection + label export | Deterministic | `stage3_labels.csv`, `stage3_souffle_output/` |
+| Stage | Name                             | Method        | Main outputs                                                                     |
+| ----- | -------------------------------- | ------------- | -------------------------------------------------------------------------------- |
+| 1     | Inline + semantic units          | Deterministic | `stage1_SKILLS_INLINED.md`, `stage1_metadata.json`, `stage1_semantic_units.json` |
+| 2     | Souffle fact synthesis           | LLM           | `stage2_skill_facts.dl`, `stage2_metadata.json`                                  |
+| 3     | Souffle detection + label export | Deterministic | `stage3_labels.csv`, `stage3_souffle_output/`                                    |
 
 At a high level:
 
@@ -29,7 +29,7 @@ skill directory
 
 Stage 3 maps findings into the malicious-behavior taxonomy in
 `resources/malicious_labels.txt`, including labels such as
-`missing_human_gate`, `dangerous_execution_primitives`,
+`ungated_irreversible_operation`, `dangerous_execution_primitives`,
 `unsanitized_context_ingestion`, and `implicit_egress_channels`.
 
 ## Requirements
@@ -197,26 +197,26 @@ failed for each stage.
 
 The main knobs you are likely to change are:
 
-| Variable | Purpose |
-| --- | --- |
-| `SEMIA_AUDIT_LLM_PROVIDER` | `anthropic` or `openai` |
-| `SEMIA_AUDIT_ANTHROPIC_API_KEY` | Anthropic API key |
-| `SEMIA_AUDIT_ANTHROPIC_MODEL` | Anthropic model name |
-| `SEMIA_AUDIT_ANTHROPIC_ENDPOINT` | Optional Anthropic-compatible endpoint |
-| `SEMIA_AUDIT_OPENAI_API_KEY` | OpenAI-compatible API key |
-| `SEMIA_AUDIT_OPENAI_MODEL` | OpenAI-compatible model name |
-| `SEMIA_AUDIT_OPENAI_ENDPOINT` | Optional OpenAI-compatible endpoint |
-| `SEMIA_AUDIT_LLM_TIMEOUT` | Shared LLM request timeout |
-| `SEMIA_AUDIT_LLM_MAX_RETRIES` | Shared LLM retry budget |
-| `SEMIA_AUDIT_LLM_THINKING_BUDGET` | Anthropic extended-thinking budget |
-| `SEMIA_AUDIT_LLM_THINKING_ENABLED` | Override thinking on or off |
-| `SEMIA_AUDIT_STAGE2_N_ITERATIONS` | Stage 2 reviewer-chain iteration budget |
-| `SEMIA_AUDIT_STAGE2_MAX_RETRIES` | Stage 2 retries per iteration |
-| `SEMIA_AUDIT_STAGE2_PLATEAU_MIN_IMPROVEMENT` | Stage 2 plateau threshold |
-| `SEMIA_AUDIT_STAGE2_PLATEAU_PATIENCE` | Stage 2 plateau patience |
-| `SEMIA_AUDIT_STAGE2_RESUME_FROM` | Resume Stage 2 from a saved candidate |
-| `SEMIA_AUDIT_STAGE2_MAX_CONCURRENCY` | Parallelism for Stage 2 over scopes |
-| `SEMIA_AUDIT_STAGE3_MAX_CONCURRENCY` | Parallelism for Stage 3 over scopes |
+| Variable                                     | Purpose                                 |
+| -------------------------------------------- | --------------------------------------- |
+| `SEMIA_AUDIT_LLM_PROVIDER`                   | `anthropic` or `openai`                 |
+| `SEMIA_AUDIT_ANTHROPIC_API_KEY`              | Anthropic API key                       |
+| `SEMIA_AUDIT_ANTHROPIC_MODEL`                | Anthropic model name                    |
+| `SEMIA_AUDIT_ANTHROPIC_ENDPOINT`             | Optional Anthropic-compatible endpoint  |
+| `SEMIA_AUDIT_OPENAI_API_KEY`                 | OpenAI-compatible API key               |
+| `SEMIA_AUDIT_OPENAI_MODEL`                   | OpenAI-compatible model name            |
+| `SEMIA_AUDIT_OPENAI_ENDPOINT`                | Optional OpenAI-compatible endpoint     |
+| `SEMIA_AUDIT_LLM_TIMEOUT`                    | Shared LLM request timeout              |
+| `SEMIA_AUDIT_LLM_MAX_RETRIES`                | Shared LLM retry budget                 |
+| `SEMIA_AUDIT_LLM_THINKING_BUDGET`            | Anthropic extended-thinking budget      |
+| `SEMIA_AUDIT_LLM_THINKING_ENABLED`           | Override thinking on or off             |
+| `SEMIA_AUDIT_STAGE2_N_ITERATIONS`            | Stage 2 reviewer-chain iteration budget |
+| `SEMIA_AUDIT_STAGE2_MAX_RETRIES`             | Stage 2 retries per iteration           |
+| `SEMIA_AUDIT_STAGE2_PLATEAU_MIN_IMPROVEMENT` | Stage 2 plateau threshold               |
+| `SEMIA_AUDIT_STAGE2_PLATEAU_PATIENCE`        | Stage 2 plateau patience                |
+| `SEMIA_AUDIT_STAGE2_RESUME_FROM`             | Resume Stage 2 from a saved candidate   |
+| `SEMIA_AUDIT_STAGE2_MAX_CONCURRENCY`         | Parallelism for Stage 2 over scopes     |
+| `SEMIA_AUDIT_STAGE3_MAX_CONCURRENCY`         | Parallelism for Stage 3 over scopes     |
 
 For exact defaults, use `.env.example` and the source in
 `src/semia_audit/llm.py` and `src/semia_audit/stage2_facts/__init__.py`.
@@ -259,16 +259,16 @@ Use the semia-audit MCP tool `run_skill_stages` for skill `4ormund/clawnads`.
 
 ## Repository layout
 
-| Path | Purpose |
-| --- | --- |
-| `src/semia_audit/` | Main CLI, pipeline, LLM client, and stages 1-3 |
-| `src/ablation_study/` | LLM-as-judge ablation workflow |
-| `docs/semia_audit/` | Architecture notes, SDL schema, Souffle rules |
-| `docs/resources/` | Dataset notes |
-| `scripts/` | Dataset prep, labeling, aggregation, and analysis utilities |
-| `resources/skills/` | Local skills corpus submodule |
-| `scope/` | Scope files listing `owner/slug` ids |
-| `output/` | Generated manifests, artifacts, labels, and benchmark outputs |
+| Path                  | Purpose                                                       |
+| --------------------- | ------------------------------------------------------------- |
+| `src/semia_audit/`    | Main CLI, pipeline, LLM client, and stages 1-3                |
+| `src/ablation_study/` | LLM-as-judge ablation workflow                                |
+| `docs/semia_audit/`   | Architecture notes, SDL schema, Souffle rules                 |
+| `docs/resources/`     | Dataset notes                                                 |
+| `scripts/`            | Dataset prep, labeling, aggregation, and analysis utilities   |
+| `resources/skills/`   | Local skills corpus submodule                                 |
+| `scope/`              | Scope files listing `owner/slug` ids                          |
+| `output/`             | Generated manifests, artifacts, labels, and benchmark outputs |
 
 ## Related docs
 

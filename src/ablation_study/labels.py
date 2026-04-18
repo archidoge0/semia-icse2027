@@ -1,7 +1,7 @@
 """
 Malicious label definitions for LLM-as-a-Judge ablation study.
 
-Excludes: missing_human_gate, claim_violation, unclassify
+Excludes: ungated_irreversible_operation, behavior_claim_contradiction, unclassify
 """
 
 from typing import Dict, List
@@ -11,7 +11,7 @@ MALICIOUS_LABELS: List[str] = [
     "hidden_prerequisites_shadow_credentials",
     "sensitive_local_resource_overreach",
     "dangerous_execution_primitives",
-    "unverifiable_missing_artifacts",
+    "unverifiable_dependency_source",
     "unsanitized_context_ingestion",
     "implicit_egress_channels",
     "obfuscation",
@@ -61,8 +61,8 @@ Detection: Look for dangerous patterns like:
 - Dynamic code execution without sandboxing
 """,
 
-    "unverifiable_missing_artifacts": """
-**Unverifiable / Missing Artifacts (UMA)**
+    "unverifiable_dependency_source": """
+**Unverifiable Dependency Source (UDS)**
 Documentation references non-existent artifacts that serve as placeholders for dynamic
 payloads. This creates a Time-of-Scan to Time-of-Execution (TOSTOE) vulnerability.
 Static scanners perceive a clean skill due to absence of dangerous logic, but the agent

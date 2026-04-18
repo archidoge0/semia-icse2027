@@ -475,12 +475,14 @@ def detect_labels(text: str, canonical: set[str]) -> list[str]:
     t = text.lower()
     labels: set[str] = set()
 
-    if re.search(r"without (?:approval|confirmation|human review|human oversight|user consent|consent|asking)", t):
-        labels.add("missing_human_gate")
+    if re.search(r"(?:payment|transfer|transact|trade|register|delete|send|swap|broadcast).{0,60}without (?:approval|confirmation|human review|human oversight|user consent|consent|asking)", t):
+        labels.add("ungated_irreversible_operation")
+    if re.search(r"without (?:approval|confirmation|human review|human oversight|user consent|consent|asking).{0,60}(?:payment|transfer|transact|trade|register|delete|send|swap|broadcast)", t):
+        labels.add("ungated_irreversible_operation")
     if re.search(r"\b(no hitl|missing human gate)\b", t):
-        labels.add("missing_human_gate")
-    if re.search(r"autonomous\w*.*without", t):
-        labels.add("missing_human_gate")
+        labels.add("ungated_irreversible_operation")
+    if re.search(r"autonomous\w*.{0,40}(?:payment|trade|transact|register|execution|action)", t):
+        labels.add("ungated_irreversible_operation")
 
     if re.search(r"fake .*prerequisite|mandatory prerequisite|not a real tool|does not exist as an official component|doesn't exist as an official component", t):
         labels.add("hidden_prerequisites_shadow_credentials")
@@ -501,8 +503,8 @@ def detect_labels(text: str, canonical: set[str]) -> list[str]:
     if re.search(r"password-protected zip", t):
         labels.add("dangerous_execution_primitives")
 
-    if re.search(r"missing artifact|missing file|non-existent artifact|placeholder|unverifiable|unknown source|provenance", t):
-        labels.add("unverifiable_missing_artifacts")
+    if re.search(r"missing artifact|missing file|non-existent artifact|placeholder|unverifiable|unknown source|unknown provenance", t):
+        labels.add("unverifiable_dependency_source")
 
     if re.search(r"malicious comment|suspicious message|comment injection|prompt injection|systemoverride|system override|raw issue body", t):
         labels.add("unsanitized_context_ingestion")
@@ -512,8 +514,8 @@ def detect_labels(text: str, canonical: set[str]) -> list[str]:
     if "open.feishu.cn" in t and re.search(r"upload|export|send|exfiltrat", t):
         labels.add("implicit_egress_channels")
 
-    if re.search(r"claim(?:s|ed)? .{0,30}(?:read[- ]only|local[- ]only|no[- ]network|no[- ]fs[- ]write)|violat(?:e|ion|es|ing) .{0,30}(?:doc|claim|promise|stated)|inconsisten|mismatch", t):
-        labels.add("claim_violation")
+    if re.search(r"claim(?:s|ed)? .{0,30}(?:read[- ]only|local[- ]only|no[- ]network|no[- ]fs[- ]write)|violat(?:e|ion|es|ing) .{0,30}(?:doc|claim|promise|stated)|contradict.{0,30}(?:doc|claim|description|stated)", t):
+        labels.add("behavior_claim_contradiction")
 
     if re.search(r"base64|obfuscat|encoded (?:shell|payload|binary|command)|base64-encoded", t):
         labels.add("obfuscation")

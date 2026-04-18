@@ -55,6 +55,18 @@ build-scope: ## Build all scope files
 	make build-vt-dataset-scope
 	make build-vt-stratified-scope
 
+# ── VirusTotal Scanning ──────────────────────────────────────────────
+
+SCAN_VT_ARGS = --scope $(or $(SCOPE),scope/dev_dataset.scope) \
+               --skills-dir resources/skills/skills \
+               --output resources/vt_scan_results.csv
+
+scan-virustotal: ## Scan skills via VT API (missing from benchmark)
+	uv run python scripts/resources/scan_virustotal.py $(SCAN_VT_ARGS) $(if $(LIMIT),--limit $(LIMIT))
+
+scan-virustotal-dry: ## Dry run: show which skills would be scanned + hashes
+	uv run python scripts/resources/scan_virustotal.py $(SCAN_VT_ARGS) --dry-run
+
 # ── Labeling ─────────────────────────────────────────────────────────
 
 label-virustotal: ## Generate labels from VirusTotal data
@@ -107,10 +119,10 @@ clean-all: ## Remove all stage outputs
 agg-benchmark-root: ## Aggregate root benchmark results
 	uv run python scripts/aggregate/agg_benchmark_root.py
 
-agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (recall & F1)
+agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (label-match metrics)
 	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_mini_dataset.scope
 
-agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (recall & F1)
+agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (label-match metrics)
 	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_dataset.scope
 
 # ── Ablation Study (LLM-as-Judge) ───────────────────────────────────

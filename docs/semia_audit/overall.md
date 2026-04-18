@@ -193,14 +193,14 @@ skill_id,label,finding,severity,details
 
 The current label exporter maps these relations:
 
-- `label_missing_human_gate`
+- `label_ungated_irreversible_operation`
 - `label_hidden_prerequisites_shadow_credentials`
 - `label_sensitive_local_resource_overreach`
 - `label_dangerous_execution_primitives`
-- `label_unverifiable_missing_artifacts`
+- `label_unverifiable_dependency_source`
 - `label_unsanitized_context_ingestion`
 - `label_implicit_egress_channels`
-- `label_claim_violation`
+- `label_behavior_claim_contradiction`
 - `label_obfuscation`
 - `label_hardcoded_c2_communication`
 - `label_dormant_malicious_payload`

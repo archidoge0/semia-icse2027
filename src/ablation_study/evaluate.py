@@ -27,7 +27,7 @@ HARD_LABELS = frozenset({
     "hidden_prerequisites_shadow_credentials",
     "sensitive_local_resource_overreach",
     "dangerous_execution_primitives",
-    "unverifiable_missing_artifacts",
+    "unverifiable_dependency_source",
     "unsanitized_context_ingestion",
     "implicit_egress_channels",
     "obfuscation",
