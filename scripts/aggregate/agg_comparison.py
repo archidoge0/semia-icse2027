@@ -204,10 +204,6 @@ def _compute_label_metrics(
     tp = 0
     fn = 0
     fp = 0
-    exact_match_skills = 0
-    exact_match_gt_positive_skills = 0
-    jaccard_total = 0.0
-    jaccard_gt_positive_total = 0.0
 
     for sid in skill_ids:
         gt = human.get(sid, set())
@@ -220,16 +216,8 @@ def _compute_label_metrics(
         fn += pair_fn
         fp += pair_fp
 
-        exact = gt == pred_labels
-        exact_match_skills += int(exact)
-
-        jaccard = _jaccard(gt, pred_labels)
-        jaccard_total += jaccard
-
         if gt:
             gt_positive_skills += 1
-            exact_match_gt_positive_skills += int(exact)
-            jaccard_gt_positive_total += jaccard
 
     precision = _safe_div(tp, tp + fp)
     recall = _safe_div(tp, tp + fn)
@@ -246,12 +234,6 @@ def _compute_label_metrics(
         "precision": f"{precision:.4f}",
         "recall": f"{recall:.4f}",
         "f1": f"{f1:.4f}",
-        "exact_match_skills": str(exact_match_skills),
-        "exact_match_rate": f"{_safe_div(exact_match_skills, len(skill_ids)):.4f}",
-        "exact_match_gt_positive_skills": str(exact_match_gt_positive_skills),
-        "exact_match_gt_positive_rate": f"{_safe_div(exact_match_gt_positive_skills, gt_positive_skills):.4f}",
-        "mean_jaccard": f"{_safe_div(jaccard_total, len(skill_ids)):.4f}",
-        "mean_jaccard_gt_positive": f"{_safe_div(jaccard_gt_positive_total, gt_positive_skills):.4f}",
     }
 
 
@@ -355,25 +337,6 @@ def print_report(
             f" {_pct(float(row['f1'])):>8}"
         )
 
-    print()
-    print("  Set-Match Quality")
-    print()
-    print(
-        f"    {'system':<8} {'exact(all)':>10} {'exact(GT+)':>11}"
-        f" {'mean-J(all)':>12} {'mean-J(GT+)':>12}"
-    )
-    print(
-        f"    {'─'*8} {'─'*10} {'─'*11} {'─'*12} {'─'*12}"
-    )
-    for row in summary:
-        print(
-            f"    {row['system']:<8}"
-            f" {_pct(float(row['exact_match_rate'])):>10}"
-            f" {_pct(float(row['exact_match_gt_positive_rate'])):>11}"
-            f" {_pct(float(row['mean_jaccard'])):>12}"
-            f" {_pct(float(row['mean_jaccard_gt_positive'])):>12}"
-        )
-
     vt_skipped = [sid for sid in skill_ids if sid not in vt_scanned]
     if vt_skipped:
         print(f"\n  VT skipped ({len(vt_skipped)} skills not in VT scan):")
@@ -468,12 +431,6 @@ def main() -> None:
         "precision",
         "recall",
         "f1",
-        "exact_match_skills",
-        "exact_match_rate",
-        "exact_match_gt_positive_skills",
-        "exact_match_gt_positive_rate",
-        "mean_jaccard",
-        "mean_jaccard_gt_positive",
     ]
     with open(output_summary, "w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=summary_cols)
