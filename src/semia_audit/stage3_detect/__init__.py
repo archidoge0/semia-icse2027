@@ -23,8 +23,7 @@ def _ensure_rules(output_dir: Path) -> None:
     """Copy Souffle rule files into the run-level output directory."""
     for name in _RULES_FILES:
         dest = output_dir / name
-        if not dest.exists():
-            shutil.copy2(_DOCS_ROOT / name, dest)
+        shutil.copy2(_DOCS_ROOT / name, dest)
 
 
 def run_stage3(

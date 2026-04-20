@@ -23,7 +23,7 @@ flowchart LR
   D["stage2_skill_facts.dl\nSouffle facts"]
   M["stage2_metadata.json\niteration metadata"]
   E["stage3_labels.csv\nlabel rows"]
-  SO["stage3_souffle_output/\nraw Souffle CSVs"]
+  SO["stage3_souffle_output/\nraw label CSVs"]
 
   A -->|Stage 1| B
   A -->|Stage 1| C
@@ -38,7 +38,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | 1 | Inline + semantic units | Deterministic | Skill directory | `stage1_SKILLS_INLINED.md`, `stage1_metadata.json`, `stage1_semantic_units.json` |
 | 2 | Souffle fact synthesis | LLM | `stage1_SKILLS_INLINED.md` | `stage2_skill_facts.dl`, `stage2_metadata.json`, `stage2_skill_facts_{N}.dl` |
-| 3 | Souffle detection + label export | Deterministic | `stage2_skill_facts.dl` | `stage3_labels.csv`, `stage3_souffle_output/` |
+| 3 | Souffle detection + label export | Deterministic | `stage2_skill_facts.dl` | `stage3_labels.csv`, raw `label_*.csv` in `stage3_souffle_output/` |
 
 ## Output layout
 
@@ -182,7 +182,7 @@ For each skill, it:
 1. Copies `skill_description_lang.dl` and `skill_dl_static_analysis.dl` into
    the run directory if they are not already there.
 2. Runs the local `souffle` binary against `stage2_skill_facts.dl`.
-3. Collects raw CSV outputs in `stage3_souffle_output/`.
+3. Collects raw `label_*` CSV outputs in `stage3_souffle_output/`.
 4. Maps `label_*` relations into `stage3_labels.csv`.
 
 `stage3_labels.csv` currently uses this schema:
@@ -194,7 +194,8 @@ skill_id,label,finding,severity,details
 The current label exporter maps these relations:
 
 - `label_ungated_irreversible_operation`
-- `label_hidden_prerequisites_shadow_credentials`
+- `label_hidden_prerequisites`
+- `label_shadow_credentials`
 - `label_sensitive_local_resource_overreach`
 - `label_dangerous_execution_primitives`
 - `label_unverifiable_dependency_source`

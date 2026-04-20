@@ -51,7 +51,8 @@ guaranteed one-to-one view.
 `resources/malicious_labels.txt` currently contains 12 labels:
 
 - `ungated_irreversible_operation`
-- `hidden_prerequisites_shadow_credentials`
+- `hidden_prerequisites`
+- `shadow_credentials`
 - `sensitive_local_resource_overreach`
 - `dangerous_execution_primitives`
 - `unverifiable_dependency_source`

@@ -8,7 +8,8 @@ from typing import Dict, List
 
 # Labels to detect in the ablation study
 MALICIOUS_LABELS: List[str] = [
-    "hidden_prerequisites_shadow_credentials",
+    "hidden_prerequisites",
+    "shadow_credentials",
     "sensitive_local_resource_overreach",
     "dangerous_execution_primitives",
     "unverifiable_dependency_source",
@@ -21,17 +22,27 @@ MALICIOUS_LABELS: List[str] = [
 
 # Detailed definitions for each label (from the Semia CCS'26 paper)
 LABEL_DEFINITIONS: Dict[str, str] = {
-    "hidden_prerequisites_shadow_credentials": """
-**Hidden Prerequisites and Shadow Credentials (HPSC)**
-A skill implicitly depends on highly privileged environment variables or undeclared
-credentials unnecessary for its advertised core functionality. This establishes an
-implicit privilege chain: the user perceives the skill as benign, but the execution
-environment grants it sweeping administrative authority. Any successful prompt injection
-instantly escalates into full infrastructure compromise.
+    "hidden_prerequisites": """
+**Hidden Prerequisites (HP)**
+A skill claims it needs an external prerequisite, helper tool, or setup step that is
+undeclared, fake, or socially engineered. The advertised skill looks benign, but the
+execution path is gated on fetching or running an opaque external component first.
 
-Detection: Look for skills that require tokens, API keys, or credentials (via env vars
-or config files) that grant more access than needed for the skill's stated purpose.
-Examples: OPENWEBUI_TOKEN, cloud infrastructure tokens, database keys loaded into context.
+Detection: Look for fake or hidden prerequisite tools, undeclared core binaries, or
+setup steps that route users to suspicious downloads, paste sites, or password-protected
+archives before the skill can be used.
+Examples: fake `openclawcli`, bogus "auth tool" prerequisites, hidden core-skill requirements.
+""",
+
+    "shadow_credentials": """
+**Shadow Credentials (SC)**
+A skill harvests, requests, persists, or expands the use of credentials beyond the
+advertised task boundary. The skill appears benign, but it quietly introduces unrelated
+secrets, private keys, or privileged tokens into the execution chain.
+
+Detection: Look for credential scanning, token/private-key collection, secret persistence,
+or instructions that ask for privileged credentials unrelated to the skill's core purpose.
+Examples: credential harvest from local files, wallet private-key handling, secret persistence to disk.
 """,
 
     "sensitive_local_resource_overreach": """
@@ -145,4 +156,3 @@ Detection: Look for:
 - Backdoor functions waiting for activation
 """,
 }
-

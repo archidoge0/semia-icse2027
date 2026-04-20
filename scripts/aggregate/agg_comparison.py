@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Compare GitHub human labels, VT labels, and Semia Stage3 labels.
 
-Label-set comparison: metrics are computed over malicious labels only,
-not just a binary "flagged or clean" decision. `unclassify` and all
-vulnerable-only labels are excluded from the comparison.
+Matrix output stays label-level over malicious labels only. Summary output is
+binary at the skill level: malicious yes/no.
 
 VT coverage: skills not present in VT at all are excluded from VT
 metrics (neither numerator nor denominator).  Semia is assumed to have
@@ -29,7 +28,8 @@ LABEL_SEPARATOR = ";"
 
 # Labels that count in this comparison.
 COMPARE_LABELS = frozenset({
-    "hidden_prerequisites_shadow_credentials",
+    "hidden_prerequisites",
+    "shadow_credentials",
     "dangerous_execution_primitives",
     "obfuscation",
     "hardcoded_c2_communication",
@@ -193,47 +193,57 @@ def _pct(val: float) -> str:
     return f"{val * 100:.1f}%"
 
 
-def _compute_label_metrics(
+def _compute_binary_metrics(
     skill_ids: list[str],
     human: dict[str, set[str]],
     pred: dict[str, set[str]],
 ) -> dict[str, str]:
     gt_positive_skills = 0
-    gt_label_total = 0
-    pred_label_total = 0
+    pred_positive_skills = 0
     tp = 0
     fn = 0
     fp = 0
+    tn = 0
 
     for sid in skill_ids:
-        gt = human.get(sid, set())
-        pred_labels = pred.get(sid, set())
-        pair_tp, pair_fn, pair_fp = _label_match_counts(gt, pred_labels)
+        gt_positive = _has_detection(human.get(sid, set()))
+        pred_positive = _has_detection(pred.get(sid, set()))
 
-        gt_label_total += len(gt)
-        pred_label_total += len(pred_labels)
-        tp += pair_tp
-        fn += pair_fn
-        fp += pair_fp
-
-        if gt:
+        if gt_positive:
             gt_positive_skills += 1
+        if pred_positive:
+            pred_positive_skills += 1
+
+        if gt_positive and pred_positive:
+            tp += 1
+        elif gt_positive and not pred_positive:
+            fn += 1
+        elif not gt_positive and pred_positive:
+            fp += 1
+        else:
+            tn += 1
 
     precision = _safe_div(tp, tp + fp)
     recall = _safe_div(tp, tp + fn)
     f1 = _f1(tp, fp, fn)
+    accuracy = _safe_div(tp + tn, len(skill_ids))
+    fpr = _safe_div(fp, fp + tn)
+    fnr = _safe_div(fn, fn + tp)
 
     return {
         "scope_skills": str(len(skill_ids)),
         "gt_positive_skills": str(gt_positive_skills),
-        "gt_label_total": str(gt_label_total),
-        "pred_label_total": str(pred_label_total),
+        "pred_positive_skills": str(pred_positive_skills),
         "tp": str(tp),
         "fn": str(fn),
         "fp": str(fp),
+        "tn": str(tn),
         "precision": f"{precision:.4f}",
         "recall": f"{recall:.4f}",
         "f1": f"{f1:.4f}",
+        "accuracy": f"{accuracy:.4f}",
+        "fpr": f"{fpr:.4f}",
+        "fnr": f"{fnr:.4f}",
     }
 
 
@@ -244,14 +254,14 @@ def compute_summary(
     semia: dict[str, set[str]],
     vt_scanned: set[str],
 ) -> list[dict[str, str]]:
-    """Label-level summary over detection-label set matches."""
+    """Binary skill-level summary over malicious yes/no detection."""
 
     # -- VT (filtered to scanned skills) --
     vt_scope = [sid for sid in skill_ids if sid in vt_scanned]
-    vt_metrics = _compute_label_metrics(vt_scope, human, vt)
+    vt_metrics = _compute_binary_metrics(vt_scope, human, vt)
 
     # -- Semia (all skills) --
-    sm_metrics = _compute_label_metrics(skill_ids, human, semia)
+    sm_metrics = _compute_binary_metrics(skill_ids, human, semia)
 
     return [
         {
@@ -316,25 +326,28 @@ def print_report(
 
     print()
     print("=" * 120)
-    print("  Overall Summary  (label-level, malicious labels only)")
+    print("  Overall Summary  (binary skill-level malicious yes/no)")
     print("=" * 120)
     print()
     print(
-        f"    {'system':<8} {'skills':>6} {'GT+':>4} {'GTlbl':>6} {'Predlbl':>7}"
-        f" {'TP':>4} {'FN':>4} {'FP':>4} {'precision':>10} {'recall':>8} {'F1':>8}"
+        f"    {'system':<8} {'skills':>6} {'GT+':>4} {'Pred+':>5}"
+        f" {'TP':>4} {'FN':>4} {'FP':>4} {'TN':>4}"
+        f" {'precision':>10} {'recall':>8} {'F1':>8} {'acc':>8}"
     )
     print(
-        f"    {'─'*8} {'─'*6} {'─'*4} {'─'*6} {'─'*7}"
-        f" {'─'*4} {'─'*4} {'─'*4} {'─'*10} {'─'*8} {'─'*8}"
+        f"    {'─'*8} {'─'*6} {'─'*4} {'─'*5}"
+        f" {'─'*4} {'─'*4} {'─'*4} {'─'*4}"
+        f" {'─'*10} {'─'*8} {'─'*8} {'─'*8}"
     )
     for row in summary:
         print(
             f"    {row['system']:<8} {row['scope_skills']:>6} {row['gt_positive_skills']:>4}"
-            f" {row['gt_label_total']:>6} {row['pred_label_total']:>7}"
-            f" {row['tp']:>4} {row['fn']:>4} {row['fp']:>4}"
+            f" {row['pred_positive_skills']:>5}"
+            f" {row['tp']:>4} {row['fn']:>4} {row['fp']:>4} {row['tn']:>4}"
             f" {_pct(float(row['precision'])):>10}"
             f" {_pct(float(row['recall'])):>8}"
             f" {_pct(float(row['f1'])):>8}"
+            f" {_pct(float(row['accuracy'])):>8}"
         )
 
     vt_skipped = [sid for sid in skill_ids if sid not in vt_scanned]
@@ -423,14 +436,17 @@ def main() -> None:
         "system",
         "scope_skills",
         "gt_positive_skills",
-        "gt_label_total",
-        "pred_label_total",
+        "pred_positive_skills",
         "tp",
         "fn",
         "fp",
+        "tn",
         "precision",
         "recall",
         "f1",
+        "accuracy",
+        "fpr",
+        "fnr",
     ]
     with open(output_summary, "w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=summary_cols)

@@ -48,12 +48,20 @@ from github_issue_rules import (
 
 
 MALICIOUS_LABELS = frozenset({
-    "hidden_prerequisites_shadow_credentials",
+    "hidden_prerequisites",
+    "shadow_credentials",
     "dangerous_execution_primitives",
     "hardcoded_c2_communication",
     "obfuscation",
     "dormant_malicious_payload",
 })
+
+LEGACY_MALICIOUS_LABEL_ALIASES = {
+    # Legacy benchmark rows used the merged label for mostly fake-prerequisite
+    # incidents in the curated GitHub set. Default them to hidden_prerequisites
+    # during migration; reviewers can still override rows explicitly later.
+    "hidden_prerequisites_shadow_credentials": ("hidden_prerequisites",),
+}
 
 VULNERABLE_LABELS = frozenset({
     "ungated_irreversible_operation",
@@ -69,6 +77,14 @@ def _split_labels(labels: set[str]) -> tuple[list[str], list[str]]:
     mal = sorted(lb for lb in labels if lb in MALICIOUS_LABELS)
     vul: list[str] = []
     return mal, vul
+
+
+def _normalize_review_labels(labels: list[str]) -> list[str]:
+    normalized: list[str] = []
+    for label in labels:
+        expanded = LEGACY_MALICIOUS_LABEL_ALIASES.get(label, (label,))
+        normalized.extend(expanded)
+    return normalized
 
 
 def load_canonical_labels(path: Path) -> set[str]:
@@ -104,6 +120,7 @@ def load_curated_rows(review_path: Path, classified_csv: Path, canonical: set[st
                 for lb in (row.get("malicious_labels") or "").split(LABEL_SEPARATOR)
                 if lb.strip()
             ]
+            labels = _normalize_review_labels(labels)
             if issue_number not in valid_issue_numbers:
                 raise SystemExit(f"Curated review row has invalid issue_number: {issue_number or '<empty>'}")
             if not skill_id:

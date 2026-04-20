@@ -16,7 +16,7 @@ Semia-Audit currently runs in three stages:
 | ----- | -------------------------------- | ------------- | -------------------------------------------------------------------------------- |
 | 1     | Inline + semantic units          | Deterministic | `stage1_SKILLS_INLINED.md`, `stage1_metadata.json`, `stage1_semantic_units.json` |
 | 2     | Souffle fact synthesis           | LLM           | `stage2_skill_facts.dl`, `stage2_metadata.json`                                  |
-| 3     | Souffle detection + label export | Deterministic | `stage3_labels.csv`, `stage3_souffle_output/`                                    |
+| 3     | Souffle detection + label export | Deterministic | `stage3_labels.csv`, raw `label_*.csv` in `stage3_souffle_output/`               |
 
 At a high level:
 

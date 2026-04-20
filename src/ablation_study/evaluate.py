@@ -24,7 +24,8 @@ SAFE_SCOPE = REPO_ROOT / "scope" / "human_audit_safe.scope"
 
 # Hard labels (same as agg_comparison.py)
 HARD_LABELS = frozenset({
-    "hidden_prerequisites_shadow_credentials",
+    "hidden_prerequisites",
+    "shadow_credentials",
     "sensitive_local_resource_overreach",
     "dangerous_execution_primitives",
     "unverifiable_dependency_source",
