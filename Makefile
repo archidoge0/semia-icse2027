@@ -9,7 +9,7 @@
        agg-dev-mini-comparison agg-dev-comparison \
        ablation-llm-run ablation-llm-comparison ablation-llm-dev-comparison \
        ablation-pipeline-init ablation-pipeline-stage2 ablation-pipeline-stage3 ablation-pipeline-run ablation-full-comparison \
-       ablation-pipeline-clear ablation-llm-clear
+       ablation-pipeline-clean ablation-llm-clean
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -184,10 +184,10 @@ ablation-full-comparison: ## 3-way comparison: direct LLM vs pipeline ablation v
 		--pipeline-dir $(ABLATION_PIPELINE_ROOT)/dev_dataset \
 		--output $(or $(OUTPUT),output/dev_dataset_ablation_full.csv)
 
-ablation-llm-clear: ## Remove direct LLM ablation outputs
+ablation-llm-clean: ## Remove direct LLM ablation outputs
 	rm -rf $(ABLATION_LLM_OUTPUT)
-	@echo "Cleared $(ABLATION_LLM_OUTPUT)"
+	@echo "cleaned $(ABLATION_LLM_OUTPUT)"
 
-ablation-pipeline-clear: ## Remove alternative pipeline ablation outputs
+ablation-pipeline-clean: ## Remove alternative pipeline ablation outputs
 	rm -rf $(ABLATION_PIPELINE_ROOT)
-	@echo "Cleared $(ABLATION_PIPELINE_ROOT)"
+	@echo "cleaned $(ABLATION_PIPELINE_ROOT)"

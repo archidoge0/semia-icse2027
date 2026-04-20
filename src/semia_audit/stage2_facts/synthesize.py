@@ -328,6 +328,11 @@ def _run_iteration(
             "content": RETRY_PROMPT_TEMPLATE.format(error=error_text),
         })
 
+        # Keep only system + original user + last assistant/retry pair to avoid
+        # context bloat on repeated retries.
+        if len(messages) > 4:
+            messages = messages[:2] + messages[-2:]
+
     if verbose:
         print(f"    Stage 2 [iter {iteration}]: exhausted retries, no valid candidate")
     return None

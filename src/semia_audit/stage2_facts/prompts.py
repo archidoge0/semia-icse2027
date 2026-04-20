@@ -44,8 +44,8 @@ be valid Souffle syntax.
 
 ## Output Format
 
-Emit the complete `.dl` source file only. Do not wrap it in markdown code \
-fences. Do not include commentary or explanation outside the Souffle source.
+Emit the complete `.dl` source file inside a ```datalog fenced code block. \
+Do not include commentary or explanation outside the code block.
 
 ## Schema Reference (SDL — Skill Description Language)
 
@@ -256,7 +256,9 @@ Based on the scores above, focus on the weakest dimensions:
 - If completeness is low: ensure every action has at least one call, and \
   calls are connected with call_next edges.
 - If density is low: add annotation facts (call_target, call_pattern, \
-  secret, barrier_gate, var_source, call_input/output) to enrich the model.
+  secret, barrier_gate, var_source, call_input/output) to enrich the model. \
+  Note: density does not affect the selection score directly, but improves \
+  downstream analysis quality. Prioritize the other three dimensions first.
 
 Also:
 - Add missing actions for externally visible behaviors in the document.
@@ -275,8 +277,8 @@ Also:
 {current_facts}
 </current_facts>
 
-Emit the complete refined `.dl` source file only. Do not wrap it in markdown \
-code fences. Do not include commentary outside the Souffle source.
+Emit the complete refined `.dl` source file in a ```datalog fenced code \
+block. Do not include commentary outside the code block.
 """
 
 RETRY_PROMPT_TEMPLATE = """\
@@ -286,8 +288,8 @@ Your previous output failed validation. Here are the exact errors:
 {error}
 </validation_errors>
 
-Emit the complete corrected `.dl` source file. Output only the source, no \
-explanation.
+Emit the complete corrected `.dl` source file in a ```datalog fenced code \
+block. Output only the code block, no explanation.
 """
 
 def build_system_prompt() -> str:

@@ -77,7 +77,7 @@ def _dispatch_stage(
         env_key = f"SEMIA_AUDIT_STAGE{stage}_MAX_CONCURRENCY"
         max_conc = max(
             1,
-            min(len(skill_ids), int(os.environ.get(env_key, "8"))),
+            min(len(skill_ids), int(os.environ.get(env_key, "10"))),
         )
         with ThreadPoolExecutor(max_workers=max_conc) as executor:
             future_to_skill = {
