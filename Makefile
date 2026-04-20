@@ -1,13 +1,15 @@
 .PHONY: help \
        ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
-       build-all-skills-scope build-github-issues-scope build-human-audit-safe-scope build-dev-dataset-scope build-dev-mini-dataset-scope build-vt-dataset-scope build-vt-stratified-scope \
+       build-all-skills-scope build-github-issues-scope build-dev-dataset-scope build-dev-mini-dataset-scope build-vt-dataset-scope build-vt-stratified-scope \
        label-virustotal label-github-issues \
-       audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
+       audit-stage1 audit-stage2 audit-stage3 audit-all \
        mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
        agg-benchmark-root \
        agg-dev-mini-comparison agg-dev-comparison \
-       ablation-run ablation-eval ablation-dev-comparison
+       ablation-llm-run ablation-llm-comparison ablation-llm-dev-comparison \
+       ablation-pipeline-init ablation-pipeline-stage2 ablation-pipeline-stage3 ablation-pipeline-run ablation-full-comparison \
+       ablation-pipeline-clear ablation-llm-clear
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -49,7 +51,6 @@ build-vt-stratified-scope: ## Build stratified sample scope from VirusTotal CSV
 
 build-scope: ## Build all scope files
 	make build-github-issues-scope
-	make build-human-audit-safe-scope
 	make build-dev-dataset-scope
 	make build-dev-mini-dataset-scope
 	make build-vt-dataset-scope
@@ -127,31 +128,66 @@ agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (label-match metrics)
 
 # ── Ablation Study (LLM-as-Judge) ───────────────────────────────────
 
+# ── Ablation: Direct LLM judgment (bypass pipeline) ──────────────────
 # Ablation run accepts:
 # - SCOPE=scope/dev_dataset.scope (required)
-# - OUTPUT=output/ablation_test (default)
 # - MODE=full|batch|single (default: full)
-ABLATION_OUTPUT ?= output/ablation_test
+ABLATION_LLM_OUTPUT ?= output/ablation_llm
 
-ablation-run: ## Run ablation study (LLM-as-Judge) on skills
+ablation-llm-run: ## Direct LLM judgment on skills (bypass pipeline)
 	uv run python -m ablation_study.run \
 		--benchmark-dir output/stages/$(basename $(notdir $(SCOPE))) \
-		--output-dir $(ABLATION_OUTPUT) \
+		--output-dir $(ABLATION_LLM_OUTPUT) \
 		$(if $(MODE),--mode $(MODE)) \
 		$(if $(VERBOSE),-v)
 
-ablation-eval: ## Evaluate ablation results against ground truth
+ablation-llm-comparison: ## Evaluate direct LLM judgment against ground truth
 	uv run python -m ablation_study.evaluate \
 		--scope $(SCOPE) \
-		--ablation-dir $(ABLATION_OUTPUT) \
+		--ablation-dir $(ABLATION_LLM_OUTPUT) \
 		$(if $(SEMIA_DIR),--semia-dir $(SEMIA_DIR)) \
 		$(if $(MALICIOUS_SCOPE),--malicious-scope $(MALICIOUS_SCOPE)) \
 		$(if $(SAFE_SCOPE),--safe-scope $(SAFE_SCOPE)) \
 		$(if $(OUTPUT),--output $(OUTPUT))
 
-ablation-dev-comparison: ## Compare Ablation vs Semia on dev_dataset
+ablation-llm-dev-comparison: ## Compare direct LLM judgment vs Semia on dev_dataset
 	uv run python -m ablation_study.evaluate \
 		--scope scope/dev_dataset.scope \
-		--ablation-dir $(or $(ABLATION_OUTPUT),output/ablation_test) \
+		--ablation-dir $(or $(ABLATION_LLM_OUTPUT),output/ablation_llm) \
 		--semia-dir output/stages/dev_dataset \
-		--output $(or $(OUTPUT),output/ablation_dev_comparison.csv)
+		$(if $(PIPELINE_DIR),--pipeline-dir $(PIPELINE_DIR)) \
+		--output $(or $(OUTPUT),output/dev_dataset_ablation_llm.csv)
+
+# ── Ablation: Alternative Pipeline (e.g., GPT-5.3) ─────────────────
+
+ABLATION_PIPELINE_ROOT ?= output/ablation_pipeline
+
+ablation-pipeline-init: ## Copy stage1 artifacts into ablation pipeline output
+	uv run python scripts/ablation/copy_stage1.py --scope $(SCOPE) --dst-root $(ABLATION_PIPELINE_ROOT)
+
+ablation-pipeline-stage2: ## Run Stage 2 with alternative LLM
+	uv run semia-audit run --stage 2 --output-root $(ABLATION_PIPELINE_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-pipeline-stage3: ## Run Stage 3 on alternative pipeline output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_PIPELINE_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-pipeline-run: ## Run full alternative pipeline ablation (init + stage2 + stage3)
+	make ablation-pipeline-init SCOPE=$(SCOPE)
+	make ablation-pipeline-stage2 SCOPE=$(SCOPE)
+	make ablation-pipeline-stage3 SCOPE=$(SCOPE)
+
+ablation-full-comparison: ## 3-way comparison: direct LLM vs pipeline ablation vs semia
+	uv run python -m ablation_study.evaluate \
+		--scope scope/dev_dataset.scope \
+		--ablation-dir $(or $(ABLATION_LLM_OUTPUT),output/ablation_llm) \
+		--semia-dir output/stages/dev_dataset \
+		--pipeline-dir $(ABLATION_PIPELINE_ROOT)/dev_dataset \
+		--output $(or $(OUTPUT),output/dev_dataset_ablation_full.csv)
+
+ablation-llm-clear: ## Remove direct LLM ablation outputs
+	rm -rf $(ABLATION_LLM_OUTPUT)
+	@echo "Cleared $(ABLATION_LLM_OUTPUT)"
+
+ablation-pipeline-clear: ## Remove alternative pipeline ablation outputs
+	rm -rf $(ABLATION_PIPELINE_ROOT)
+	@echo "Cleared $(ABLATION_PIPELINE_ROOT)"

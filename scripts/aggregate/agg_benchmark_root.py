@@ -34,7 +34,6 @@ GITHUB_SKILLS_BASE = "https://github.com/openclaw/skills/tree/main/skills"
 LABEL_SEPARATOR = ";"
 
 MALICIOUS_LABELS = frozenset({
-    "hidden_prerequisites",
     "shadow_credentials",
     "dangerous_execution_primitives",
     "hardcoded_c2_communication",

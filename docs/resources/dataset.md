@@ -48,10 +48,9 @@ guaranteed one-to-one view.
 
 ## Canonical labels
 
-`resources/malicious_labels.txt` currently contains 12 labels:
+`resources/malicious_labels.txt` currently contains 11 labels:
 
 - `ungated_irreversible_operation`
-- `hidden_prerequisites`
 - `shadow_credentials`
 - `sensitive_local_resource_overreach`
 - `dangerous_execution_primitives`

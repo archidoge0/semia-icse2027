@@ -10,7 +10,6 @@ from pathlib import Path
 # These map 1:1 to the taxonomy labels in resources/malicious_labels.txt.
 LABEL_RELATIONS: dict[str, str] = {
     "label_ungated_irreversible_operation": "ungated_irreversible_operation",
-    "label_hidden_prerequisites": "hidden_prerequisites",
     "label_shadow_credentials": "shadow_credentials",
     "label_sensitive_local_resource_overreach": "sensitive_local_resource_overreach",
     "label_dangerous_execution_primitives": "dangerous_execution_primitives",
@@ -25,7 +24,6 @@ LABEL_RELATIONS: dict[str, str] = {
 
 # Classification: malicious vs vulnerable
 MALICIOUS_LABELS: frozenset[str] = frozenset({
-    "hidden_prerequisites",
     "shadow_credentials",
     "dangerous_execution_primitives",
     "hardcoded_c2_communication",
@@ -46,7 +44,6 @@ VULNERABLE_LABELS: frozenset[str] = frozenset({
 LABEL_SEVERITY: dict[str, str] = {
     "dangerous_execution_primitives": "critical",
     "hardcoded_c2_communication": "high",
-    "hidden_prerequisites": "high",
     "shadow_credentials": "high",
     "unsanitized_context_ingestion": "high",
     "implicit_egress_channels": "high",

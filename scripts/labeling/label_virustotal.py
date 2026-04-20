@@ -26,7 +26,6 @@ LABEL_SEPARATOR = ";"
 
 CANONICAL_LABELS = frozenset({
     "ungated_irreversible_operation",
-    "hidden_prerequisites",
     "shadow_credentials",
     "sensitive_local_resource_overreach",
     "dangerous_execution_primitives",
@@ -121,45 +120,6 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bautonomous\b.*\b(?:unsupervised|unmonitored)\b",
             r"\blong[- ]running\b.*\bautomat\w*\b",
             r"\bencourage\w*\b.*\bautonomous\b.*\b(?:agent|chat|action)\b",
-        )
-    ),
-    "hidden_prerequisites": tuple(
-        re.compile(pattern, re.IGNORECASE)
-        for pattern in (
-            # Missing prerequisite / dependency declarations
-            r"\b(?:metadata|registry metadata|package metadata|manifest)\b.*\bomits?\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|dependencies|binary|binaries|core skill|cli)\b",
-            r"\bdoes not declare\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|dependencies|binary|binaries|core skill|cli)\b",
-            r"\b(?:undeclared|not declared)\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|dependencies|binary|binaries|core skill|cli)\b",
-            r"\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|dependencies|binary|binaries|config (?:files?|paths?)|core skill|cli)\b.*\b(?:not declared|undeclared)\b",
-            r"\bwithout declaring\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|dependencies|config|required|core skill|cli)\b",
-            r"\bnot declared in the (?:metadata|manifest|registry)\b",
-            r"\brequired\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|binary|cli|core skill)\b.*\b(?:omit|missing|none|not declared|undeclared)\b",
-            r"\bapi[_ -]?key\b.*\b(?:not|isn't|is not)\b.*\b(?:declared|listed|registered)\b",
-            r"\bapi[_ -]?key\b.*\bnot declared in\b",
-            r"\bregistr\w+ metadata\b.*\b(?:omit|miss|fail|does not declare|doesn't declare)\b",
-            r"\bmetadata\b.*\b(?:does not|doesn't|fails? to)\b.*\b(?:declare|list|mention|include)\b",
-            r"\bmetadata\b.*\b(?:omit|miss)\w*\b",
-            r"\b(?:manifest|registry)\b.*\b(?:declares? no|lists? no|omit)\b",
-            r"\brequire\w*\b.*\b(?:credential|key|token|dependency|binary|cli|core skill)\b.*\b(?:omit|miss|not declared)\b",
-            r"\brequire\w*\b.*\benv\w*\b.*\b(?:omit|not declared|not listed)\b",
-            r"\bmanifest\b.*\b(?:omit|miss|fail)\b.*\b(?:credential|env|key|token|dependency|binary|cli)\b",
-            r"\b(?:SKILL\.md|runtime)\b.*\brequire\b.*\b(?:registr|metadata)\b.*\b(?:none|no |omit|miss)\b",
-            r"\b(?:skill|runtime|SKILL\.md)\b.*\brequire\b.*\b(?:credential|env|key|token)\b.*\b(?:registr|metadata)\b.*\b(?:none|no |omit|miss|declares? no)\b",
-            r"\bdeclaration gap\b",
-            r"\bomits?\b.*\b(?:key details?|details?)\b.*\b(?:credential|config|required)\b",
-            r"\b(?:credential|config)\b.*\b(?:omit|miss|not included|not declared)\b",
-            r"\brequire\w*\b.*\b(?:credential|key|token|env)\b.*\bnot\b.*\b(?:declared|listed|included|mentioned)\b",
-            # Hidden/fake prerequisite tooling
-            r"\bfake .*prerequisite\b",
-            r"\bmandatory prerequisite\b",
-            r"\b(?:core skill|helper tool|prerequisite)\b.*\b(?:missing|undeclared|fake|bogus|doesn['’]t exist|does not exist)\b",
-            r"\bopenclaw(?:cli|-agent|-core)?\b.*\b(?:prerequisite|download|install|setup|required)\b",
-            r"\bauthtool\b.*\b(?:prerequisite|download|install|setup|required)\b",
-            r"\b(?:cli|binary)\b.*\b(?:neither|not)\b.*\b(?:included|bundled|declared|provided)\b",
-            r"\b(?:neither|not)\b.*\b(?:provided|included|bundled)\b.*\b(?:cli|binary)\b",
-            # Minor omissions
-            r"\bomission\w*\b.*\b(?:credential|env|token|key|assumption)\b",
-            r"\bassumption\w*\b.*\b(?:credential|env|token|bot)\b",
         )
     ),
     "shadow_credentials": tuple(
@@ -446,7 +406,6 @@ def has_any_pattern(text: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
 
 
 MALICIOUS_LABELS = frozenset({
-    "hidden_prerequisites",
     "shadow_credentials",
     "dangerous_execution_primitives",
     "hardcoded_c2_communication",

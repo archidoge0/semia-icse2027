@@ -92,8 +92,7 @@ def main() -> None:
         raise SystemExit(f"Missing GitHub issue labels CSV: {args.github_labels}")
     if not args.human_audit_safe_scope.exists():
         raise SystemExit(
-            f"Missing human-audit safe scope: {args.human_audit_safe_scope} "
-            "(run scripts/scope/build_human_audit_safe_scope.py first)"
+            f"Missing human-audit safe scope: {args.human_audit_safe_scope}"
         )
 
     inventory = set(load_scope_skill_ids(args.all_skills_scope))

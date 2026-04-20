@@ -194,7 +194,6 @@ skill_id,label,finding,severity,details
 The current label exporter maps these relations:
 
 - `label_ungated_irreversible_operation`
-- `label_hidden_prerequisites`
 - `label_shadow_credentials`
 - `label_sensitive_local_resource_overreach`
 - `label_dangerous_execution_primitives`

@@ -4,7 +4,7 @@
 Usage:
     python -m ablation_study.evaluate \
         --scope /path/to/scope/dev_dataset.scope \
-        --ablation-dir /path/to/ablation_test \
+        --ablation-dir /path/to/ablation_llm \
         --output /path/to/output/ablation_comparison.csv
 """
 
@@ -24,7 +24,6 @@ SAFE_SCOPE = REPO_ROOT / "scope" / "human_audit_safe.scope"
 
 # Hard labels (same as agg_comparison.py)
 HARD_LABELS = frozenset({
-    "hidden_prerequisites",
     "shadow_credentials",
     "sensitive_local_resource_overreach",
     "dangerous_execution_primitives",
@@ -233,6 +232,10 @@ def main():
         help="Path to Semia stage3 output directory (optional, for comparison)"
     )
     parser.add_argument(
+        "--pipeline-dir", type=Path, default=None,
+        help="Path to alternative pipeline stage3 output directory (e.g., GPT-5.3 pipeline ablation)"
+    )
+    parser.add_argument(
         "--malicious-scope", type=Path, default=MALICIOUS_SCOPE,
         help="Path to malicious scope file (ground truth positive)"
     )
@@ -281,6 +284,17 @@ def main():
 
         sm_metrics = compute_metrics(skill_ids, gt_positive_ids, semia, "semia")
         metrics_list.append(sm_metrics)
+
+    # Pipeline ablation metrics (if provided)
+    if args.pipeline_dir:
+        pipeline_dir = REPO_ROOT / args.pipeline_dir if not args.pipeline_dir.is_absolute() else args.pipeline_dir
+        pipeline = load_semia_labels(pipeline_dir)
+        pipeline = {k: v for k, v in pipeline.items() if k in set(skill_ids)}
+        pl_pos = sum(1 for sid in skill_ids if _has_hard(pipeline.get(sid, set())))
+        print(f"Pipeline ablation: {pl_pos} positive predictions")
+
+        pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "pipeline")
+        metrics_list.append(pl_metrics)
 
     # Print comparison
     print_comparison(metrics_list)

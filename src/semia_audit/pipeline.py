@@ -32,11 +32,13 @@ def run_stages(
     skill: str | None,
     scope_path: str,
     verbose: bool,
+    output_root: str | None = None,
 ) -> None:
     stages = _parse_stage_spec(stage_spec)
     skill_ids = _resolve_skills(skill, scope_path)
     run_id = _derive_run_id(skill, scope_path)
-    output_dir = OUTPUT_ROOT / run_id
+    root = Path(output_root) if output_root else OUTPUT_ROOT
+    output_dir = root / run_id
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if verbose:

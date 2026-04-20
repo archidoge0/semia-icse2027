@@ -28,7 +28,6 @@ LABEL_SEPARATOR = ";"
 
 # Labels that count in this comparison.
 COMPARE_LABELS = frozenset({
-    "hidden_prerequisites",
     "shadow_credentials",
     "dangerous_execution_primitives",
     "obfuscation",

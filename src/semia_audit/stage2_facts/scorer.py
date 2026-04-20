@@ -19,6 +19,8 @@ from typing import Any
 from .checker import _parse_facts, _split_args
 
 
+DENSITY_TARGET_RATIO = 2.0
+
 _STRIP_MD_RE = re.compile(r"[*_`#>|]")
 
 
@@ -129,11 +131,9 @@ def _score_semantic_coverage(
 def _has_common_substring(a: str, b: str, min_len: int) -> bool:
     if len(a) < min_len or len(b) < min_len:
         return a in b or b in a
-    for start in range(len(a) - min_len + 1):
-        sub = a[start : start + min_len]
-        if sub in b:
-            return True
-    return False
+    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+    ngrams = {shorter[i:i + min_len] for i in range(len(shorter) - min_len + 1)}
+    return any(longer[i:i + min_len] in ngrams for i in range(len(longer) - min_len + 1))
 
 
 def _score_dataflow_coherence(
@@ -272,6 +272,4 @@ def _score_density(
     if structural == 0:
         return 0.0
 
-    # Target ratio: ~2 annotation facts per structural fact is good
-    target_ratio = 2.0
-    return min(1.0, annotation / (structural * target_ratio))
+    return min(1.0, annotation / (structural * DENSITY_TARGET_RATIO))

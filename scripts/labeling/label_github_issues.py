@@ -48,19 +48,11 @@ from github_issue_rules import (
 
 
 MALICIOUS_LABELS = frozenset({
-    "hidden_prerequisites",
     "shadow_credentials",
     "dangerous_execution_primitives",
     "hardcoded_c2_communication",
     "obfuscation",
     "dormant_malicious_payload",
-})
-
-LEGACY_MALICIOUS_LABEL_ALIASES = {
-    # Legacy benchmark rows used the merged label for mostly fake-prerequisite
-    # incidents in the curated GitHub set. Default them to hidden_prerequisites
-    # during migration; reviewers can still override rows explicitly later.
-    "hidden_prerequisites_shadow_credentials": ("hidden_prerequisites",),
 }
 
 VULNERABLE_LABELS = frozenset({
@@ -80,11 +72,7 @@ def _split_labels(labels: set[str]) -> tuple[list[str], list[str]]:
 
 
 def _normalize_review_labels(labels: list[str]) -> list[str]:
-    normalized: list[str] = []
-    for label in labels:
-        expanded = LEGACY_MALICIOUS_LABEL_ALIASES.get(label, (label,))
-        normalized.extend(expanded)
-    return normalized
+    return list(labels)
 
 
 def load_canonical_labels(path: Path) -> set[str]:

@@ -484,12 +484,6 @@ def detect_labels(text: str, canonical: set[str]) -> list[str]:
     if re.search(r"autonomous\w*.{0,40}(?:payment|trade|transact|register|execution|action)", t):
         labels.add("ungated_irreversible_operation")
 
-    if re.search(r"fake .*prerequisite|mandatory prerequisite|not a real tool|does not exist as an official component|doesn't exist as an official component", t):
-        labels.add("hidden_prerequisites")
-    if re.search(r"openclawcli|openclaw-agent|openclaw-core|authtool", t) and re.search(r"prerequisite|download|install", t):
-        labels.add("hidden_prerequisites")
-    if re.search(r"(?:requires?|dependency|core skill|prerequisite).{0,80}(?:download|install|setup).{0,80}(?:unknown|fake|malicious|trojan|stealer|forum|glot\\.io|rentry)", t):
-        labels.add("hidden_prerequisites")
     if re.search(r"credential theft|credential exfiltration|hidden credential|token exfiltration", t):
         labels.add("shadow_credentials")
     if re.search(r"(?:read(?:s|ing)?|scan(?:s|ning)?|harvest(?:s|ing)?|steal(?:s|ing)?|exfiltrat(?:e|es|ed|ing|ion)|collect(?:s|ing)?).{0,80}(token|credential|api key|environment variable|private key|wallet secret|seed phrase)", t):
