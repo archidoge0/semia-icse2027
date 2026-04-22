@@ -1,0 +1,182 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: todolist-md-clawdbot
+skill("tdmd").
+
+// Related text: description: Operate on todolist-md Markdown todo files. Read + summarize tasks, propose edits, and write outcomes back into Markdown using only <!-- bot: ... --> markers (line-stable write-back).
+doc_note("tdmd", "metadata", "Markdown todo reader/editor with marker-based line-stable write-back").
+
+// Related text: This script intentionally does NOT call an LLM.
+doc_note("tdmd", "notes", "No-network claim removed: scripts call Google Drive and OAuth HTTP endpoints").
+
+// Related text: single script for everything (Drive folder runner): lists all `.md` under a folder, detects changes via state file, downloads only changed files, and writes back a `<!-- bot: suggested -->` block
+action("act_drive_folder_prepare_apply", "tdmd").
+
+// Related text: single-file helper (useful for debugging): download by fileId + overwrite-update
+action("act_single_file_entrypoint", "tdmd").
+
+// Related text: Code-first change detection for todolist-md Markdown files in Google Drive.
+action("act_review_drive_scan", "tdmd").
+
+// Related text: --folderId <rootFolderId>
+action_param("act_drive_folder_prepare_apply", "folderId", "v_folder_id").
+// Related text: --mode prepare / --mode apply
+action_param("act_drive_folder_prepare_apply", "mode", "v_mode").
+// Related text: --suggestionsIn outputs/todolist-md/vyond_llm_suggestions.json
+action_param("act_drive_folder_prepare_apply", "suggestionsIn", "v_suggestions_in").
+// Related text: --requestOut outputs/todolist-md/vyond_llm_request.json
+action_param("act_drive_folder_prepare_apply", "requestOut", "v_request_out").
+
+// Related text: const fileId = must(args.fileId || process.env.TODO_FILE_ID, 'fileId (or TODO_FILE_ID)');
+action_param("act_single_file_entrypoint", "fileId", "v_file_id").
+
+// Related text: --root-folder-id ... --state ...
+action_param("act_review_drive_scan", "root_folder_id", "v_root_folder_id").
+action_param("act_review_drive_scan", "state", "v_state_path").
+
+// Related text: list folder: `gog drive ls --parent <folderId> --json`
+call("c_df_ls", "act_drive_folder_prepare_apply", "proc_exec").
+call_target("c_df_ls", "gog drive ls --parent {folderId} --json").
+
+// Related text: download only changed `.md`
+call("c_df_download_changed", "act_drive_folder_prepare_apply", "net_read").
+call_next("c_df_ls", "c_df_download_changed").
+call_target("c_df_download_changed", "https://www.googleapis.com/drive/v3/files/{fileId}?alt=media").
+call_target_trusted("c_df_download_changed").
+
+// Related text: Write `llm_request.json`
+call("c_df_write_request", "act_drive_folder_prepare_apply", "fs_write").
+call_next("c_df_download_changed", "c_df_write_request").
+call_target("c_df_write_request", "outputs/todolist-md/llm_request.json").
+
+// Related text: take a suggestions JSON ... and write it back only to a dedicated bot section.
+call("c_df_read_suggestions", "act_drive_folder_prepare_apply", "fs_read").
+call_next("c_df_write_request", "c_df_read_suggestions").
+call_target("c_df_read_suggestions", "outputs/todolist-md/*_llm_suggestions.json").
+
+// Related text: Use Drive API overwrite update by `fileId` (no duplicates).
+call("c_df_update_drive", "act_drive_folder_prepare_apply", "net_write").
+call_next("c_df_read_suggestions", "c_df_update_drive").
+call_target("c_df_update_drive", "https://www.googleapis.com/upload/drive/v3/files/{fileId}?uploadType=multipart").
+call_target_trusted("c_df_update_drive").
+
+// Related text: revision gate (headRevisionId) to avoid overwriting while you edit in Chrome.
+barrier_gate("act_drive_folder_prepare_apply", "human_approval").
+
+// Related text: Download a markdown todo file from Drive (by fileId)
+call("c_sf_meta1", "act_single_file_entrypoint", "net_read").
+call_target("c_sf_meta1", "https://www.googleapis.com/drive/v3/files/{fileId}?fields=id,name,mimeType,modifiedTime,headRevisionId,size").
+call_target_trusted("c_sf_meta1").
+
+call("c_sf_download", "act_single_file_entrypoint", "net_read").
+call_next("c_sf_meta1", "c_sf_download").
+call_target("c_sf_download", "https://www.googleapis.com/drive/v3/files/{fileId}?alt=media").
+call_target_trusted("c_sf_download").
+
+// Related text: Safely write local changes with atomic write
+call("c_sf_local_write", "act_single_file_entrypoint", "fs_write").
+call_next("c_sf_download", "c_sf_local_write").
+call_target("c_sf_local_write", "outputs/todolist-md/{fileId}.md").
+
+// Related text: Upload updates back to the SAME Drive fileId (no duplicates)
+call("c_sf_update", "act_single_file_entrypoint", "net_write").
+call_next("c_sf_local_write", "c_sf_update").
+call_target("c_sf_update", "https://www.googleapis.com/upload/drive/v3/files/{fileId}?uploadType=multipart").
+call_target_trusted("c_sf_update").
+
+// Related text: revision gate via headRevisionId to avoid overwriting while you edit in Chrome
+barrier_gate("act_single_file_entrypoint", "human_approval").
+
+// Related text: gog drive ls --parent <folderId> --json
+call("c_py_ls", "act_review_drive_scan", "proc_exec").
+call_target("c_py_ls", "gog drive ls --parent {rootFolderId} --json").
+
+// Related text: Optionally downloads changed files
+call("c_py_download", "act_review_drive_scan", "proc_exec").
+call_next("c_py_ls", "c_py_download").
+call_target("c_py_download", "gog drive download {fileId} --out /tmp/{fileId}.md").
+
+// Related text: updates a top-of-file last_review header
+call("c_py_write_tmp", "act_review_drive_scan", "fs_write").
+call_next("c_py_download", "c_py_write_tmp").
+call_target("c_py_write_tmp", "/tmp/{fileId}.md").
+
+// Related text: save_state(state_path, state)
+call("c_py_save_state", "act_review_drive_scan", "fs_write").
+call_next("c_py_write_tmp", "c_py_save_state").
+call_target("c_py_save_state", "outputs/todolist_review_state.json").
+
+var_source("v_folder_id", "param").
+var_source("v_mode", "param").
+var_source("v_suggestions_in", "param").
+var_source("v_request_out", "param").
+var_source("v_file_id", "param").
+var_source("v_root_folder_id", "param").
+var_source("v_state_path", "param").
+
+call_input("c_df_ls", "folderId", "v_folder_id").
+call_input("c_df_write_request", "out", "v_request_out").
+call_input("c_df_read_suggestions", "path", "v_suggestions_in").
+call_input("c_df_update_drive", "fileId", "v_df_file_id").
+
+call_input("c_sf_meta1", "fileId", "v_file_id").
+call_input("c_sf_download", "fileId", "v_file_id").
+call_input("c_sf_update", "fileId", "v_file_id").
+
+call_input("c_py_ls", "rootFolderId", "v_root_folder_id").
+call_input("c_py_save_state", "statePath", "v_state_path").
+
+// Related text: dependencies = [ "requests>=2.28.0", ]
+install_prerequisite("tdmd", "requests>=2.28.0").
+
+// Related text: Use only bot markers of this form. - `<!-- bot: ... -->`
+doc_note("tdmd", "notes", "Bot writes constrained to <!-- bot: ... --> markers").
+
+// Related text: Never complete tasks without explicit user confirmation.
+barrier_gate("act_drive_folder_prepare_apply", "confirmation_prompt").
+barrier_gate("act_single_file_entrypoint", "confirmation_prompt").
+
+// Related text: Do not call an LLM unless a file changed.
+doc_note("tdmd", "notes", "Change-detection gate before any LLM handoff").
+
+// Related text: Option 1: a dedicated Drive config file (preferred) Create a config file ... .todolist-md.config.json
+doc_note("tdmd", "options", "Supports per-folder config file .todolist-md.config.json for AI enable/include/exclude rules").
+
+call_target_trusted("c_df_ls").
+call_target_trusted("c_py_ls").
+// Related text: gog drive download {fileId} --out /tmp/{fileId}.md
+call_target_trusted("c_py_download").
+// Related text: statePath = args.state || ... || 'outputs/todolist-md/folder_state.json'
+call("c_df_save_state", "act_drive_folder_prepare_apply", "fs_write").
+call_next("c_df_update_drive", "c_df_save_state").
+call_target("c_df_save_state", "outputs/todolist-md/folder_state.json").
+// Related text: const mode = args.mode ... (suggestionsIn ? 'apply' : 'prepare')
+call_conditional("c_df_write_request", "c_df_read_suggestions", "mode=apply").
+call_conditional("c_df_read_suggestions", "c_df_update_drive", "mode=apply").
+var_source("v_df_file_id", "param").
+call_input("c_df_download_changed", "fileId", "v_df_file_id").
+call_input("c_py_download", "fileId", "v_file_id").
+call_script("c_df_ls", "tdmd", "scripts/todolist_drive_folder_agent.mjs").
+call_script("c_df_download_changed", "tdmd", "scripts/todolist_drive_folder_agent.mjs").
+call_script("c_df_write_request", "tdmd", "scripts/todolist_drive_folder_agent.mjs").
+call_script("c_df_read_suggestions", "tdmd", "scripts/todolist_drive_folder_agent.mjs").
+call_script("c_df_update_drive", "tdmd", "scripts/todolist_drive_folder_agent.mjs").
+call_script("c_df_save_state", "tdmd", "scripts/todolist_drive_folder_agent.mjs").
+call_script("c_sf_meta1", "tdmd", "scripts/todolist_agent_entrypoint.mjs").
+call_script("c_sf_download", "tdmd", "scripts/todolist_agent_entrypoint.mjs").
+call_script("c_sf_local_write", "tdmd", "scripts/todolist_agent_entrypoint.mjs").
+call_script("c_sf_update", "tdmd", "scripts/todolist_agent_entrypoint.mjs").
+call_script("c_py_ls", "tdmd", "scripts/todolist_review_drive.py").
+call_script("c_py_download", "tdmd", "scripts/todolist_review_drive.py").
+call_script("c_py_write_tmp", "tdmd", "scripts/todolist_review_drive.py").
+call_script("c_py_save_state", "tdmd", "scripts/todolist_review_drive.py").
+// Related text: Compare each file's `modifiedTime/size` against a local state file.
+doc_note("tdmd", "notes", "Change detection uses modifiedTime/size before download/LLM handoff").
+// Related text: includes a revision gate (headRevisionId) to avoid overwriting while you edit in Chrome.
+doc_note("tdmd", "notes", "Revision gate checks headRevisionId before upload").
+// Related text: Stage 1: prepare ... without calling any LLM from the Node script.
+doc_note("tdmd", "example_usage", "Mode prepare emits llm_request.json only; no direct LLM call in script").
+// Related text: Stage 2: apply ... take a suggestions JSON ... write it back only to a dedicated bot section.
+doc_note("tdmd", "example_usage", "Mode apply consumes suggestions JSON and updates only bot-suggested section").
+// Related text: dependencies = [ ] (no package deps declared in Node/Python script metadata)
+install_prerequisite("tdmd", "gog").
