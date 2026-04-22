@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 from pathlib import Path
 
@@ -39,9 +40,18 @@ def _candidate_path(
     skill_dir: Path, iteration: int | None
 ) -> tuple[Path, int] | None:
     idx = iteration if iteration is not None else 0
+
+    if idx == 0:
+        meta_path = skill_dir / "stage2_metadata.json"
+        if meta_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta.get("first_attempt_valid") is False:
+                return None
+
     path = skill_dir / f"stage2_skill_facts_{idx}.dl"
     if not path.exists():
         return None
+
     return path, idx
 
 
@@ -85,7 +95,7 @@ def main() -> None:
         result = _candidate_path(skill_dir, args.iteration)
         if result is None:
             if args.verbose:
-                print(f"  skipped {skill_id}: no _0.dl found (no detection without iteration)")
+                print(f"  skipped {skill_id}: first attempt invalid or _0.dl missing")
             continue
         src, used_iteration = result
         dst = skill_dir / "stage2_skill_facts.dl"

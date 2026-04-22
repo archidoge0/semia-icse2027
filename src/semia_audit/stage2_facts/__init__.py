@@ -27,6 +27,13 @@ def _write_stage2_metadata(
     completed: bool,
     stop_reason: str | None,
 ) -> None:
+    iter0 = next((r for r in iterations if r.get("iteration") == 0), None)
+    first_attempt_valid: bool | None
+    if iter0 is None:
+        first_attempt_valid = None
+    else:
+        first_attempt_valid = bool(iter0.get("valid")) and iter0.get("attempts", 1) == 1
+
     metadata = {
         "skill_id": skill_id,
         "mode": "reviewer",
@@ -35,6 +42,7 @@ def _write_stage2_metadata(
         "plateau_min_improvement": plateau_min_improvement,
         "plateau_patience": plateau_patience,
         "selected_iteration": selected_iteration,
+        "first_attempt_valid": first_attempt_valid,
         "chain": chain,
         "iterations": iterations,
         "completed": completed,

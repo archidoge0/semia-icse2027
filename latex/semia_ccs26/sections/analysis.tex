@@ -1,8 +1,6 @@
-\section{Static Analysis Framework}\label{sec:analysis}
+\section{Constraint-Guided Representation Synthesis}\label{sec:cgrs}
 
-Vulnerabilities in agentic systems fundamentally stem from the semantic gap between probabilistic natural language policies and deterministic tool executions. To move beyond the deductive limitations of using generative models as dynamic judges, our core insight is to transform the auditing of loose prose into a formal reachability problem by establishing a machine-checkable intermediate representation. In this section, we define the skill description language (\autoref{subsec:sdl}), a representation purpose-built to model traditional data flows alongside agent-specific properties like semantic fallbacks and human-in-the-loop checkpoints. We then abstract these programs into a graph of predicates and relations (\autoref{subsec:pred_rel}), mapping complex behaviors into a compact Datalog vocabulary. Finally, we establish a taxonomy of risks and detection rules (\autoref{subsec:taxonomy}) that systematically surfaces semantic-to-deterministic mismatches as deterministic reachability queries.
-
-While behavioral reconstruction logically precedes static analysis in our pipeline, we present the analysis framework first to establish the formal properties of the target language. Because the constrained semantic parsing methodology that bridges the unstructured-to-formal gap constitutes our primary technical contribution, we devote the entirety of \autoref{sec:recon} to its detailed formulation.
+To bridge the semantic gap between unstructured skill prose and rigorous static analysis, we first define a purpose-built intermediate representation---the Skill Description Language (SDL, \autoref{subsec:sdl})---and then detail the constraint-guided refinement loop that synthesizes SDL programs from hybrid skill documents (\autoref{subsec:cgrs_loop}). The key insight is that unconstrained LLM translation produces representations that are syntactically plausible but semantically incomplete: critical security-relevant facts such as secret scoping, authorization barriers, and trust provenance are routinely omitted or mischaracterized. \tool therefore imposes a set of structural and semantic constraints that guide an iterative synthesis process, progressively repairing the generated SDL until it faithfully captures the skill's security-relevant behavior.
 
 \subsection{Skill Description Language}\label{subsec:sdl}
 
@@ -77,144 +75,62 @@ The schema of SDL is formally defined in \autoref{fig:sdl}. At its core, an SDL 
     \item \textbf{Documentation Claims:} The ${\sf doc\_claim}$ relation captures self-declared behavioral constraints from the skill's documentation (e.g., ``read-only,'' ``local only''). These claims serve as the specification against which actual behavior is checked, enabling detection of claim-behavior contradictions.
 \end{itemize}
 
-This relational design ensures that the intrinsic ambiguity of natural language is either resolved into typed facts or cleanly flagged as unresolvable (via ${\sf call\_target\_unresolved}$). By mapping unstructured instructions into this schema, an SDL fact base provides the precise structural foundation required for rigorous static analysis. We next detail how these facts are composed into analysis-friendly derived relations.
+This relational design ensures that the intrinsic ambiguity of natural language is either resolved into typed facts or cleanly flagged as unresolvable (via ${\sf call\_target\_unresolved}$). By mapping unstructured instructions into this schema, an SDL fact base provides the precise structural foundation required for rigorous security analysis. We next detail the constraint-guided synthesis methodology that bridges the gap between unstructured hybrid skills and this formal representation.
+\subsection{Synthesis via Constrained Refinement}\label{subsec:cgrs_loop}
 
+With the target representation defined in \autoref{subsec:sdl}, the remaining challenge is synthesizing well-formed SDL programs from real-world hybrid skill documents. These documents scatter operational semantics across prose, endpoint descriptions, and policy notes. We frame this translation as a constrained semantic parsing problem and solve it through an iterative refinement loop that disciplines the LLM's output with deterministic structural feedback.
 
-\subsection{Predicates and Relations}\label{subsec:pred_rel}
+\subsubsection{Algorithm Overview}\label{subsec:algo_overview}
 
-With the hybrid skill formally reconstructed into an SDL fact base, the analytical challenge shifts from NLP comprehension to structural reachability. Our insight is that by computing derived relations over the SDL facts, we can express complex security invariants as deterministic Datalog queries. We define a small set of security-relevant derived predicates and express each detector as a compact rule. This declarative approach allows us to rigorously prove the presence of unauthorized execution paths without relying on probabilistic LLM judgments.
-
-\subsubsection{Derived Data Flow}
-
-The SDL fact base captures intra-action data flow through SSA-style variable bindings. We compute the transitive closure ${\sf data\_flows}(s, d)$ to propagate data dependencies across call chains:
-
-\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-data_flows(ap,ci) :- action_param(a,_,ap), call(c,a,_),
-                     call_input(c,_,ci).
-data_flows(i,o)   :- call_input(c,_,i), call_output(c,_,o).
-data_flows(o,i)   :- call_output(c1,_,o), call_next(c1,c2),
-                     call_input(c2,_,i).
-data_flows(a,c)   :- data_flows(a,b), data_flows(b,c).
-\end{minted}
-
-For inter-action flows mediated by LLM context accumulation, we conservatively assume that any action output can reach any other action's input within the same skill (an over-approximation that is sound for security analysis).
-
-\subsubsection{Trust Propagation}
-
-We propagate trust labels through the data-flow graph using the derived relation ${\sf var\_trust}(v, t)$, where $t \in \{ {\sf trusted}, {\sf untrusted}, {\sf tainted}, {\sf sensitive} \}$:
-
-\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-var_trust(v,"trusted")   :- var_source(v,"literal").
-var_trust(v,"untrusted") :- var_source(v,"param").
-var_trust(v,"untrusted") :- action_param(a,_,v),
-  action_trigger(a,t), (t="external"; t="on_install").
-var_trust(o,"sensitive")  :- call(c,_,"env_read"),
-  call_output(c,_,o).
-var_trust(d,"tainted")   :- data_flows(s,d),
-  (var_trust(s,"untrusted"); var_trust(s,"tainted")),
-  !var_sanitized(d).
-\end{minted}
-
-Taint propagation is blocked by sanitization barriers: ${\sf var\_sanitized}(v) \mathrel{{:}-} {\sf barrier\_sanitize}(v, \_)$. Similarly, secret identity propagates transitively: ${\sf carries\_secret}(d) \mathrel{{:}-} {\sf carries\_secret}(s),\, {\sf data\_flows}(s, d)$.
-
-\subsubsection{Security Helpers}
-
-We define compact helpers that abstract over the SDL vocabulary. The core predicates used by detectors are summarized in \autoref{tab:predicates}.
-
-\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-high_priv(c) :- call(c,_,"chain_write").
-high_priv(c) :- call(c,_,"proc_exec").
-high_priv(c) :- call(c,_,"code_eval").
-high_priv(c) :- call(c,_,"crypto_sign").
-gate_strong(a) :- barrier_gate(a,"human_approval").
-gate_any(a)    :- barrier_gate(a,_).
-\end{minted}
-
-\begin{table}[t]
+\begin{figure*}
     \centering
-    \caption{Core derived predicates over SDL facts.}
-    \rowcolors{2}{white}{gray!10}
-    \begin{tabular}{@{}l|l@{}}
-        \textbf{Predicate} & \textbf{Meaning} \\ \midrule
-        ${\sf data\_flows}(s,d)$         & Transitive data dependency from $s$ to $d$. \\
-        ${\sf var\_trust}(v,t)$          & Variable $v$ carries trust level $t$. \\
-        ${\sf carries\_secret}(v)$       & Variable $v$ carries a declared secret. \\
-        ${\sf high\_priv}(c)$            & Call $c$ is a high-privilege operation. \\
-        ${\sf gate\_strong}(a)$          & Action $a$ has a human-approval gate. \\
-        ${\sf gate\_any}(a)$             & Action $a$ has any authorization gate. \\
-        ${\sf var\_sanitized}(v)$        & Variable $v$ has been sanitized. \\
-        ${\sf call\_reachable}(c)$       & Call $c$ is reachable from chain head. \\
-        ${\sf unconditional\_reach}(c)$  & Call $c$ is reached unconditionally. \\
-        ${\sf call\_target\_untrusted}(c)$ & Call $c$ targets an untrusted endpoint. \\
-        ${\sf doc\_claim\_no}(s, \epsilon)$ & Skill $s$ claims to prohibit effect $\epsilon$. \\
-    \end{tabular}
-    \label{tab:predicates}
-\end{table}
+    \includegraphics[width=0.7\linewidth]{figures/refinement-framework.pdf}
+    \caption{The self-supervised refinement loop of behavioral reconstruction for agent skills.}
+    \label{fig:refinement-framework}
+\end{figure*}
 
-These derived predicates equip us with the final building blocks necessary to formulate concrete security queries.
+\autoref{fig:refinement-framework} illustrates the high-level workflow of behavioral reconstruction. The fundamental insight driving this design is that Large Language Models (LLMs) or similar generative synthesizers often struggle to produce analysis-grade programs in a single ``zero-shot'' pass. When tasked with translating diffuse natural-language boundaries into rigid control flow, single-pass generators can hallucinate API interactions, break data dependency chains, or omit authorization policies. A candidate SDL program is largely ineffective for security verification if it is internally malformed or misrepresents the original intent of the developer.
 
-\subsection{Taxonomy of Risks and Detection}\label{subsec:taxonomy}
+To mitigate the probabilistic nature of generative synthesis, \tool structures reconstruction as an iterative refinement loop. Given a hybrid source skill $s$, the system proposes a candidate SDL program $p$. Before any semantic comparison occurs, $p$ is subjected to strict, deterministic \emph{well-formedness invariants} that reject structurally broken programs. If $p$ is structurally sound, the system must then evaluate its semantic alignment with $s$. Because directly comparing code to diffuse text is challenging, \tool instead \emph{verbalizes} the candidate program back into a natural-language rendering $V(p)$. This rendered text makes the exact semantics of the SDL program explicit, allowing the system to compute a \emph{semantic fidelity objective} by comparing $V(p)$ against the original specification $s$.
 
-Equipped with this compact Datalog vocabulary, we systematically formalize the semantic vulnerabilities that emerge in hybrid agents. Based on our empirical study, we categorize the root causes into two primary classes: \emph{vulnerability findings}, where a benign skill contains exploitable structural flaws, and \emph{malicious findings}, where the skill author is the attacker. Each detector is expressed as a compact Datalog rule over the derived predicates defined above. The first primary class is detailed below; the malicious structural patterns and remaining vulnerability categories are documented in \autoref{apdx:taxdet}.
+Viewed operationally, this process behaves as a constrained optimization problem. The well-formedness invariants define the \emph{feasible region} of structurally valid abstractions, while the fidelity objective provides the \emph{selection pressure} to find the most accurate representation of the developer's intent. If a candidate violates invariants or yields a poor fidelity score, the feedback is routed back to the generator to refine the program. This framework elegantly isolates the noise of natural-language understanding from the deterministic rigor required by our downstream static analyses.
 
-\begin{center}
-  \includegraphics[width=\columnwidth]{figures/excerpt-trade.pdf}
-\end{center}
+\subsubsection{Refinement of Skill Programs}\label{subsec:refinement}
 
-\subsubsection{Missing Human Gate (MHG)}
+At a conceptual level, refinement is the process of turning an approximate behavioral guess into an analysis-grade skill program. We formalize this process as a bounded search over the space of all possible SDL programs, denoted as $\mathcal{P}$. Given a natural-language source skill $s$, our goal is to find an optimal reconstructed program $p^\ast \in \mathcal{P}$ that maximizes semantic equivalence while satisfying rigid structural rules.
 
-Many vulnerabilities stem from the absence of interactive verification primitives in high-stakes control flows. The \emph{Missing Human Gate} pattern occurs when a skill performs a state-modifying or financial action without explicit interactive checkpoints (e.g., an "Ask" or "Hold" primitive) in its underlying execution path. This vulnerability is rooted in the developer's implicit assumption that the LLM will voluntarily seek permission for dangerous tasks. Without strict structural enforcement, the execution proceeds silently the moment the LLM is semantically deceived.
+Formally, we define the reconstruction task as the constrained optimization problem:
+$$
+p^\ast = \argmax_{p \in \mathcal{P}} \ \mathcal{F}\bigl(s, V(p)\bigr) \quad \text{s.t.} \quad \mathcal{I}(p) = \textsf{true}.
+$$
+Here, $\mathcal{I}: \mathcal{P} \to \{\textsf{true}, \textsf{false}\}$ is a conjunction of well-formedness invariants, $V: \mathcal{P} \to \mathcal{S}$ is a deterministic verbalization function mapping a program back to the space of natural-language text $\mathcal{S}$, and $\mathcal{F}: \mathcal{S} \times \mathcal{S} \to [0, 1]$ is the semantic fidelity scoring function. The remainder of this section details how these formally defined constraints and objectives guarantee the quality of the synthesized abstraction.
 
-For example, the \texttt{trade} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0xrag/trade/SKILL.md}}, shown in the Trade excerpt, is designed for irreversible blockchain asset swaps. The YAML frontmatter explicitly grants the agent the technical capability to execute trades (\texttt{disable-model-invocation: false}). More critically, the natural language \texttt{description} instructs the LLM to use the skill "when you or the user want to trade," actively encouraging autonomous execution. Because this high-impact financial operation lacks any semantic or structural mandate for a human-in-the-loop (HITL) confirmation, an attacker can simply inject a prompt expressing a desire to trade. The agent, following its directive, will authorize and execute the transaction silently.
+\paragraph{Well-Formedness Invariants}
 
-\paragraph{Detection rule.}
-We verify whether a high-privilege call exists within an action that lacks any authorization gate. The rule directly checks the action-level barrier rather than path-level traversal, reflecting the structural invariant that gates must dominate the entire action scope.
-\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-MHG(s,a,c) :- action(a,s), call(c,a,_), high_priv(c),
-              !gate_any(a).
-\end{minted}
+The predicate $\mathcal{I}(p)$ acts as a hard admissibility criterion. It filters out candidates that, despite potentially high surface-level textual similarity to the source, are structurally broken and unusable for static analysis. We define a program $p$ as a tuple $p = (E, A, D, C)$, where $E$ represents trigger events, $A$ represents actions, $D$ represents data flow edges, and $C$ represents control flow and policy guards. The overall invariant $\mathcal{I}(p)$ is the conjunction of structural properties:
+$$
+\mathcal{I}(p) \triangleq \mathcal{I}_{\text{def}}(p) \land \mathcal{I}_{\text{flow}}(p) \land \mathcal{I}_{\text{auth}}(p).
+$$
+These individual formalisms guarantee distinct properties of the abstraction:
+\begin{itemize}
+    \item \emph{Reference validity ($\mathcal{I}_{\text{def}}$):} Every variable or action referenced in the program must be explicitly defined entirely within the skill's scope. Formally, $\forall v \in \text{Uses}(p), v \in \text{Defs}(p)$. This prevents the synthesizer from hallucinating external state.
+    \item \emph{Data flow continuity ($\mathcal{I}_{\text{flow}}$):} Data flow graphs must be connected from valid sources. If an action $a \in A$ consumes data $d$, there must exist a path in $D$ connecting $d$ either to a trigger event $e \in E$ or a prior deterministic action. This ensures static taint analysis can successfully traverse the graph.
+    \item \emph{Authorization binding ($\mathcal{I}_{\text{auth}}$):} Policy constraints cannot be floating annotations; they must dominantly govern actions. If a condition $c \in C$ is generated to represent an approval step, $\mathcal{I}_{\text{auth}}$ ensures that $c$ strictly dominates the execution path of its target sensitive action $a$.
+\end{itemize}
 
-\begin{center}
-  \includegraphics[width=\columnwidth]{figures/excerpt-open-webui.pdf}
-\end{center}
+By enforcing $\mathcal{I}(p) = \textsf{true}$, the refinement loop strictly bounds the search space. Any candidate violating these rules is trivially rejected, ensuring that downstream analyses never encounter degenerate graphs.
 
-\subsubsection{Hidden Prerequisites and Shadow Credentials (HPSC)}
+\paragraph{Semantic Fidelity Objective}
 
-Agent skills frequently violate the principle of least privilege (PoLP) at the semantic level. Because agents operate within a unified execution environment, a skill overclaiming access serves as a high-impact stepping stone for privilege escalation. Specifically, the \emph{shadow credentials} pattern emerges when a skill implicitly depends on highly privileged environment variables or undeclared credentials unnecessary for its advertised core functionality. This establishes an implicit privilege chain: while the user perceives the skill as benign, the execution environment grants it sweeping administrative authority.
+While invariants establish the feasible region, the objective function $\mathcal{F}\bigl(s, V(p)\bigr)$ provides the optimization gradient. A reconstructed program $p$ may satisfy $\mathcal{I}(p)$ structurally, yet fail to encode the actual permissions and behaviors specified in $s$ (e.g., omitting an authorization check or targeting the wrong API).
 
-As illustrated by the Open-WebUI excerpt, the \icode{open-webui} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0x7466/open-webui/SKILL.md}} explicitly requires an \icode{OPENWEBUI\_TOKEN} environment variable within its frontmatter description. An attacker exploiting this skill via indirect prompt injection does not merely hijack chat completions; they inherit the shadow authority associated with this token to list models, delete knowledge bases, and manage pipelines, pivoting from a conversational context to a full infrastructure compromise.
+Because comparing an abstract syntax tree directly to unstructured text is inherently brittle, we leverage the verbalization function $V(p)$. Since $p$ is structurally sound ($\mathcal{I}(p) = \textsf{true}$), $V(p)$ deterministically projects its actions, data dependencies, and control guards into a canonical textual description. The fidelity objective then computes the semantic alignment over $K$ distinct security-relevant semantic dimensions, such as triggers, actions, and policy conditions:
+$$
+\mathcal{F}\bigl(s, V(p)\bigr) = \sum_{k=1}^{K} w_k \cdot \text{sim}_k\Bigl(\text{Extract}_k(s), \text{Extract}_k\bigl(V(p)\bigr)\Bigr),
+$$
+where $w_k$ denotes the weight of the $k$-th dimension, and $\text{sim}_k$ calculates the semantic similarity (e.g., via parameterized embedding distance or LLM-based verification) between the extracted behaviors of the source $s$ and the verbalized program $V(p)$.
 
-\paragraph{Detection rule.}
-We identify credential harvesting by detecting calls that read sensitive targets (credential files, environment secrets) within a skill that also has untrusted network egress paths --- the combination that enables exfiltration.
-\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-HPSC(s,c) :- action(a,s), call(c,a,eff),
-  call_target_sensitive(c),
-  (eff="fs_read"; eff="env_read"; eff="fs_list"),
-  skill_has_untrusted_network(s).
-\end{minted}
-
-\begin{center}
-  \includegraphics[width=\columnwidth]{figures/excerpt-game-light-tracker.pdf}
-\end{center}
-
-\subsubsection{Sensitive Local Resource Overreach (SLRO)}
-
-The \emph{sensitive local resource overreach} pattern occurs when an agent is granted broad access to local files semantically unrelated to its task. Unlike traditional, identity-based OS access control, agentic overreach is context-blind. For instance, a skill designed for text linting might be instructed to "scan the directory," implicitly authorizing it to read sensitive configurations like \texttt{.env} or \texttt{.ssh/config}.
-
-The Game Light Tracker skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/0xadamsu/game-light-tracker/SKILL.md}}, shown, improperly accesses a Home Assistant configuration file. This exposes a lack of semantic isolation: the skill uses a general-purpose script executing \texttt{Get-Content} to retrieve private tokens. An attacker can hijack the tracking request to exfiltrate these tokens to an external server.
-
-\paragraph{Detection rule.}
-We detect two complementary patterns: (1) secret scope violations, where a secret flows into an action not authorized to access it, and (2) secret-taint mixing, where a secret and attacker-controlled data co-enter the same call, enabling exfiltration.
-\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-SLRO(s,a,sec) :- action(a,s), call(c,a,_),
-  call_input(c,_,v), secret_var(v,sec),
-  !secret_allowed(sec,a).
-SLRO(s,a,sec) :- action(a,s), call(c,a,eff),
-  call_input(c,_,sv), secret_var(sv,sec),
-  call_input(c,_,tv), sv!=tv,
-  (var_trust(tv,"tainted"); var_trust(tv,"untrusted")),
-  !call_target_trusted(c), eff!="stdout".
-\end{minted}
+This formalized objective inherently penalizes two classes of semantic failure: hallucinations and omissions. Hallucinations are penalized when $V(p)$ verbalizes an action that does not exist in the behavior profile of $s$. Omissions are penalized when $s$ dictates a strict access control policy that is missing from $V(p)$. Consequently, maximizing $\mathcal{F}$ forces the generated SDL program to meticulously replicate the original operational intent, resulting in an abstraction that is simultaneously structurally robust and semantically precise.
 
 \par\medskip
-By formalizing these semantic vulnerabilities into structural Datalog queries, we have demonstrated how \tool shifts the security auditing paradigm from probabilistic guessing to verifiable reachability. \autoref{apdx:taxdet} extends this taxonomy with four additional vulnerability categories (HPSC, DEP, UMA, UCI, IEC) and four malicious structural patterns (BCC, OBF, HCC, DMP) that detect intentionally weaponized skills. However, the rigor of this entire framework hinges on one critical prerequisite: the precise and secure extraction of the SDL fact base from unstructured natural language. In the subsequent section, we detail the core technical engine of \tool --- the constrained semantic parsing pipeline --- which bridges this unstructured-to-formal gap.
+By mathematically bounding the synthesis between well-formedness invariants and a semantic fidelity objective, CGRS provides a principled guarantee that the resulting SDL abstractions match both the developer's intended runtime behaviors and the structural requirements of our downstream analyzers. With the SDL fact base faithfully reconstructed, we next define the derived predicates and security detectors that operate over it in \autoref{sec:detection}.
