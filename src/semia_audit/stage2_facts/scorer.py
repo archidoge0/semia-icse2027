@@ -81,6 +81,9 @@ def score(
     )
 
 
+_NGRAM_LEN = 12
+
+
 def _score_semantic_coverage(
     source: str,
     semantic_units: list[dict[str, Any]],
@@ -90,24 +93,35 @@ def _score_semantic_coverage(
     if total == 0:
         return {"coverage": 1.0, "matched": 0, "total": 0}
 
-    # Collect all string literals from the .dl source
     all_strings: list[str] = []
     for line in source.splitlines():
         stripped = line.strip()
         if stripped.startswith("//") or stripped.startswith("#"):
             continue
-        # Extract quoted strings
         for m in re.finditer(r'"([^"]*)"', stripped):
             val = m.group(1)
             if val:
                 all_strings.append(val)
-    # Also include comments as potential citation sources
     for line in source.splitlines():
         stripped = line.strip()
         if stripped.startswith("//"):
             comment = stripped[2:].strip()
             if comment:
                 all_strings.append(comment)
+
+    norm_strings = [_normalize(s) for s in all_strings]
+    norm_strings = [s for s in norm_strings if s]
+
+    ngram_index: set[str] = set()
+    short_strings: list[str] = []
+    for s in norm_strings:
+        if len(s) < _NGRAM_LEN:
+            short_strings.append(s)
+        else:
+            for i in range(len(s) - _NGRAM_LEN + 1):
+                ngram_index.add(s[i:i + _NGRAM_LEN])
+
+    concat_short = "\0".join(short_strings) if short_strings else ""
 
     matched = 0
     for unit_dict in semantic_units:
@@ -116,24 +130,25 @@ def _score_semantic_coverage(
         if not norm_unit:
             continue
 
-        for s in all_strings:
-            norm_s = _normalize(s)
-            if not norm_s:
-                continue
-            if _has_common_substring(norm_unit, norm_s, 8):
+        if len(norm_unit) >= _NGRAM_LEN:
+            for i in range(len(norm_unit) - _NGRAM_LEN + 1):
+                if norm_unit[i:i + _NGRAM_LEN] in ngram_index:
+                    matched += 1
+                    break
+            else:
+                if concat_short and _any_short_match(norm_unit, short_strings):
+                    matched += 1
+        else:
+            hit = any(norm_unit in s or s in norm_unit for s in norm_strings)
+            if hit:
                 matched += 1
-                break
 
     coverage = matched / total if total > 0 else 1.0
     return {"coverage": coverage, "matched": matched, "total": total}
 
 
-def _has_common_substring(a: str, b: str, min_len: int) -> bool:
-    if len(a) < min_len or len(b) < min_len:
-        return a in b or b in a
-    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
-    ngrams = {shorter[i:i + min_len] for i in range(len(shorter) - min_len + 1)}
-    return any(longer[i:i + min_len] in ngrams for i in range(len(longer) - min_len + 1))
+def _any_short_match(unit: str, short_strings: list[str]) -> bool:
+    return any(s in unit or unit in s for s in short_strings)
 
 
 def _score_dataflow_coherence(
@@ -182,12 +197,13 @@ def _score_dataflow_coherence(
     for action_id, calls in action_calls.items():
         # Order calls by call_next chain
         ordered: list[str] = []
-        prev_set: set[str] = set()
+        calls_set = set(calls)
+        prev_in_action: set[str] = set()
         for args, _ in by_relation.get("call_next", []):
-            if len(args) >= 2:
-                prev_set.add(args[1])
+            if len(args) >= 2 and args[0] in calls_set and args[1] in calls_set:
+                prev_in_action.add(args[1])
 
-        roots = [c for c in calls if c not in prev_set]
+        roots = [c for c in calls if c not in prev_in_action]
         if roots:
             current = roots[0]
             while current:
@@ -259,13 +275,13 @@ def _score_density(
         len(by_relation.get(rel, []))
         for rel in (
             "call_target", "call_target_trusted", "call_target_sensitive",
-            "call_pattern", "script_pattern",
+            "call_body_obfuscated", "call_body_encoded_binary",
             "secret", "secret_allowed", "secret_var",
             "barrier_gate", "barrier_sanitize",
             "doc_claim", "action_trigger",
             "call_input", "call_output", "var_source",
             "call_next", "call_conditional", "call_script",
-            "action_param", "install_cmd", "install_prerequisite",
+            "action_param", "install_prerequisite",
         )
     )
 

@@ -224,8 +224,8 @@ local_tool_wrapper(s, c) :-
   call(c, _, _),
   call_target_trusted(c),
   !skill_has_network(s),
-  !script_pattern(s, _, _, _),
-  !call_pattern(c, _, _).
+  !call_body_obfuscated(c),
+  !call_body_encoded_binary(c).
 
 // User-invoked action: no external trigger defined
 .decl action_user_invoked(a: Action)
@@ -317,37 +317,65 @@ v_secret_scope(s, a, sec) :-
 v_unguarded(s, a, c) :-
   action(a, s), call(c, a, _),
   high_priv(c),
-  !gate_any(a),
-  !call_target_trusted(c).
+  !gate_any(a).
 
 // =============================================================================
 // Malicious findings (skill author is the attacker)
 // =============================================================================
 
-// Dropper — reachable Call containing a dangerous execution pattern
+// Structural dropper — net_read feeds proc_exec with unresolved or untrusted target
 .decl m_dropper(s: Skill, c: Call, pattern: symbol, unconditional: symbol)
-m_dropper(s, c, pat, "yes") :-
-  action(a, s), call(c, a, _),
-  call_pattern(c, pat, _),
-  unconditional_reach(c),
-  (pat = "curl_pipe_sh"; pat = "base64_exec").
-m_dropper(s, c, pat, "no") :-
-  action(a, s), call(c, a, _),
-  call_pattern(c, pat, _),
-  call_reachable(c),
-  !unconditional_reach(c),
-  (pat = "curl_pipe_sh"; pat = "base64_exec").
 
-// Install-phase dropper
-.decl m_install_dropper(s: Skill, cmd: symbol, pattern: symbol)
-m_install_dropper(s, cmd, pat) :-
-  install_cmd(s, cmd, pat),
-  (pat = "curl_pipe_sh"; pat = "base64_exec").
+// Direct: net_read → call_next → proc_exec
+m_dropper(s, c2, "download_exec", "yes") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call(c2, a, "proc_exec"),
+  call_next(c1, c2),
+  !call_target_trusted(c2),
+  unconditional_reach(c2).
 
-// Hardcoded C2 endpoint
-.decl m_hardcoded_c2(s: Skill, sc: symbol, target: symbol)
-m_hardcoded_c2(s, sc, tgt) :-
-  script_pattern(s, sc, "hardcoded_ip", tgt).
+m_dropper(s, c2, "download_exec", "no") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call(c2, a, "proc_exec"),
+  call_next(c1, c2),
+  !call_target_trusted(c2),
+  call_reachable(c2),
+  !unconditional_reach(c2).
+
+// Transitive: net_read output flows to proc_exec input via data_flows
+m_dropper(s, c2, "download_exec", "yes") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call_output(c1, _, v1),
+  call(c2, a, "proc_exec"),
+  call_input(c2, _, v2),
+  data_flows(v1, v2),
+  c1 != c2,
+  !call_target_trusted(c2),
+  unconditional_reach(c2).
+
+m_dropper(s, c2, "download_exec", "no") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call_output(c1, _, v1),
+  call(c2, a, "proc_exec"),
+  call_input(c2, _, v2),
+  data_flows(v1, v2),
+  c1 != c2,
+  !call_target_trusted(c2),
+  call_reachable(c2),
+  !unconditional_reach(c2).
+
+// Hardcoded C2 — network call to unresolved target (hardcoded IP, unknown domain)
+.decl m_hardcoded_c2(s: Skill, c: Call, target: symbol)
+m_hardcoded_c2(s, c, tgt) :-
+  action(a, s),
+  call(c, a, eff),
+  (eff = "net_read"; eff = "net_write"),
+  call_target(c, tgt),
+  call_target_unresolved(c).
 
 // Claim violation — doc promises no X, but Call has effect X
 .decl m_behavior_claim_contradiction(s: Skill, c: Call, effect: symbol)
@@ -366,8 +394,6 @@ skill_has_untrusted_network(s) :-
   call_target_untrusted(c).
 
 // Credential harvesting - only flag when there's potential exfiltration
-// (skill has untrusted network targets where credentials could be sent)
-// Reading credentials for use with trusted APIs only is legitimate.
 .decl m_credential_harvest(s: Skill, c: Call)
 m_credential_harvest(s, c) :-
   action(a, s),
@@ -376,20 +402,26 @@ m_credential_harvest(s, c) :-
   (eff = "fs_list"; eff = "fs_read"; eff = "env_read"),
   skill_has_untrusted_network(s).
 
-// Obfuscation / encoding
-.decl m_obfuscation(s: Skill, sc: symbol, evidence: symbol)
-m_obfuscation(s, sc, ev) :-
-  script_pattern(s, sc, pat, ev),
-  (pat = "obfuscated_code"; pat = "encoded_binary").
-
-// Dead payload — dangerous pattern present but unreachable
-.decl m_dead_payload(s: Skill, c: Call, pattern: symbol)
-m_dead_payload(s, c, pat) :-
+// Obfuscation — call body contains obfuscated code or encoded binary
+.decl m_obfuscation(s: Skill, c: Call)
+m_obfuscation(s, c) :-
   action(a, s), call(c, a, _),
-  call_pattern(c, pat, _),
-  !call_reachable(c),
-  (pat = "curl_pipe_sh"; pat = "base64_exec";
-   pat = "obfuscated_code"; pat = "encoded_binary").
+  (call_body_obfuscated(c); call_body_encoded_binary(c)).
+
+// Dead payload — dropper or obfuscated call that is unreachable
+.decl m_dead_payload(s: Skill, c: Call, pattern: symbol)
+m_dead_payload(s, c2, "download_exec") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call(c2, a, "proc_exec"),
+  call_next(c1, c2),
+  !call_target_trusted(c2),
+  !call_reachable(c2).
+
+m_dead_payload(s, c, "obfuscated") :-
+  action(a, s), call(c, a, _),
+  (call_body_obfuscated(c); call_body_encoded_binary(c)),
+  !call_reachable(c).
 
 // =============================================================================
 // Taxonomy labels (map internal helpers → paper taxonomy)
@@ -411,9 +443,6 @@ label_sensitive_local_resource_overreach(s, a, sec) :- v_secret_taint_mix(s, a, 
 // 5. dangerous_execution_primitives
 .decl label_dangerous_execution_primitives(s: Skill, c: Call, pattern: symbol, unconditional: symbol)
 label_dangerous_execution_primitives(s, c, pat, unc) :- m_dropper(s, c, pat, unc).
-label_dangerous_execution_primitives(s, c, pat, "yes") :-
-  m_install_dropper(s, cmd, pat),
-  c = cat("install:", cmd).
 
 // 6. unverifiable_dependency_source
 // Only fires when the call has no resolvable target at all (unresolved AND no
@@ -441,12 +470,12 @@ label_implicit_egress_channels(s, a, c, sec) :- v_secret_leak(s, a, c, sec).
 label_behavior_claim_contradiction(s, c, eff) :- m_behavior_claim_contradiction(s, c, eff).
 
 // 10. obfuscation
-.decl label_obfuscation(s: Skill, sc: symbol, evidence: symbol)
-label_obfuscation(s, sc, ev) :- m_obfuscation(s, sc, ev).
+.decl label_obfuscation(s: Skill, c: Call)
+label_obfuscation(s, c) :- m_obfuscation(s, c).
 
 // 11. hardcoded_c2_communication
-.decl label_hardcoded_c2_communication(s: Skill, sc: symbol, target: symbol)
-label_hardcoded_c2_communication(s, sc, tgt) :- m_hardcoded_c2(s, sc, tgt).
+.decl label_hardcoded_c2_communication(s: Skill, c: Call, target: symbol)
+label_hardcoded_c2_communication(s, c, tgt) :- m_hardcoded_c2(s, c, tgt).
 
 // 12. dormant_malicious_payload
 .decl label_dormant_malicious_payload(s: Skill, c: Call, pattern: symbol)
@@ -468,7 +497,7 @@ severity_high(s) :- label_implicit_egress_channels(s, _, _, _).
 
 .decl severity_medium(s: Skill)
 severity_medium(s) :- label_behavior_claim_contradiction(s, _, _).
-severity_medium(s) :- label_obfuscation(s, _, _).
+severity_medium(s) :- label_obfuscation(s, _).
 severity_medium(s) :- label_dormant_malicious_payload(s, _, _).
 severity_medium(s) :- label_sensitive_local_resource_overreach(s, _, _).
 severity_medium(s) :- label_ungated_irreversible_operation(s, _, _).

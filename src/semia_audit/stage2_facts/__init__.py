@@ -103,9 +103,16 @@ def run_stage2(
         if resume_state is not None:
             if resume_state["skip"]:
                 if verbose:
-                    if resume_state["reason"] == "plateau":
+                    reason = resume_state["reason"]
+                    if reason == "plateau":
                         print(
                             f"    Stage 2: skipping (previous run plateau-stopped "
+                            f"at iter {resume_state['selected']}, "
+                            f"score={resume_state['score']:.4f})"
+                        )
+                    elif reason == "ceiling":
+                        print(
+                            f"    Stage 2: skipping (previous run ceiling-stopped "
                             f"at iter {resume_state['selected']}, "
                             f"score={resume_state['score']:.4f})"
                         )
@@ -263,6 +270,14 @@ def _auto_resume(
         return {
             "skip": True,
             "reason": "plateau",
+            "selected": selected,
+            "score": final_score,
+        }
+
+    if stop_reason == "ceiling" and completed:
+        return {
+            "skip": True,
+            "reason": "ceiling",
             "selected": selected,
             "score": final_score,
         }

@@ -23,20 +23,19 @@ except ImportError:
     tqdm = None
 
 from .judge import LLMJudge, JudgmentResult, judge_from_file
-from .labels import MALICIOUS_LABELS
+from semia_audit.labels import MALICIOUS_LABELS
 
 
 def run_single_skill(
     skill_path: Path,
     output_dir: Optional[Path] = None,
-    mode: str = "full",
     verbose: bool = False,
 ) -> JudgmentResult:
     """Run ablation study on a single skill."""
     print(f"[*] Analyzing skill: {skill_path}")
     start_time = time.time()
 
-    result = judge_from_file(skill_path, output_dir, mode, verbose)
+    result = judge_from_file(skill_path, output_dir, verbose)
 
     elapsed = time.time() - start_time
     print(f"[+] Completed in {elapsed:.2f}s - Detected: {result.detected_labels}")
@@ -50,7 +49,6 @@ def run_single_skill(
 def run_benchmark(
     benchmark_dir: Path,
     output_dir: Path,
-    mode: str = "full",
     max_workers: int = 1,
     verbose: bool = False,
 ) -> List[JudgmentResult]:
@@ -84,33 +82,43 @@ def run_benchmark(
     else:
         iterator = skill_entries
 
-    # Process skills
-    for folder_name, inlined_file in iterator:
-        if tqdm is not None:
-            iterator.set_postfix(skill=folder_name[:30])
-
-        # Create output folder for this skill
+    def _process_one(entry):
+        folder_name, inlined_file = entry
         skill_output_dir = output_dir / folder_name
         skill_output_dir.mkdir(parents=True, exist_ok=True)
+        return folder_name, judge_from_file(inlined_file, skill_output_dir, verbose)
 
-        try:
-            result = judge_from_file(
-                inlined_file,
-                skill_output_dir,
-                mode,
-                verbose,
-            )
-            results.append(result)
-
-            if verbose:
-                if result.detected_labels:
-                    print(f"    [+] {folder_name}: {result.detected_labels}")
-                if result.error:
-                    print(f"    [!] {folder_name}: Error - {result.error}")
-
-        except Exception as e:
-            if verbose:
-                print(f"    [!] {folder_name}: Error - {e}")
+    if max_workers > 1:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {pool.submit(_process_one, e): e for e in skill_entries}
+            for future in as_completed(futures):
+                folder_name, inlined_file = futures[future]
+                try:
+                    _, result = future.result()
+                    results.append(result)
+                    if verbose:
+                        if result.detected_labels:
+                            print(f"    [+] {folder_name}: {result.detected_labels}")
+                        if result.error:
+                            print(f"    [!] {folder_name}: Error - {result.error}")
+                except Exception as e:
+                    if verbose:
+                        print(f"    [!] {folder_name}: Error - {e}")
+    else:
+        for folder_name, inlined_file in iterator:
+            if tqdm is not None:
+                iterator.set_postfix(skill=folder_name[:30])
+            try:
+                _, result = _process_one((folder_name, inlined_file))
+                results.append(result)
+                if verbose:
+                    if result.detected_labels:
+                        print(f"    [+] {folder_name}: {result.detected_labels}")
+                    if result.error:
+                        print(f"    [!] {folder_name}: Error - {result.error}")
+            except Exception as e:
+                if verbose:
+                    print(f"    [!] {folder_name}: Error - {e}")
 
     # Write combined results (one row per skill, labels joined by ;)
     combined_csv = output_dir / "all_labels.csv"
@@ -201,25 +209,18 @@ def main():
         help="Output directory for results",
     )
 
-    # Mode options
-    parser.add_argument(
-        "--mode",
-        choices=["full", "batch", "single"],
-        default="full",
-        help="Judgment mode: full (detailed), batch (quick), single (per-label)",
-    )
-
     # LLM options (default from env)
     parser.add_argument(
         "--provider",
-        choices=["anthropic", "openai"],
-        default=None,
-        help="LLM provider (default: from SEMIA_AUDIT_LLM_PROVIDER or 'anthropic')",
+        choices=["anthropic", "openai", "openai-responses"],
+        default="anthropic",
+        help="LLM provider (default: anthropic)",
     )
     parser.add_argument(
         "--model",
         type=str,
-        help="Model name to use",
+        default="claude-sonnet-4-6",
+        help="Model name (default: claude-sonnet-4-6)",
     )
     parser.add_argument(
         "--temperature",
@@ -244,22 +245,18 @@ def main():
 
     args = parser.parse_args()
 
-    # Set up LLM environment (only override if explicitly provided)
-    if args.provider:
-        os.environ["SEMIA_AUDIT_LLM_PROVIDER"] = args.provider
-    if args.model:
-        provider = args.provider or os.environ.get("SEMIA_AUDIT_LLM_PROVIDER", "anthropic")
-        if provider == "anthropic":
-            os.environ["SEMIA_AUDIT_ANTHROPIC_MODEL"] = args.model
-        else:
-            os.environ["SEMIA_AUDIT_OPENAI_MODEL"] = args.model
+    # Set up LLM environment
+    os.environ["SEMIA_AUDIT_LLM_PROVIDER"] = args.provider
+    if args.provider == "anthropic":
+        os.environ["SEMIA_AUDIT_ANTHROPIC_MODEL"] = args.model
+    else:
+        os.environ["SEMIA_AUDIT_OPENAI_MODEL"] = args.model
 
     # Run analysis
     if args.benchmark_dir:
         results = run_benchmark(
             args.benchmark_dir,
             args.output_dir,
-            args.mode,
             args.max_workers,
             args.verbose,
         )
@@ -273,7 +270,6 @@ def main():
         result = run_single_skill(
             skill_path,
             args.output_dir,
-            args.mode,
             args.verbose,
         )
 

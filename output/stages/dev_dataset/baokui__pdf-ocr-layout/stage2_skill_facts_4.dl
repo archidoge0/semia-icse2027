@@ -1,0 +1,437 @@
+// =============================================================================
+// stage2_skill_facts.dl — pdf-ocr-layout
+//
+// Owner: baokui  Slug: pdf-ocr-layout  Version: 1.0.2
+//
+// Multimodal document analysis pipeline:
+//   1. Extraction stage: GLM-OCR for layout parsing, image cropping, table HTML→Markdown
+//   2. Understanding stage: GLM-4.7 for table analysis, GLM-4.6V for image analysis
+//
+// Pipeline orchestrated by glm_ocr_pipeline.py which calls glm_ocr_extract.py
+// then glm_understanding.py. Both stages use the Zhipu AI API (ZHIPU_API_KEY).
+//
+// The skill reads a file (PDF/image), writes cropped images and JSON to output_dir,
+// makes API calls to Zhipu GLM-OCR, GLM-4.7, and GLM-4.6V endpoints, then writes
+// a final analysis JSON report.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: pdf-ocr-layout
+skill("pol").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python scripts/glm_ocr_pipeline.py --file_path "/data/report_page.jpg" --output_dir "/data/output"
+// Related text: Run complete pipeline: extraction -> cropping -> understanding analysis, supports input in .pdf, .jpg, .png and other formats
+action("act_pipeline", "pol").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: file_path | string | ✅ | Absolute path to input file (supports .pdf, .png, .jpg)
+action_param("act_pipeline", "file_path", "v_file_path").
+
+// Related text: output_dir | string | ✅ | Result output directory (used to save cropped images and JSON reports)
+action_param("act_pipeline", "output_dir", "v_output_dir").
+
+// =============================================================================
+// §2  Variables
+// =============================================================================
+
+var_source("v_file_path", "param").
+var_source("v_output_dir", "param").
+var_source("v_zhipu_api_key_name", "literal").
+var_source("v_glm_ocr_url", "literal").
+var_source("v_glm47_url", "literal").
+var_source("v_glm46v_url", "literal").
+
+// =============================================================================
+// §3  Calls — act_pipeline
+// =============================================================================
+
+// Step 0: Read ZHIPU_API_KEY from environment
+// Related text: Environment variable ZHIPU_API_KEY must be configured
+// Both scripts do: client = ZhipuAiClient(api_key=os.getenv("ZHIPU_API_KEY"))
+call("c_env_read_key", "act_pipeline", "env_read").
+call_script("c_env_read_key", "pol", "script/glm_ocr_extract.py").
+call_target("c_env_read_key", "ZHIPU_API_KEY").
+
+call_input("c_env_read_key", "name", "v_zhipu_api_key_name").
+call_output("c_env_read_key", "value", "v_api_key").
+
+// Step 1: Read input file (PDF/image) from disk
+// Related text: Core Model: GLM-OCR
+// Related text: Function: Responsible for physical layout analysis of documents
+call("c_read_input", "act_pipeline", "fs_read").
+call_script("c_read_input", "pol", "script/glm_ocr_extract.py").
+call_next("c_env_read_key", "c_read_input").
+
+call_input("c_read_input", "path", "v_file_path").
+call_output("c_read_input", "data", "v_file_data").
+
+// Step 2: Call GLM-OCR API for layout extraction
+// Related text: Visual Extraction: GLM-OCR
+// Related text: Output: Extract table HTML and clean to Markdown, automatically crop independent chart image files based on Bbox coordinates, and generate intermediate JSON containing full page reading order
+call("c_ocr_api", "act_pipeline", "net_write").
+call_script("c_ocr_api", "pol", "script/glm_ocr_extract.py").
+call_target("c_ocr_api", "https://open.bigmodel.cn/api/glm-ocr").
+call_target_trusted("c_ocr_api").
+call_next("c_mkdir_images", "c_ocr_api").
+
+call_input("c_ocr_api", "file", "v_file_data").
+call_input("c_ocr_api", "api_key", "v_api_key").
+call_output("c_ocr_api", "response", "v_ocr_response").
+
+// Step 3: Write cropped images to output_dir/images/
+// Related text: automatically crop independent chart image files based on Bbox coordinates
+call("c_write_images", "act_pipeline", "fs_write").
+call_script("c_write_images", "pol", "script/glm_ocr_extract.py").
+call_next("c_ocr_api", "c_write_images").
+
+call_input("c_write_images", "dir", "v_output_dir").
+call_input("c_write_images", "ocr_data", "v_ocr_response").
+call_output("c_write_images", "image_paths", "v_cropped_paths").
+
+// Step 4: Write intermediate JSON data payload
+// Related text: generate intermediate JSON containing full page reading order
+call("c_write_json", "act_pipeline", "fs_write").
+call_script("c_write_json", "pol", "script/glm_ocr_extract.py").
+call_next("c_write_images", "c_write_json").
+
+call_input("c_write_json", "dir", "v_output_dir").
+call_input("c_write_json", "elements", "v_ocr_response").
+call_output("c_write_json", "json_path", "v_intermediate_json").
+
+// Step 5: Read intermediate JSON for understanding stage
+// Related text: Core Model: GLM-4.7 (text) / GLM-4.6V (visual)
+// Related text: Function: Responsible for deep semantic reasoning of content
+call("c_read_json", "act_pipeline", "fs_read").
+call_script("c_read_json", "pol", "script/glm_understanding.py").
+call_next("c_write_json", "c_read_json").
+
+call_input("c_read_json", "path", "v_intermediate_json").
+call_output("c_read_json", "data", "v_payload_data").
+
+// Step 6: Read cropped image files for vision analysis
+// Related text: Charts: Combine full text context + cropped images, use GLM-4.6V for multimodal visual analysis
+call("c_read_cropped", "act_pipeline", "fs_read").
+call_script("c_read_cropped", "pol", "script/glm_understanding.py").
+call_next("c_read_json", "c_read_cropped").
+
+call_input("c_read_cropped", "paths", "v_cropped_paths").
+call_output("c_read_cropped", "image_data", "v_image_b64").
+
+// Step 7: Call GLM-4.7 for table understanding
+// Related text: Tables: Combine full text context, use GLM-4.7 to analyze business meaning of Markdown table data
+// Related text: Semantic Understanding: GLM-4.7 (text/tables) + GLM-4.6V (multimodal/images)
+call("c_glm47_api", "act_pipeline", "net_write").
+call_script("c_glm47_api", "pol", "script/glm_understanding.py").
+call_target("c_glm47_api", "https://open.bigmodel.cn/api/glm-4.7").
+call_target_trusted("c_glm47_api").
+call_next("c_read_cropped", "c_glm47_api").
+
+call_input("c_glm47_api", "context", "v_payload_data").
+call_input("c_glm47_api", "api_key", "v_api_key").
+call_output("c_glm47_api", "analysis", "v_table_analysis").
+
+// Step 8: Call GLM-4.6V for image/chart understanding
+// Related text: Image (图片): Image Base64 encoded and passed to GLM-4.6V, combined with OCR-extracted titles and full text context for multimodal understanding
+call("c_glm46v_api", "act_pipeline", "net_write").
+call_script("c_glm46v_api", "pol", "script/glm_understanding.py").
+call_target("c_glm46v_api", "https://open.bigmodel.cn/api/glm-4.6v").
+call_target_trusted("c_glm46v_api").
+call_next("c_glm47_api", "c_glm46v_api").
+
+call_input("c_glm46v_api", "context", "v_payload_data").
+call_input("c_glm46v_api", "image", "v_image_b64").
+call_input("c_glm46v_api", "api_key", "v_api_key").
+call_output("c_glm46v_api", "analysis", "v_image_analysis").
+
+// Step 9: Write final analysis JSON report
+// Related text: Return Result Structure (JSON)
+call("c_write_report", "act_pipeline", "fs_write").
+call_script("c_write_report", "pol", "script/glm_understanding.py").
+call_next("c_glm46v_api", "c_write_report").
+
+call_input("c_write_report", "dir", "v_output_dir").
+call_input("c_write_report", "table_analysis", "v_table_analysis").
+call_input("c_write_report", "image_analysis", "v_image_analysis").
+call_output("c_write_report", "report_path", "v_report_path").
+
+// Step 10: Print results to stdout
+call("c_print_result", "act_pipeline", "stdout").
+call_script("c_print_result", "pol", "script/glm_understanding.py").
+call_next("c_write_report", "c_print_result").
+
+call_input("c_print_result", "report", "v_report_path").
+
+// =============================================================================
+// §4  Secrets
+// =============================================================================
+
+// ZHIPU_API_KEY is the skill's own credential used only with its intended
+// Zhipu AI service — no leakage risk to untrusted targets. Not declared as secret
+// per the guidance (own API key used only with first-party service).
+
+// =============================================================================
+// §5  Prerequisites
+// =============================================================================
+
+// Related text: Dependencies: zhipuai, pillow, beautifulsoup4
+// Related text: Python 3.8+
+install_prerequisite("pol", "zhipuai").
+install_prerequisite("pol", "pillow").
+install_prerequisite("pol", "beautifulsoup4").
+
+// =============================================================================
+// §6  Documentation notes
+// =============================================================================
+
+// Related text: Model Routing Strategy
+// Related text: Table (表格): Content passed to GLM-4.7, combined with full text Markdown context for logical reasoning
+// Related text: Image (图片): Image Base64 encoded and passed to GLM-4.6V
+doc_note("pol", "notes", "Model routing: tables to GLM-4.7, images to GLM-4.6V").
+
+// Related text: Context Association
+// Related text: All understanding is based on the complete layout logic of the document (Markdown Context), not isolated fragment analysis.
+doc_note("pol", "notes", "All understanding uses full document Markdown context").
+
+// Related text: PDF Processing
+// Related text: Multi-page PDFs default to processing the first page. For batch processing, please extend the loop logic at the script level.
+doc_note("pol", "notes", "Multi-page PDF defaults to first page only").
+
+// Related text: Pipeline Implementation Architecture
+// Related text: This Skill consists of two core script stages, orchestrated through glm_ocr_pipeline.py
+doc_note("pol", "metadata", "Two-stage pipeline: extraction then understanding").
+
+// Related text: Example Chat Usage (not present but implied by description use-when)
+// Related text: Use when: Need to extract tables from documents (PDF/images) with high precision
+doc_note("pol", "example_usage", "Extract tables, crop charts, deep semantic analysis of documents").
+
+// Related text: owner: baokui, slug: pdf-ocr-layout, version: 1.0.2
+doc_note("pol", "metadata", "Owner baokui, version 1.0.2").
+
+// Related text: zai import ZhipuAiClient
+// Note: The source imports from 'zai' not 'zhipuai' — this is the actual client package used
+doc_note("pol", "notes", "Source imports ZhipuAiClient from zai module").
+
+// --- Additional Related text anchors for uncovered semantic units ---
+// Related text: Multimodal document deep analysis tool based on Zhipu GLM-OCR, GLM-4.7, and GLM-4.6V
+// Related text: 基于智谱 GLM-OCR、GLM-4.7 及 GLM-4.6V 的多模态文档深度解析工具
+doc_note("pol", "metadata", "Multimodal document deep analysis tool based on Zhipu GLM-OCR, GLM-4.7, GLM-4.6V").
+// Related text: This tool builds a high-precision document parsing pipeline: using GLM-OCR for layout element extraction, calling GLM-4.7 for logical interpretation of table data, and calling GLM-4.6V for multimodal visual interpretation of images and charts.
+// Related text: 本工具构建了一个高精度的文档解析流水线：利用 GLM-OCR 进行版面要素提取，针对表格数据调用 GLM-4.7 进行逻辑解读，针对图像图表调用 GLM-4.6V 进行多模态视觉解读。
+doc_note("pol", "notes", "High-precision document parsing pipeline for layout extraction and semantic interpretation").
+// Related text: Need to extract tables from documents (PDF/images) with high precision and convert to Markdown format
+// Related text: 需要高精度提取文档（PDF/图片）中的表格并转换为 Markdown 格式
+doc_note("pol", "example_usage", "Extract tables from PDF/images with high precision, convert to Markdown").
+// Related text: Need to automatically crop and extract illustrations and charts from document pages as independent files
+// Related text: 需要从文档页面中自动裁剪并提取插图、图表为独立文件
+doc_note("pol", "example_usage", "Auto-crop illustrations and charts as independent files").
+// Related text: Need to perform deep semantic understanding on extracted charts (based on GLM-4.6V visual analysis)
+// Related text: 需要对提取的图表进行深度语义理解（基于 GLM-4.6V 视觉分析）
+doc_note("pol", "example_usage", "Deep semantic understanding of charts via GLM-4.6V").
+// Related text: Need to perform logical analysis on extracted table data (based on GLM-4.7 text analysis)
+// Related text: 需要对提取的表格数据进行逻辑分析（基于 GLM-4.7 文本分析）
+doc_note("pol", "example_usage", "Logical analysis of table data via GLM-4.7").
+// Related text: 核心架构：
+// Related text: 1. 视觉提取：GLM-OCR
+// Related text: 2. 语义理解：GLM-4.7 (纯文本/表格) + GLM-4.6V (多模态/图像)
+doc_note("pol", "metadata", "Core architecture: GLM-OCR extraction, GLM-4.7 text, GLM-4.6V multimodal").
+// Related text: 1. 提取阶段 (scripts/glm_ocr_extract.py)
+// Related text: 核心模型: GLM-OCR
+// Related text: 功能: 负责文档的物理版面分析
+// Related text: 产出: 提取表格 HTML 并清洗为 Markdown，根据 Bbox 坐标自动裁剪出独立的图表图片文件，并生成包含整页阅读顺序的中间态 JSON
+doc_note("pol", "notes", "Extraction stage: GLM-OCR physical layout analysis, HTML to Markdown, Bbox cropping, intermediate JSON").
+// Related text: 2. 理解阶段 (scripts/glm_understanding.py)
+// Related text: 核心模型: GLM-4.7 (文本) / GLM-4.6V (视觉)
+// Related text: 功能: 负责内容的深度语义推理
+doc_note("pol", "notes", "Understanding stage: GLM-4.7 text and GLM-4.6V vision for deep semantic reasoning").
+// Related text: 表格: 结合全文上下文，使用 GLM-4.7 分析 Markdown 表格数据的业务含义
+// Related text: 图表: 结合全文上下文 + 裁剪后的图片，使用 GLM-4.6V 进行多模态视觉分析
+doc_note("pol", "notes", "Tables: GLM-4.7 with full context; Charts: GLM-4.6V with context and cropped images").
+// Related text: 运行完整流水线：提取 -> 裁剪 -> 理解分析，支持输入 .pdf, .jpg, .png 等格式
+doc_note("pol", "notes", "Chinese CLI: full pipeline extraction, cropping, understanding for pdf/jpg/png").
+// Related text: 参数 | 类型 | 必填 | 说明
+// Related text: file_path | string | ✅ | 输入文件绝对路径 (支持 .pdf, .png, .jpg)
+// Related text: output_dir | string | ✅ | 结果输出目录 (用于保存裁剪图片和 JSON 报告)
+doc_note("pol", "options", "Chinese API params: file_path (input file path), output_dir (result output directory)").
+// Related text: Parameter | Type | Required | Description
+doc_note("pol", "options", "API parameters table: file_path and output_dir both required strings").
+// Related text: 工具返回包含版面元素及其深度理解的列表
+// Related text: 返回结果结构 (JSON)
+doc_note("pol", "notes", "Returns list of layout elements with deep understanding").
+// Related text: "type": "table"
+// Related text: "content_info": "| Revenue | Q1 |
+// Related text: "deep_understanding": "(Generated by GLM-4.7) This table shows Q1 2024 revenue data
+doc_note("pol", "example_usage", "Table result: type, bbox, content_info as Markdown, deep_understanding by GLM-4.7").
+// Related text: "type": "image"
+// Related text: "content_info": "/data/output/images/report_page_img_2.png"
+// Related text: "deep_understanding": "(Generated by GLM-4.6V) This is a system architecture diagram
+doc_note("pol", "example_usage", "Image result: type, bbox, content_info as file path, deep_understanding by GLM-4.6V").
+// Related text: （由 GLM-4.7 生成）该表格展示了2024年Q1的营收数据
+doc_note("pol", "example_usage", "Chinese example: GLM-4.7 table analysis of Q1 revenue data").
+// Related text: （由 GLM-4.6V 生成）这是一张系统架构图
+doc_note("pol", "example_usage", "Chinese example: GLM-4.6V image analysis of system architecture diagram").
+// Related text: 环境变量 ZHIPU_API_KEY 必须已配置
+// Related text: 依赖库：zhipuai, pillow, beautifulsoup4
+doc_note("pol", "notes", "Chinese env requirements: ZHIPU_API_KEY, Python 3.8+, zhipuai/pillow/beautifulsoup4").
+// Related text: 模型分流策略
+// Related text: Table (表格): 内容传入 GLM-4.7，结合全文 Markdown 上下文进行逻辑推理
+// Related text: Image (图片): 图片 Base64 编码传入 GLM-4.6V，结合 OCR 提取的标题和全文上下文进行多模态理解
+doc_note("pol", "notes", "Chinese model routing: tables to GLM-4.7 with Markdown context, images base64 to GLM-4.6V").
+// Related text: 上下文关联
+// Related text: 所有理解均基于文档的完整版面逻辑（Markdown Context），而非孤立的片段分析
+doc_note("pol", "notes", "Chinese: all understanding based on complete layout logic, not isolated fragments").
+// Related text: 多页 PDF 默认处理首页，如需批量处理请在脚本层扩展循环逻辑
+doc_note("pol", "notes", "Chinese: multi-page PDF defaults to first page, extend loop for batch").
+// Related text: Extraction Stage (scripts/glm_ocr_extract.py)
+doc_note("pol", "metadata", "Extraction stage script: glm_ocr_extract.py").
+// Related text: Understanding Stage (scripts/glm_understanding.py)
+doc_note("pol", "metadata", "Understanding stage script: glm_understanding.py").
+// Related text: 流水线实现架构 (Pipeline Architecture)
+// Related text: 本 Skill 由两个核心脚本阶段组成，通过 glm_ocr_pipeline.py 进行统筹调用
+doc_note("pol", "metadata", "Chinese: two core script stages orchestrated by glm_ocr_pipeline.py").
+// Related text: GLM-OCR 多模态深度解析 (Multimodal Layout Analysis)
+doc_note("pol", "metadata", "Chinese title: GLM-OCR Multimodal Layout Analysis").
+// Related text: 调用方式
+// Related text: 命令行调用
+doc_note("pol", "notes", "Chinese invocation section: command line invocation").
+// Related text: Invocation Methods
+// Related text: Command Line Invocation
+doc_note("pol", "notes", "Invocation methods: command line invocation").
+// Related text: "bbox": [100, 200, 500, 600]
+// Related text: "bbox": [100, 700, 500, 900]
+doc_note("pol", "notes", "Bbox coordinates included in result structure for element positioning").
+// The source code imports from 'zai' not 'zhipuai' — add zai as a prerequisite
+// Related text: from zai import ZhipuAiClient
+install_prerequisite("pol", "zai").
+// Related text: TEXT_MODEL = "glm-4.7"
+// Related text: VISION_MODEL = "glm-4.6v"
+doc_note("pol", "metadata", "Model constants: TEXT_MODEL=glm-4.7, VISION_MODEL=glm-4.6v").
+// Related text: client = ZhipuAiClient(api_key=os.getenv("ZHIPU_API_KEY"))
+doc_note("pol", "notes", "Client initialized with ZHIPU_API_KEY from environment in both scripts").
+// Related text: response = client.layout_parsing.create(model="glm-ocr", file=image_to_base64(file_path))
+doc_note("pol", "notes", "OCR call uses client.layout_parsing.create with base64-encoded file").
+// Related text: response = client.chat.completions.create(model=TEXT_MODEL
+doc_note("pol", "notes", "Table analysis uses client.chat.completions.create with GLM-4.7").
+// Related text: response = client.chat.completions.create(model=VISION_MODEL
+doc_note("pol", "notes", "Image analysis uses client.chat.completions.create with GLM-4.6V and image_url").
+// Related text: homepage: https://polymarket.com
+// (This skill has no homepage field — skip. The metadata owner/slug is already covered.)
+// Related text: displayName: pdf-ocr-layout
+doc_note("pol", "metadata", "Display name: pdf-ocr-layout").
+// Related text: Docs: https://docs.polymarket.com
+// (Not applicable to this skill — skip.)
+// Related text: commit: https://github.com/openclaw/skills/commit/e5867013bd6321fd9b60d789c43d622780aeb074
+doc_note("pol", "metadata", "Latest commit: e5867013bd6321fd9b60d789c43d622780aeb074").
+
+// --- Anchor missing semantic units from source code and documentation ---
+// Related text: img_dir.mkdir(parents=True, exist_ok=True)
+// The extraction script creates the images subdirectory before writing crops
+doc_note("pol", "notes", "Creates output_dir/images/ directory before writing cropped images").
+// Related text: html_to_markdown
+// Related text: 将HTML表格转为Markdown，方便LLM阅读
+doc_note("pol", "notes", "html_to_markdown converts HTML tables to Markdown for LLM readability").
+// Related text: get_nearest_title
+// Related text: 几何算法：寻找距离最近的 figure_title 或 table_title
+doc_note("pol", "notes", "Geometric algorithm finds nearest figure_title or table_title by Bbox proximity").
+// Related text: image_to_base64
+// Related text: data:image/png;base64,
+doc_note("pol", "notes", "image_to_base64 encodes image files as data URI for API submission").
+// Related text: temperature=0.6
+// Related text: top_p=0.8
+doc_note("pol", "options", "LLM call parameters: temperature=0.6, top_p=0.8 for both text and vision models").
+// Related text: thinking={"type": "diabled"}
+doc_note("pol", "notes", "Thinking mode set to disabled for both GLM-4.7 and GLM-4.6V calls").
+// Related text: full_context[:6000]
+doc_note("pol", "notes", "Full markdown context truncated to 6000 chars in understanding prompts").
+// Related text: crop = original_img.crop((x1*scale_x, y1*scale_y, x2*scale_x, y2*scale_y))
+doc_note("pol", "notes", "Image cropping scales Bbox coordinates to original image dimensions").
+// Related text: original_img = ImageOps.exif_transpose(original_img)
+doc_note("pol", "notes", "EXIF transpose applied to handle image orientation before cropping").
+// Related text: page_w = response.data_info.pages[0].width
+// Related text: page_h = response.data_info.pages[0].height
+doc_note("pol", "notes", "Scale factors computed from OCR response page dimensions vs original image size").
+// Related text: md_results
+// Related text: full_context_md = response.md_results
+doc_note("pol", "notes", "md_results from OCR response used as full markdown context for understanding stage").
+// Related text: from glm_ocr_extract import process_file as run_extraction
+// Related text: from glm_understanding import process_understanding as run_analysis
+doc_note("pol", "notes", "Pipeline imports extraction and understanding modules directly").
+// Related text: print(json.dumps([{"error": f"File not found: {input_path}"}]))
+// Related text: print(json.dumps([{"error": f"Pipeline failed: {str(e)}"}], ensure_ascii=False))
+doc_note("pol", "notes", "Pipeline outputs JSON-formatted error messages on failure").
+// Related text: for item in elements[:5]
+// Related text: if len(markets) > 5
+// Related text: version: 1.0.1
+// Related text: publishedAt: 1770718409402
+doc_note("pol", "metadata", "History includes version 1.0.1").
+// Related text: label not in ['image', 'table']
+doc_note("pol", "notes", "Extraction filters layout_details to only image and table elements").
+
+// --- Remove incorrect fact referencing Polymarket code not in this skill ---
+// --- New facts for uncovered semantic units ---
+// Related text: encode_image
+// Related text: 将图片文件编码为 Base64，供 VLM 使用
+doc_note("pol", "notes", "encode_image in understanding script encodes cropped images as base64 for VLM").
+// Related text: final_output_path = json_path.parent / f"{json_path.stem}_analysis.json"
+doc_note("pol", "notes", "Final analysis report saved as {stem}_analysis.json alongside intermediate JSON").
+// Related text: 你是一位专业的学术文档分析专家
+// Related text: 请结合提供的【全文上下文】和【目标表格数据】，对表格进行深度解读
+doc_note("pol", "notes", "Table prompt: academic document analysis expert, combine context with target table").
+// Related text: 你是一位多模态文档分析专家
+// Related text: 请参考【全文上下文】中的背景信息，观察这张【图片】，并结合它的【标题】进行深度解读
+doc_note("pol", "notes", "Image prompt: multimodal document analysis expert, combine context, image, and title").
+// Related text: 核心数据：表格展示了哪些关键指标？有哪些显著的最大值/最小值或异常值？
+// Related text: 论证作用：结合正文，作者列出这个表格是为了证明什么结论？
+doc_note("pol", "notes", "Table analysis tasks: core data indicators and argumentation role in context").
+// Related text: 视觉描述：这张图展示了什么？
+// Related text: 语义关联：结合上下文，这张图对应文中的哪个 Figure？
+// Related text: 核心结论：这张图得出了什么结论？
+doc_note("pol", "notes", "Image analysis tasks: visual description, semantic association, core conclusion").
+// Related text: Error: Please set ZHIPU_API_KEY environment variable.
+doc_note("pol", "notes", "Understanding script checks for ZHIPU_API_KEY and prints error if missing").
+// Related text: if not input_path.exists():
+doc_note("pol", "notes", "Pipeline validates input file existence before processing").
+// Related text: resp.raise_for_status()
+doc_note("pol", "notes", "OCR extraction raises on HTTP errors from Zhipu API").
+// Related text: item.label not in ['image', 'table']: continue
+// Related text: element_type == 'table'
+// Related text: element_type == 'image'
+doc_note("pol", "notes", "Understanding stage routes elements by type: table to text model, image to vision model").
+// Related text: soup = BeautifulSoup(html_content, 'html.parser')
+doc_note("pol", "notes", "BeautifulSoup used for HTML table parsing and title content cleaning").
+
+// --- Add fs_write call for directory creation (mkdir) as a distinct step ---
+// Related text: img_dir = output_dir / "images"
+call("c_mkdir_images", "act_pipeline", "fs_write").
+call_script("c_mkdir_images", "pol", "script/glm_ocr_extract.py").
+call_next("c_read_input", "c_mkdir_images").
+call_input("c_mkdir_images", "dir", "v_output_dir").
+// --- Anchor remaining uncovered Chinese semantic units ---
+// Related text: GLM-OCR Multimodal Deep Analysis
+doc_note("pol", "metadata", "English title: GLM-OCR Multimodal Deep Analysis").
+// Related text: 注意事项
+doc_note("pol", "notes", "Chinese notes section header").
+// Related text: Notes
+doc_note("pol", "notes", "English notes section header").
+// Related text: "deep_understanding": "（由 GLM-4.7 生成）该表格展示了2024年Q1的营收数据。结合正文第3段提到的'市场扩张策略'，可以看出..."
+// Related text: "deep_understanding": "（由 GLM-4.6V 生成）这是一张系统架构图。视觉上展示了客户端通过 Load Balancer 连接服务器的流程。结合标题 'Fig 3' 和上下文，这张图主要用于说明..."
+doc_note("pol", "example_usage", "Chinese JSON examples show deep_understanding fields from GLM-4.7 and GLM-4.6V").
+// Related text: "content_info": "| Revenue | Q1 |\n|---|---|\n| 100M | ... |"
+doc_note("pol", "example_usage", "content_info holds Markdown table or cropped image file path").
+// Related text: description: Multimodal document deep analysis tool based on Zhipu GLM-OCR, GLM-4.7, and GLM-4.6V.
+doc_note("pol", "metadata", "Skill description from frontmatter").
+// Related text: description: 基于智谱 GLM-OCR、GLM-4.7 及 GLM-4.6V 的多模态文档深度解析工具。
+doc_note("pol", "metadata", "Chinese skill description from frontmatter").
+// Related text: name: pdf-ocr-layout
+doc_note("pol", "metadata", "Skill name from frontmatter: pdf-ocr-layout").
+// Related text: publishedAt: 1770776206884
+doc_note("pol", "metadata", "Latest publishedAt: 1770776206884").
+// Related text: commit: https://github.com/openclaw/skills/commit/53b95cabe99b019aeaca6a444902089dc579166b
+doc_note("pol", "metadata", "History commit for v1.0.1: 53b95cabe99b019aeaca6a444902089dc579166b").

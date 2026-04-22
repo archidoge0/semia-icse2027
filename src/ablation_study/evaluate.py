@@ -4,7 +4,7 @@
 Usage:
     python -m ablation_study.evaluate \
         --scope /path/to/scope/dev_dataset.scope \
-        --ablation-dir /path/to/ablation_llm \
+        --ablation-dir /path/to/ablation_pipeline \
         --output /path/to/output/ablation_comparison.csv
 """
 
@@ -16,24 +16,14 @@ import json
 from pathlib import Path
 from typing import Dict, Set, List
 
+from semia_audit.labels import MALICIOUS_LABELS
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# Ground truth scope files
-MALICIOUS_SCOPE = REPO_ROOT / "scope" / "github_issues.scope"
-SAFE_SCOPE = REPO_ROOT / "scope" / "human_audit_safe.scope"
+DEFAULT_GROUND_TRUTH = REPO_ROOT / "scope" / "github_issues.scope"
 
-# Hard labels (same as agg_comparison.py)
-HARD_LABELS = frozenset({
-    "shadow_credentials",
-    "sensitive_local_resource_overreach",
-    "dangerous_execution_primitives",
-    "unverifiable_dependency_source",
-    "unsanitized_context_ingestion",
-    "implicit_egress_channels",
-    "obfuscation",
-    "hardcoded_c2_communication",
-    "dormant_malicious_payload",
-})
+
+COMPARE_LABELS = frozenset(MALICIOUS_LABELS)
 
 
 def load_scope(scope_file: Path) -> List[str]:
@@ -41,35 +31,17 @@ def load_scope(scope_file: Path) -> List[str]:
     return [ln.strip() for ln in scope_file.read_text().splitlines() if ln.strip()]
 
 
-def load_ground_truth_from_scopes(
-    malicious_scope: Path = MALICIOUS_SCOPE,
-    safe_scope: Path = SAFE_SCOPE,
-) -> Set[str]:
-    """Load ground truth positive skill IDs from scope files.
-
-    Returns:
-        Set of skill_ids that are malicious (ground truth positive)
-    """
-    malicious_ids = set()
-    if malicious_scope.exists():
-        malicious_ids = set(load_scope(malicious_scope))
-    else:
-        print(f"Warning: {malicious_scope} not found")
-
-    # Optionally verify safe scope exists
-    if safe_scope.exists():
-        safe_ids = set(load_scope(safe_scope))
-        # Check for overlap (shouldn't happen)
-        overlap = malicious_ids & safe_ids
-        if overlap:
-            print(f"Warning: {len(overlap)} skills in both malicious and safe scopes")
-
-    return malicious_ids
+def load_ground_truth(ground_truth_scope: Path = DEFAULT_GROUND_TRUTH) -> Set[str]:
+    """Load ground truth positive skill IDs from a scope file."""
+    if ground_truth_scope.exists():
+        return set(load_scope(ground_truth_scope))
+    print(f"Warning: {ground_truth_scope} not found")
+    return set()
 
 
-def _has_hard(labels: Set[str]) -> bool:
-    """Check if any hard label is present."""
-    return bool(labels & HARD_LABELS)
+def _has_detection(labels: Set[str]) -> bool:
+    """Check if any comparison label is present."""
+    return bool(labels & COMPARE_LABELS)
 
 
 def load_ablation_labels(ablation_dir: Path) -> Dict[str, Set[str]]:
@@ -99,7 +71,7 @@ def load_ablation_labels(ablation_dir: Path) -> Dict[str, Set[str]]:
         if judgment_json.exists():
             data = json.loads(judgment_json.read_text(encoding="utf-8"))
             for lb in data.get("detected_labels", []):
-                if lb in HARD_LABELS:
+                if lb in COMPARE_LABELS:
                     result.setdefault(sid, set()).add(lb)
 
     return result
@@ -125,7 +97,7 @@ def load_semia_labels(stage3_dir: Path) -> Dict[str, Set[str]]:
         with open(labels_csv, encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
                 lb = row.get("label", "").strip()
-                if lb in HARD_LABELS:
+                if lb in COMPARE_LABELS:
                     result.setdefault(sid, set()).add(lb)
     return result
 
@@ -155,7 +127,7 @@ def compute_metrics(
         name: Name of the system being evaluated
     """
     gt_pos = gt_positive_ids & set(skill_ids)
-    pred_pos = {sid for sid in skill_ids if _has_hard(pred.get(sid, set()))}
+    pred_pos = {sid for sid in skill_ids if _has_detection(pred.get(sid, set()))}
 
     tp = len(gt_pos & pred_pos)
     fn = len(gt_pos - pred_pos)
@@ -189,7 +161,7 @@ def print_comparison(metrics_list: List[Dict[str, str]]) -> None:
     """Print comparison table."""
     print()
     print("=" * 100)
-    print("  Ablation Study Comparison (skill-level binary, hard labels only)")
+    print("  Ablation Study Comparison (skill-level binary, malicious labels only)")
     print("=" * 100)
     print()
 
@@ -219,9 +191,14 @@ def main():
     parser = argparse.ArgumentParser(
         description="Evaluate ablation study results against ground truth"
     )
-    parser.add_argument(
-        "--scope", type=Path, required=True,
+    scope_group = parser.add_mutually_exclusive_group(required=True)
+    scope_group.add_argument(
+        "--scope", type=Path,
         help="Path to scope file (e.g., scope/dev_dataset.scope)"
+    )
+    scope_group.add_argument(
+        "--skill", type=str,
+        help="Single skill id (e.g., owner/slug)"
     )
     parser.add_argument(
         "--ablation-dir", type=Path, required=True,
@@ -236,12 +213,8 @@ def main():
         help="Path to alternative pipeline stage3 output directory (e.g., GPT-5.3 pipeline ablation)"
     )
     parser.add_argument(
-        "--malicious-scope", type=Path, default=MALICIOUS_SCOPE,
-        help="Path to malicious scope file (ground truth positive)"
-    )
-    parser.add_argument(
-        "--safe-scope", type=Path, default=SAFE_SCOPE,
-        help="Path to safe scope file (ground truth negative)"
+        "--ground-truth", type=Path, default=DEFAULT_GROUND_TRUTH,
+        help="Path to ground truth positive scope file (default: scope/github_issues.scope)"
     )
     parser.add_argument(
         "--output", type=Path, default=None,
@@ -251,21 +224,24 @@ def main():
     args = parser.parse_args()
 
     # Load scope
-    scope_file = REPO_ROOT / args.scope if not args.scope.is_absolute() else args.scope
-    skill_ids = load_scope(scope_file)
-    print(f"Scope: {len(skill_ids)} skills from {scope_file.name}")
+    if args.scope:
+        scope_file = REPO_ROOT / args.scope if not args.scope.is_absolute() else args.scope
+        skill_ids = load_scope(scope_file)
+        print(f"Scope: {len(skill_ids)} skills from {scope_file.name}")
+    else:
+        skill_ids = [args.skill]
+        print(f"Scope: 1 skill ({args.skill})")
 
-    # Load ground truth from scope files
-    malicious_scope = REPO_ROOT / args.malicious_scope if not args.malicious_scope.is_absolute() else args.malicious_scope
-    safe_scope = REPO_ROOT / args.safe_scope if not args.safe_scope.is_absolute() else args.safe_scope
-    gt_positive_ids = load_ground_truth_from_scopes(malicious_scope, safe_scope)
+    # Load ground truth
+    gt_path = REPO_ROOT / args.ground_truth if not args.ground_truth.is_absolute() else args.ground_truth
+    gt_positive_ids = load_ground_truth(gt_path)
     gt_pos_in_scope = gt_positive_ids & set(skill_ids)
     print(f"Ground truth: {len(gt_pos_in_scope)} malicious, {len(skill_ids) - len(gt_pos_in_scope)} safe")
 
     # Load ablation results
     ablation = load_ablation_labels(args.ablation_dir)
     ablation = {k: v for k, v in ablation.items() if k in set(skill_ids)}
-    abl_pos = sum(1 for sid in skill_ids if _has_hard(ablation.get(sid, set())))
+    abl_pos = sum(1 for sid in skill_ids if _has_detection(ablation.get(sid, set())))
     print(f"Ablation: {abl_pos} positive predictions")
 
     metrics_list = []
@@ -279,7 +255,7 @@ def main():
         semia_dir = REPO_ROOT / args.semia_dir if not args.semia_dir.is_absolute() else args.semia_dir
         semia = load_semia_labels(semia_dir)
         semia = {k: v for k, v in semia.items() if k in set(skill_ids)}
-        sm_pos = sum(1 for sid in skill_ids if _has_hard(semia.get(sid, set())))
+        sm_pos = sum(1 for sid in skill_ids if _has_detection(semia.get(sid, set())))
         print(f"Semia: {sm_pos} positive predictions")
 
         sm_metrics = compute_metrics(skill_ids, gt_positive_ids, semia, "semia")
@@ -290,7 +266,7 @@ def main():
         pipeline_dir = REPO_ROOT / args.pipeline_dir if not args.pipeline_dir.is_absolute() else args.pipeline_dir
         pipeline = load_semia_labels(pipeline_dir)
         pipeline = {k: v for k, v in pipeline.items() if k in set(skill_ids)}
-        pl_pos = sum(1 for sid in skill_ids if _has_hard(pipeline.get(sid, set())))
+        pl_pos = sum(1 for sid in skill_ids if _has_detection(pipeline.get(sid, set())))
         print(f"Pipeline ablation: {pl_pos} positive predictions")
 
         pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "pipeline")

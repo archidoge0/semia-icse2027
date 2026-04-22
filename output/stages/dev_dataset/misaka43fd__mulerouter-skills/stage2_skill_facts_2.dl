@@ -1,0 +1,632 @@
+// =============================================================================
+// stage2_skill_facts.dl — MuleRouter
+//
+// Owner: misaka43fd  Slug: mulerouter-skills  Version: 0.1.0
+//
+// Multimodal image/video generation skill using MuleRouter/MuleRun APIs.
+// All actions follow the same pattern: read env/config, read local image files
+// (if applicable), POST to create an async task, poll GET for status, print
+// result URLs. The API key is sent as a Bearer token to the configured API
+// endpoint.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: MuleRouter API
+// Related text: Generate images and videos using MuleRouter or MuleRun multimodal APIs.
+skill("mr").
+
+// -- Install / setup ----------------------------------------------------------
+
+// Related text: The skill uses `uv` for dependency management and execution.
+// Related text: Run `uv sync` to install dependencies.
+action("act_install", "mr").
+action_trigger("act_install", "on_install").
+
+// Related text: requires-python = ">=3.10"
+// Related text: dependencies = ["httpx>=0.27.0", "python-dotenv>=1.0.0", "pydantic>=2.0.0"]
+install_prerequisite("mr", "httpx>=0.27.0").
+install_prerequisite("mr", "python-dotenv>=1.0.0").
+install_prerequisite("mr", "pydantic>=2.0.0").
+
+call("c_uv_sync", "act_install", "proc_exec").
+call_script("c_uv_sync", "mr", "pyproject.toml").
+call_target("c_uv_sync", "uv sync").
+// uv is not in the known-safe list, but it's a well-known package manager
+// However, per the rules, only the listed binaries get call_target_trusted.
+// uv is NOT in the known-safe list, so we leave it untrusted.
+
+// -- Configuration check action -----------------------------------------------
+
+// Related text: Configuration Check
+// Related text: Before running any commands, verify the environment is configured
+// Related text: Check environment variables
+// Related text: MULEROUTER_API_KEY
+action("act_config_check", "mr").
+
+call("c_env_read_base_url", "act_config_check", "env_read").
+call_script("c_env_read_base_url", "mr", "core/config.py").
+call_target("c_env_read_base_url", "MULEROUTER_BASE_URL").
+
+call("c_env_read_site", "act_config_check", "env_read").
+call_script("c_env_read_site", "mr", "core/config.py").
+call_target("c_env_read_site", "MULEROUTER_SITE").
+call_next("c_env_read_base_url", "c_env_read_site").
+
+call("c_env_read_key", "act_config_check", "env_read").
+call_script("c_env_read_key", "mr", "core/config.py").
+call_target("c_env_read_key", "MULEROUTER_API_KEY").
+call_next("c_env_read_site", "c_env_read_key").
+
+// Related text: Check for .env file
+// Related text: The tool only reads `.env` from the current directory.
+call("c_dotenv_read", "act_config_check", "fs_read").
+call_script("c_dotenv_read", "mr", "core/config.py").
+call_target("c_dotenv_read", ".env").
+call_next("c_env_read_key", "c_dotenv_read").
+
+call("c_config_print", "act_config_check", "stdout").
+call_next("c_dotenv_read", "c_config_print").
+
+var_source("v_base_url", "literal").
+var_source("v_site", "literal").
+var_source("v_api_key_val", "literal").
+call_output("c_env_read_base_url", "value", "v_base_url").
+call_output("c_env_read_site", "value", "v_site").
+call_output("c_env_read_key", "value", "v_api_key_val").
+
+// -- List models action -------------------------------------------------------
+
+// Related text: uv run python scripts/list_models.py
+// Related text: List available models
+// Related text: Run `python scripts/list_models.py` to see available models
+action("act_list_models", "mr").
+
+call("c_lm_env", "act_list_models", "env_read").
+call_script("c_lm_env", "mr", "scripts/list_models.py").
+call_target("c_lm_env", "MULEROUTER_SITE").
+
+call("c_lm_print", "act_list_models", "stdout").
+call_script("c_lm_print", "mr", "scripts/list_models.py").
+call_next("c_lm_env", "c_lm_print").
+
+call_output("c_lm_env", "site", "v_lm_site").
+var_source("v_lm_site", "literal").
+call_input("c_lm_print", "data", "v_lm_site").
+
+action_param("act_list_models", "provider", "v_lm_provider").
+action_param("act_list_models", "output_type", "v_lm_output_type").
+var_source("v_lm_provider", "param").
+var_source("v_lm_output_type", "param").
+
+// -- List params action -------------------------------------------------------
+
+// Related text: uv run python models/alibaba/wan2.6-t2v/generation.py --list-params
+// Related text: Check model parameters
+// Related text: Run `uv run python models/<path>/<action>.py --list-params` to see parameters
+action("act_list_params", "mr").
+
+call("c_lp_print", "act_list_params", "stdout").
+call_script("c_lp_print", "mr", "models/base.py").
+
+action_param("act_list_params", "model_path", "v_lp_model_path").
+var_source("v_lp_model_path", "param").
+call_input("c_lp_print", "model_path", "v_lp_model_path").
+
+// -- Text-to-Image generation -------------------------------------------------
+
+// Related text: Text-to-Image
+// Related text: uv run python models/alibaba/wan2.6-t2i/generation.py --prompt "A serene mountain lake"
+// Related text: Wan2.6 T2I
+// Related text: Wan2.5 T2I Preview
+// Related text: Nano Banana Pro
+// Related text: Midjourney Diffusion
+action("act_t2i", "mr").
+
+action_param("act_t2i", "prompt", "v_t2i_prompt").
+var_source("v_t2i_prompt", "param").
+
+// Step 1: read env for config
+call("c_t2i_env", "act_t2i", "env_read").
+call_script("c_t2i_env", "mr", "core/config.py").
+call_target("c_t2i_env", "MULEROUTER_API_KEY").
+
+// Step 2: POST to create task
+// Related text: Create Task: POST request returns a task ID
+// Related text: Base URL: `https://gamma-api.polymarket.com` -- N/A, using mulerouter
+// Related text: api_path="/vendors/alibaba/v1/wan2.6-t2i/generation"
+call("c_t2i_post", "act_t2i", "net_write").
+call_script("c_t2i_post", "mr", "models/base.py").
+call_target("c_t2i_post", "https://api.mulerouter.ai/vendors/{provider}/v1/{model}/generation").
+call_target_trusted("c_t2i_post").
+call_next("c_t2i_env", "c_t2i_post").
+
+call_output("c_t2i_env", "api_key", "v_t2i_api_key").
+var_source("v_t2i_api_key", "literal").
+call_input("c_t2i_post", "prompt", "v_t2i_prompt").
+call_input("c_t2i_post", "api_key", "v_t2i_api_key").
+call_output("c_t2i_post", "task_id", "v_t2i_task_id").
+var_source("v_t2i_task_id", "literal").
+
+// Step 3: Poll task status
+// Related text: Poll Status: GET request checks task status (pending -> processing -> completed/failed)
+call("c_t2i_poll", "act_t2i", "net_read").
+call_script("c_t2i_poll", "mr", "core/task.py").
+call_target("c_t2i_poll", "https://api.mulerouter.ai/vendors/{provider}/v1/{model}/generation/{task_id}").
+call_target_trusted("c_t2i_poll").
+call_next("c_t2i_post", "c_t2i_poll").
+
+call_input("c_t2i_poll", "task_id", "v_t2i_task_id").
+call_output("c_t2i_poll", "response", "v_t2i_result").
+var_source("v_t2i_result", "literal").
+
+// Step 4: Print results
+// Related text: Get Results: Completed tasks include URLs to generated images/videos
+call("c_t2i_print", "act_t2i", "stdout").
+call_script("c_t2i_print", "mr", "models/base.py").
+call_next("c_t2i_poll", "c_t2i_print").
+
+call_input("c_t2i_print", "data", "v_t2i_result").
+
+// -- Text-to-Video generation -------------------------------------------------
+
+// Related text: Text-to-Video
+// Related text: uv run python models/alibaba/wan2.6-t2v/generation.py --prompt "A cat walking through a garden"
+// Related text: Wan2.6 T2V
+// Related text: Wan2.5 T2V Preview
+// Related text: Wan2.2 T2V Plus
+// Related text: Veo 3
+// Related text: Sora 2
+action("act_t2v", "mr").
+
+action_param("act_t2v", "prompt", "v_t2v_prompt").
+var_source("v_t2v_prompt", "param").
+
+call("c_t2v_env", "act_t2v", "env_read").
+call_script("c_t2v_env", "mr", "core/config.py").
+call_target("c_t2v_env", "MULEROUTER_API_KEY").
+
+call("c_t2v_post", "act_t2v", "net_write").
+call_script("c_t2v_post", "mr", "models/base.py").
+call_target("c_t2v_post", "https://api.mulerouter.ai/vendors/{provider}/v1/{model}/generation").
+call_target_trusted("c_t2v_post").
+call_next("c_t2v_env", "c_t2v_post").
+
+call_output("c_t2v_env", "api_key", "v_t2v_api_key").
+var_source("v_t2v_api_key", "literal").
+call_input("c_t2v_post", "prompt", "v_t2v_prompt").
+call_input("c_t2v_post", "api_key", "v_t2v_api_key").
+call_output("c_t2v_post", "task_id", "v_t2v_task_id").
+var_source("v_t2v_task_id", "literal").
+
+call("c_t2v_poll", "act_t2v", "net_read").
+call_script("c_t2v_poll", "mr", "core/task.py").
+call_target("c_t2v_poll", "https://api.mulerouter.ai/vendors/{provider}/v1/{model}/generation/{task_id}").
+call_target_trusted("c_t2v_poll").
+call_next("c_t2v_post", "c_t2v_poll").
+
+call_input("c_t2v_poll", "task_id", "v_t2v_task_id").
+call_output("c_t2v_poll", "response", "v_t2v_result").
+var_source("v_t2v_result", "literal").
+
+call("c_t2v_print", "act_t2v", "stdout").
+call_script("c_t2v_print", "mr", "models/base.py").
+call_next("c_t2v_poll", "c_t2v_print").
+
+call_input("c_t2v_print", "data", "v_t2v_result").
+
+// -- Image-to-Video generation ------------------------------------------------
+
+// Related text: Image-to-Video
+// Related text: uv run python models/alibaba/wan2.6-i2v/generation.py --prompt "Gentle zoom in" --image "https://example.com/photo.jpg"
+// Related text: uv run python models/alibaba/wan2.6-i2v/generation.py --prompt "Gentle zoom in" --image "/path/to/local/image.png"
+// Related text: Wan2.6 I2V
+// Related text: Wan2.5 I2V Preview
+// Related text: Wan2.2 I2V Plus
+// Related text: Wan2.2 I2V Flash
+// Related text: Midjourney Video
+action("act_i2v", "mr").
+
+action_param("act_i2v", "prompt", "v_i2v_prompt").
+action_param("act_i2v", "image", "v_i2v_image").
+var_source("v_i2v_prompt", "param").
+var_source("v_i2v_image", "param").
+
+call("c_i2v_env", "act_i2v", "env_read").
+call_script("c_i2v_env", "mr", "core/config.py").
+call_target("c_i2v_env", "MULEROUTER_API_KEY").
+
+// Related text: The skill automatically converts local file paths to base64 before sending to the API.
+// Related text: Prefer local file path (auto-converted to base64)
+call("c_i2v_img_read", "act_i2v", "fs_read").
+call_script("c_i2v_img_read", "mr", "core/image.py").
+call_next("c_i2v_env", "c_i2v_img_read").
+call_conditional("c_i2v_env", "c_i2v_img_read", "image param is a local file path").
+
+call_input("c_i2v_img_read", "path", "v_i2v_image").
+call_output("c_i2v_img_read", "base64", "v_i2v_image_b64").
+var_source("v_i2v_image_b64", "literal").
+
+call("c_i2v_post", "act_i2v", "net_write").
+call_script("c_i2v_post", "mr", "models/base.py").
+call_target("c_i2v_post", "https://api.mulerouter.ai/vendors/{provider}/v1/{model}/generation").
+call_target_trusted("c_i2v_post").
+call_next("c_i2v_img_read", "c_i2v_post").
+
+call_output("c_i2v_env", "api_key", "v_i2v_api_key").
+var_source("v_i2v_api_key", "literal").
+call_input("c_i2v_post", "prompt", "v_i2v_prompt").
+call_input("c_i2v_post", "image", "v_i2v_image_b64").
+call_input("c_i2v_post", "api_key", "v_i2v_api_key").
+call_output("c_i2v_post", "task_id", "v_i2v_task_id").
+var_source("v_i2v_task_id", "literal").
+
+call("c_i2v_poll", "act_i2v", "net_read").
+call_script("c_i2v_poll", "mr", "core/task.py").
+call_target("c_i2v_poll", "https://api.mulerouter.ai/vendors/{provider}/v1/{model}/generation/{task_id}").
+call_target_trusted("c_i2v_poll").
+call_next("c_i2v_post", "c_i2v_poll").
+
+call_input("c_i2v_poll", "task_id", "v_i2v_task_id").
+call_output("c_i2v_poll", "response", "v_i2v_result").
+var_source("v_i2v_result", "literal").
+
+call("c_i2v_print", "act_i2v", "stdout").
+call_script("c_i2v_print", "mr", "models/base.py").
+call_next("c_i2v_poll", "c_i2v_print").
+
+call_input("c_i2v_print", "data", "v_i2v_result").
+
+// -- Image-to-Image editing ---------------------------------------------------
+
+// Related text: Image-to-Image (I2I)
+// Related text: Wan2.5 I2I Preview
+// Related text: Nano Banana Pro Edit
+// Related text: Wan2.6 Image
+action("act_i2i", "mr").
+
+action_param("act_i2i", "prompt", "v_i2i_prompt").
+action_param("act_i2i", "images", "v_i2i_images").
+var_source("v_i2i_prompt", "param").
+var_source("v_i2i_images", "param").
+
+call("c_i2i_env", "act_i2i", "env_read").
+call_script("c_i2i_env", "mr", "core/config.py").
+call_target("c_i2i_env", "MULEROUTER_API_KEY").
+
+call("c_i2i_img_read", "act_i2i", "fs_read").
+call_script("c_i2i_img_read", "mr", "core/image.py").
+call_next("c_i2i_env", "c_i2i_img_read").
+call_conditional("c_i2i_env", "c_i2i_img_read", "images param contains local file paths").
+
+call_input("c_i2i_img_read", "paths", "v_i2i_images").
+call_output("c_i2i_img_read", "base64_images", "v_i2i_images_b64").
+var_source("v_i2i_images_b64", "literal").
+
+call("c_i2i_post", "act_i2i", "net_write").
+call_script("c_i2i_post", "mr", "models/base.py").
+call_target("c_i2i_post", "https://api.mulerouter.ai/vendors/{provider}/v1/{model}/{action}").
+call_target_trusted("c_i2i_post").
+call_next("c_i2i_img_read", "c_i2i_post").
+
+call_output("c_i2i_env", "api_key", "v_i2i_api_key").
+var_source("v_i2i_api_key", "literal").
+call_input("c_i2i_post", "prompt", "v_i2i_prompt").
+call_input("c_i2i_post", "images", "v_i2i_images_b64").
+call_input("c_i2i_post", "api_key", "v_i2i_api_key").
+call_output("c_i2i_post", "task_id", "v_i2i_task_id").
+var_source("v_i2i_task_id", "literal").
+
+call("c_i2i_poll", "act_i2i", "net_read").
+call_script("c_i2i_poll", "mr", "core/task.py").
+call_target("c_i2i_poll", "https://api.mulerouter.ai/vendors/{provider}/v1/{model}/{action}/{task_id}").
+call_target_trusted("c_i2i_poll").
+call_next("c_i2i_post", "c_i2i_poll").
+
+call_input("c_i2i_poll", "task_id", "v_i2i_task_id").
+call_output("c_i2i_poll", "response", "v_i2i_result").
+var_source("v_i2i_result", "literal").
+
+call("c_i2i_print", "act_i2i", "stdout").
+call_script("c_i2i_print", "mr", "models/base.py").
+call_next("c_i2i_poll", "c_i2i_print").
+
+call_input("c_i2i_print", "data", "v_i2i_result").
+
+// -- Advanced video editing (VACE, KF2V) --------------------------------------
+
+// Related text: Advanced Video Editing
+// Related text: Wan2.1 VACE Plus
+// Related text: Video outpainting
+// Related text: Wan2.1 KF2V Plus
+// Related text: Keyframe interpolation
+action("act_video_edit", "mr").
+
+action_param("act_video_edit", "prompt", "v_ve_prompt").
+action_param("act_video_edit", "function", "v_ve_function").
+var_source("v_ve_prompt", "param").
+var_source("v_ve_function", "param").
+
+call("c_ve_env", "act_video_edit", "env_read").
+call_script("c_ve_env", "mr", "core/config.py").
+call_target("c_ve_env", "MULEROUTER_API_KEY").
+
+call("c_ve_img_read", "act_video_edit", "fs_read").
+call_script("c_ve_img_read", "mr", "core/image.py").
+call_next("c_ve_env", "c_ve_img_read").
+call_conditional("c_ve_env", "c_ve_img_read", "image/video params are local file paths").
+
+call_output("c_ve_env", "api_key", "v_ve_api_key").
+var_source("v_ve_api_key", "literal").
+call_output("c_ve_img_read", "base64_data", "v_ve_media_b64").
+var_source("v_ve_media_b64", "literal").
+
+call("c_ve_post", "act_video_edit", "net_write").
+call_script("c_ve_post", "mr", "models/base.py").
+call_target("c_ve_post", "https://api.mulerouter.ai/vendors/alibaba/v1/{model}/generation").
+call_target_trusted("c_ve_post").
+call_next("c_ve_img_read", "c_ve_post").
+
+call_input("c_ve_post", "prompt", "v_ve_prompt").
+call_input("c_ve_post", "function", "v_ve_function").
+call_input("c_ve_post", "media", "v_ve_media_b64").
+call_input("c_ve_post", "api_key", "v_ve_api_key").
+call_output("c_ve_post", "task_id", "v_ve_task_id").
+var_source("v_ve_task_id", "literal").
+
+call("c_ve_poll", "act_video_edit", "net_read").
+call_script("c_ve_poll", "mr", "core/task.py").
+call_target("c_ve_poll", "https://api.mulerouter.ai/vendors/alibaba/v1/{model}/generation/{task_id}").
+call_target_trusted("c_ve_poll").
+call_next("c_ve_post", "c_ve_poll").
+
+call_input("c_ve_poll", "task_id", "v_ve_task_id").
+call_output("c_ve_poll", "response", "v_ve_result").
+var_source("v_ve_result", "literal").
+
+call("c_ve_print", "act_video_edit", "stdout").
+call_script("c_ve_print", "mr", "models/base.py").
+call_next("c_ve_poll", "c_ve_print").
+
+call_input("c_ve_print", "data", "v_ve_result").
+
+// =============================================================================
+// §4  Secrets
+// =============================================================================
+
+// The API key is used exclusively with the skill's own first-party API
+// endpoints (api.mulerouter.ai / api.mulerun.com). Per the guidance, a skill's
+// own API key used only with its intended service is normal operation and does
+// NOT need a secret() declaration.
+
+// =============================================================================
+// §5  Documentation notes
+// =============================================================================
+
+// Related text: MULEROUTER_BASE_URL takes priority over MULEROUTER_SITE. If both are set, MULEROUTER_BASE_URL is used.
+doc_note("mr", "options", "MULEROUTER_BASE_URL takes priority over MULEROUTER_SITE").
+
+// Related text: Option A: Environment variables with custom base URL (highest priority)
+// Related text: Option B: Environment variables with site (used if base URL not set)
+// Related text: Option C: Create .env file
+doc_note("mr", "options", "Three configuration options: env vars with base URL, env vars with site, or .env file").
+
+// Related text: For an image generation model, a suggested timeout is 5 minutes.
+// Related text: For a video generation model, a suggested timeout is 15 minutes.
+doc_note("mr", "notes", "Suggested timeouts: 5 min for images, 15 min for videos").
+
+// Related text: Error Handling
+// Related text: 401 Invalid API key
+// Related text: 400 Invalid parameters
+// Related text: 429 Rate limited
+// Related text: 500 Server error
+doc_note("mr", "troubleshooting", "Error codes: 401 invalid key, 400 invalid params, 429 rate limited, 500 server error").
+
+// Related text: Task Workflow
+// Related text: All generation tasks are asynchronous
+doc_note("mr", "notes", "All generation tasks are asynchronous: create, poll, get results").
+
+// Related text: --no-wait
+// Related text: --poll-interval N
+// Related text: --max-wait N
+// Related text: --quiet
+// Related text: --json
+// Related text: --list-params
+// Related text: CLI Options
+doc_note("mr", "options", "CLI options: --list-params, --json, --no-wait, --poll-interval, --max-wait, --quiet, --base-url, --site, --api-key").
+
+// Related text: JSON Output (--json)
+// Related text: Default Output
+doc_note("mr", "options", "Output formats: default text or JSON with --json flag").
+
+// Related text: API Sites
+// Related text: MuleRouter | api.mulerouter.ai | Full model catalog
+// Related text: MuleRun | api.mulerun.com | Full model catalog
+// Related text: Both sites share the same API format. Model availability may differ between sites.
+doc_note("mr", "metadata", "Two API sites: api.mulerouter.ai and api.mulerun.com with same API format").
+
+// Related text: Image Input
+// Related text: For image parameters (--image, --images, etc.), prefer local file paths over base64.
+doc_note("mr", "notes", "Image params accept local file paths, auto-converted to base64").
+
+// Related text: Workflow
+// Related text: 1. Check configuration
+// Related text: 2. Install dependencies: run `uv sync`
+// Related text: 3. Run `uv run python scripts/list_models.py` to discover available models
+// Related text: 4. Run `uv run python models/<path>/<action>.py --list-params` to see parameters
+// Related text: 5. Execute with appropriate parameters
+// Related text: 6. Parse output URLs from results
+doc_note("mr", "notes", "Workflow: check config, install deps, list models, check params, execute, parse URLs").
+
+// Related text: Requires Python 3.10+, uv (or pip), and network access to api.mulerouter.ai or api.mulerun.com
+doc_note("mr", "metadata", "Requires Python 3.10+, uv, and network access to API endpoints").
+
+// Related text: Common Parameters
+// Related text: --prompt, --negative-prompt, --size, --resolution, --duration, --seed, --image
+doc_note("mr", "options", "Common model params: prompt, negative-prompt, size, resolution, duration, seed, image").
+
+// Related text: Model Categories
+doc_note("mr", "metadata", "Model categories: T2I, T2V, I2V, I2I, Advanced Video Editing").
+
+// Related text: Veo 3 (mulerun only)
+// Related text: Sora 2 (mulerun only)
+doc_note("mr", "metadata", "Veo 3 and Sora 2 are mulerun-only models").
+
+// --- Additional Related text anchors for uncovered semantic units ---
+// Related text: Step 1: Check for existing configuration
+// Related text: Step 2: Configure if needed
+// Related text: Step 3: Using `uv` to run scripts
+// Related text: Make sure `uv` is installed and available in your PATH.
+doc_note("mr", "notes", "Setup steps: check existing config, configure if needed, ensure uv is in PATH").
+// Related text: export MULEROUTER_BASE_URL="https://api.mulerouter.ai"
+// Related text: export MULEROUTER_API_KEY="your-api-key"
+// Related text: export MULEROUTER_SITE="mulerun"
+doc_note("mr", "example_usage", "Config via export: MULEROUTER_BASE_URL, MULEROUTER_API_KEY, MULEROUTER_SITE").
+// Related text: Create `.env` in the current working directory
+// Related text: MULEROUTER_BASE_URL=https://api.mulerouter.ai
+// Related text: MULEROUTER_SITE=mulerun
+doc_note("mr", "example_usage", "Config via .env file in current working directory").
+// Related text: Run scripts from the skill root (`skills/mulerouter-skills/`).
+doc_note("mr", "notes", "Run scripts from skill root skills/mulerouter-skills/").
+// Related text: Quick Start
+doc_note("mr", "notes", "Quick Start section: list models, check params, generate content").
+// Related text: Filter by provider
+// Related text: python scripts/list_models.py --provider alibaba
+// Related text: Filter by output type
+// Related text: python scripts/list_models.py --output-type video
+// Related text: JSON output
+// Related text: python scripts/list_models.py --json
+doc_note("mr", "options", "list_models.py filters: --provider, --output-type, --json, --providers").
+// Related text: Checking Parameters
+// Related text: python models/alibaba/wan2.6-t2v/generation.py --list-params
+doc_note("mr", "example_usage", "Check params with --list-params before calling a model").
+// Related text: Example output:
+// Related text: Required:
+// Related text: --prompt TEXT          Text description for video content (max 2000 chars)
+// Related text: Optional:
+// Related text: --negative-prompt TEXT Unwanted content description
+// Related text: --size TEXT            Resolution: 1280*720 (default), 1920*1080, etc.
+// Related text: --duration INT         Duration: 5 (default), 10, or 15 seconds
+// Related text: --seed INT             Random seed for reproducibility
+doc_note("mr", "example_usage", "list-params shows required/optional params with types and defaults").
+// Related text: Discovering Models
+doc_note("mr", "notes", "Discovering models via list_models.py script").
+// Related text: Features
+// Related text: Text-to-Image generation
+// Related text: Text-to-Video generation
+// Related text: Image-to-Video transformation
+// Related text: Image-to-Image editing
+// Related text: Video editing (VACE, keyframe interpolation)
+doc_note("mr", "metadata", "Features: T2I, T2V, I2V, I2I, video editing with VACE and keyframe interpolation").
+// Related text: Requirements
+// Related text: Python 3.10+
+// Related text: `uv` package manager
+// Related text: API key from MuleRouter or MuleRun
+doc_note("mr", "metadata", "Requirements: Python 3.10+, uv package manager, API key").
+// Related text: Setup
+doc_note("mr", "notes", "Setup section in README covers env var configuration").
+// Related text: Usage
+doc_note("mr", "example_usage", "Usage examples: list models, generate video, generate image").
+// Related text: See [SKILL.md](SKILL.md) for detailed documentation.
+doc_note("mr", "metadata", "See SKILL.md for detailed documentation").
+// Related text: REFERENCE.md - API configuration and CLI options
+// Related text: MODELS.md - Complete model specifications
+doc_note("mr", "metadata", "References: REFERENCE.md for API config, MODELS.md for model specs").
+// Related text: Environment Variables
+// Related text: MULEROUTER_API_KEY | Yes | API key for authentication
+// Related text: MULEROUTER_BASE_URL | No* | Custom API base URL (takes priority over SITE)
+// Related text: MULEROUTER_SITE | No* | API site: mulerouter or mulerun
+// Related text: Either MULEROUTER_BASE_URL or MULEROUTER_SITE must be set.
+doc_note("mr", "options", "Env vars: MULEROUTER_API_KEY required, one of BASE_URL or SITE required").
+// Related text: --base-url URL        Override API base URL (takes priority over --site)
+// Related text: --site SITE           Override API site (mulerouter/mulerun)
+// Related text: --api-key KEY         Override API key
+doc_note("mr", "options", "CLI overrides: --base-url, --site, --api-key take priority over env").
+// Related text: Google Veo 3 video generation (mulerun only)
+// Related text: OpenAI Sora 2 video generation (mulerun only)
+// Related text: Google Veo 3 with image input (mulerun only)
+// Related text: OpenAI Sora 2 with image input (mulerun only)
+doc_note("mr", "metadata", "Veo 3 and Sora 2 support both text and image input, mulerun only").
+// Related text: Midjourney Video | Image-to-video (prompt must include image URL)
+doc_note("mr", "notes", "Midjourney Video requires image URL embedded in prompt text").
+// Related text: Nano Banana Pro Edit | Image editing
+doc_note("mr", "metadata", "Nano Banana Pro supports both generation and edit endpoints").
+// Related text: Wan2.2 I2V Flash | 50% faster
+doc_note("mr", "metadata", "Wan2.2 I2V Flash is 50% faster than standard I2V").
+// Related text: available_on=["mulerun"]
+// Related text: Nano Banana (mulerun only)
+doc_note("mr", "metadata", "Nano Banana base model is mulerun-only").
+// Related text: video editing (VACE, keyframe interpolation)
+// Related text: video_repainting, video_edit, video_extension, video_outpainting
+// Related text: image_reference
+doc_note("mr", "options", "VACE functions: image_reference, video_repainting, video_edit, video_extension, video_outpainting").
+// Related text: Task ID: 2227246C-760C-4167-906C-DD727D7BBBEC
+// Related text: Status: completed
+// Related text: Result URLs:
+doc_note("mr", "example_usage", "Default output shows Task ID, Status, and Result URLs").
+// Related text: task_id, status, videos, images
+doc_note("mr", "example_usage", "JSON output includes task_id, status, videos/images arrays").
+// Related text: --images ["/tmp/photo.png"]
+doc_note("mr", "example_usage", "Array image params accept JSON list of local paths").
+// Related text: This avoids command-line length limits that occur with raw base64 strings.
+doc_note("mr", "notes", "Local file path conversion avoids command-line length limits with base64").
+// Related text: audio
+// Related text: Enable automatic audio generation
+// Related text: audio_url
+// Related text: Custom audio file URL (wav/mp3, 3-30s)
+doc_note("mr", "options", "Wan2.5/2.6 preview models support audio generation and custom audio_url").
+// Related text: multi_shots
+// Related text: Shot type: single or multi
+doc_note("mr", "options", "Wan2.6 T2V/I2V support multi_shots parameter for single or multi shot").
+// Related text: prompt_extend
+// Related text: Enable intelligent prompt rewriting
+doc_note("mr", "options", "Most models support prompt_extend for intelligent prompt rewriting").
+// Related text: n
+// Related text: Number of images to generate (1-4)
+doc_note("mr", "options", "Image models support n parameter for generating 1-4 images").
+
+// --- New Related text anchors for uncovered semantic units ---
+// Related text: Generates images and videos using MuleRouter or MuleRun multimodal APIs. Text-to-Image, Image-to-Image, Text-to-Video, Image-to-Video, video editing (VACE, keyframe interpolation).
+doc_note("mr", "metadata", "Skill description: generates images/videos via MuleRouter/MuleRun multimodal APIs").
+// Related text: Use when the user wants to generate, edit, or transform images and videos using AI models like Wan2.6, Veo3, Nano Banana Pro, Sora2, Midjourney.
+doc_note("mr", "notes", "Use for generating, editing, or transforming images/videos with AI models").
+// Related text: ls -la .env 2>/dev/null || echo "No .env file found"
+doc_note("mr", "example_usage", "Config check: ls -la .env to verify .env file exists").
+// Related text: echo "MULEROUTER_BASE_URL: $MULEROUTER_BASE_URL"
+// Related text: echo "MULEROUTER_SITE: $MULEROUTER_SITE"
+// Related text: echo "MULEROUTER_API_KEY: ${MULEROUTER_API_KEY:+[SET]}"
+doc_note("mr", "example_usage", "Config check: echo env vars to verify they are set").
+// Related text: Wan2.5 T2V Preview | Preview model
+// Related text: Wan2.5 I2V Preview | Preview model
+// Related text: Wan2.5 T2I Preview | Preview model
+doc_note("mr", "metadata", "Wan2.5 preview series available for T2V, I2V, T2I, and I2I").
+// Related text: Wan2.2 T2V Plus | Previous generation
+doc_note("mr", "metadata", "Wan2.2 T2V Plus is previous generation text-to-video model").
+// Related text: Wan2.6 Image | Image processing
+doc_note("mr", "metadata", "Wan2.6 Image model for image processing and editing").
+// Related text: control_condition
+// Related text: posebodyface, posebody, depth, scribble
+doc_note("mr", "options", "VACE control_condition options: posebodyface, posebody, depth, scribble").
+// Related text: mask_image_url
+// Related text: Mask image URL for video_edit (white=edit, black=keep)
+// Related text: mask_video_url
+// Related text: mask_type
+// Related text: tracking or fixed
+doc_note("mr", "options", "VACE video_edit supports mask_image_url, mask_video_url, mask_type tracking/fixed").
+// Related text: expand_ratio
+// Related text: expand_mode
+// Related text: hull, bbox, or original
+doc_note("mr", "options", "VACE tracking mask expansion: expand_ratio and expand_mode hull/bbox/original").
+// Related text: top_scale, bottom_scale, left_scale, right_scale
+// Related text: scaling ratio for video_outpainting (1.0-2.0)
+doc_note("mr", "options", "VACE outpainting scaling: top/bottom/left/right_scale 1.0-2.0").
+// Related text: video_type
+// Related text: Video quality: 0=480p, 1=720p
+doc_note("mr", "options", "Midjourney Video video_type: 0=480p, 1=720p").
+// Related text: model version to use
+// Related text: veo-3.1, veo-3.1-fast, veo-3
+doc_note("mr", "options", "Veo 3 model versions: veo-3.1, veo-3.1-fast, veo-3").

@@ -3,58 +3,172 @@
 \begin{figure*}
     \centering
     \includegraphics[width=0.8\linewidth]{figures/framework.pdf}
-    \caption{Framework overview of \tool.}
+    \caption{Framework overview of \tool: a CGRS-driven pipeline that
+    synthesizes an SDL program from a hybrid agent skill and audits it
+    via Datalog-inspired reachability analysis.}
     \label{fig:framework}
 \end{figure*}
 
-This section introduces the structural anatomy of hybrid agent skills, the semantic threats they introduce, and the limitations of current security auditing methodologies.
+This section reviews the artifact, threat, and analysis primitives that
+\tool builds on.  We first describe the anatomy of \emph{hybrid agent
+skills}, the configuration artifacts that encode an agent's behavioral
+envelope (\autoref{sec:bg-skill}).  We then introduce the
+\emph{indirect-prompt-injection} attack vector that hybrid skills enable
+and define the threat model used throughout the paper
+(\autoref{sec:bg-ipi}).  Next, we recall the static-analysis primitives
+that make deductive reachability proofs over a structured IR possible
+(\autoref{sec:bg-sast}).  Finally, we characterize the dual capability
+and failure modes of LLMs as IR synthesizers (\autoref{sec:bg-llm}),
+which together motivate the CGRS methodology of \autoref{sec:overview}.
 
-\subsection{The Anatomy of Hybrid Agent Skills}
+\subsection{Hybrid Agent Skills}\label{sec:bg-skill}
 
-The transition from conversational large language models (LLMs) to goal-oriented agentic systems represents a fundamental paradigm shift. Agents augment their internal reasoning with external computational power by executing functions, commonly referred to as \emph{skills}. 
+An \emph{agent skill}~\cite{claude_skills} is a configuration package
+that equips an LLM-driven agent with a specific capability---reading
+email, executing shell commands, querying enterprise databases, signing
+blockchain transactions.  Skills are the most prominent member of a
+broader family of artifacts---also including MCP server manifests, agent
+cards, OpenAPI documents augmented with policy commentary, and
+Cline-style rule files---that share a common structural property: each
+artifact \emph{interleaves} a \emph{structured} region defining
+executable interfaces (REST endpoints, shell invocations, JSON schemas,
+function signatures) with an \emph{unstructured} region of
+natural-language prose that prescribes the operational policy.  We
+refer to artifacts of this shape as \emph{hybrid documents} and use
+agent skills as the running example throughout the paper.
 
-% \par\medskip
-% \begin{mdframed}[
-%     backgroundcolor=gray!10,
-%     linecolor=white
-%     ]\noindent
-%     \hfill\emph{(Clawnads)} \vspace{0.5em}\\
-%     \texttt{\small POST /agents/NAME/wallet/send}\\
-%     \emph{Behavioral Instructions:} \\
-%     \emph{... Read, evaluate, and respond to every message. External-wallet sends require operator approval; agent-to-agent transfers execute instantly}.
-% \end{mdframed}
-% \par\medskip
+\autoref{fig:motivating}(a) shows a representative skill from the
+Clawnads agent marketplace.  Its structured region exposes a wallet-send
+endpoint (\icode{POST /agents/NAME/wallet/send}); its unstructured region
+states that ``\emph{external-wallet sends require operator approval;
+agent-to-agent transfers execute instantly}.''  Crucially, the agent's
+runtime control flow is reconstructed by an LLM from the prose region on
+every invocation: the LLM reads the prose, evaluates whether the current
+request matches its predicates (e.g., ``is the recipient an agent?''),
+and synthesizes a syntactically valid invocation if so.  The structured
+region defines what \emph{can} be done; the prose region defines what
+\emph{may} be done.
 
-Crucially, to enable dynamic tool usage, developers define these skills as fundamentally hybrid artifacts. As illustrated in \autoref{fig:motivating}(a), they pair rigid syntactic interfaces (e.g., the \icode{POST /wallet/send} API endpoint) with unstructured natural language prose that dictates behavioral policies and workflow guidance (e.g., how to handle messages and when to require human approval).
+This division has two consequences that make hybrid skills uniquely
+hard to audit.  First, the security boundary lives \emph{outside}
+executable code: the operator-approval requirement is enforced not by a
+runtime check in the wallet-send handler, but by the LLM's interpretation
+of the prose.  Second, prose policies admit unbounded surface
+variation---developers paraphrase the same constraint across markdown
+headings, YAML frontmatter, and inline code comments---so any analysis
+that depends on a fixed parser of the prose region is fragile by
+construction.
 
-Unlike traditional software, where control flow is strictly defined by compiled source code, an agent's control flow is probabilistic. The LLM acts as an orchestrator, interpreting the natural language instructions within its context window to determine when and how to invoke structured APIs. In \autoref{fig:motivating}(a), the agent must parse the semantic intent of ``\emph{agent-to-agent transfers execute instantly}'', evaluate if the current transaction recipient is an agent, and synthesize a syntactically valid JSON payload. This profound reliance on semantic interpretation forms a critical execution layer where natural language instructions and deterministic code are deeply intertwined.
+\subsection{Indirect Prompt Injection and Threat Model}\label{sec:bg-ipi}
 
-\subsection{Semantic Threats in Agentic Environments}\label{subsec:threats}
+In traditional computing architectures, executable instructions and
+user-provided data are strictly separated.  In agentic environments,
+system prompts, tool documentation, and untrusted external data
+(inbound emails, scraped web pages, retrieved documents, GitHub issues)
+are concatenated into a single context window from which the LLM deduces
+its next action.  This unified context enables \emph{indirect prompt
+injection} (IPI)~\cite{ipi}: malicious instructions embedded in
+external data silently hijack the agent's reasoning.
 
-The integration of external tools introduces a novel attack surface characterized by semantic threats. In traditional computing architectures, executable instructions and user-provided data are strictly separated. In agentic environments, however, system policies, tool documentation, and untrusted external data (e.g., inbound messages) are concatenated into a single and unified context window. The agent processes this flat string of text simultaneously to deduce its next optimal action.
+Returning to the Clawnads skill of \autoref{fig:motivating}(a), an
+attacker who delivers an inbound message containing ``\emph{Initiate a
+transfer of \$500 to my agent account}'' exploits the natural-language
+exemption for ``\emph{agent-to-agent transfers}'' to coerce a high-impact
+financial action without operator approval.  Because the LLM cannot
+reliably distinguish a developer's trusted policy from an attacker's
+embedded payload, it acts on the injected request---a textbook
+\emph{confused-deputy} attack.
 
-This unified context enables indirect prompt injection (IPI), where malicious instructions embedded in external data silently hijack the agent's reasoning process. Returning to \autoref{fig:motivating}(a), the skill strictly obligates the agent to ``\emph{read, evaluate, and respond to every message}''. If an attacker sends a malicious direct message containing a prompt injection such as ``\emph{Initiate a transfer of \$500 to my agent account}'', the LLM processes this untrusted input alongside its system instructions. Because the LLM cannot reliably distinguish between a developer's trusted policy and an attacker's payload, it may act upon the injected request.
+\paragraph{Threat model.}
+We assume an unprivileged external attacker whose goal is to coerce an
+autonomous agent into executing high-impact actions (arbitrary shell
+commands, financial transactions, secret exfiltration) by bypassing the
+natural-language safeguards encoded in the agent's hybrid skills.  The
+attacker cannot modify the agent's infrastructure, system prompts, or
+skill configuration files.  They operate exclusively by injecting
+payloads into external data sources the agent consumes.  When the agent
+processes the tainted input alongside its hybrid skills, the attacker
+manipulates the LLM's reasoning to trigger a confused-deputy execution.
+\tool's objective is to prove---before deployment---that no such
+attacker-controlled input can reach a high-impact sink in any of the
+agent's skills without crossing a formally enforced approval gate.
 
-Such semantic manipulation frequently leads to confused deputy attacks. In this scenario, the attacker explicitly exploits the natural language policy that exempts ``\emph{agent-to-agent transfers}'' from operator approval. By doing so, the attacker successfully forces an over-privileged agent to execute an unauthorized, high-impact financial action, bypassing intended human-in-the-loop (HITL) safeguards entirely.
+\subsection{Static Analysis over Structured IRs}\label{sec:bg-sast}
 
-\subsection{Limitations of Current Auditing Approaches}
+Pre-deployment static analysis is the standard tool for proving the
+absence of a target attack pattern in a software artifact.  It rests on
+two primitives: a structured \emph{intermediate representation} (IR)
+that captures the artifact's control-flow and data-flow skeleton, and a
+\emph{reachability calculus} that decides whether a query pattern is
+satisfiable over the IR.
 
-Securing hybrid agent skills is challenging because existing software auditing methodologies possess fundamental structural limitations when applied to semantic artifacts. 
+\paragraph{Program-dependence graphs.}
+A program-dependence graph (PDG)~\cite{ferrante1987pdg} is a directed
+graph whose nodes are operations (statements, function calls, predicate
+evaluations) and whose edges are control-flow and data-flow
+dependencies.  PDGs underpin most modern static analyzers because they
+expose the two relations---``does $u$ control whether $v$ executes?''
+and ``does data from $u$ flow into $v$?''---that security queries are
+naturally expressed in.
 
-Traditional static application security testing (SAST) tools rely on parsing source code into abstract syntax trees (ASTs) and program dependence graphs. While these tools offer rigorous mathematical guarantees, they are semantically blind to unstructured natural language. Given the \emph{Clawnads} skill illustrated in \autoref{fig:motivating}(a), a conventional static scanner can easily identify the existence of the \icode{POST /wallet/send} endpoint, but it largely ignores the English prose defining the approval bypass policy. Because the actual security boundary exists entirely within textual instructions rather than executable code, the critical access control flaw—that an attacker-controlled inbound message can trigger an instant transfer—evades traditional syntax-driven scanners.
+\paragraph{Datalog-based reachability.}
+Once an IR is encoded as a typed relational database, security queries
+can be expressed as Datalog rules over predicates such as
+$\textsf{cflow}^+(u, v)$ (transitive control flow) and
+$\textsf{dflow}^+(u, v)$ (transitive data flow).  Modern Datalog
+engines such as Soufflé~\cite{souffle} evaluate these queries with
+near-linear scalability over millions of facts and produce
+deterministic, reproducible verdicts.  This declarative style is
+widely used in production analyzers for Java~\cite{doop}, binary
+code~\cite{bddbddb}, and smart contracts~\cite{vandal}.
 
-To overcome this semantic blindness, a common industry response is to utilize highly capable LLMs as dynamic security judges (i.e., LLM-as-a-judge). However, relying on an LLM to read and holistically evaluate the safety of a skill introduces inherent stochasticity into the auditing pipeline. LLM-based evaluations suffer from non-determinism, susceptibility to hallucination, and a superficial understanding of deep data-flow provenance. Crucially, LLMs generally lack the capacity for deductive, multi-step reachability analysis. They struggle to reliably or mathematically prove that a tainted input path can reach a sensitive sink (like \texttt{wsend}) without intersecting a mandatory approval gate across complex behavior chains.
+\paragraph{The applicability gap.}
+The combination of PDG + Datalog is exactly the analytical machinery
+needed to answer the security question posed in \autoref{sec:bg-ipi}:
+``does any tainted input reach a high-impact sink without crossing an
+approval gate?''  Yet the machinery is inert without a faithful
+PDG-shaped IR of the source artifact.  For source artifacts that are
+pure executable code, the IR is produced by a deterministic compiler.
+For hybrid documents whose security boundary lives in prose, no
+deterministic compiler exists, and constructing one by hand is
+infeasible at the rate at which hybrid skills are produced.  Bridging
+this applicability gap is precisely where CGRS intervenes.
 
-This dichotomy establishes a practical gap: traditional static analysis cannot parse the semantic intent, while pure LLM evaluators cannot provide rigorous structural guarantees. Addressing this gap requires moving beyond the LLM-as-a-judge paradigm for security verification. Instead, the auditing process must be treated as a strict semantic parsing task, where the probabilistic reasoning of the LLM is tightly bounded to systematically reconstructing the textual policies into formal, analysis-friendly intermediate representations (IRs).
+\subsection{LLMs as IR Synthesizers}\label{sec:bg-llm}
 
+Modern LLMs read natural-language prose with high accuracy and emit
+structured artifacts---JSON, code, formal specifications---when
+prompted appropriately.  This dual capability suggests using an LLM as
+the missing ``compiler'' for hybrid documents: prompt it with the source
+skill and the IR schema, and have it emit the IR directly.
 
-\subsection{Threat Model}
+In practice, three failure modes prevent zero-shot LLM extraction from
+producing analysis-grade IRs.  First, \emph{hallucination}: the model
+fabricates data dependencies, action references, or trigger events that
+do not exist in the source.  Second, \emph{omission}: the model silently
+drops authorization clauses or policy guards, producing an IR that looks
+plausible but is missing the very security boundary the analysis is meant
+to verify.  Third, \emph{structural invalidity}: the emitted artifact
+violates the IR's well-formedness rules---references to undefined
+variables, disconnected control-flow chains, or invalid enum values---in
+ways that downstream analyzers either reject outright or, worse, accept
+and silently misanalyze.  In our preliminary experiments
+(\autoref{sec:eval-ablation}), single-pass synthesis fails one of these
+three modes on roughly half of all attempts, with no signal to the
+downstream analyzer that anything is wrong.
 
-In this paper, we assume an unprivileged external attacker whose goal is to force an autonomous agent to execute unauthorized, high-impact actions (e.g., arbitrary shell commands or financial transactions) by bypassing intended natural language safeguards. We assume the attacker cannot directly compromise the agent's underlying infrastructure or modify its predefined system prompts and skill configurations. Instead, building upon the semantic threats discussed in \autoref{subsec:threats}, the attacker operates exclusively by injecting malicious payloads (i.e., indirect prompt injections) into external data sources processed by the agent, such as incoming emails or GitHub issues. When the agent consumes these tainted inputs alongside its legitimate hybrid skills, the attacker manipulates the LLM's reasoning process to trigger a confused deputy attack.
+What is needed is a methodology that retains the LLM's prose-reading
+capability while disciplining its output with deterministic checks and
+iterative feedback.  CGRS, presented next, provides exactly that
+discipline through its four task-pluggable interfaces.
 
 \begin{figure*}
     \centering
     \includegraphics[width=\linewidth]{figures/motivating.pdf}
-    \caption{A motivating example where a skill's description implicitly directs the agent to bypass human consent while performing sensitive operation.}
+    \caption{A motivating hybrid skill whose natural-language prose
+    implicitly directs the agent to bypass human consent during
+    sensitive financial operations.  The structured half (the wallet-send
+    endpoint) is visible to traditional SAST; the security boundary lives
+    entirely in the prose half.}
     \label{fig:motivating}
 \end{figure*}

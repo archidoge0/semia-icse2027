@@ -77,7 +77,16 @@ def main() -> None:
 
     curated = load_curated_scope(args.review, args.skills_dir, args.csv)
     if curated:
-        ordered = sorted(curated)
+        merged: set[str] = set(curated)
+        if args.out.exists():
+            for line in args.out.read_text(encoding="utf-8").splitlines():
+                skill_id = line.strip()
+                if not skill_id:
+                    continue
+                owner, _, slug = skill_id.partition("/")
+                if owner and slug and (args.skills_dir / owner / slug).is_dir():
+                    merged.add(skill_id)
+        ordered = sorted(merged)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text("\n".join(ordered) + "\n", encoding="utf-8")
         print(f"Wrote {len(ordered)} skills -> {args.out}")

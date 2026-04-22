@@ -48,20 +48,23 @@ guaranteed one-to-one view.
 
 ## Canonical labels
 
-`resources/malicious_labels.txt` currently contains 11 labels:
+`resources/malicious_labels.txt` currently contains 6 entries:
+
+- `shadow_credentials`
+- `dangerous_execution_primitives`
+- `hardcoded_c2_communication`
+- `obfuscation`
+- `dormant_malicious_payload`
+- `unclassify`
+
+`resources/vulnerable_labels.txt` currently contains 6 labels:
 
 - `ungated_irreversible_operation`
-- `shadow_credentials`
 - `sensitive_local_resource_overreach`
-- `dangerous_execution_primitives`
-- `unverifiable_dependency_source`
 - `unsanitized_context_ingestion`
 - `implicit_egress_channels`
 - `behavior_claim_contradiction`
-- `obfuscation`
-- `hardcoded_c2_communication`
-- `dormant_malicious_payload`
-- `unclassify`
+- `unverifiable_dependency_source`
 
 Important note:
 

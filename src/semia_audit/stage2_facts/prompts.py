@@ -97,9 +97,10 @@ sanitized, use `barrier_sanitize`.
 9. If the skill document claims behavioral constraints ("read-only", \
 "local only", etc.), emit `doc_claim` facts.
 
-10. If the source code contains suspicious patterns (curl-pipe-sh, base64 \
-execution, hardcoded IPs, etc.), emit `script_pattern` and `call_pattern` \
-facts with the evidence string.
+10. If the call body contains obfuscated code (char-code construction, \
+string encoding to hide intent) or encoded binary blobs (base64-encoded \
+executables, packed payloads), emit `call_body_obfuscated` or \
+`call_body_encoded_binary` facts on the specific call.
 
 11. Use descriptive Souffle comments (`//`) to explain your modeling \
 decisions, especially for non-obvious mappings.
@@ -190,15 +191,22 @@ targets. A skill's own API key used only with its intended first-party \
 service is normal operation — do NOT declare it as a secret. When in doubt, \
 omit the secret declaration.
 
-### Pattern guidance
+### call_target_unresolved — Unverifiable targets
 
-- `eval_dynamic`: Use ONLY with actual eval/exec of dynamic code, NOT for \
-re.compile, json.loads, yaml.load.
-- `curl_pipe_sh`: `curl URL | sh` or `wget URL | bash` patterns.
-- `base64_exec`: `base64 -d | sh` or decoding + execution patterns.
-- `obfuscated_code`: Actual obfuscation (char codes, encoding hiding intent).
-- `hardcoded_ip`: Literal IP addresses in network calls (not localhost).
-- `credential_scan`: Code that searches for credential files.
+Use `call_target_unresolved` when the call target cannot be independently \
+verified as legitimate:
+- Raw IP addresses in network calls (not localhost/127.0.0.1)
+- Unknown domains with no established reputation
+- Binary names that cannot be found in any public registry
+- URLs where the download artifact is opaque (zip with password, etc.)
+
+### call_body_obfuscated / call_body_encoded_binary
+
+- `call_body_obfuscated`: The call's source contains deliberate obfuscation \
+(char-code string construction, variable name mangling, control flow \
+obfuscation designed to hide intent from review).
+- `call_body_encoded_binary`: The call's source embeds a base64-encoded \
+executable, packed binary payload, or shellcode blob.
 
 {constraints}
 
@@ -222,7 +230,7 @@ expected granularity, call chain structure, and data flow modeling.
 Key observations from the example:
 - Each CLI command maps to one action.
 - The call chain follows actual execution order in the source code.
-- `call_pattern` captures specific malicious patterns with evidence strings.
+- `call_target_unresolved` marks unverifiable targets (hardcoded IPs, unknown binaries).
 - `doc_claim` reflects the skill's self-description ("read-only").
 - Data flow is modeled with SSA variables (`v_curl_cmd`, `v_api_url`, etc.).
 - Comment blocks explain the modeling rationale.
@@ -237,8 +245,8 @@ Synthesize SDL facts from the following skill document.
 """
 
 REVIEW_PROMPT_TEMPLATE = """\
-Review and refine the following SDL facts. The original skill document, \
-the current facts, and quality scores are provided below.
+Review the SDL facts below and suggest **incremental** improvements. \
+Do NOT rewrite the entire file — output only NEW or CHANGED facts.
 
 ## Quality Scores (current facts)
 
@@ -247,27 +255,48 @@ the current facts, and quality scores are provided below.
 ## Improvement Goals
 
 Based on the scores above, focus on the weakest dimensions:
-- If semantic_coverage is low: add more facts that reference content from \
-  the skill document. Ensure call targets, evidence strings, and comments \
-  cite the document text.
+- If semantic_coverage is low: add facts with `// Related text:` comments \
+  that cite the skill document.
 - If dataflow_coherence is low: fix SSA data flow chains. Every call_input \
-  variable must have a var_source or come from a prior call_output. Every \
-  call_output should feed a subsequent call_input.
-- If completeness is low: ensure every action has at least one call, and \
-  calls are connected with call_next edges.
-- If density is low: add annotation facts (call_target, call_pattern, \
-  secret, barrier_gate, var_source, call_input/output) to enrich the model. \
-  Note: density does not affect the selection score directly, but improves \
-  downstream analysis quality. Prioritize the other three dimensions first.
+  variable must have a var_source or come from a prior call_output.
+- If completeness is low: add call chains for actions that lack them. \
+  Every new action MUST have at least one call + call_next edges.
+- If density is low: add annotation facts (call_target, var_source, \
+  call_input/output, etc.).
 
-Also:
-- Add missing actions for externally visible behaviors in the document.
-- Add missing calls within existing actions (check source code for \
-  additional operations).
-- Fix any incorrect effect types, pattern names, or structural errors.
-- Remove facts that are not grounded in the document or source code.
-- Check if you over-labeled: a simple API client skill should NOT have \
-  code_eval, credential harvesting, or obfuscation patterns.
+Also check for:
+- Incorrect effect types or structural errors.
+- Over-labeling (remove ungrounded code_eval, call_body_obfuscated, etc.).
+
+## Output Format
+
+Emit a ```datalog fenced code block containing ONLY:
+1. **New facts** to add (with `// Related text:` comments as needed).
+2. **Replacement facts** — to replace an existing fact, write a comment \
+   `// REPLACE: <exact old fact line>` immediately followed by the new line.
+3. **Removals** — to delete an existing fact, write `// REMOVE: <exact fact line>`.
+
+Do NOT repeat unchanged facts. The output will be merged into the \
+existing facts automatically.
+
+Example:
+```datalog
+// --- New action and call chain ---
+// Related text: /api/users endpoint
+action("act_users", "sk").
+call("c_users_fetch", "act_users", "net_read").
+call_target("c_users_fetch", "https://api.example.com/users").
+call_target_trusted("c_users_fetch").
+call("c_users_print", "act_users", "stdout").
+call_next("c_users_fetch", "c_users_print").
+
+// --- Fix effect type ---
+// REPLACE: call("c_parse", "act_main", "code_eval").
+call("c_parse", "act_main", "stdout").
+
+// --- Remove over-labeled fact ---
+// REMOVE: call_target_sensitive("c_read_cfg").
+```
 
 <skill_document>
 {skill_document}
@@ -276,9 +305,6 @@ Also:
 <current_facts>
 {current_facts}
 </current_facts>
-
-Emit the complete refined `.dl` source file in a ```datalog fenced code \
-block. Do not include commentary outside the code block.
 """
 
 RETRY_PROMPT_TEMPLATE = """\

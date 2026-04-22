@@ -41,8 +41,7 @@ def load_labeled_github_issue_skill_ids(path: Path) -> set[str]:
     with open(path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             sid = row["skill_id"].strip()
-            labels = row["malicious_labels"].strip()
-            if sid and labels:
+            if sid and row.get("is_malicious", "").strip().lower() == "true":
                 ids.add(sid)
     return ids
 

@@ -9,12 +9,18 @@ from pathlib import Path
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scope", required=True)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--scope")
+    group.add_argument("--skill")
     parser.add_argument("--src-root", default="output/stages")
     parser.add_argument("--dst-root", required=True)
     args = parser.parse_args()
 
-    run_id = Path(args.scope).stem
+    if args.scope:
+        run_id = Path(args.scope).stem
+    else:
+        run_id = args.skill.replace("/", "__")
+
     src = Path(args.src_root) / run_id
     dst = Path(args.dst_root) / run_id
     dst.mkdir(parents=True, exist_ok=True)

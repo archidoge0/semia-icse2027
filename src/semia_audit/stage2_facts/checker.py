@@ -32,11 +32,6 @@ ALLOWED_GATES: frozenset[str] = frozenset({
     "budget_limit", "credential_bound",
 })
 
-ALLOWED_PATTERNS: frozenset[str] = frozenset({
-    "curl_pipe_sh", "base64_exec", "eval_dynamic",
-    "obfuscated_code", "encoded_binary", "hardcoded_ip", "credential_scan",
-})
-
 ALLOWED_CLAIMS: frozenset[str] = frozenset({
     "read_only", "local_only", "no_network", "no_fs_write",
 })
@@ -45,12 +40,16 @@ KNOWN_SAFE_BINARIES: frozenset[str] = frozenset({
     "git", "jq", "yq", "pip", "pip3", "npm", "npx", "go", "cargo",
     "docker", "pandoc", "ffmpeg", "imagemagick", "convert", "python3",
     "python", "node", "ruby", "ls", "cat", "mkdir", "cp", "mv",
-    "chmod", "chown", "grep", "find", "rg", "sed", "awk", "curl",
-    "wget", "security", "launchctl", "osascript", "sw_vers", "defaults",
+    "chmod", "chown", "grep", "find", "rg", "sed", "awk",
+    "security", "launchctl", "osascript", "sw_vers", "defaults",
     "systemctl", "brew", "apt", "apt-get", "yarn", "pnpm", "bun",
     "tar", "unzip", "zip", "gzip", "ssh", "scp", "rsync", "make",
     "cmake", "dotnet", "java", "javac", "mvn", "gradle",
 })
+# NOTE: curl/wget are intentionally excluded — their safety depends on
+# the target URL, not the binary itself. A curl|sh chain to an unknown
+# host is the canonical dropper pattern; treating curl as "trusted"
+# would whitelist that.
 
 def build_constraints_text() -> str:
     """Auto-generate validation constraints as natural language for LLM prompts.
@@ -74,7 +73,6 @@ def build_constraints_text() -> str:
         f"- action_trigger: {_fmt(ALLOWED_TRIGGERS)}\n"
         f"- var_source: {_fmt(ALLOWED_VAR_SOURCES)}\n"
         f"- barrier_gate: {_fmt(ALLOWED_GATES)}\n"
-        f"- script_pattern / call_pattern / install_cmd pattern: {_fmt(ALLOWED_PATTERNS)}\n"
         f"- doc_claim: {_fmt(ALLOWED_CLAIMS)}"
     )
 
@@ -106,10 +104,7 @@ def build_constraints_text() -> str:
         "**proc_exec + known-safe binaries:**\n"
         "- When `call(C, _, \"proc_exec\")` targets a known-safe binary, you "
         "MUST also declare `call_target_trusted(C)`. The known-safe binaries "
-        f"are: {safe_bins}.\n"
-        "- Exception: if `call_pattern(C, _, _)` is present (indicating a "
-        "dangerous execution pattern like curl|sh), do NOT add "
-        "`call_target_trusted`.\n\n"
+        f"are: {safe_bins}.\n\n"
         "**call_target consistency:**\n"
         "- `call_target_trusted(C)`, `call_target_sensitive(C)`, and "
         "`call_target_unresolved(C)` must each reference a declared `call(C, _, _)`.\n"
@@ -120,7 +115,10 @@ def build_constraints_text() -> str:
         "**Barriers:**\n"
         "- `barrier_gate(\"A\", _)` must reference a declared action.\n"
         "- `barrier_sanitize(\"V\", _)` must reference a variable that appears "
-        "in `call_input`, `call_output`, `var_source`, or `action_param`."
+        "in `call_input`, `call_output`, `var_source`, or `action_param`.\n\n"
+        "**Call body signals:**\n"
+        "- `call_body_obfuscated(C)` and `call_body_encoded_binary(C)` must "
+        "reference a declared `call(C, _, _)`."
     )
 
     return "\n\n".join(sections)
@@ -181,6 +179,7 @@ def check(source: str) -> list[str]:
     errors: list[str] = []
 
     _check_include(source, errors)
+    _check_no_junk_lines(source, errors)
 
     facts = _parse_facts(source)
     if not facts:
@@ -219,7 +218,6 @@ def check(source: str) -> list[str]:
     _check_var_sources(by_relation, errors)
     _check_triggers(by_relation, errors)
     _check_gates(by_relation, errors)
-    _check_patterns(by_relation, errors)
     _check_claims(by_relation, errors)
     _check_call_io_refs(by_relation, call_ids, errors)
     _check_duplicates(facts, errors)
@@ -228,6 +226,7 @@ def check(source: str) -> list[str]:
     _check_proc_exec_trusted(by_relation, errors)
     _check_call_target_consistency(by_relation, call_ids, errors)
     _check_barrier_consistency(by_relation, action_ids, var_ids, errors)
+    _check_call_body_refs(by_relation, call_ids, errors)
 
     return errors
 
@@ -243,6 +242,33 @@ def _check_include(source: str, errors: list[str]) -> None:
     if not has_include:
         errors.append(
             'FACT013: Missing #include directive for skill_dl_static_analysis.dl'
+        )
+
+
+def _check_no_junk_lines(source: str, errors: list[str]) -> None:
+    """FACT026: reject lines that are neither blank, comments, #-directives,
+    nor well-formed fact lines.
+
+    This catches two classes of LLM output corruption that Souffle otherwise
+    reports with opaque messages: (a) prose narration accidentally merged into
+    the .dl source, and (b) truncated fact lines (unbalanced quotes / missing
+    trailing ``.``). The structural fact parser skips unrecognized lines
+    silently, so without this check such garbage passes validation and only
+    fails when Souffle itself runs.
+    """
+    # Lazy import to avoid a top-level cycle (patch.py imports nothing in this
+    # module, but this keeps the dependency direction single-edged).
+    from .patch import _is_legal_dl_line
+
+    for lineno, line in enumerate(source.splitlines(), 1):
+        if _is_legal_dl_line(line):
+            continue
+        snippet = line.strip()
+        if len(snippet) > 80:
+            snippet = snippet[:77] + "..."
+        errors.append(
+            f"FACT026: line {lineno} is not a valid Datalog fact, comment, "
+            f"or directive: {snippet!r}"
         )
 
 
@@ -356,24 +382,6 @@ def _check_gates(
                 f"FACT009: barrier_gate({args[0]}) has invalid gate "
                 f"'{args[1]}' (line {lineno})"
             )
-
-
-_PATTERN_IDX: dict[str, int] = {"script_pattern": 2, "call_pattern": 1, "install_cmd": 2}
-
-
-def _check_patterns(
-    by_relation: dict[str, list[tuple[list[str], int]]],
-    errors: list[str],
-) -> None:
-    """FACT010: pattern values must be from allowed set."""
-    for rel in ("script_pattern", "call_pattern", "install_cmd"):
-        idx = _PATTERN_IDX[rel]
-        for args, lineno in by_relation.get(rel, []):
-            if len(args) > idx and args[idx] not in ALLOWED_PATTERNS:
-                errors.append(
-                    f"FACT010: {rel} has invalid pattern "
-                    f"'{args[idx]}' (line {lineno})"
-                )
 
 
 def _check_claims(
@@ -533,7 +541,6 @@ def _check_proc_exec_trusted(
         if len(args) >= 3 and args[2] == "proc_exec"
     }
     trusted_calls = {args[0] for args, _ in by_relation.get("call_target_trusted", []) if args}
-    patterned_calls = {args[0] for args, _ in by_relation.get("call_pattern", []) if args}
 
     call_targets: dict[str, tuple[str, int]] = {}
     for args, lineno in by_relation.get("call_target", []):
@@ -541,7 +548,7 @@ def _check_proc_exec_trusted(
             call_targets[args[0]] = (args[1], lineno)
 
     for call_id in proc_exec_calls:
-        if call_id in trusted_calls or call_id in patterned_calls:
+        if call_id in trusted_calls:
             continue
         target_info = call_targets.get(call_id)
         if target_info is None:
@@ -615,3 +622,18 @@ def _check_barrier_consistency(
                 f"FACT024: barrier_sanitize('{args[0]}', ...) references "
                 f"unknown variable (line {lineno})"
             )
+
+
+def _check_call_body_refs(
+    by_relation: dict[str, list[tuple[list[str], int]]],
+    call_ids: set[str],
+    errors: list[str],
+) -> None:
+    """FACT025: call_body_obfuscated/call_body_encoded_binary must reference declared calls."""
+    for rel in ("call_body_obfuscated", "call_body_encoded_binary"):
+        for args, lineno in by_relation.get(rel, []):
+            if len(args) >= 1 and args[0] not in call_ids:
+                errors.append(
+                    f"FACT025: {rel}('{args[0]}') references "
+                    f"undeclared call (line {lineno})"
+                )

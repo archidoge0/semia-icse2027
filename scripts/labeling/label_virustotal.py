@@ -11,8 +11,12 @@ from __future__ import annotations
 
 import csv
 import re
-from collections import Counter
 from pathlib import Path
+
+from semia_audit.labels import (
+    canonical_labels,
+    split_labels_by_group,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INPUT_CSVS = [
@@ -20,24 +24,6 @@ INPUT_CSVS = [
     REPO_ROOT / "resources" / "vt-scan-results-2026_04_17.csv",
 ]
 OUTPUT_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
-MALICIOUS_LABELS_FILE = REPO_ROOT / "resources" / "malicious_labels.txt"
-VULNERABLE_LABELS_FILE = REPO_ROOT / "resources" / "vulnerable_labels.txt"
-LABEL_SEPARATOR = ";"
-
-CANONICAL_LABELS = frozenset({
-    "ungated_irreversible_operation",
-    "shadow_credentials",
-    "sensitive_local_resource_overreach",
-    "dangerous_execution_primitives",
-    "unverifiable_dependency_source",
-    "unsanitized_context_ingestion",
-    "implicit_egress_channels",
-    "behavior_claim_contradiction",
-    "obfuscation",
-    "hardcoded_c2_communication",
-    "dormant_malicious_payload",
-    "unclassify",
-})
 
 CLAUSE_SPLIT_RE = re.compile(
     r"\s*(?:[.;](?!\w)|\s+[—-]\s+|\bbut\b|\bthough\b|\bhowever\b|\byet\b|\balthough\b)\s*",
@@ -364,31 +350,6 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         )
     ),
 }
-
-
-def _load_labels_file(path: Path) -> set[str]:
-    """Load labels from a single file."""
-    if not path.exists():
-        return set()
-    labels = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
-        label = line.strip()
-        if label and not label.startswith("#"):
-            labels.add(label)
-    return labels
-
-
-def load_canonical_labels(
-    malicious_path: Path | None = None,
-    vulnerable_path: Path | None = None,
-) -> frozenset[str]:
-    """Load canonical labels from malicious and vulnerable label files."""
-    malicious_path = malicious_path or MALICIOUS_LABELS_FILE
-    vulnerable_path = vulnerable_path or VULNERABLE_LABELS_FILE
-    labels = _load_labels_file(malicious_path) | _load_labels_file(vulnerable_path)
-    return frozenset(labels) if labels else CANONICAL_LABELS
-
-
 def extract_sha256(vt_url: str) -> str:
     if not vt_url:
         return ""
@@ -403,29 +364,9 @@ def split_clauses(vt_info: str) -> list[str]:
 
 def has_any_pattern(text: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
     return any(pattern.search(text) for pattern in patterns)
-
-
-MALICIOUS_LABELS = frozenset({
-    "shadow_credentials",
-    "dangerous_execution_primitives",
-    "hardcoded_c2_communication",
-    "obfuscation",
-    "dormant_malicious_payload",
-})
-
-VULNERABLE_LABELS = frozenset({
-    "ungated_irreversible_operation",
-    "sensitive_local_resource_overreach",
-    "unsanitized_context_ingestion",
-    "implicit_egress_channels",
-    "behavior_claim_contradiction",
-    "unverifiable_dependency_source",
-})
-
-
-def assign_labels(vt_info: str, canonical: frozenset[str]) -> tuple[list[str], list[str]]:
+def assign_labels(vt_info: str, canonical: frozenset[str]) -> bool:
     if not (vt_info and vt_info.strip()):
-        return ["unclassify"], []
+        return False
 
     labels: set[str] = set()
     for clause in split_clauses(vt_info):
@@ -437,16 +378,9 @@ def assign_labels(vt_info: str, canonical: frozenset[str]) -> tuple[list[str], l
 
     labels = {label for label in labels if label in canonical}
     if not labels:
-        return ["unclassify"], []
-    malicious = sorted(label for label in labels if label in MALICIOUS_LABELS)
-    vulnerable = sorted(label for label in labels if label in VULNERABLE_LABELS)
-    if not malicious and not vulnerable:
-        return ["unclassify"], []
-    return malicious, vulnerable
-
-
-def format_labels(labels: list[str]) -> str:
-    return LABEL_SEPARATOR.join(labels)
+        return False
+    malicious, vulnerable = split_labels_by_group(labels)
+    return bool(malicious or vulnerable)
 
 
 def is_suspicious_true(raw: str) -> bool:
@@ -461,7 +395,7 @@ def _load_raw_rows(csv_path: Path) -> list[dict[str, str]]:
 
 
 def main() -> None:
-    canonical = load_canonical_labels()
+    canonical = canonical_labels()
     rows_out: list[dict[str, str]] = []
     suspicious_count = 0
     safe_count = 0
@@ -479,10 +413,10 @@ def main() -> None:
 
             if suspicious:
                 suspicious_count += 1
-                mal, vul = assign_labels(vt_info, canonical)
+                is_malicious = assign_labels(vt_info, canonical)
             else:
                 safe_count += 1
-                mal, vul = [], []
+                is_malicious = False
 
             sha256 = row.get("sha256") or extract_sha256(row.get("vt_url") or "")
             rows_out.append({
@@ -491,44 +425,23 @@ def main() -> None:
                 "sha256": sha256,
                 "vt_url": row.get("vt_url", ""),
                 "vt_info": vt_info,
-                "malicious_labels": format_labels(mal) if mal else "",
-                "vulnerable_labels": format_labels(vul) if vul else "",
+                "is_malicious": str(is_malicious).lower(),
             })
 
     OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
     with open(OUTPUT_CSV, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(
             f,
-            fieldnames=["skill_id", "is_suspicious", "sha256", "vt_url", "vt_info", "malicious_labels", "vulnerable_labels"],
+            fieldnames=["skill_id", "is_suspicious", "sha256", "vt_url", "vt_info", "is_malicious"],
         )
         writer.writeheader()
         writer.writerows(rows_out)
 
-    mal_counts = Counter()
-    vul_counts = Counter()
-    for row in rows_out:
-        if row["is_suspicious"] != "true":
-            continue
-        for label in row["malicious_labels"].split(LABEL_SEPARATOR):
-            if label.strip() and label.strip() != "unclassify":
-                mal_counts[label.strip()] += 1
-        for label in row["vulnerable_labels"].split(LABEL_SEPARATOR):
-            if label.strip():
-                vul_counts[label.strip()] += 1
+    malicious_count = sum(1 for row in rows_out if row["is_malicious"] == "true")
 
     print(f"Total: {len(rows_out)} rows ({suspicious_count} suspicious, {safe_count} safe)")
+    print(f"Malicious: {malicious_count}")
     print(f"Wrote to {OUTPUT_CSV}")
-    if suspicious_count:
-        if mal_counts:
-            print("Malicious label distribution (suspicious only):")
-            for label, count in sorted(mal_counts.items(), key=lambda item: (-item[1], item[0])):
-                pct = count / suspicious_count * 100
-                print(f"  {label}: {count} ({pct:.1f}%)")
-        if vul_counts:
-            print("Vulnerable label distribution (suspicious only):")
-            for label, count in sorted(vul_counts.items(), key=lambda item: (-item[1], item[0])):
-                pct = count / suspicious_count * 100
-                print(f"  {label}: {count} ({pct:.1f}%)")
 
 
 if __name__ == "__main__":

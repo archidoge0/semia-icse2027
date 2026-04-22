@@ -27,10 +27,11 @@ skill directory
   -> Stage 3: run Souffle rules and export security labels
 ```
 
-Stage 3 maps findings into the malicious-behavior taxonomy in
-`resources/malicious_labels.txt`, including labels such as
-`ungated_irreversible_operation`, `dangerous_execution_primitives`,
-`unsanitized_context_ingestion`, and `implicit_egress_channels`.
+Stage 3 maps findings into the canonical taxonomy loaded from
+`resources/malicious_labels.txt` and `resources/vulnerable_labels.txt`,
+including labels such as `ungated_irreversible_operation`,
+`dangerous_execution_primitives`, `unsanitized_context_ingestion`, and
+`implicit_egress_channels`.
 
 ## Requirements
 

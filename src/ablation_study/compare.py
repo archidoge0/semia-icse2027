@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from .labels import MALICIOUS_LABELS
+from semia_audit.labels import MALICIOUS_LABELS
 
 
 @dataclass

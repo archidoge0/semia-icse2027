@@ -1,11 +1,12 @@
 """Shared LLM client for synthesis stages.
 
-Supports two providers:
+Supports three providers:
   - "anthropic": Anthropic Messages API (optionally with extended thinking)
-  - "openai": OpenAI-compatible endpoint (custom proxy, OpenRouter, etc.)
+  - "openai": OpenAI Chat Completions endpoint (custom proxy, OpenRouter, etc.)
+  - "openai-responses": OpenAI Responses API (for codex models like gpt-5.3-codex)
 
 Provider selection:
-  - SEMIA_AUDIT_LLM_PROVIDER=anthropic|openai  (explicit)
+  - SEMIA_AUDIT_LLM_PROVIDER=anthropic|openai|openai-responses  (explicit)
   - If unset, defaults to "anthropic"
 
 Per-provider configuration:
@@ -14,7 +15,7 @@ Per-provider configuration:
   - SEMIA_AUDIT_ANTHROPIC_MODEL     — defaults to claude-opus-4-6
   - SEMIA_AUDIT_OPENAI_API_KEY      — API key (for direct or custom endpoint)
   - SEMIA_AUDIT_OPENAI_ENDPOINT     — custom OpenAI-compatible endpoint
-  - SEMIA_AUDIT_OPENAI_MODEL        — defaults to gpt-4o
+  - SEMIA_AUDIT_OPENAI_MODEL        — defaults to gpt-4o (chat) or gpt-5.4 (responses)
 
 Shared:
   - SEMIA_AUDIT_LLM_TIMEOUT           — request timeout in seconds (default 600)
@@ -71,17 +72,10 @@ def _get_anthropic_model() -> str:
 
 
 def _is_thinking_enabled() -> bool:
-    """Check if extended thinking is enabled.
-
-    Default: true for direct Anthropic API, false for custom endpoints.
-    Override with SEMIA_AUDIT_LLM_THINKING_ENABLED=true|false.
-    """
     explicit = os.environ.get(f"{_PREFIX}LLM_THINKING_ENABLED")
     if explicit is not None:
         return explicit.lower() in ("true", "1", "yes")
-    # Default: disabled when using a custom endpoint (proxy may not support it)
-    endpoint = os.environ.get(f"{_PREFIX}ANTHROPIC_ENDPOINT")
-    return not bool(endpoint)
+    return False
 
 
 def _get_thinking_budget() -> int:
@@ -91,6 +85,7 @@ def _get_thinking_budget() -> int:
 def _chat_anthropic(
     messages: list[dict[str, Any]],
     *,
+    temperature: float,
     verbose: bool,
 ) -> str:
     client = _get_anthropic_client()
@@ -114,7 +109,8 @@ def _chat_anthropic(
     t0 = time.monotonic()
     create_kwargs: dict[str, Any] = {
         "model": model,
-        "max_tokens": 16000,
+        "max_tokens": 160000,
+        "temperature": temperature,
         "messages": api_messages,
     }
     if thinking_enabled:
@@ -122,23 +118,33 @@ def _chat_anthropic(
     if system_text:
         create_kwargs["system"] = system_text
 
-    response = client.messages.create(**create_kwargs)
+    text_parts: list[str] = []
+    input_tokens = 0
+    output_tokens = 0
+    create_kwargs["stream"] = True
+    with client.messages.create(**create_kwargs) as raw_stream:
+        for event in raw_stream:
+            etype = getattr(event, "type", None)
+            if etype == "content_block_delta":
+                delta = event.delta
+                if getattr(delta, "type", None) == "text_delta":
+                    text_parts.append(delta.text)
+            elif etype == "message_start":
+                msg = getattr(event, "message", None)
+                if msg and hasattr(msg, "usage"):
+                    input_tokens = getattr(msg.usage, "input_tokens", 0)
+            elif etype == "message_delta":
+                u = getattr(event, "usage", None)
+                if u:
+                    output_tokens = getattr(u, "output_tokens", 0)
     elapsed = time.monotonic() - t0
 
-    text_parts: list[str] = []
-    for block in response.content:
-        if block.type == "text":
-            text_parts.append(block.text)
-
-    content = "\n".join(text_parts)
+    content = "".join(text_parts)
     if not content:
         raise RuntimeError("LLM returned empty content")
 
-    usage = response.usage
     if verbose:
-        usage_str = ""
-        if usage:
-            usage_str = f"  input={usage.input_tokens} output={usage.output_tokens}"
+        usage_str = f"  input={input_tokens} output={output_tokens}" if input_tokens or output_tokens else ""
         print(f"      LLM response: {len(content)}ch  {elapsed:.1f}s{usage_str}")
 
     return content
@@ -189,22 +195,95 @@ def _chat_openai(
         print(f"      LLM request: provider=openai  model={model}  endpoint={client.base_url}  messages=[{msg_sizes}]")
 
     t0 = time.monotonic()
-    response = client.chat.completions.create(
+    stream = client.chat.completions.create(
         model=model,
         messages=messages,
         temperature=temperature,
+        stream=True,
+        stream_options={"include_usage": True},
     )
+    chunks: list[str] = []
+    usage: Any = None
+    for chunk in stream:
+        if chunk.usage:
+            usage = chunk.usage
+        if chunk.choices and chunk.choices[0].delta.content:
+            chunks.append(chunk.choices[0].delta.content)
     elapsed = time.monotonic() - t0
 
-    content = response.choices[0].message.content
-    if content is None:
+    content = "".join(chunks)
+    if not content:
         raise RuntimeError("LLM returned empty content")
 
-    usage = response.usage
     if verbose:
         usage_str = ""
         if usage:
             usage_str = f"  prompt={usage.prompt_tokens} completion={usage.completion_tokens} total={usage.total_tokens}"
+        print(f"      LLM response: {len(content)}ch  {elapsed:.1f}s{usage_str}")
+
+    return content
+
+
+# -- OpenAI Responses API client -----------------------------------------------
+
+
+def _get_openai_responses_model() -> str:
+    raw = os.environ.get(f"{_PREFIX}OPENAI_MODEL", "gpt-5.4")
+    if raw.startswith("openai/"):
+        return raw[len("openai/"):]
+    return raw
+
+
+def _chat_openai_responses(
+    messages: list[dict[str, Any]],
+    *,
+    temperature: float,
+    verbose: bool,
+) -> str:
+    client = _get_openai_client()
+    model = _get_openai_responses_model()
+
+    system_text: str | None = None
+    input_messages: list[dict[str, Any]] = []
+    for m in messages:
+        if m["role"] == "system":
+            system_text = m["content"]
+        else:
+            input_messages.append({"role": m["role"], "content": m["content"]})
+
+    msg_sizes = ", ".join(f"{m['role']}={len(m['content'])}ch" for m in messages)
+    if verbose:
+        print(f"      LLM request: provider=openai-responses  model={model}  endpoint={client.base_url}  messages=[{msg_sizes}]")
+
+    t0 = time.monotonic()
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "input": input_messages,
+        "stream": True,
+    }
+    if system_text:
+        kwargs["instructions"] = system_text
+    if temperature > 0:
+        kwargs["temperature"] = temperature
+
+    stream = client.responses.create(**kwargs)
+    text_parts: list[str] = []
+    usage: Any = None
+    for event in stream:
+        if event.type == "response.output_text.delta":
+            text_parts.append(event.delta)
+        elif event.type == "response.completed":
+            usage = event.response.usage
+    elapsed = time.monotonic() - t0
+
+    content = "".join(text_parts)
+    if not content:
+        raise RuntimeError("LLM returned empty content")
+
+    if verbose:
+        usage_str = ""
+        if usage:
+            usage_str = f"  input={usage.input_tokens} output={usage.output_tokens} total={usage.total_tokens}"
         print(f"      LLM response: {len(content)}ch  {elapsed:.1f}s{usage_str}")
 
     return content
@@ -225,6 +304,8 @@ def chat_completion(
     """
     provider = _get_provider()
     if provider == "anthropic":
-        return _chat_anthropic(messages, verbose=verbose)
+        return _chat_anthropic(messages, temperature=temperature, verbose=verbose)
+    elif provider == "openai-responses":
+        return _chat_openai_responses(messages, temperature=temperature, verbose=verbose)
     else:
         return _chat_openai(messages, temperature=temperature, verbose=verbose)

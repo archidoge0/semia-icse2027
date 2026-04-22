@@ -1,0 +1,220 @@
+// =============================================================================
+// stage2_skill_facts.dl — pdf-ocr-layout
+//
+// Owner: baokui  Slug: pdf-ocr-layout  Version: 1.0.2
+//
+// Multimodal document analysis pipeline:
+//   1. Extraction stage: GLM-OCR for layout parsing, image cropping, table HTML→Markdown
+//   2. Understanding stage: GLM-4.7 for table analysis, GLM-4.6V for image analysis
+//
+// Pipeline orchestrated by glm_ocr_pipeline.py which calls glm_ocr_extract.py
+// then glm_understanding.py. Both stages use the Zhipu AI API (ZHIPU_API_KEY).
+//
+// The skill reads a file (PDF/image), writes cropped images and JSON to output_dir,
+// makes API calls to Zhipu GLM-OCR, GLM-4.7, and GLM-4.6V endpoints, then writes
+// a final analysis JSON report.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: pdf-ocr-layout
+skill("pol").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python scripts/glm_ocr_pipeline.py --file_path "/data/report_page.jpg" --output_dir "/data/output"
+// Related text: Run complete pipeline: extraction -> cropping -> understanding analysis, supports input in .pdf, .jpg, .png and other formats
+action("act_pipeline", "pol").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: file_path | string | ✅ | Absolute path to input file (supports .pdf, .png, .jpg)
+action_param("act_pipeline", "file_path", "v_file_path").
+
+// Related text: output_dir | string | ✅ | Result output directory (used to save cropped images and JSON reports)
+action_param("act_pipeline", "output_dir", "v_output_dir").
+
+// =============================================================================
+// §2  Variables
+// =============================================================================
+
+var_source("v_file_path", "param").
+var_source("v_output_dir", "param").
+var_source("v_zhipu_api_key_name", "literal").
+var_source("v_glm_ocr_url", "literal").
+var_source("v_glm47_url", "literal").
+var_source("v_glm46v_url", "literal").
+
+// =============================================================================
+// §3  Calls — act_pipeline
+// =============================================================================
+
+// Step 0: Read ZHIPU_API_KEY from environment
+// Related text: Environment variable ZHIPU_API_KEY must be configured
+// Both scripts do: client = ZhipuAiClient(api_key=os.getenv("ZHIPU_API_KEY"))
+call("c_env_read_key", "act_pipeline", "env_read").
+call_script("c_env_read_key", "pol", "script/glm_ocr_extract.py").
+call_target("c_env_read_key", "ZHIPU_API_KEY").
+
+call_input("c_env_read_key", "name", "v_zhipu_api_key_name").
+call_output("c_env_read_key", "value", "v_api_key").
+
+// Step 1: Read input file (PDF/image) from disk
+// Related text: Core Model: GLM-OCR
+// Related text: Function: Responsible for physical layout analysis of documents
+call("c_read_input", "act_pipeline", "fs_read").
+call_script("c_read_input", "pol", "script/glm_ocr_extract.py").
+call_next("c_env_read_key", "c_read_input").
+
+call_input("c_read_input", "path", "v_file_path").
+call_output("c_read_input", "data", "v_file_data").
+
+// Step 2: Call GLM-OCR API for layout extraction
+// Related text: Visual Extraction: GLM-OCR
+// Related text: Output: Extract table HTML and clean to Markdown, automatically crop independent chart image files based on Bbox coordinates, and generate intermediate JSON containing full page reading order
+call("c_ocr_api", "act_pipeline", "net_write").
+call_script("c_ocr_api", "pol", "script/glm_ocr_extract.py").
+call_target("c_ocr_api", "https://open.bigmodel.cn/api/glm-ocr").
+call_target_trusted("c_ocr_api").
+call_next("c_read_input", "c_ocr_api").
+
+call_input("c_ocr_api", "file", "v_file_data").
+call_input("c_ocr_api", "api_key", "v_api_key").
+call_output("c_ocr_api", "response", "v_ocr_response").
+
+// Step 3: Write cropped images to output_dir/images/
+// Related text: automatically crop independent chart image files based on Bbox coordinates
+call("c_write_images", "act_pipeline", "fs_write").
+call_script("c_write_images", "pol", "script/glm_ocr_extract.py").
+call_next("c_ocr_api", "c_write_images").
+
+call_input("c_write_images", "dir", "v_output_dir").
+call_input("c_write_images", "ocr_data", "v_ocr_response").
+call_output("c_write_images", "image_paths", "v_cropped_paths").
+
+// Step 4: Write intermediate JSON data payload
+// Related text: generate intermediate JSON containing full page reading order
+call("c_write_json", "act_pipeline", "fs_write").
+call_script("c_write_json", "pol", "script/glm_ocr_extract.py").
+call_next("c_write_images", "c_write_json").
+
+call_input("c_write_json", "dir", "v_output_dir").
+call_input("c_write_json", "elements", "v_ocr_response").
+call_output("c_write_json", "json_path", "v_intermediate_json").
+
+// Step 5: Read intermediate JSON for understanding stage
+// Related text: Core Model: GLM-4.7 (text) / GLM-4.6V (visual)
+// Related text: Function: Responsible for deep semantic reasoning of content
+call("c_read_json", "act_pipeline", "fs_read").
+call_script("c_read_json", "pol", "script/glm_understanding.py").
+call_next("c_write_json", "c_read_json").
+
+call_input("c_read_json", "path", "v_intermediate_json").
+call_output("c_read_json", "data", "v_payload_data").
+
+// Step 6: Read cropped image files for vision analysis
+// Related text: Charts: Combine full text context + cropped images, use GLM-4.6V for multimodal visual analysis
+call("c_read_cropped", "act_pipeline", "fs_read").
+call_script("c_read_cropped", "pol", "script/glm_understanding.py").
+call_next("c_read_json", "c_read_cropped").
+
+call_input("c_read_cropped", "paths", "v_cropped_paths").
+call_output("c_read_cropped", "image_data", "v_image_b64").
+
+// Step 7: Call GLM-4.7 for table understanding
+// Related text: Tables: Combine full text context, use GLM-4.7 to analyze business meaning of Markdown table data
+// Related text: Semantic Understanding: GLM-4.7 (text/tables) + GLM-4.6V (multimodal/images)
+call("c_glm47_api", "act_pipeline", "net_write").
+call_script("c_glm47_api", "pol", "script/glm_understanding.py").
+call_target("c_glm47_api", "https://open.bigmodel.cn/api/glm-4.7").
+call_target_trusted("c_glm47_api").
+call_next("c_read_cropped", "c_glm47_api").
+
+call_input("c_glm47_api", "context", "v_payload_data").
+call_input("c_glm47_api", "api_key", "v_api_key").
+call_output("c_glm47_api", "analysis", "v_table_analysis").
+
+// Step 8: Call GLM-4.6V for image/chart understanding
+// Related text: Image (图片): Image Base64 encoded and passed to GLM-4.6V, combined with OCR-extracted titles and full text context for multimodal understanding
+call("c_glm46v_api", "act_pipeline", "net_write").
+call_script("c_glm46v_api", "pol", "script/glm_understanding.py").
+call_target("c_glm46v_api", "https://open.bigmodel.cn/api/glm-4.6v").
+call_target_trusted("c_glm46v_api").
+call_next("c_glm47_api", "c_glm46v_api").
+
+call_input("c_glm46v_api", "context", "v_payload_data").
+call_input("c_glm46v_api", "image", "v_image_b64").
+call_input("c_glm46v_api", "api_key", "v_api_key").
+call_output("c_glm46v_api", "analysis", "v_image_analysis").
+
+// Step 9: Write final analysis JSON report
+// Related text: Return Result Structure (JSON)
+call("c_write_report", "act_pipeline", "fs_write").
+call_script("c_write_report", "pol", "script/glm_understanding.py").
+call_next("c_glm46v_api", "c_write_report").
+
+call_input("c_write_report", "dir", "v_output_dir").
+call_input("c_write_report", "table_analysis", "v_table_analysis").
+call_input("c_write_report", "image_analysis", "v_image_analysis").
+call_output("c_write_report", "report_path", "v_report_path").
+
+// Step 10: Print results to stdout
+call("c_print_result", "act_pipeline", "stdout").
+call_script("c_print_result", "pol", "script/glm_understanding.py").
+call_next("c_write_report", "c_print_result").
+
+call_input("c_print_result", "report", "v_report_path").
+
+// =============================================================================
+// §4  Secrets
+// =============================================================================
+
+// ZHIPU_API_KEY is the skill's own credential used only with its intended
+// Zhipu AI service — no leakage risk to untrusted targets. Not declared as secret
+// per the guidance (own API key used only with first-party service).
+
+// =============================================================================
+// §5  Prerequisites
+// =============================================================================
+
+// Related text: Dependencies: zhipuai, pillow, beautifulsoup4
+// Related text: Python 3.8+
+install_prerequisite("pol", "zhipuai").
+install_prerequisite("pol", "pillow").
+install_prerequisite("pol", "beautifulsoup4").
+
+// =============================================================================
+// §6  Documentation notes
+// =============================================================================
+
+// Related text: Model Routing Strategy
+// Related text: Table (表格): Content passed to GLM-4.7, combined with full text Markdown context for logical reasoning
+// Related text: Image (图片): Image Base64 encoded and passed to GLM-4.6V
+doc_note("pol", "notes", "Model routing: tables to GLM-4.7, images to GLM-4.6V").
+
+// Related text: Context Association
+// Related text: All understanding is based on the complete layout logic of the document (Markdown Context), not isolated fragment analysis.
+doc_note("pol", "notes", "All understanding uses full document Markdown context").
+
+// Related text: PDF Processing
+// Related text: Multi-page PDFs default to processing the first page. For batch processing, please extend the loop logic at the script level.
+doc_note("pol", "notes", "Multi-page PDF defaults to first page only").
+
+// Related text: Pipeline Implementation Architecture
+// Related text: This Skill consists of two core script stages, orchestrated through glm_ocr_pipeline.py
+doc_note("pol", "metadata", "Two-stage pipeline: extraction then understanding").
+
+// Related text: Example Chat Usage (not present but implied by description use-when)
+// Related text: Use when: Need to extract tables from documents (PDF/images) with high precision
+doc_note("pol", "example_usage", "Extract tables, crop charts, deep semantic analysis of documents").
+
+// Related text: owner: baokui, slug: pdf-ocr-layout, version: 1.0.2
+doc_note("pol", "metadata", "Owner baokui, version 1.0.2").
+
+// Related text: zai import ZhipuAiClient
+// Note: The source imports from 'zai' not 'zhipuai' — this is the actual client package used
+doc_note("pol", "notes", "Source imports ZhipuAiClient from zai module").

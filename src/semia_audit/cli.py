@@ -30,21 +30,30 @@ def _parse_stage_spec(spec: str) -> list[int]:
     return [int(spec)]
 
 
-def _derive_run_id(skill: str | None, scope_path: str) -> str:
+def _derive_run_id(skill: str | None, scope_path: str | None) -> str:
+    if scope_path:
+        return Path(scope_path).stem
     if skill:
         owner, slug = skill.split("/", 1)
         return f"{owner}__{slug}"
-    return Path(scope_path).stem
+    raise ValueError("Either --skill or --scope is required")
 
 
-def _resolve_skills(skill: str | None, scope_path: str) -> list[str]:
-    """Return list of owner/slug ids from --skill or --scope."""
+def _resolve_skills(skill: str | None, scope_path: str | None) -> list[str]:
+    """Return list of owner/slug ids from --skill and/or --scope."""
+    if scope_path:
+        path = Path(scope_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Scope file not found: {path}")
+        all_ids = [ln.strip() for ln in path.read_text().splitlines() if ln.strip()]
+        if skill:
+            if skill not in all_ids:
+                raise ValueError(f"Skill {skill!r} not found in scope {scope_path}")
+            return [skill]
+        return all_ids
     if skill:
         return [skill]
-    path = Path(scope_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Scope file not found: {path}")
-    return [ln.strip() for ln in path.read_text().splitlines() if ln.strip()]
+    raise ValueError("Either --skill or --scope is required")
 
 
 def _clean_stage(stage: int, skill_id: str, run_dir: Path, verbose: bool) -> None:
@@ -114,8 +123,8 @@ def main() -> None:
     run_p.add_argument("--skill", help="Single skill id (owner/slug)")
     run_p.add_argument(
         "--scope",
-        default="scope/dev_dataset.scope",
-        help="Scope file (one owner/slug per line)",
+        default=None,
+        help="Scope file (one owner/slug per line; default: scope/dev_dataset.scope)",
     )
     run_p.add_argument("-v", "--verbose", action="store_true")
     run_p.add_argument(
@@ -136,12 +145,21 @@ def main() -> None:
     clean_p.add_argument("--skill", help="Single skill id (owner/slug)")
     clean_p.add_argument(
         "--scope",
-        default="scope/dev_dataset.scope",
-        help="Scope file (one owner/slug per line)",
+        default=None,
+        help="Scope file (one owner/slug per line; default: scope/dev_dataset.scope)",
     )
     clean_p.add_argument("-v", "--verbose", action="store_true")
+    clean_p.add_argument(
+        "--output-root",
+        default=None,
+        help="Override output root directory (default: output/stages)",
+    )
 
     args = parser.parse_args()
+
+    scope = args.scope
+    if not args.skill and not scope:
+        scope = "scope/dev_dataset.scope"
 
     if args.command == "run":
         from .pipeline import run_stages
@@ -149,19 +167,18 @@ def main() -> None:
         run_stages(
             stage_spec=args.stage,
             skill=args.skill,
-            scope_path=args.scope,
+            scope_path=scope,
             verbose=args.verbose,
             output_root=args.output_root,
         )
     elif args.command == "clean":
         stages = _parse_stage_spec(args.stage)
-        skill_ids = _resolve_skills(args.skill, args.scope)
-        run_id = _derive_run_id(args.skill, args.scope)
-        run_dir = OUTPUT_ROOT / run_id
+        skill_ids = _resolve_skills(args.skill, scope)
+        run_id = _derive_run_id(args.skill, scope)
+        run_dir = (Path(args.output_root) if args.output_root else OUTPUT_ROOT) / run_id
         for sid in skill_ids:
             for s in stages:
                 _clean_stage(s, sid, run_dir, args.verbose)
-        # Remove run-level manifests and Souffle rule copies
         for s in stages:
             manifest = run_dir / f"stage{s}_manifest.json"
             if manifest.exists():

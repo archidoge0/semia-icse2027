@@ -19,6 +19,8 @@ import argparse
 import csv
 from pathlib import Path
 
+from semia_audit.labels import MALICIOUS_LABELS
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 ISSUES_CSV = REPO_ROOT / "output" / "benchmark_github_issues.csv"
@@ -26,16 +28,7 @@ VTS_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
 
 LABEL_SEPARATOR = ";"
 
-# Labels that count in this comparison.
-COMPARE_LABELS = frozenset({
-    "shadow_credentials",
-    "dangerous_execution_primitives",
-    "obfuscation",
-    "hardcoded_c2_communication",
-    "dormant_malicious_payload",
-})
-
-# `unclassify` and all vulnerable-only labels remain excluded from comparison.
+COMPARE_LABELS = frozenset(MALICIOUS_LABELS)
 
 
 # ── Loaders ──────────────────────────────────────────────────────────
@@ -45,54 +38,34 @@ def load_scope(scope_file: Path) -> list[str]:
     return [ln.strip() for ln in scope_file.read_text().splitlines() if ln.strip()]
 
 
-def _has_detection(labels: set[str]) -> bool:
-    return bool(labels & COMPARE_LABELS)
-
-
-def _extract_detection(labels_str: str) -> set[str]:
-    return {
-        lb.strip()
-        for lb in labels_str.split(LABEL_SEPARATOR)
-        if lb.strip() in COMPARE_LABELS
-    }
-
-
-def _extract_all_detections(row: dict[str, str]) -> set[str]:
-    return _extract_detection(row.get("malicious_labels", ""))
-
-
-def load_human_labels() -> dict[str, set[str]]:
-    """GitHub issue detection labels per skill_id."""
+def load_human_labels() -> set[str]:
+    """Return set of skill_ids marked as malicious in GitHub issues benchmark."""
     if not ISSUES_CSV.exists():
-        return {}
-    result: dict[str, set[str]] = {}
+        return set()
+    result: set[str] = set()
     with open(ISSUES_CSV, encoding="utf-8", newline="") as fh:
         for row in csv.DictReader(fh):
             sid = row.get("skill_id", "").strip()
-            if not sid:
-                continue
-            detected = _extract_all_detections(row)
-            if detected:
-                result.setdefault(sid, set()).update(detected)
+            if sid and row.get("is_malicious", "").strip().lower() == "true":
+                result.add(sid)
     return result
 
 
-def load_vt_labels() -> tuple[dict[str, set[str]], set[str]]:
-    """Return (detection_labels_dict, vt_scanned) from benchmark_vts.csv."""
+def load_vt_labels() -> tuple[set[str], set[str]]:
+    """Return (malicious_sids, vt_scanned_sids) from benchmark_vts.csv."""
     if not VTS_CSV.exists():
-        return {}, set()
-    result: dict[str, set[str]] = {}
-    vt_scanned: set[str] = set()
+        return set(), set()
+    malicious: set[str] = set()
+    scanned: set[str] = set()
     with open(VTS_CSV, encoding="utf-8", newline="") as fh:
         for row in csv.DictReader(fh):
             sid = row.get("skill_id", "").strip()
             if not sid:
                 continue
-            vt_scanned.add(sid)
-            detected = _extract_all_detections(row)
-            if detected:
-                result.setdefault(sid, set()).update(detected)
-    return result, vt_scanned
+            scanned.add(sid)
+            if row.get("is_malicious", "").strip().lower() == "true":
+                malicious.add(sid)
+    return malicious, scanned
 
 
 def load_semia_labels(stage3_dir: Path) -> dict[str, set[str]]:
@@ -119,16 +92,6 @@ def load_semia_labels(stage3_dir: Path) -> dict[str, set[str]]:
 # ── Matrix ───────────────────────────────────────────────────────────
 
 
-def _label_match_counts(gt: set[str], pred: set[str]) -> tuple[int, int, int]:
-    return len(gt & pred), len(gt - pred), len(pred - gt)
-
-
-def _jaccard(gt: set[str], pred: set[str]) -> float:
-    if not gt and not pred:
-        return 1.0
-    return _safe_div(len(gt & pred), len(gt | pred))
-
-
 def _labels_str(labels: set[str]) -> str:
     return LABEL_SEPARATOR.join(sorted(labels)) or ""
 
@@ -139,38 +102,26 @@ def _labels_pretty(labels: set[str]) -> str:
 
 def build_matrix(
     skill_ids: list[str],
-    human: dict[str, set[str]],
-    vt: dict[str, set[str]],
+    human: set[str],
+    vt: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
 ) -> list[dict[str, str]]:
-    """One row per skill with label-set overlap details."""
+    """One row per skill with binary github/vt and label-level semia."""
     rows: list[dict[str, str]] = []
     for sid in skill_ids:
-        gt = human.get(sid, set())
+        gt_pos = sid in human
         in_vt = sid in vt_scanned
-        vt_labels = vt.get(sid, set()) if in_vt else set()
+        vt_pos = sid in vt if in_vt else False
         sm_labels = semia.get(sid, set())
 
         rows.append({
             "skill_id": sid,
-            "github": "1" if _has_detection(gt) else "0",
+            "github": "1" if gt_pos else "0",
             "vt_scanned": "1" if in_vt else "0",
-            "vt": "1" if _has_detection(vt_labels) else ("0" if in_vt else ""),
-            "semia": "1" if _has_detection(sm_labels) else "0",
-            "github_labels": _labels_str(gt),
-            "vt_labels": _labels_str(vt_labels) if in_vt else "",
+            "vt": "1" if vt_pos else ("0" if in_vt else ""),
+            "semia": "1" if bool(sm_labels & COMPARE_LABELS) else "0",
             "semia_labels": _labels_str(sm_labels),
-            "vt_exact_match": "1" if in_vt and gt == vt_labels else ("0" if in_vt else ""),
-            "vt_jaccard": f"{_jaccard(gt, vt_labels):.4f}" if in_vt else "",
-            "vt_match_labels": _labels_str(gt & vt_labels) if in_vt else "",
-            "vt_missing_labels": _labels_str(gt - vt_labels) if in_vt else "",
-            "vt_extra_labels": _labels_str(vt_labels - gt) if in_vt else "",
-            "semia_exact_match": "1" if gt == sm_labels else "0",
-            "semia_jaccard": f"{_jaccard(gt, sm_labels):.4f}",
-            "semia_match_labels": _labels_str(gt & sm_labels),
-            "semia_missing_labels": _labels_str(gt - sm_labels),
-            "semia_extra_labels": _labels_str(sm_labels - gt),
         })
     return rows
 
@@ -194,8 +145,8 @@ def _pct(val: float) -> str:
 
 def _compute_binary_metrics(
     skill_ids: list[str],
-    human: dict[str, set[str]],
-    pred: dict[str, set[str]],
+    gt_positive: set[str],
+    pred_positive: set[str],
 ) -> dict[str, str]:
     gt_positive_skills = 0
     pred_positive_skills = 0
@@ -205,19 +156,19 @@ def _compute_binary_metrics(
     tn = 0
 
     for sid in skill_ids:
-        gt_positive = _has_detection(human.get(sid, set()))
-        pred_positive = _has_detection(pred.get(sid, set()))
+        is_gt = sid in gt_positive
+        is_pred = sid in pred_positive
 
-        if gt_positive:
+        if is_gt:
             gt_positive_skills += 1
-        if pred_positive:
+        if is_pred:
             pred_positive_skills += 1
 
-        if gt_positive and pred_positive:
+        if is_gt and is_pred:
             tp += 1
-        elif gt_positive and not pred_positive:
+        elif is_gt and not is_pred:
             fn += 1
-        elif not gt_positive and pred_positive:
+        elif not is_gt and is_pred:
             fp += 1
         else:
             tn += 1
@@ -248,8 +199,8 @@ def _compute_binary_metrics(
 
 def compute_summary(
     skill_ids: list[str],
-    human: dict[str, set[str]],
-    vt: dict[str, set[str]],
+    human: set[str],
+    vt: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
 ) -> list[dict[str, str]]:
@@ -260,7 +211,8 @@ def compute_summary(
     vt_metrics = _compute_binary_metrics(vt_scope, human, vt)
 
     # -- Semia (all skills) --
-    sm_metrics = _compute_binary_metrics(skill_ids, human, semia)
+    semia_positive = {sid for sid, labels in semia.items() if labels & COMPARE_LABELS}
+    sm_metrics = _compute_binary_metrics(skill_ids, human, semia_positive)
 
     return [
         {
@@ -279,46 +231,26 @@ def compute_summary(
 
 def print_report(
     skill_ids: list[str],
-    human: dict[str, set[str]],
-    vt: dict[str, set[str]],
+    human: set[str],
+    vt: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
 ) -> None:
     print()
-    print("=" * 120)
-    print("  Per-Skill Label Match  (comparison malicious labels only)")
-    print("  exact = label set equality   jaccard = |intersection| / |union|")
-    print("=" * 120)
+    print("=" * 100)
+    print("  Per-Skill Detection")
+    print("=" * 100)
 
     for sid in skill_ids:
-        gt = human.get(sid, set())
+        gt_pos = sid in human
         in_vt = sid in vt_scanned
-        vt_labels = vt.get(sid, set()) if in_vt else set()
+        vt_pos = sid in vt if in_vt else None
         sm_labels = semia.get(sid, set())
 
         print(f"\n  {sid}")
-        print(f"    GitHub: {_labels_pretty(gt)}")
-
-        if in_vt:
-            print(f"    VT:     {_labels_pretty(vt_labels)}")
-            print(
-                f"      exact={'yes' if gt == vt_labels else 'no ':>3}"
-                f"  jaccard={_pct(_jaccard(gt, vt_labels)):>6}"
-                f"  match={_labels_pretty(gt & vt_labels)}"
-                f"  missing={_labels_pretty(gt - vt_labels)}"
-                f"  extra={_labels_pretty(vt_labels - gt)}"
-            )
-        else:
-            print("    VT:     n/a")
-
+        print(f"    GitHub: {'malicious' if gt_pos else 'benign'}")
+        print(f"    VT:     {'malicious' if vt_pos else 'benign' if in_vt else 'n/a'}")
         print(f"    Semia:  {_labels_pretty(sm_labels)}")
-        print(
-            f"      exact={'yes' if gt == sm_labels else 'no ':>3}"
-            f"  jaccard={_pct(_jaccard(gt, sm_labels)):>6}"
-            f"  match={_labels_pretty(gt & sm_labels)}"
-            f"  missing={_labels_pretty(gt - sm_labels)}"
-            f"  extra={_labels_pretty(sm_labels - gt)}"
-        )
 
     # -- Overall summary --
     summary = compute_summary(skill_ids, human, vt, semia, vt_scanned)
@@ -353,7 +285,7 @@ def print_report(
     if vt_skipped:
         print(f"\n  VT skipped ({len(vt_skipped)} skills not in VT scan):")
         for sid in vt_skipped:
-            gt = "GT+" if _has_detection(human.get(sid, set())) else "GT-"
+            gt = "GT+" if sid in human else "GT-"
             print(f"    {sid} [{gt}]")
 
 
@@ -388,14 +320,13 @@ def main() -> None:
 
     # Filter to scope
     scope_set = set(skill_ids)
-    human = {k: v for k, v in human.items() if k in scope_set}
-    vt = {k: v for k, v in vt.items() if k in scope_set}
+    human = human & scope_set
+    vt = vt & scope_set
     semia = {k: v for k, v in semia.items() if k in scope_set}
     vt_scanned_in_scope = vt_scanned & scope_set
 
-    gt_pos = sum(1 for sid in skill_ids if _has_detection(human.get(sid, set())))
-    gt_labels = sum(len(human.get(sid, set())) for sid in skill_ids)
-    print(f"Scope: {len(skill_ids)} skills ({gt_pos} GT+, {gt_labels} GT labels) from {scope_file.name}")
+    gt_pos = sum(1 for sid in skill_ids if sid in human)
+    print(f"Scope: {len(skill_ids)} skills ({gt_pos} GT+) from {scope_file.name}")
     print(f"Stage3 dir: {stage3_dir}")
     print(f"VT scanned: {len(vt_scanned_in_scope)}/{len(skill_ids)} skills")
     print(f"Semia scanned: {len(skill_ids)}/{len(skill_ids)} skills")
@@ -409,19 +340,7 @@ def main() -> None:
         "vt_scanned",
         "vt",
         "semia",
-        "github_labels",
-        "vt_labels",
         "semia_labels",
-        "vt_exact_match",
-        "vt_jaccard",
-        "vt_match_labels",
-        "vt_missing_labels",
-        "vt_extra_labels",
-        "semia_exact_match",
-        "semia_jaccard",
-        "semia_match_labels",
-        "semia_missing_labels",
-        "semia_extra_labels",
     ]
     with open(output_matrix, "w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=cols)
