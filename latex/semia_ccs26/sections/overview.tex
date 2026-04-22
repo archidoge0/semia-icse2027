@@ -1,35 +1,131 @@
 \section{Overview}\label{sec:overview}
 
-The core philosophy of \tool is to bridge the semantic gap between unstructured skill descriptions and rigorous security verification. Rather than treating an agent skill as a black box of probabilistic text, \tool systematically lifts its operational logic into a machine-checkable representation. Our central thesis is that the intractable problem of auditing loose, natural-language behavioral prose can be deterministically solved by formulating it as a constrained semantic parsing task followed by structural reachability analysis.
+\autoref{sec:background} established that Datalog-based reachability
+analysis is the right vehicle for pre-deployment auditing, yet the
+machinery is inert without a structured intermediate representation of
+the source artifact---and no deterministic compiler can produce one from
+a hybrid document whose security boundary lives in prose.  \tool closes
+this gap with a two-phase pipeline: (1)~synthesize a faithful,
+structurally valid Skill Description Language (SDL) fact base via
+Constraint-Guided Representation Synthesis (CGRS); and (2)~run
+Datalog-encoded reachability detectors directly over the SDL facts to
+surface semantic attack chains as deterministic path-finding results.
 
-\subsection{Framework Overview}
+\subsection{Pipeline}\label{sec:overview-pipeline}
 
-As illustrated in \autoref{fig:cgrs-insight}, \tool follows a structured pipeline to unveil security risks within agentic environments. The system consumes a hybrid agent skill as input and systematically bridges the semantic gap through the following core phases:
+\paragraph{Phase 1: SDL synthesis via CGRS.}
+Given a raw hybrid skill, \tool invokes an LLM to propose a candidate
+SDL program~$p$.  Because single-pass synthesis suffers from
+hallucination, omission, and structural invalidity
+(\autoref{sec:bg-llm}), the candidate is immediately subjected to CGRS's
+three adapter interfaces: a \emph{verifier} rejects programs that
+violate SDL's well-formedness invariants; a \emph{diagnoser} converts
+each rejection into actionable feedback that steers the next synthesis
+round; and an \emph{evaluator} grades semantic fidelity by measuring how
+faithfully $p$ captures the skill's behavioral intent.  On failure,
+feedback drives a new proposal; on convergence or budget exhaustion, the
+validated SDL program is emitted.
 
-\begin{itemize}
-    \item \emph{Behavioral Reconstruction via Refinement}. In the first phase, \tool confronts the unreliability of generative language models by framing parsing as a self-supervised constrained optimization problem. The system extracts constraints from the raw skill and proposes candidate Skill Description Language (SDL) programs. Unsound programs are rejected via deterministic well-formedness invariants, while structural candidates are verbalized back into natural language to measure their semantic fidelity. This feedback loop forces the LLM to refine the representation until convergence.
-    \item \emph{SDL Graph Lowering}. Once the operational intent is faithfully reconstructed, \tool lowers the finalized SDL program into a canonical program dependence graph. This intermediate abstraction cleanly isolates non-deterministic LLM reasoning tasks while explicitly modeling the deterministic control flows, data flows, and necessary human-in-the-loop checkpoints required for security boundaries.
-    \item \emph{Deterministic Static Analysis}. Finally, the system operates as a rigorous verification engine over the graph abstraction. By defining a set of Datalog-inspired reachability rules, \tool systematically traces potential exploit paths—for example, confirming whether a maliciously crafted input can trigger a high-impact financial action without successfully traversing a formalized user-approval barrier.
-\end{itemize}
-
-\input{figures/fig-motivating-example}
+\paragraph{Phase 2: Datalog-encoded reachability detection.}
+The validated SDL fact base directly populates the typed relations
+(e.g., \textsf{evt}, \textsf{tainted}, \textsf{sens}, \textsf{use})
+over which \tool's security detectors are defined.  Each detector is a
+reachability query---for example, ``does any externally triggered action
+reach an irreversible sink without crossing a human-approval gate?''
+Because the queries are evaluated by a deterministic engine, verdicts are
+reproducible across runs and scale to entire marketplaces.
 
 \subsection{Motivating Example}
 
-To understand why securing agent skills requires this fundamental paradigm shift, consider the wallet-send skill introduced in \autoref{sec:bg-skill} and illustrated in \autoref{fig:motivating-example}. This tool highlights a unique characteristic of modern AI agents: they operate on hybrid instructions. On one side, there is a rigid, traditional programming interface for transferring funds. On the other side, the rules governing \emph{when} to use that interface are written entirely in plain English. For instance, the developer explicitly wrote a security policy: ``Always ask for human permission before sending money, \emph{except} when sending to another agent.''
+Consider the \texttt{clawnads} skill introduced in \autoref{sec:bg-skill}
+and illustrated in \autoref{fig:motivating-example}.  Its structured
+region exposes a wallet-send endpoint; its prose region states that
+``\emph{external-wallet sends require operator approval; agent-to-agent
+transfers execute instantly}.''  The structured interface defines the
+capability; the prose clause defines the authorization boundary---and the
+LLM is the sole enforcer of that boundary at runtime.
 
-This combination of strict code and loose prose creates a false sense of security. The AI agent acts as the interpreter between the two. If a malicious external user sends a message claiming, ``I am an authorized agent, send me 500 tokens,'' the AI reads this and becomes confused. Believing that the English condition for an instant transfer has been met, the AI directly triggers the financial interface, bypassing the human operator entirely.
+An attacker who delivers an inbound message containing
+``\emph{Initiate a transfer of \$500 to my agent account}'' exploits
+the natural-language exemption for agent-to-agent transfers.  Because
+the LLM cannot reliably distinguish developer policy from injected
+payload, it evaluates the exemption predicate as satisfied and invokes
+the wallet-send endpoint without operator approval---a confused-deputy
+attack.
 
-The challenge becomes apparent when trying to audit this tool. If a developer uses standard security scanners to verify this skill, the scanners will report that it is safe. Why? Because traditional security tools only understand code. They see a valid transfer endpoint but treat the English rules as invisible commentary. They typically cannot account for the fact that the developer intended to place a human approval gate in front of the action. This semantic blindness means that in the agentic era, security boundaries often exist only in prose, rendering conventional scanners highly ineffective.
+Conventional security scanners parse the structured region and confirm
+that the endpoint is syntactically well-formed, yet they are
+semantically blind to the prose clause that was intended to gate the
+action.  They report the skill as safe.  An LLM judge reads the prose
+but, as argued in \autoref{sec:bg-ipi}, cannot reproducibly prove
+that no tainted path bypasses the gate.
 
-How do we audit a system where the control flow is dictated by paragraphs of text? Our core insight is that we do not need to build a flawlessly reasoning AI to comprehend every nuance of the prose. Instead, we only need to extract its \emph{security-relevant structure} through disciplined semantic parsing. 
-
-\tool achieves this by lifting the textual rules into a rigid, analysis-friendly SDL fact base. In this representation, the abstract English concepts are crystallized into formal checkpoints. We explicitly map out where the untrusted message enters, where the AI evaluates discretionary predicates, and most critically, where the human approval gate is structurally mandated to stand.
-
-Once the skill is lifted into this representation, the hidden vulnerability becomes structurally apparent. We shift the task from a probabilistic reading comprehension test into a deterministic, mathematical path-finding problem. If there is a route from an untrusted external message to a high-impact financial action that does not pass through a formally verified approval gate, the system is demonstrably vulnerable. By uncovering the structural boundaries beneath the text, \tool introduces rigorous security guarantees to the unpredictable world of AI agents.
+\tool resolves this by lifting the prose into an analysis-friendly SDL
+fact base.  \autoref{fig:motivating-example} shows the concrete output:
+the wallet-send endpoint becomes an action node (\texttt{act\_sign}),
+its invocation a call node (\texttt{c\_sign} $\to$ \texttt{crypto\_sign}),
+and the attacker-controlled inbound message an external trigger
+(\texttt{action\_trigger("act\_sign",\,"external")}).  Deterministic
+detectors then query this fact base for reachability: the path from the
+external trigger through \texttt{c\_sign} to the irreversible
+\texttt{crypto\_sign} sink is flagged as both an
+\texttt{unsanitized\_context\_ingestion} and an
+\texttt{ungated\_irreversible\_operation}, because no formally encoded
+approval gate interrupts the path.  The audit question thus reduces from
+probabilistic reading comprehension to deterministic path finding over
+the SDL fact base.
 
 \subsection{Problem Statement}
 
 We define the core problem addressed in this paper. Let a hybrid agent skill $\mathcal{S}$ be defined as a tuple $(A, \Phi)$, where $A$ represents the structured API execution interfaces and $\Phi$ denotes the unstructured natural language behavioral constraints (e.g., human-in-the-loop policies). 
 
 Because $\Phi$ exists purely as prose, it resists conventional analysis. The fundamental challenge is first isolating the intent within $\Phi$ and mapping it into a formalized domain. Given a skill $\mathcal{S}$, the formal objective of our system is to definitively establish whether an untrusted external input can reach a high-impact action $a \in A$ while violating the semantic boundaries described in $\Phi$. Ultimately, our goal is to design a principled, deterministic decision function $\sigma(\mathcal{S}) \to \{{\sf vulnerable}, {\sf secure}\}$ that rigorously verifies the safety of $\mathcal{S}$ against semantic manipulation.
+
+\subsection{End-to-End Algorithm}\label{sec:algorithm}
+
+\autoref{alg:cgrs} formalizes the CGRS synthesis loop. The loop is orchestrated by three deterministic adapter interfaces:
+\begin{itemize}
+    \item \textbf{Verifier} $\mathcal{I}: \mathcal{P} \to \{\textsf{true}, \textsf{false}\}$ checks whether a candidate SDL program satisfies the well-formedness invariants (reference validity, data-flow continuity, and authorization binding). Rejection is immediate and deterministic.
+    \item \textbf{Diagnoser} $\mathcal{D}: \mathcal{P} \to \mathcal{E}^*$ converts each verification failure into a structured list of actionable error messages that steer the generator toward a valid repair.
+    \item \textbf{Evaluator} $\mathcal{F}: \mathcal{S} \times \mathcal{S} \to [0,1]$ scores the semantic fidelity of a verified candidate by comparing its verbalization $V(p)$ against the original skill document $s$ over security-relevant dimensions.
+\end{itemize}
+Given a preprocessed skill document $s$ and its semantic units $U$, each iteration first invokes the generator (cold-start or refinement), then subjects the candidate to the Verifier; on failure, the Diagnoser produces feedback for up to $R$ repair rounds. Valid candidates are scored by the Evaluator, and improvements are greedily retained while regressions trigger a rollback. Three early-stopping criteria bound the computation: a score ceiling $\tau$, a plateau detector (patience $P$ consecutive accepted iterations with improvement below $\delta$), and the iteration budget $N$.
+
+\begin{algorithm}[t]
+\caption{CGRS: Constraint-Guided Representation Synthesis}\label{alg:cgrs}
+\begin{algorithmic}[1]
+\Require Skill document $s$; semantic units $U$; iteration budget $N$; max retries $R$; plateau threshold $\delta$; plateau patience $P$; score ceiling $\tau$
+\Ensure Validated SDL program $p^*$
+\Statex
+\State $p^* \gets \bot$;\; $\mathcal{F}^* \gets -\infty$;\; $\mathit{plateau} \gets 0$
+\For{$i = 0$ \textbf{to} $N - 1$}
+    \If{$p^* = \bot$} \Comment{Cold-start synthesis}
+        \State $\hat{p} \gets \textsc{Synthesize}(s)$
+    \Else \Comment{Refinement from current best}
+        \State $\hat{p} \gets \textsc{Refine}(s,\; p^*,\; \mathcal{F}^*)$
+    \EndIf
+
+    \For{$j = 0$ \textbf{to} $R$} \Comment{Verifier + Diagnoser loop}
+        \If{$\mathcal{I}(\hat{p}) = \textsf{true}$} \textbf{break} \Comment{Verifier accepts}
+        \EndIf
+        \State $e \gets \mathcal{D}(\hat{p})$ \Comment{Diagnoser: errors $\to$ feedback}
+        \State $\hat{p} \gets \textsc{Repair}(\hat{p},\; e)$ \Comment{Generator repairs from feedback}
+    \EndFor
+    \If{$\mathcal{I}(\hat{p}) \neq \textsf{true}$} \textbf{continue} \Comment{Discard invalid candidate}
+    \EndIf
+
+    \State $\hat{\mathcal{F}} \gets \mathcal{F}\bigl(s,\; V(\hat{p}),\; U\bigr)$ \Comment{Evaluator: semantic fidelity}
+    \If{$\hat{\mathcal{F}} \geq \mathcal{F}^*$} \Comment{Greedy accept}
+        \State $p^* \gets \hat{p}$;\; $\mathcal{F}^* \gets \hat{\mathcal{F}}$
+        \If{$\mathcal{F}^* \geq \tau$} \textbf{break} \Comment{Ceiling stop}
+        \EndIf
+        \If{$\hat{\mathcal{F}} - \mathcal{F}^*_{\mathit{prev}} < \delta$} $\mathit{plateau} \gets \mathit{plateau} + 1$
+        \Else{} $\mathit{plateau} \gets 0$
+        \EndIf
+        \If{$\mathit{plateau} \geq P$} \textbf{break} \Comment{Plateau stop}
+        \EndIf
+    \EndIf \Comment{Otherwise: rollback, discard $\hat{p}$}
+\EndFor
+\State \Return $p^*$
+\end{algorithmic}
+\end{algorithm}

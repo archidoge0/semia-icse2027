@@ -7,6 +7,8 @@ output findings to malicious labels and writes a CSV report.
 from __future__ import annotations
 
 import shutil
+import tempfile
+import threading
 from pathlib import Path
 
 from .labels import parse_souffle_outputs, write_labels_csv
@@ -18,12 +20,30 @@ _RULES_FILES = [
     "skill_description_lang.dl",
 ]
 
+_ensure_rules_lock = threading.Lock()
+_rules_copied: set[Path] = set()
+
 
 def _ensure_rules(output_dir: Path) -> None:
-    """Copy Souffle rule files into the run-level output directory."""
-    for name in _RULES_FILES:
-        dest = output_dir / name
-        shutil.copy2(_DOCS_ROOT / name, dest)
+    """Copy Souffle rule files into the run-level output directory (once)."""
+    resolved = output_dir.resolve()
+    if resolved in _rules_copied:
+        return
+    with _ensure_rules_lock:
+        if resolved in _rules_copied:
+            return
+        for name in _RULES_FILES:
+            dest = output_dir / name
+            fd, tmp = tempfile.mkstemp(dir=output_dir, suffix=f".{name}.tmp")
+            try:
+                shutil.copy2(_DOCS_ROOT / name, tmp)
+                Path(tmp).replace(dest)
+            finally:
+                try:
+                    Path(tmp).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        _rules_copied.add(resolved)
 
 
 def run_stage3(

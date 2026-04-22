@@ -116,7 +116,7 @@ def _chat_anthropic(
     t0 = time.monotonic()
     create_kwargs: dict[str, Any] = {
         "model": model,
-        "max_tokens": 160000,
+        "max_tokens": 16384,
         "temperature": temperature,
         "messages": api_messages,
     }
