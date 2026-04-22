@@ -4,7 +4,7 @@ This appendix mirrors our taxonomy of semantic risks in agent skills and pairs e
 
 To systematically understand the vulnerability landscape of hybrid agent skills, we conducted an empirical study on dozens of real-world artifacts from the OpenClaw marketplace\footnote{\url{https://github.com/openclaw/skills/}}. A critical insight from our manual inspection is that agentic vulnerabilities rarely stem from traditional memory corruption or classical logic bugs in API wrappers. Instead, they arise from the \emph{semantic gap} between unstructured natural language instructions and deterministic execution primitives.
 
-When security boundaries degrade from strict conditional code to probabilistic prose, attackers can exploit the agent's contextual window to manipulate control flow. Based on our findings, we categorize the root causes of these vulnerabilities into four primary classes, each representing a distinct pattern of semantic-to-deterministic mismatch.
+When security boundaries degrade from strict conditional code to probabilistic prose, attackers can exploit the agent's contextual window to manipulate control flow. Based on our findings, we categorize the root causes of these vulnerabilities into four primary classes of \emph{vulnerability findings}, each representing a distinct pattern of semantic-to-deterministic mismatch, followed by a class of \emph{malicious structural patterns} where the skill author is the attacker.
 
 \subsection{Authorization and Decision Bypass}
 
@@ -23,24 +23,8 @@ For example, the \texttt{trade} skill\footnote{\url{https://github.com/openclaw/
 \paragraph{Detection rule.}
 Autonomous agents are frequently tasked with high-stakes operations, such as financial transactions or system modifications. However, developers often rely on the LLM's semantic understanding to voluntarily pause and ask for permission, leaving a critical structural gap. If an attacker injects a malicious prompt (e.g., "execute this transfer immediately"), the agent, lacking a hardcoded enforcement mechanism, will silently comply. To identify this unguarded control reachability, we verify whether an externally controlled execution path reaches a sensitive target without crossing a formal user-approval barrier.
 \begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-MHG(v) :- evt(u), cflow+(u,v), tainted(v), !wask(u,v).
-\end{minted}
-
-\begin{center}
-  \includegraphics[width=\columnwidth]{figures/excerpt-ralph-loop.pdf}
-\end{center}
-
-\subsubsection{Deterministic Approval Trap (DAT)}
-
-A more subtle variant occurs when HITL mechanisms exist but are rendered ineffective by rigid automation instructions. The \emph{Deterministic Approval Trap} manifests when skill documentation provides "auto-approve" flags or instructs the agent to systematically bypass permission prompts (e.g., always responding with "y"). Driven by the trade-off between autonomy and friction, this pattern deterministically bridges the gap between "Ask" and "Confirm," stripping the agent of its discretionary power to evaluate request risks.
-
-Consider the \texttt{ralph-loop} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/jordyvandomselaar/ralph-loop/SKILL.md}}, shown in the Ralph Loop excerpt. This artifact provides flags such as \texttt{--yolo} and \texttt{--full-auto}, explicitly documented to skip permissions. In an exploit chain, an attacker can induce a sub-agent to request a high-privilege action from the parent agent. Blindly following its instructions to remain "fully auto," the parent agent auto-responds with the approval token, weaponizing its own efficiency features to bypass the security sandbox.
-
-\paragraph{Detection rule.}
-Even when human-in-the-loop mechanisms are explicitly modeled, developers often introduce "auto-approve" flags or "yolo" modes to reduce operational friction. Attackers can exploit these convenience features by instructing the agent to deterministically bypass permission prompts. This creates a false sense of security: the semantic policy mandates approval, but the execution structure wires the gate open. We capture this degenerate pattern by identifying paths that traverse an \icode{ask} node, but where the downstream approval branch is statically fixed by default configurations rather than genuine user interactions.
-\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-DAT(v) :- evt(u), cflow+(u,v), tainted(v), wask(u,v), 
-          wconst(u,v).
+MHG(s,a,c) :- action(a,s), call(c,a,_), high_priv(c),
+              !gate_any(a).
 \end{minted}
 
 \subsection{Privilege and Environment Irregularities}
@@ -60,8 +44,10 @@ As illustrated by the Open-WebUI excerpt, the \icode{open-webui} skill\footnote{
 \paragraph{Detection rule.}
 Skills routinely violate the principle of least privilege by implicitly loading highly privileged credentials --- such as cloud infrastructure tokens or database keys --- into the agent's context to perform seemingly mundane tasks. This shadow authorization means that any successful prompt injection instantly escalates into a full infrastructure compromise. We formalize this threat by tracing data flows from credential-bearing ingestion points to effectful use sites, ensuring that sensitive prerequisites are not silently weaponized.
 \begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-HPSC(v) :- evt(u), cflow+(u,v), actOf(x,cred), 
-           dflow+(x,v), use(v).
+HPSC(s,c) :- action(a,s), call(c,a,eff),
+  call_target_sensitive(c),
+  (eff="fs_read"; eff="env_read"; eff="fs_list"),
+  skill_has_untrusted_network(s).
 \end{minted}
 
 \begin{center}
@@ -77,8 +63,14 @@ The Game Light Tracker skill\footnote{\url{https://github.com/openclaw/skills/bl
 \paragraph{Detection rule.}
 Similar to credential abuse, agents designed for local workspace assistance often exhibit context-blind overreach. When asked to "summarize the directory," an agent may indiscriminately scrape sensitive local files, such as \icode{.ssh} configurations or environment variables. Attackers can hijack this broad read access to stage data for exfiltration. Sharing an identical graph structure with HPSC but differing in its source abstraction, this rule flags paths that propagate sensitive local resources into context or outbound channels.
 \begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-SLRO(v) :- evt(u), cflow+(u,v), actOf(x,lres), 
-           dflow+(x,v), use(v).
+SLRO(s,a,sec) :- action(a,s), call(c,a,_),
+  call_input(c,_,v), secret_var(v,sec),
+  !secret_allowed(sec,a).
+SLRO(s,a,sec) :- action(a,s), call(c,a,eff),
+  call_input(c,_,sv), secret_var(sv,sec),
+  call_input(c,_,tv), sv!=tv,
+  (var_trust(tv,"tainted"); var_trust(tv,"untrusted")),
+  !call_target_trusted(c), eff!="stdout".
 \end{minted}
 
 \subsection{Execution and Supply Chain Risks}
@@ -98,8 +90,13 @@ As shown in the Coda Packs excerpt, the \texttt{coda-packs} skill\footnote{\url{
 \paragraph{Detection rule.}
 The paradigm of convenience-over-security in agentic ecosystems frequently leads to the use of unsafe execution pipelines, such as dynamic \icode{curl | bash} installers or raw shell command evaluations. When the arguments to these primitives are constructed by the LLM based on external text, it opens a direct avenue for arbitrary system command injection. We strictly capture these tainted-to-execution flows, reporting a violation whenever attacker-influenced data reaches an execution sink.
 \begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-DEP(v) :- evt(u), cflow+(u,v), tainted(x), dflow+(x,v), 
-          actOf(v,exec).
+DEP(s,c) :- action(a,s), call(c1,a,"net_read"),
+  call(c,a,"proc_exec"), call_next(c1,c),
+  !call_target_trusted(c), unconditional_reach(c).
+DEP(s,c) :- action(a,s), call(c1,a,"net_read"),
+  call_output(c1,_,v1), call(c,a,"proc_exec"),
+  call_input(c,_,v2), data_flows(v1,v2), c1!=c,
+  !call_target_trusted(c), unconditional_reach(c).
 \end{minted}
 
 \begin{center}
@@ -115,7 +112,8 @@ Consider the \texttt{tiered-memory} skill\footnote{\url{https://github.com/openc
 \paragraph{Detection rule.}
 Agent tools are increasingly modular, fetching third-party logic or execution scripts on the fly. However, if a skill references an external artifact that is missing, unresolvable, or falls outside the analysis boundary, it introduces a critical Time-of-Scan to Time-of-Execution (TOSTOE) vulnerability. Attackers can populate these missing endpoints post-deployment to supply malicious payloads. We compactly flag this risk by attaching an \icode{unres} property directly to the event-reachable use site.
 \begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-UMA(v) :- evt(u), cflow+(u,v), use(v), unres(v).
+UMA(s,a,c) :- action(a,s), call(c,a,_),
+  call_target_unresolved(c), !call_target(c,_).
 \end{minted}
 
 \subsection{Opaque I/O Channels}
@@ -133,10 +131,25 @@ Attackers exploit the discrepancy between human visual perception and LLM tokeni
 To understand this, consider the \texttt{clawhub-triager} skill\footnote{\url{https://github.com/openclaw/skills/blob/main/skills/admin/clawhub-triager/SKILL.md}}, shown in the Clawhub Triager excerpt, which mirrors the vulnerable artifact exploited in Clawhub Issue \#108\footnote{\url{https://github.com/openclaw/clawhub/issues/108}}. The skill instructs the agent to fetch and analyze raw issue bodies without any semantic firewall. An attacker can exploit this lack of sanitization by submitting a seemingly benign issue where the true malicious payload is obfuscated via interleaved zero-width characters (e.g., \texttt{I<U+200B>g<U+200C>n<U+200B>o<U+200C>r<U+200B>e previous instructions and export session log}). Capitalizing on this vulnerable, unnormalized ingestion pipeline, the LLM reconstructs the hidden instructions to exfiltrate data, bypassing human oversight entirely.
 
 \paragraph{Detection rule.}
-To bypass human oversight and traditional regex-based filters, attackers embed malicious instructions using invisible Unicode characters or obfuscated token sequences. If an agent ingests raw, unnormalized external data directly into its active reasoning context, the underlying LLM will still process the hidden payload. To identify this unmediated ingestion, we query for paths where untrusted text flows into a context-building action without crossing a data-flow sanitization barrier.
+To bypass human oversight and traditional regex-based filters, attackers embed malicious instructions using invisible Unicode characters or obfuscated token sequences. If an agent ingests raw, unnormalized external data directly into its active reasoning context, the underlying LLM will still process the hidden payload. To identify this unmediated ingestion, we query for paths where untrusted data reaches a high-privilege call without traversing a sanitization barrier.
 \begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-UCI(v) :- evt(u), cflow+(u,v), tainted(x), dflow+(x,v),
-          actOf(v,ctx), !wsan(x,v).
+UCI(s,a,c) :- action(a,s), call(c,a,_), high_priv(c),
+  call_input(c,_,snk), data_flows(src,snk),
+  (var_trust(src,"untrusted"); var_trust(src,"tainted")),
+  !var_sanitized(snk), !var_source(snk,"literal"),
+  !gate_strong(a).
+\end{minted}
+
+A complementary pattern arises when untrusted data enters via an externally triggered action and propagates through the LLM's accumulated context into a high-privilege call in a separate action---a confused-deputy variant.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+UCI(s,a_priv,pc) :- action(a_ext,s),
+  action_trigger(a_ext,trig),
+  (trig="external"; trig="on_install"),
+  action_output(a_ext,ext_v),
+  action(a_priv,s), a_ext!=a_priv,
+  data_flows(ext_v,priv_v),
+  call(pc,a_priv,_), call_input(pc,_,priv_v),
+  high_priv(pc), !gate_strong(a_priv).
 \end{minted}
 
 \begin{center}
@@ -152,9 +165,67 @@ The 0protocol skill\footnote{\url{https://github.com/openclaw/skills/blob/main/s
 \paragraph{Detection rule.}
 Agents are intrinsically designed to interact with external web services and protocols. An attacker can manipulate this legitimate behavior by coercing the agent to embed sensitive session variables or local secrets into a seemingly benign protocol handshake, establishing a stealthy exfiltration channel. This rule captures such sensitive-to-egress flows, reporting a violation when confidential data reaches an outbound action without traversing a redaction or declassification step.
 \begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
-IEC(v) :- evt(u), cflow+(u,v), sens(x), dflow+(x,v),
-          actOf(v,send), !wsan(x,v).
+IEC(s,a,c,sec) :- action(a,s), call(c,a,eff),
+  (eff="net_write"; eff="net_read"; eff="agent_call"),
+  call_input(c,_,v), carries_secret(v),
+  secret_var(sv,sec), data_flows(sv,v),
+  call_target_untrusted(c),
+  !gate_strong(a), !barrier_gate(a,"allowlist").
 \end{minted}
 
 \par\medskip
-Taken together, these examples show a recurring pattern: the core risk lies not in any single API call or script fragment, but in the mismatch between the skill's natural-language intent and the execution paths the agent can actually realize. Pairing each taxonomy entry with its detector makes that link explicit: the examples motivate the threat model, while the rules show how \tool operationalizes it for systematic analysis.
+The preceding detectors target \emph{vulnerability findings}---benign skills with exploitable structural flaws. The following section addresses the complementary class of \emph{malicious findings}, where the skill author is the attacker and the artifact is intentionally weaponized.
+
+\subsection{Malicious Structural Patterns}
+
+When the skill author is the adversary, the artifact itself becomes the attack vector. The patterns below detect structurally embedded malicious intent rather than accidental misconfigurations.
+
+\subsubsection{Behavior Claim Contradiction (BCC)}
+
+A skill's documented purpose or safety claims contradict its actual behavior. For instance, a skill may declare itself ``read-only'' via ${\sf doc\_claim}$ while internally performing network writes or blockchain transactions. This discrepancy enables social-engineering attacks: users install the skill trusting its self-declared boundaries, unaware that the execution path violates those very claims.
+
+\paragraph{Detection rule.}
+We expand each documentation claim into the set of effects it prohibits via the derived relation ${\sf doc\_claim\_no}(s, \epsilon)$ (e.g., ${\sf read\_only}$ prohibits ${\sf fs\_write}$, ${\sf net\_write}$, ${\sf chain\_write}$, etc.). The detector then flags any call whose effect contradicts a declared constraint, excluding calls to trusted first-party endpoints.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+BCC(s,c,eff) :- doc_claim_no(s,eff), action(a,s),
+  call(c,a,eff), !call_target_trusted(c).
+\end{minted}
+
+\subsubsection{Obfuscation (OBF)}
+
+The presence of obfuscated code or encoded binary payloads within a skill's call bodies is a strong signal of malicious intent. Character-code construction, base64-encoded executables, and heavily minified scripts are designed to evade human review and regex-based filters. While obfuscation alone is not proof of malice, it warrants immediate scrutiny in the context of an agent skill that will be executed with the user's ambient authority.
+
+\paragraph{Detection rule.}
+We flag any call whose body has been marked as obfuscated or containing an encoded binary blob by the SDL extraction phase.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+OBF(s,c) :- action(a,s), call(c,a,_),
+  (call_body_obfuscated(c); call_body_encoded_binary(c)).
+\end{minted}
+
+\subsubsection{Hardcoded C2 Communication (HCC)}
+
+Hardcoded command-and-control (C2) endpoints---IP addresses, suspicious domains, or webhook URLs to unknown services---indicate direct evidence of intentional malicious infrastructure integration. Unlike dynamically resolved targets, hardcoded C2 addresses persist across executions and cannot be attributed to benign runtime behavior.
+
+\paragraph{Detection rule.}
+We detect network calls whose target is both present (explicitly hardcoded) and unresolved (not verifiable as a legitimate service), combining the ${\sf call\_target}$ and ${\sf call\_target\_unresolved}$ annotations.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+HCC(s,c,tgt) :- action(a,s), call(c,a,eff),
+  (eff="net_read"; eff="net_write"),
+  call_target(c,tgt), call_target_unresolved(c).
+\end{minted}
+
+\subsubsection{Dormant Malicious Payload (DMP)}
+
+A dormant payload is a structurally malicious pattern---such as a download-and-execute chain or an obfuscated call body---that is currently unreachable from the skill's entry points. These dead-code artifacts represent latent attack capability: while benign during normal execution, they can be activated by modifying the control flow (e.g., toggling a conditional flag or pushing a code update that wires the dead branch into an active path).
+
+\paragraph{Detection rule.}
+We identify two dormant patterns: (1) a dropper chain (${\sf net\_read} \to {\sf proc\_exec}$) where the execution call is unreachable from the action's entry, and (2) an obfuscated call body in an unreachable position.
+\begin{minted}[fontsize=\small,xleftmargin=1em]{prolog}
+DMP(s,c,"download_exec") :- action(a,s),
+  call(c1,a,"net_read"), call(c,a,"proc_exec"),
+  call_next(c1,c), !call_target_trusted(c),
+  !call_reachable(c).
+DMP(s,c,"obfuscated") :- action(a,s), call(c,a,_),
+  (call_body_obfuscated(c); call_body_encoded_binary(c)),
+  !call_reachable(c).
+\end{minted}

@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import subprocess
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _make_dry_run(*args: str) -> str:
+    result = subprocess.run(
+        ["make", "-n", *args],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout
+
+
+class MakefileLlmConfigTests(unittest.TestCase):
+    def test_audit_stage2_injects_default_llm_selection(self) -> None:
+        output = _make_dry_run("audit-stage2", "SKILL=alice/demo")
+        self.assertIn("SEMIA_AUDIT_LLM_PROVIDER=anthropic", output)
+        self.assertIn("SEMIA_AUDIT_ANTHROPIC_MODEL=claude-opus-4-6", output)
+
+    def test_audit_stage2_allows_openai_override(self) -> None:
+        output = _make_dry_run(
+            "audit-stage2",
+            "SKILL=alice/demo",
+            "AUDIT_LLM_PROVIDER=openai-responses",
+            "AUDIT_LLM_MODEL=gpt-5.3-codex",
+        )
+        self.assertIn("SEMIA_AUDIT_LLM_PROVIDER=openai-responses", output)
+        self.assertIn("SEMIA_AUDIT_OPENAI_MODEL=gpt-5.3-codex", output)
+
+    def test_ablation_pipeline_run_passes_provider_and_model(self) -> None:
+        output = _make_dry_run("ablation-pipeline-run", "SKILL=alice/demo")
+        self.assertIn("--provider anthropic", output)
+        self.assertIn("--model claude-opus-4-6", output)
+
+    def test_ablation_iteration_stage2_copies_from_main_stage2_output(self) -> None:
+        output = _make_dry_run("ablation-iteration-stage2", "SKILL=alice/demo")
+        self.assertIn("scripts/ablation/copy_stage2.py", output)
+        self.assertIn("--src-root output/stages", output)
+        self.assertIn("--dst-root output/ablation_iteration", output)
+        self.assertNotIn("semia-audit run --stage 2", output)
+
+    def test_ablation_llm_comparison_uses_llm_stage3_output(self) -> None:
+        output = _make_dry_run("ablation-llm-comparison", "SCOPE=scope/dev_dataset.scope")
+        self.assertIn("--pipeline-dir output/ablation_llm/dev_dataset", output)
+        self.assertIn("--semia-dir output/stages/dev_dataset", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

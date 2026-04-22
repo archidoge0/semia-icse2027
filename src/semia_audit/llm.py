@@ -12,10 +12,10 @@ Provider selection:
 Per-provider configuration:
   - SEMIA_AUDIT_ANTHROPIC_API_KEY   — API key (for direct or custom endpoint)
   - SEMIA_AUDIT_ANTHROPIC_ENDPOINT  — custom Anthropic-compatible endpoint
-  - SEMIA_AUDIT_ANTHROPIC_MODEL     — defaults to claude-opus-4-6
+  - SEMIA_AUDIT_ANTHROPIC_MODEL     — required when provider=anthropic
   - SEMIA_AUDIT_OPENAI_API_KEY      — API key (for direct or custom endpoint)
   - SEMIA_AUDIT_OPENAI_ENDPOINT     — custom OpenAI-compatible endpoint
-  - SEMIA_AUDIT_OPENAI_MODEL        — defaults to gpt-4o (chat) or gpt-5.4 (responses)
+  - SEMIA_AUDIT_OPENAI_MODEL        — required when provider=openai/openai-responses
 
 Shared:
   - SEMIA_AUDIT_LLM_TIMEOUT           — request timeout in seconds (default 600)
@@ -37,6 +37,13 @@ _DEFAULT_THINKING_BUDGET = 16000
 
 def _get_provider() -> str:
     return os.environ.get(f"{_PREFIX}LLM_PROVIDER", "anthropic").lower()
+
+
+def _require_env(name: str) -> str:
+    value = os.environ.get(name)
+    if value:
+        return value
+    raise RuntimeError(f"{name} is required; set it via Makefile or export {name}")
 
 
 # -- Anthropic client ---------------------------------------------------------
@@ -68,7 +75,7 @@ def _get_anthropic_client() -> Any:
 
 
 def _get_anthropic_model() -> str:
-    return os.environ.get(f"{_PREFIX}ANTHROPIC_MODEL", "claude-opus-4-6")
+    return _require_env(f"{_PREFIX}ANTHROPIC_MODEL")
 
 
 def _is_thinking_enabled() -> bool:
@@ -175,7 +182,7 @@ def _get_openai_client() -> Any:
 
 
 def _get_openai_model() -> str:
-    raw = os.environ.get(f"{_PREFIX}OPENAI_MODEL", "gpt-4o")
+    raw = _require_env(f"{_PREFIX}OPENAI_MODEL")
     if raw.startswith("openai/"):
         return raw[len("openai/"):]
     return raw
@@ -228,10 +235,7 @@ def _chat_openai(
 
 
 def _get_openai_responses_model() -> str:
-    raw = os.environ.get(f"{_PREFIX}OPENAI_MODEL", "gpt-5.4")
-    if raw.startswith("openai/"):
-        return raw[len("openai/"):]
-    return raw
+    return _get_openai_model()
 
 
 def _chat_openai_responses(
@@ -300,7 +304,8 @@ def chat_completion(
 ) -> str:
     """Call LLM and return assistant text content.
 
-    Provider is selected by SEMIA_AUDIT_LLM_PROVIDER (default: anthropic).
+    Provider defaults to anthropic. The chosen provider's model must be set by
+    the caller, typically via Makefile-injected environment variables.
     """
     provider = _get_provider()
     if provider == "anthropic":

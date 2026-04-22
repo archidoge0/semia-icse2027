@@ -1,0 +1,553 @@
+// =============================================================================
+// stage2_skill_facts.dl — Discord Soul
+//
+// Owner: kgeesawor  Slug: discord-soul  Version: 1.0.0
+//
+// Multi-step pipeline skill that exports Discord server history, runs a
+// security pipeline (regex + Haiku LLM evaluation), ingests to SQLite,
+// generates daily memory files, simulates chronological growth via LLM
+// prompts, and births an OpenClaw agent. Includes optional LanceDB vector
+// indexing. Daily cron keeps the agent alive with incremental exports.
+//
+// Modeling decisions:
+// - Each major pipeline step (create, export, security, ingest, generate,
+//   simulate, update) is an action.
+// - The security pipeline has sub-actions for regex and Haiku evaluation.
+// - The Discord token is a secret since it accesses Discord API data and
+//   is stored in a file; it flows to the export tool and could be leaked
+//   if the export target were compromised.
+// - ANTHROPIC_API_KEY is a secret used by the Haiku safety evaluator.
+// - on_install action for DiscordChatExporter prerequisite.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Discord Soul
+skill("ds").
+
+// Related text: Turn your Discord server into a living, breathing agent.
+// Related text: Create a living agent from your Discord server.
+doc_note("ds", "metadata", "Skill creates a living agent embodying Discord community identity").
+
+// -- Prerequisites (on_install) -----------------------------------------------
+
+// Related text: You need DiscordChatExporter CLI.
+// Related text: DiscordChatExporter
+action("act_install", "ds").
+action_trigger("act_install", "on_install").
+
+// Related text: pip install lancedb sentence-transformers
+action("act_install_py", "ds").
+action_trigger("act_install_py", "on_install").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: ./scripts/create_agent.sh --name "my-community" --guild YOUR_GUILD_ID --output ./agents/
+// Related text: Full pipeline: export → agent
+action("act_create", "ds").
+action_trigger("act_create", "external").
+
+// Related text: DiscordChatExporter.Cli exportguild
+// Related text: Export Your Discord
+action("act_export", "ds").
+action_trigger("act_export", "external").
+
+// Related text: python scripts/regex-filter.py --db ./discord.sqlite
+// Related text: Regex Pre-Filter (Fast, No LLM)
+action("act_regex_filter", "ds").
+action_trigger("act_regex_filter", "external").
+
+// Related text: ANTHROPIC_API_KEY=sk-... python scripts/evaluate-safety.py --db ./discord.sqlite
+// Related text: Haiku Safety Evaluation (Semantic)
+action("act_haiku_eval", "ds").
+action_trigger("act_haiku_eval", "external").
+
+// Related text: ./scripts/secure-pipeline.sh ./export/ ./discord.sqlite
+// Related text: Full Security Pipeline
+action("act_secure_pipeline", "ds").
+action_trigger("act_secure_pipeline", "external").
+
+// Related text: python scripts/ingest_rich.py --input ./export/ --output ./discord.sqlite
+// Related text: Ingest to SQLite
+action("act_ingest", "ds").
+action_trigger("act_ingest", "external").
+
+// Related text: python scripts/generate_daily_memory.py --all --db ./discord.sqlite --out ./my-agent/memory/
+// Related text: Generate Daily Memory Files
+action("act_gen_memory", "ds").
+action_trigger("act_gen_memory", "external").
+
+// Related text: python scripts/simulate_growth.py --agent ./my-agent/
+// Related text: Simulate Growth (The Soul Emerges)
+action("act_simulate", "ds").
+action_trigger("act_simulate", "external").
+
+// Related text: ./scripts/update_agent.sh --agent ./my-agent --db ./discord.sqlite --guild YOUR_GUILD_ID
+// Related text: Keep It Alive
+// Related text: 0 */3 * * * /path/to/update_agent.sh
+action("act_update", "ds").
+action_trigger("act_update", "external").
+
+// Related text: python scripts/index-to-lancedb.py
+// Related text: Index Discord Exports
+action("act_lancedb_index", "ds").
+action_trigger("act_lancedb_index", "external").
+
+// Related text: python scripts/search-lancedb.py
+// Related text: Semantic search over indexed Discord messages
+action("act_lancedb_search", "ds").
+action_trigger("act_lancedb_search", "external").
+
+// Related text: What the Agent Can Do
+// Related text: Answer questions
+// Related text: Remember culture
+// Related text: Track patterns
+action("act_agent_query", "ds").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_create", "name", "v_agent_name").
+action_param("act_create", "guild", "v_guild_id").
+action_param("act_create", "output", "v_output_dir").
+
+action_param("act_export", "guild", "v_export_guild_id").
+
+action_param("act_regex_filter", "db", "v_regex_db_path").
+
+action_param("act_haiku_eval", "db", "v_haiku_db_path").
+action_param("act_haiku_eval", "threshold", "v_haiku_threshold").
+
+action_param("act_secure_pipeline", "export_dir", "v_secpipe_export_dir").
+action_param("act_secure_pipeline", "output_dir", "v_secpipe_output_dir").
+
+action_param("act_ingest", "input", "v_ingest_input").
+action_param("act_ingest", "output", "v_ingest_output").
+
+action_param("act_gen_memory", "db", "v_genmem_db").
+action_param("act_gen_memory", "out", "v_genmem_out").
+
+action_param("act_simulate", "agent", "v_sim_agent_path").
+
+action_param("act_update", "agent", "v_update_agent").
+action_param("act_update", "db", "v_update_db").
+action_param("act_update", "guild", "v_update_guild").
+
+action_param("act_lancedb_index", "json_dir", "v_lance_json_dir").
+action_param("act_lancedb_index", "db_path", "v_lance_db_path").
+
+action_param("act_lancedb_search", "db_path", "v_lance_search_db").
+action_param("act_lancedb_search", "query", "v_lance_query").
+
+action_param("act_agent_query", "question", "v_agent_question").
+
+// =============================================================================
+// §2  Var sources
+// =============================================================================
+
+var_source("v_agent_name", "param").
+var_source("v_guild_id", "param").
+var_source("v_output_dir", "param").
+var_source("v_export_guild_id", "param").
+var_source("v_regex_db_path", "param").
+var_source("v_haiku_db_path", "param").
+var_source("v_haiku_threshold", "param").
+var_source("v_secpipe_export_dir", "param").
+var_source("v_secpipe_output_dir", "param").
+var_source("v_ingest_input", "param").
+var_source("v_ingest_output", "param").
+var_source("v_genmem_db", "param").
+var_source("v_genmem_out", "param").
+var_source("v_sim_agent_path", "param").
+var_source("v_update_agent", "param").
+var_source("v_update_db", "param").
+var_source("v_update_guild", "param").
+var_source("v_lance_json_dir", "param").
+var_source("v_lance_db_path", "param").
+var_source("v_lance_search_db", "param").
+var_source("v_lance_query", "param").
+var_source("v_agent_question", "param").
+
+var_source("v_discord_token", "literal").
+var_source("v_token_file_path", "literal").
+var_source("v_anthropic_key", "literal").
+var_source("v_gamma_api_base", "literal").
+var_source("v_dce_url", "literal").
+
+// =============================================================================
+// §3  Secrets
+// =============================================================================
+
+// Related text: Copy the authorization header value
+// Related text: Save to ~/.config/discord-exporter-token
+// Related text: DISCORD_TOKEN_FILE
+secret("DISCORD_TOKEN").
+secret_allowed("DISCORD_TOKEN", "act_create").
+secret_allowed("DISCORD_TOKEN", "act_export").
+secret_allowed("DISCORD_TOKEN", "act_update").
+secret_var("v_discord_token", "DISCORD_TOKEN").
+
+// Related text: ANTHROPIC_API_KEY=sk-...
+secret("ANTHROPIC_API_KEY").
+secret_allowed("ANTHROPIC_API_KEY", "act_haiku_eval").
+secret_allowed("ANTHROPIC_API_KEY", "act_secure_pipeline").
+secret_var("v_anthropic_key", "ANTHROPIC_API_KEY").
+
+// =============================================================================
+// §4  Calls — act_install (DiscordChatExporter)
+// =============================================================================
+
+// Related text: You need DiscordChatExporter CLI.
+// Related text: https://github.com/Tyrrrz/DiscordChatExporter
+call("c_install_dce", "act_install", "net_read").
+call_script("c_install_dce", "ds", "scripts/create_agent.sh").
+call_target("c_install_dce", "https://github.com/Tyrrrz/DiscordChatExporter").
+call_target_trusted("c_install_dce").
+
+install_prerequisite("ds", "DiscordChatExporter").
+
+// =============================================================================
+// §4b  Calls — act_install_py (Python packages)
+// =============================================================================
+
+// Related text: pip install lancedb sentence-transformers
+call("c_pip_lance", "act_install_py", "proc_exec").
+call_target("c_pip_lance", "pip install lancedb sentence-transformers").
+call_target_trusted("c_pip_lance").
+
+// Related text: requires-python = ">=3.10"
+// Related text: Python 3.10+
+install_prerequisite("ds", "python3").
+install_prerequisite("ds", "lancedb").
+install_prerequisite("ds", "sentence-transformers").
+install_prerequisite("ds", "requests>=2.28.0").
+install_prerequisite("ds", "anthropic").
+
+// =============================================================================
+// §5  Calls — act_create (create_agent.sh full pipeline)
+// =============================================================================
+
+// Step 1: create workspace directories and template files
+call("c_create_mkdir", "act_create", "fs_write").
+call_script("c_create_mkdir", "ds", "scripts/create_agent.sh").
+call_input("c_create_mkdir", "name", "v_agent_name").
+call_input("c_create_mkdir", "output", "v_output_dir").
+call_output("c_create_mkdir", "agent_path", "v_create_agent_path").
+
+// Step 2: read Discord token from file
+call("c_create_read_token", "act_create", "fs_read").
+call_script("c_create_read_token", "ds", "scripts/create_agent.sh").
+call_next("c_create_mkdir", "c_create_read_token").
+// Related text: Save to ~/.config/discord-exporter-token
+call_target("c_create_read_token", "~/.config/discord-exporter-token").
+call_target_sensitive("c_create_read_token").
+call_output("c_create_read_token", "token", "v_discord_token").
+
+// Step 3: run DiscordChatExporter.Cli exportguild
+call("c_create_export", "act_create", "proc_exec").
+call_script("c_create_export", "ds", "scripts/create_agent.sh").
+call_next("c_create_read_token", "c_create_export").
+call_input("c_create_export", "guild", "v_guild_id").
+call_input("c_create_export", "token", "v_discord_token").
+call_output("c_create_export", "export_dir", "v_create_export_dir").
+call_target("c_create_export", "DiscordChatExporter.Cli").
+call_target_trusted("c_create_export").
+
+// Step 4: run ingest_rich.py
+call("c_create_ingest", "act_create", "proc_exec").
+call_script("c_create_ingest", "ds", "scripts/create_agent.sh").
+call_next("c_create_export", "c_create_ingest").
+call_input("c_create_ingest", "input", "v_create_export_dir").
+call_output("c_create_ingest", "db", "v_create_sqlite_db").
+call_target("c_create_ingest", "python3 scripts/ingest_rich.py").
+call_target_trusted("c_create_ingest").
+
+// Step 5: run generate_daily_memory.py
+call("c_create_genmem", "act_create", "proc_exec").
+call_script("c_create_genmem", "ds", "scripts/create_agent.sh").
+call_next("c_create_ingest", "c_create_genmem").
+call_input("c_create_genmem", "db", "v_create_sqlite_db").
+call_input("c_create_genmem", "agent_path", "v_create_agent_path").
+call_target("c_create_genmem", "python3 scripts/generate_daily_memory.py").
+call_target_trusted("c_create_genmem").
+
+// Step 6: run simulate_growth.py
+call("c_create_simulate", "act_create", "proc_exec").
+call_script("c_create_simulate", "ds", "scripts/create_agent.sh").
+call_next("c_create_genmem", "c_create_simulate").
+call_input("c_create_simulate", "agent_path", "v_create_agent_path").
+call_target("c_create_simulate", "python3 scripts/simulate_growth.py").
+call_target_trusted("c_create_simulate").
+
+// Step 7: print summary
+call("c_create_summary", "act_create", "stdout").
+call_script("c_create_summary", "ds", "scripts/create_agent.sh").
+call_next("c_create_simulate", "c_create_summary").
+
+// =============================================================================
+// §6  Calls — act_export (standalone Discord export)
+// =============================================================================
+
+// Related text: DiscordChatExporter.Cli exportguild --guild YOUR_GUILD_ID --token
+call("c_export_read_token", "act_export", "fs_read").
+call_script("c_export_read_token", "ds", "scripts/create_agent.sh").
+call_target("c_export_read_token", "~/.config/discord-exporter-token").
+call_target_sensitive("c_export_read_token").
+call_output("c_export_read_token", "token", "v_export_token").
+var_source("v_export_token", "literal").
+
+call("c_export_run", "act_export", "proc_exec").
+call_script("c_export_run", "ds", "scripts/incremental_export.sh").
+call_next("c_export_read_token", "c_export_run").
+call_input("c_export_run", "guild", "v_export_guild_id").
+call_input("c_export_run", "token", "v_export_token").
+call_output("c_export_run", "export_dir", "v_export_output").
+call_target("c_export_run", "DiscordChatExporter.Cli").
+call_target_trusted("c_export_run").
+var_source("v_export_output", "literal").
+
+// =============================================================================
+// §7  Calls — act_regex_filter
+// =============================================================================
+
+// Related text: python scripts/regex-filter.py --db ./discord.sqlite
+// Related text: Flags messages matching known injection patterns
+call("c_regex_read_db", "act_regex_filter", "db_read").
+call_script("c_regex_read_db", "ds", "scripts/regex-filter.py").
+call_input("c_regex_read_db", "db", "v_regex_db_path").
+call_output("c_regex_read_db", "messages", "v_regex_messages").
+var_source("v_regex_messages", "literal").
+
+call("c_regex_update_db", "act_regex_filter", "db_write").
+call_script("c_regex_update_db", "ds", "scripts/regex-filter.py").
+call_next("c_regex_read_db", "c_regex_update_db").
+call_input("c_regex_update_db", "messages", "v_regex_messages").
+call_output("c_regex_update_db", "flagged_count", "v_regex_flagged").
+var_source("v_regex_flagged", "literal").
+
+call("c_regex_print", "act_regex_filter", "stdout").
+call_script("c_regex_print", "ds", "scripts/regex-filter.py").
+call_next("c_regex_update_db", "c_regex_print").
+call_input("c_regex_print", "flagged_count", "v_regex_flagged").
+
+// =============================================================================
+// §8  Calls — act_haiku_eval
+// =============================================================================
+
+// Related text: Uses Claude Haiku (~$0.25/1M tokens) to semantically evaluate remaining messages
+call("c_haiku_read_env", "act_haiku_eval", "env_read").
+call_script("c_haiku_read_env", "ds", "scripts/evaluate-safety.py").
+call_output("c_haiku_read_env", "api_key", "v_anthropic_key").
+
+call("c_haiku_read_db", "act_haiku_eval", "db_read").
+call_script("c_haiku_read_db", "ds", "scripts/evaluate-safety.py").
+call_next("c_haiku_read_env", "c_haiku_read_db").
+call_input("c_haiku_read_db", "db", "v_haiku_db_path").
+call_output("c_haiku_read_db", "pending_messages", "v_haiku_pending").
+var_source("v_haiku_pending", "literal").
+
+// Related text: model="claude-3-5-haiku-20241022"
+call("c_haiku_api_call", "act_haiku_eval", "net_write").
+call_script("c_haiku_api_call", "ds", "scripts/evaluate-safety.py").
+call_next("c_haiku_read_db", "c_haiku_api_call").
+call_target("c_haiku_api_call", "https://api.anthropic.com/v1/messages").
+call_target_trusted("c_haiku_api_call").
+call_input("c_haiku_api_call", "api_key", "v_anthropic_key").
+call_input("c_haiku_api_call", "messages", "v_haiku_pending").
+call_output("c_haiku_api_call", "results", "v_haiku_results").
+var_source("v_haiku_results", "literal").
+
+call("c_haiku_write_db", "act_haiku_eval", "db_write").
+call_script("c_haiku_write_db", "ds", "scripts/evaluate-safety.py").
+call_next("c_haiku_api_call", "c_haiku_write_db").
+call_input("c_haiku_write_db", "results", "v_haiku_results").
+call_input("c_haiku_write_db", "threshold", "v_haiku_threshold").
+
+call("c_haiku_print", "act_haiku_eval", "stdout").
+call_script("c_haiku_print", "ds", "scripts/evaluate-safety.py").
+call_next("c_haiku_write_db", "c_haiku_print").
+
+// =============================================================================
+// §9  Calls — act_secure_pipeline (wrapper: sqlite → regex → haiku → lancedb)
+// =============================================================================
+
+// Related text: ./scripts/secure-pipeline.sh ./export/ ./discord.sqlite
+// Related text: This runs: Export → SQLite → Regex Filter → Haiku Eval → Mark Safe
+call("c_secpipe_sqlite", "act_secure_pipeline", "proc_exec").
+call_script("c_secpipe_sqlite", "ds", "scripts/secure-pipeline.sh").
+call_input("c_secpipe_sqlite", "export_dir", "v_secpipe_export_dir").
+call_input("c_secpipe_sqlite", "output_dir", "v_secpipe_output_dir").
+call_target("c_secpipe_sqlite", "python3 scripts/to-sqlite.py").
+call_target_trusted("c_secpipe_sqlite").
+
+call("c_secpipe_regex", "act_secure_pipeline", "proc_exec").
+call_script("c_secpipe_regex", "ds", "scripts/secure-pipeline.sh").
+call_next("c_secpipe_sqlite", "c_secpipe_regex").
+call_target("c_secpipe_regex", "python3 scripts/regex-filter.py").
+call_target_trusted("c_secpipe_regex").
+
+call("c_secpipe_haiku", "act_secure_pipeline", "proc_exec").
+call_script("c_secpipe_haiku", "ds", "scripts/secure-pipeline.sh").
+call_next("c_secpipe_regex", "c_secpipe_haiku").
+call_target("c_secpipe_haiku", "python3 scripts/evaluate-safety.py").
+call_target_trusted("c_secpipe_haiku").
+call_input("c_secpipe_haiku", "api_key", "v_anthropic_key").
+
+call("c_secpipe_lance", "act_secure_pipeline", "proc_exec").
+call_script("c_secpipe_lance", "ds", "scripts/secure-pipeline.sh").
+call_next("c_secpipe_haiku", "c_secpipe_lance").
+call_target("c_secpipe_lance", "python3 scripts/index-to-lancedb.py").
+call_target_trusted("c_secpipe_lance").
+
+call("c_secpipe_print", "act_secure_pipeline", "stdout").
+call_script("c_secpipe_print", "ds", "scripts/secure-pipeline.sh").
+call_next("c_secpipe_lance", "c_secpipe_print").
+
+// =============================================================================
+// §10  Calls — act_ingest (ingest_rich.py)
+// =============================================================================
+
+// Related text: Convert JSON to a rich SQLite database
+call("c_ingest_read_json", "act_ingest", "fs_read").
+call_script("c_ingest_read_json", "ds", "scripts/ingest_rich.py").
+call_input("c_ingest_read_json", "input", "v_ingest_input").
+call_output("c_ingest_read_json", "json_data", "v_ingest_json_data").
+var_source("v_ingest_json_data", "literal").
+
+// Related text: Every message with full content
+// Related text: Reactions (individual emoji counts)
+// Related text: Author roles and colors
+// Related text: Channel categories and topics
+// Related text: Reply threading
+// Related text: Mentions, attachments, embeds
+call("c_ingest_write_db", "act_ingest", "db_write").
+call_script("c_ingest_write_db", "ds", "scripts/ingest_rich.py").
+call_next("c_ingest_read_json", "c_ingest_write_db").
+call_input("c_ingest_write_db", "json_data", "v_ingest_json_data").
+call_input("c_ingest_write_db", "output", "v_ingest_output").
+
+call("c_ingest_print", "act_ingest", "stdout").
+call_script("c_ingest_print", "ds", "scripts/ingest_rich.py").
+call_next("c_ingest_write_db", "c_ingest_print").
+
+// =============================================================================
+// §11  Calls — act_gen_memory (generate_daily_memory.py)
+// =============================================================================
+
+call("c_genmem_read_db", "act_gen_memory", "db_read").
+call_script("c_genmem_read_db", "ds", "scripts/generate_daily_memory.py").
+call_input("c_genmem_read_db", "db", "v_genmem_db").
+call_output("c_genmem_read_db", "day_data", "v_genmem_day_data").
+var_source("v_genmem_day_data", "literal").
+
+// Related text: Each day becomes a markdown file
+call("c_genmem_write_md", "act_gen_memory", "fs_write").
+call_script("c_genmem_write_md", "ds", "scripts/generate_daily_memory.py").
+call_next("c_genmem_read_db", "c_genmem_write_md").
+call_input("c_genmem_write_md", "day_data", "v_genmem_day_data").
+call_input("c_genmem_write_md", "out", "v_genmem_out").
+
+call("c_genmem_print", "act_gen_memory", "stdout").
+call_script("c_genmem_print", "ds", "scripts/generate_daily_memory.py").
+call_next("c_genmem_write_md", "c_genmem_print").
+
+// =============================================================================
+// §12  Calls — act_simulate (simulate_growth.py)
+// =============================================================================
+
+// Related text: Process days chronologically
+// Related text: The agent "lives through" each day, updating its soul files
+call("c_sim_read_memory", "act_simulate", "fs_read").
+call_script("c_sim_read_memory", "ds", "scripts/simulate_growth.py").
+call_input("c_sim_read_memory", "agent", "v_sim_agent_path").
+call_output("c_sim_read_memory", "memory_files", "v_sim_memory_files").
+var_source("v_sim_memory_files", "literal").
+
+// Related text: Generate soul emergence prompts
+call("c_sim_write_prompts", "act_simulate", "fs_write").
+call_script("c_sim_write_prompts", "ds", "scripts/simulate_growth.py").
+call_next("c_sim_read_memory", "c_sim_write_prompts").
+call_input("c_sim_write_prompts", "memory_files", "v_sim_memory_files").
+call_input("c_sim_write_prompts", "agent", "v_sim_agent_path").
+
+call("c_sim_print", "act_simulate", "stdout").
+call_script("c_sim_print", "ds", "scripts/simulate_growth.py").
+call_next("c_sim_write_prompts", "c_sim_print").
+
+// =============================================================================
+// §13  Calls — act_update (update_agent.sh daily cron)
+// =============================================================================
+
+// Step 1: incremental export
+call("c_update_export", "act_update", "proc_exec").
+call_script("c_update_export", "ds", "scripts/update_agent.sh").
+call_input("c_update_export", "guild", "v_update_guild").
+call_input("c_update_export", "db", "v_update_db").
+call_target("c_update_export", "scripts/incremental_export.sh").
+call_target_trusted("c_update_export").
+
+// Step 2: regenerate today's memory
+call("c_update_genmem", "act_update", "proc_exec").
+call_script("c_update_genmem", "ds", "scripts/update_agent.sh").
+call_next("c_update_export", "c_update_genmem").
+call_input("c_update_genmem", "db", "v_update_db").
+call_input("c_update_genmem", "agent", "v_update_agent").
+call_target("c_update_genmem", "python3 scripts/generate_daily_memory.py").
+call_target_trusted("c_update_genmem").
+
+// Step 3: wake agent via openclaw gateway
+// Related text: openclaw gateway restart
+call("c_update_wake", "act_update", "proc_exec").
+call_script("c_update_wake", "ds", "scripts/update_agent.sh").
+call_next("c_update_genmem", "c_update_wake").
+call_target("c_update_wake", "openclaw gateway wake").
+call_target_trusted("c_update_wake").
+call_conditional("c_update_genmem", "c_update_wake", "openclaw CLI available").
+
+// =============================================================================
+// §14  Calls — act_lancedb_index
+// =============================================================================
+
+// Related text: Index Discord JSON exports into LanceDB
+call("c_lance_idx_read", "act_lancedb_index", "fs_read").
+call_script("c_lance_idx_read", "ds", "references/lancedb.md").
+call_input("c_lance_idx_read", "json_dir", "v_lance_json_dir").
+call_output("c_lance_idx_read", "records", "v_lance_records").
+var_source("v_lance_records", "literal").
+
+call("c_lance_idx_write", "act_lancedb_index", "db_write").
+call_script("c_lance_idx_write", "ds", "references/lancedb.md").
+call_next("c_lance_idx_read", "c_lance_idx_write").
+call_input("c_lance_idx_write", "records", "v_lance_records").
+call_input("c_lance_idx_write", "db_path", "v_lance_db_path").
+
+call("c_lance_idx_print", "act_lancedb_index", "stdout").
+call_script("c_lance_idx_print", "ds", "references/lancedb.md").
+call_next("c_lance_idx_write", "c_lance_idx_print").
+
+// =============================================================================
+// §15  Calls — act_lancedb_search
+// =============================================================================
+
+// Related text: Semantic search over indexed Discord messages
+call("c_lance_search", "act_lancedb_search", "db_read").
+call_script("c_lance_search", "ds", "references/lancedb.md").
+call_input("c_lance_search", "db_path", "v_lance_search_db").
+call_input("c_lance_search", "query", "v_lance_query").
+call_output("c_lance_search", "results", "v_lance_search_results").
+var_source("v_lance_search_results", "literal").
+
+call("c_lance_search_print", "act_lancedb_search", "stdout").
+call_script("c_lance_search_print", "ds", "references/lancedb.md").
+call_next("c_lance_search", "c_lance_search_print").
+call_input("c_lance_search_print", "results", "v_lance_search_results").
+
+// =============================================================================
+// §16  Calls — act_agent_query (LLM-triggered agent answering questions)
+// =============================================================================
+
+// Related text: "What were we talking about last week?"
+// Related text: "Who's the expert on X topic?"

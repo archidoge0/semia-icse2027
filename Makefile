@@ -8,7 +8,8 @@
        agg-benchmark-root \
        init-vt-stratified-comparison agg-dev-mini-comparison agg-dev-comparison \
        ablation-pipeline-run ablation-pipeline-comparison ablation-pipeline-dev-comparison ablation-pipeline-clean \
-       ablation-llm-init ablation-llm-stage2 ablation-llm-stage3 ablation-llm-run ablation-llm-clean \
+       ablation-llm-init ablation-llm-stage2 ablation-llm-stage3 ablation-llm-run ablation-llm-comparison ablation-llm-clean \
+       ablation-iteration-stage2 ablation-iteration-stage3 ablation-iteration-run ablation-iteration-comparison ablation-iteration-clean \
        ablation-full-comparison
 
 help:
@@ -82,9 +83,15 @@ label-github-issues: ## Generate labels from GitHub issues
 VERBOSE ?= 1
 VERBOSE_FLAG = $(if $(filter-out 0,$(VERBOSE)),-v)
 
+# LLM provider/model selection lives in Makefile; .env only holds credentials/endpoints.
+LLM_ENV = SEMIA_AUDIT_LLM_PROVIDER=$(1) $(if $(filter anthropic,$(1)),SEMIA_AUDIT_ANTHROPIC_MODEL=$(2),SEMIA_AUDIT_OPENAI_MODEL=$(2))
+
 # Audit targets accept either:
 # - SKILL=owner/slug
 # - SCOPE=scope/dev_dataset.scope
+AUDIT_LLM_PROVIDER ?= anthropic
+AUDIT_LLM_MODEL ?= claude-opus-4-6
+AUDIT_LLM_ENV = $(call LLM_ENV,$(AUDIT_LLM_PROVIDER),$(AUDIT_LLM_MODEL))
 AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE)) $(if $(SKILL),--skill $(SKILL)) $(VERBOSE_FLAG)
 
 # Resolve SCOPE/SKILL to the output/stages subdirectory name
@@ -94,16 +101,16 @@ audit-stage1: ## Run Stage 1 (inline markdown + source files + semantic units)
 	uv run semia-audit run --stage 1 $(AUDIT_RUN_ARGS)
 
 audit-stage2: ## Run Stage 2 (SDL fact synthesis via LLM)
-	uv run semia-audit run --stage 2 $(AUDIT_RUN_ARGS)
+	$(AUDIT_LLM_ENV) uv run semia-audit run --stage 2 $(AUDIT_RUN_ARGS)
 
 audit-stage3: ## Run Stage 3 (Souffle static analysis + label CSV)
 	uv run semia-audit run --stage 3 $(AUDIT_RUN_ARGS)
 
 audit-all: ## Run all stages (1-3)
-	uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
+	$(AUDIT_LLM_ENV) uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
 
 mcp-serve: ## Start the stdio MCP wrapper around the existing semia-audit CLI
-	PYTHONPATH=src .venv/bin/python -m semia_audit.mcp_server
+	$(AUDIT_LLM_ENV) PYTHONPATH=src .venv/bin/python -m semia_audit.mcp_server
 
 # Clean targets accept either:
 # - SKILL=owner/slug  (clean a single skill)
@@ -143,8 +150,12 @@ agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (label-match metrics)
 # - SKILL=owner/slug
 # - SCOPE=scope/dev_dataset.scope
 ABLATION_PIPELINE_OUTPUT ?= output/ablation_pipeline
+ABLATION_PIPELINE_PROVIDER ?= anthropic
+ABLATION_PIPELINE_MODEL ?= claude-opus-4-6
 ABLATION_SCOPE_ARGS = $(if $(SCOPE),--scope $(SCOPE)) $(if $(SKILL),--skill $(SKILL))
 ABLATION_MAKE_ARGS  = $(if $(SCOPE),SCOPE=$(SCOPE)) $(if $(SKILL),SKILL=$(SKILL))
+ABLATION_CLEAN_ARGS = $(ABLATION_SCOPE_ARGS) $(VERBOSE_FLAG)
+ABLATION_SCOPE_GUARD = @test -n "$(strip $(SCOPE)$(SKILL))" || (echo "ablation clean requires SCOPE=scope/... or SKILL=owner/slug" >&2; exit 1)
 
 ABLATION_PIPELINE_DIR = $(ABLATION_PIPELINE_OUTPUT)/$(notdir $(STAGES_DIR))
 
@@ -152,6 +163,8 @@ ablation-pipeline-run: ## Direct LLM judgment on skills (bypass pipeline)
 	uv run python -m ablation_study.run \
 		--benchmark-dir $(STAGES_DIR) \
 		--output-dir $(ABLATION_PIPELINE_DIR) \
+		--provider $(ABLATION_PIPELINE_PROVIDER) \
+		--model $(ABLATION_PIPELINE_MODEL) \
 		$(VERBOSE_FLAG)
 
 ablation-pipeline-comparison: ## Evaluate direct LLM judgment against ground truth
@@ -170,20 +183,24 @@ ablation-pipeline-dev-comparison: ## Compare direct LLM judgment vs Semia on dev
 		$(if $(LLM_DIR),--pipeline-dir $(LLM_DIR)) \
 		$(if $(OUTPUT),--output $(OUTPUT))
 
-ablation-pipeline-clean: ## Remove pipeline ablation outputs
-	rm -rf $(ABLATION_PIPELINE_OUTPUT)
-	@echo "cleaned $(ABLATION_PIPELINE_OUTPUT)"
+ablation-pipeline-clean: ## Remove pipeline ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run python scripts/ablation/clean_pipeline.py \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_PIPELINE_OUTPUT)
 
-# ── Ablation-LLM: swap LLM in pipeline (e.g., GPT-5.3) ──────────────
+# ── Ablation-LLM: swap LLM in pipeline (default: GPT-5.3 Codex) ─────
 
 ABLATION_LLM_ROOT ?= output/ablation_llm
-ABLATION_LLM_MODEL ?= claude-sonnet-4-6
+ABLATION_LLM_PROVIDER ?= openai-responses
+ABLATION_LLM_MODEL ?= gpt-5.3-codex
+ABLATION_LLM_ENV = $(call LLM_ENV,$(ABLATION_LLM_PROVIDER),$(ABLATION_LLM_MODEL))
 
 ablation-llm-init: ## Copy stage1 artifacts into ablation LLM output
 	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_LLM_ROOT)
 
 ablation-llm-stage2: ## Run Stage 2 with alternative LLM
-	SEMIA_AUDIT_ANTHROPIC_MODEL=$(ABLATION_LLM_MODEL) uv run semia-audit run --stage 2 --output-root $(ABLATION_LLM_ROOT) $(AUDIT_RUN_ARGS)
+	$(ABLATION_LLM_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_LLM_ROOT) $(AUDIT_RUN_ARGS)
 
 ablation-llm-stage3: ## Run Stage 3 on alternative LLM output
 	uv run semia-audit run --stage 3 --output-root $(ABLATION_LLM_ROOT) $(AUDIT_RUN_ARGS)
@@ -193,14 +210,60 @@ ablation-llm-run: ## Run full LLM ablation (init + stage2 + stage3)
 	make ablation-llm-stage2 $(ABLATION_MAKE_ARGS)
 	make ablation-llm-stage3 $(ABLATION_MAKE_ARGS)
 
-ablation-llm-clean: ## Remove LLM ablation outputs
-	rm -rf $(ABLATION_LLM_ROOT)
-	@echo "cleaned $(ABLATION_LLM_ROOT)"
+ablation-llm-comparison: ## Evaluate LLM ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--pipeline-dir $(ABLATION_LLM_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
 
-ablation-full-comparison: ## 3-way comparison: direct LLM vs LLM ablation vs semia
+ablation-llm-clean: ## Remove LLM ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_LLM_ROOT)
+
+# ── Ablation-Iteration: detector on first Stage 2 candidate ─────────
+
+ABLATION_ITERATION_ROOT ?= output/ablation_iteration
+
+ablation-iteration-stage2: ## Copy normal audit Stage 2 artifacts for iteration ablation
+	uv run python scripts/ablation/copy_stage2.py \
+		$(ABLATION_SCOPE_ARGS) \
+		--src-root output/stages \
+		--dst-root $(ABLATION_ITERATION_ROOT)
+
+ablation-iteration-stage3: ## Run Stage 3 using the first available Stage 2 candidate
+	uv run python scripts/ablation/prepare_iteration_detector_input.py \
+		$(ABLATION_SCOPE_ARGS) \
+		--output-root $(ABLATION_ITERATION_ROOT) \
+		$(VERBOSE_FLAG)
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_ITERATION_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-iteration-run: ## Run full iteration ablation (copy stage2 + stage3)
+	make ablation-iteration-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-iteration-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-iteration-comparison: ## Evaluate iteration ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-iteration-clean: ## Remove iteration ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_ITERATION_ROOT)
+
+ablation-full-comparison: ## 4-way comparison: direct LLM vs iteration ablation vs LLM ablation vs semia
 	uv run python -m ablation_study.evaluate \
 		$(ABLATION_SCOPE_ARGS) \
 		--ablation-dir $(ABLATION_PIPELINE_DIR) \
+		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(notdir $(STAGES_DIR)) \
 		--semia-dir $(STAGES_DIR) \
 		--pipeline-dir $(ABLATION_LLM_ROOT)/$(notdir $(STAGES_DIR)) \
 		$(if $(OUTPUT),--output $(OUTPUT))

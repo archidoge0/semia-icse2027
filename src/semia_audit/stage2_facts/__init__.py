@@ -64,8 +64,8 @@ def run_stage2(
     skill_document = inlined_path.read_text(encoding="utf-8")
     semantic_units = _load_semantic_units(skill_dir)
 
-    n_iterations = int(os.environ.get("SEMIA_AUDIT_STAGE2_N_ITERATIONS", "10"))
-    max_retries = int(os.environ.get("SEMIA_AUDIT_STAGE2_MAX_RETRIES", "5"))
+    n_iterations = int(os.environ.get("SEMIA_AUDIT_STAGE2_N_ITERATIONS", "5"))
+    max_retries = int(os.environ.get("SEMIA_AUDIT_STAGE2_MAX_RETRIES", "3"))
     plateau_min = float(os.environ.get("SEMIA_AUDIT_STAGE2_PLATEAU_MIN_IMPROVEMENT", "0.01"))
     plateau_pat = int(os.environ.get("SEMIA_AUDIT_STAGE2_PLATEAU_PATIENCE", "3"))
     resume_from_str = os.environ.get("SEMIA_AUDIT_STAGE2_RESUME_FROM")

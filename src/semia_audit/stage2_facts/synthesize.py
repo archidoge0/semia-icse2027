@@ -117,7 +117,7 @@ def synthesize_facts(
 
     for iteration in range(start_iteration, n_iterations):
         is_last_iteration = iteration == n_iterations - 1
-        new_source = _run_iteration(
+        new_source, attempts = _run_iteration(
             system_prompt=system_prompt,
             skill_document=skill_document,
             current_facts=current_source,
@@ -131,6 +131,7 @@ def synthesize_facts(
             iteration_records.append({
                 "iteration": iteration,
                 "valid": False,
+                "attempts": attempts,
                 "parent": current_iter,
             })
             if on_iteration is not None:
@@ -152,6 +153,7 @@ def synthesize_facts(
         record: dict[str, Any] = {
             "iteration": iteration,
             "valid": True,
+            "attempts": attempts,
             "accepted": accepted,
             "parent": current_iter,
             "score": round(new_sc.composite, 6),
@@ -285,8 +287,11 @@ def _run_iteration(
     max_retries: int,
     iteration: int,
     verbose: bool,
-) -> str | None:
-    """Run one synthesis iteration with up to *max_retries* retry rounds."""
+) -> tuple[str | None, int]:
+    """Run one synthesis iteration with up to *max_retries* retry rounds.
+
+    Returns (source, attempts) where attempts is 1-based count of LLM calls made.
+    """
     if current_facts is None:
         user_prompt = USER_PROMPT_TEMPLATE.format(
             skill_document=skill_document,
@@ -344,7 +349,7 @@ def _run_iteration(
         if not errors:
             if verbose:
                 print(f"    Stage 2 [{label}]: validation PASSED")
-            return source
+            return source, attempt + 1
 
         error_text = "\n".join(errors)
         if verbose:
@@ -365,4 +370,4 @@ def _run_iteration(
 
     if verbose:
         print(f"    Stage 2 [iter {iteration}]: exhausted retries, no valid candidate")
-    return None
+    return None, 1 + max_retries

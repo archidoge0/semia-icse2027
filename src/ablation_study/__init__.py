@@ -15,7 +15,7 @@ from pathlib import Path as _Path
 _env_file = _Path(__file__).resolve().parents[2] / ".env"
 if _env_file.exists():
     from dotenv import load_dotenv as _load_dotenv
-    _load_dotenv(_env_file, override=True)
+    _load_dotenv(_env_file)
 
 from .judge import LLMJudge, JudgmentResult
 from semia_audit.labels import LABEL_DEFINITIONS, MALICIOUS_LABELS

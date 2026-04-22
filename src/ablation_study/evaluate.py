@@ -77,8 +77,8 @@ def load_ablation_labels(ablation_dir: Path) -> Dict[str, Set[str]]:
     return result
 
 
-def load_semia_labels(stage3_dir: Path) -> Dict[str, Set[str]]:
-    """Load Semia Stage3 labels for comparison."""
+def load_stage3_labels(stage3_dir: Path) -> Dict[str, Set[str]]:
+    """Load Stage 3 labels for comparison."""
     result: Dict[str, Set[str]] = {}
     if not stage3_dir.exists():
         return result
@@ -100,6 +100,11 @@ def load_semia_labels(stage3_dir: Path) -> Dict[str, Set[str]]:
                 if lb in COMPARE_LABELS:
                     result.setdefault(sid, set()).add(lb)
     return result
+
+
+def load_semia_labels(stage3_dir: Path) -> Dict[str, Set[str]]:
+    """Backward-compatible alias for Stage 3 label loading."""
+    return load_stage3_labels(stage3_dir)
 
 
 def _safe_div(num: float, den: float) -> float:
@@ -201,8 +206,8 @@ def main():
         help="Single skill id (e.g., owner/slug)"
     )
     parser.add_argument(
-        "--ablation-dir", type=Path, required=True,
-        help="Path to ablation study output directory"
+        "--ablation-dir", type=Path, default=None,
+        help="Path to direct LLM ablation output directory"
     )
     parser.add_argument(
         "--semia-dir", type=Path, default=None,
@@ -211,6 +216,10 @@ def main():
     parser.add_argument(
         "--pipeline-dir", type=Path, default=None,
         help="Path to alternative pipeline stage3 output directory (e.g., GPT-5.3 pipeline ablation)"
+    )
+    parser.add_argument(
+        "--iteration-dir", type=Path, default=None,
+        help="Path to iteration ablation stage3 output directory"
     )
     parser.add_argument(
         "--ground-truth", type=Path, default=DEFAULT_GROUND_TRUTH,
@@ -239,21 +248,36 @@ def main():
     print(f"Ground truth: {len(gt_pos_in_scope)} malicious, {len(skill_ids) - len(gt_pos_in_scope)} safe")
 
     # Load ablation results
-    ablation = load_ablation_labels(args.ablation_dir)
-    ablation = {k: v for k, v in ablation.items() if k in set(skill_ids)}
-    abl_pos = sum(1 for sid in skill_ids if _has_detection(ablation.get(sid, set())))
-    print(f"Ablation: {abl_pos} positive predictions")
-
     metrics_list = []
 
-    # Ablation metrics
-    abl_metrics = compute_metrics(skill_ids, gt_positive_ids, ablation, "ablation")
-    metrics_list.append(abl_metrics)
+    if not any([args.ablation_dir, args.iteration_dir, args.pipeline_dir, args.semia_dir]):
+        parser.error(
+            "at least one of --ablation-dir, --iteration-dir, --pipeline-dir, or --semia-dir is required"
+        )
+
+    if args.ablation_dir:
+        ablation = load_ablation_labels(args.ablation_dir)
+        ablation = {k: v for k, v in ablation.items() if k in set(skill_ids)}
+        abl_pos = sum(1 for sid in skill_ids if _has_detection(ablation.get(sid, set())))
+        print(f"Ablation: {abl_pos} positive predictions")
+
+        abl_metrics = compute_metrics(skill_ids, gt_positive_ids, ablation, "ablation")
+        metrics_list.append(abl_metrics)
+
+    if args.iteration_dir:
+        iteration_dir = REPO_ROOT / args.iteration_dir if not args.iteration_dir.is_absolute() else args.iteration_dir
+        iteration = load_stage3_labels(iteration_dir)
+        iteration = {k: v for k, v in iteration.items() if k in set(skill_ids)}
+        it_pos = sum(1 for sid in skill_ids if _has_detection(iteration.get(sid, set())))
+        print(f"Iteration ablation: {it_pos} positive predictions")
+
+        it_metrics = compute_metrics(skill_ids, gt_positive_ids, iteration, "iteration")
+        metrics_list.append(it_metrics)
 
     # Semia metrics (if provided)
     if args.semia_dir:
         semia_dir = REPO_ROOT / args.semia_dir if not args.semia_dir.is_absolute() else args.semia_dir
-        semia = load_semia_labels(semia_dir)
+        semia = load_stage3_labels(semia_dir)
         semia = {k: v for k, v in semia.items() if k in set(skill_ids)}
         sm_pos = sum(1 for sid in skill_ids if _has_detection(semia.get(sid, set())))
         print(f"Semia: {sm_pos} positive predictions")
@@ -264,7 +288,7 @@ def main():
     # Pipeline ablation metrics (if provided)
     if args.pipeline_dir:
         pipeline_dir = REPO_ROOT / args.pipeline_dir if not args.pipeline_dir.is_absolute() else args.pipeline_dir
-        pipeline = load_semia_labels(pipeline_dir)
+        pipeline = load_stage3_labels(pipeline_dir)
         pipeline = {k: v for k, v in pipeline.items() if k in set(skill_ids)}
         pl_pos = sum(1 for sid in skill_ids if _has_detection(pipeline.get(sid, set())))
         print(f"Pipeline ablation: {pl_pos} positive predictions")

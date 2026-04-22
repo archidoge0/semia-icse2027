@@ -213,14 +213,12 @@ def main():
     parser.add_argument(
         "--provider",
         choices=["anthropic", "openai", "openai-responses"],
-        default="anthropic",
-        help="LLM provider (default: anthropic)",
+        help="LLM provider (defaults to SEMIA_AUDIT_LLM_PROVIDER or anthropic)",
     )
     parser.add_argument(
         "--model",
         type=str,
-        default="claude-sonnet-4-6",
-        help="Model name (default: claude-sonnet-4-6)",
+        help="Model name (required unless already set in environment)",
     )
     parser.add_argument(
         "--temperature",
@@ -246,11 +244,19 @@ def main():
     args = parser.parse_args()
 
     # Set up LLM environment
-    os.environ["SEMIA_AUDIT_LLM_PROVIDER"] = args.provider
-    if args.provider == "anthropic":
-        os.environ["SEMIA_AUDIT_ANTHROPIC_MODEL"] = args.model
+    provider = args.provider or os.environ.get("SEMIA_AUDIT_LLM_PROVIDER", "anthropic")
+    os.environ["SEMIA_AUDIT_LLM_PROVIDER"] = provider
+
+    if provider == "anthropic":
+        model = args.model or os.environ.get("SEMIA_AUDIT_ANTHROPIC_MODEL")
+        if not model:
+            parser.error("--model or SEMIA_AUDIT_ANTHROPIC_MODEL is required for anthropic runs")
+        os.environ["SEMIA_AUDIT_ANTHROPIC_MODEL"] = model
     else:
-        os.environ["SEMIA_AUDIT_OPENAI_MODEL"] = args.model
+        model = args.model or os.environ.get("SEMIA_AUDIT_OPENAI_MODEL")
+        if not model:
+            parser.error("--model or SEMIA_AUDIT_OPENAI_MODEL is required for OpenAI runs")
+        os.environ["SEMIA_AUDIT_OPENAI_MODEL"] = model
 
     # Run analysis
     if args.benchmark_dir:

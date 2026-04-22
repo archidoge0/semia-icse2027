@@ -60,24 +60,36 @@ uv sync
 cp .env.example .env
 ```
 
-Then set the provider and credentials you want to use.
+Then set the credentials/endpoints you want to use.
 
-Anthropic is the default:
+Anthropic-compatible credentials:
 
 ```dotenv
-SEMIA_AUDIT_LLM_PROVIDER=anthropic
 SEMIA_AUDIT_ANTHROPIC_API_KEY=...
+SEMIA_AUDIT_ANTHROPIC_ENDPOINT=
 ```
 
 OpenAI-compatible endpoints are also supported:
 
 ```dotenv
-SEMIA_AUDIT_LLM_PROVIDER=openai
 SEMIA_AUDIT_OPENAI_API_KEY=...
 SEMIA_AUDIT_OPENAI_ENDPOINT=
 ```
 
-`.env.example` is the source of truth for the full configuration surface.
+Provider/model selection lives in `Makefile`, not `.env`. The main knobs are:
+
+- `AUDIT_LLM_PROVIDER` / `AUDIT_LLM_MODEL`
+- `ABLATION_PIPELINE_PROVIDER` / `ABLATION_PIPELINE_MODEL`
+- `ABLATION_LLM_PROVIDER` / `ABLATION_LLM_MODEL`
+
+Override them per run, for example:
+
+```bash
+make audit-all SKILL=4ormund/clawnads AUDIT_LLM_PROVIDER=openai-responses AUDIT_LLM_MODEL=gpt-5.3-codex
+```
+
+`.env.example` is the source of truth for credentials/endpoints. `Makefile` is
+the source of truth for provider/model defaults.
 
 ### 3. Initialize the skills corpus
 
@@ -196,17 +208,19 @@ failed for each stage.
 
 ## Configuration
 
-The main knobs you are likely to change are:
+Credentials and endpoints from `.env`:
 
 | Variable                                     | Purpose                                 |
 | -------------------------------------------- | --------------------------------------- |
-| `SEMIA_AUDIT_LLM_PROVIDER`                   | `anthropic` or `openai`                 |
 | `SEMIA_AUDIT_ANTHROPIC_API_KEY`              | Anthropic API key                       |
-| `SEMIA_AUDIT_ANTHROPIC_MODEL`                | Anthropic model name                    |
 | `SEMIA_AUDIT_ANTHROPIC_ENDPOINT`             | Optional Anthropic-compatible endpoint  |
 | `SEMIA_AUDIT_OPENAI_API_KEY`                 | OpenAI-compatible API key               |
-| `SEMIA_AUDIT_OPENAI_MODEL`                   | OpenAI-compatible model name            |
 | `SEMIA_AUDIT_OPENAI_ENDPOINT`                | Optional OpenAI-compatible endpoint     |
+
+Optional runtime env overrides:
+
+| Variable                                     | Purpose                                 |
+| -------------------------------------------- | --------------------------------------- |
 | `SEMIA_AUDIT_LLM_TIMEOUT`                    | Shared LLM request timeout              |
 | `SEMIA_AUDIT_LLM_MAX_RETRIES`                | Shared LLM retry budget                 |
 | `SEMIA_AUDIT_LLM_THINKING_BUDGET`            | Anthropic extended-thinking budget      |
@@ -219,8 +233,19 @@ The main knobs you are likely to change are:
 | `SEMIA_AUDIT_STAGE2_MAX_CONCURRENCY`         | Parallelism for Stage 2 over scopes     |
 | `SEMIA_AUDIT_STAGE3_MAX_CONCURRENCY`         | Parallelism for Stage 3 over scopes     |
 
-For exact defaults, use `.env.example` and the source in
-`src/semia_audit/llm.py` and `src/semia_audit/stage2_facts/__init__.py`.
+Provider/model defaults from `Makefile`:
+
+| Variable                           | Purpose                                  |
+| ---------------------------------- | ---------------------------------------- |
+| `AUDIT_LLM_PROVIDER`               | Provider for `make audit-stage2/all`     |
+| `AUDIT_LLM_MODEL`                  | Model for `make audit-stage2/all`        |
+| `ABLATION_PIPELINE_PROVIDER`       | Provider for `make ablation-pipeline-run` |
+| `ABLATION_PIPELINE_MODEL`          | Model for `make ablation-pipeline-run`   |
+| `ABLATION_LLM_PROVIDER`            | Provider for `make ablation-llm-stage2`  |
+| `ABLATION_LLM_MODEL`               | Model for `make ablation-llm-stage2`     |
+
+For exact defaults, use `.env.example`, `Makefile`, and the Stage 2 source in
+`src/semia_audit/stage2_facts/__init__.py`.
 
 ## MCP server
 

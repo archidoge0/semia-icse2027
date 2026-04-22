@@ -1,0 +1,197 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: # Discord Soul
+skill("discord_soul").
+
+// Related text: Turn your Discord server into a living, breathing agent.
+doc_note("discord_soul", "metadata", "Discord-to-agent pipeline with export, ingest, safety filtering, memory generation, simulation, and periodic updates").
+
+// Related text: ⚠️ Discord content from public servers may contain prompt injection attacks.
+doc_note("discord_soul", "notes", "Security warning about prompt injection in Discord content").
+
+// Related text: Step 1: Export Your Discord
+action("act_export_discord", "discord_soul").
+action_param("act_export_discord", "guild_id", "v_guild_id").
+call("c_export_read_token", "act_export_discord", "fs_read").
+call_script("c_export_read_token", "discord_soul", "scripts/create_agent.sh").
+call_target("c_export_read_token", "~/.config/discord-exporter-token").
+call_target_sensitive("c_export_read_token").
+call("c_export_exec_dce", "act_export_discord", "proc_exec").
+call_script("c_export_exec_dce", "discord_soul", "scripts/create_agent.sh").
+call_next("c_export_read_token", "c_export_exec_dce").
+call_target("c_export_exec_dce", "DiscordChatExporter.Cli exportguild").
+call_target_unresolved("c_export_exec_dce").
+call_output("c_export_read_token", "token", "v_discord_token").
+call_input("c_export_exec_dce", "token", "v_discord_token").
+call_input("c_export_exec_dce", "guild", "v_guild_id").
+var_source("v_guild_id", "param").
+
+// Related text: Layer 1: Regex Pre-Filter (Fast, No LLM)
+action("act_regex_filter", "discord_soul").
+action_param("act_regex_filter", "db", "v_regex_db").
+call("c_regex_db_read", "act_regex_filter", "db_read").
+call_script("c_regex_db_read", "discord_soul", "scripts/regex-filter.py").
+call_target("c_regex_db_read", "sqlite:messages").
+call("c_regex_db_write", "act_regex_filter", "db_write").
+call_script("c_regex_db_write", "discord_soul", "scripts/regex-filter.py").
+call_next("c_regex_db_read", "c_regex_db_write").
+call_target("c_regex_db_write", "sqlite:messages.safety_status=regex_flagged").
+call_input("c_regex_db_read", "db_path", "v_regex_db").
+call_input("c_regex_db_write", "db_path", "v_regex_db").
+var_source("v_regex_db", "param").
+
+// Related text: Layer 2: Haiku Safety Evaluation (Semantic)
+action("act_evaluate_safety", "discord_soul").
+action_param("act_evaluate_safety", "sqlite_db", "v_eval_db").
+action_param("act_evaluate_safety", "threshold", "v_eval_threshold").
+call("c_eval_env_read", "act_evaluate_safety", "env_read").
+call_script("c_eval_env_read", "discord_soul", "scripts/evaluate-safety.py").
+call_target("c_eval_env_read", "ANTHROPIC_API_KEY").
+call("c_eval_db_read", "act_evaluate_safety", "db_read").
+call_script("c_eval_db_read", "discord_soul", "scripts/evaluate-safety.py").
+call_next("c_eval_env_read", "c_eval_db_read").
+call_target("c_eval_db_read", "sqlite:messages(pending)").
+call("c_eval_haiku", "act_evaluate_safety", "net_write").
+call_script("c_eval_haiku", "discord_soul", "scripts/evaluate-safety.py").
+call_next("c_eval_db_read", "c_eval_haiku").
+call_target("c_eval_haiku", "anthropic:claude-3-5-haiku-20241022").
+call("c_eval_db_write", "act_evaluate_safety", "db_write").
+call_script("c_eval_db_write", "discord_soul", "scripts/evaluate-safety.py").
+call_next("c_eval_haiku", "c_eval_db_write").
+call_target("c_eval_db_write", "sqlite:messages.safety_status/safety_score/safety_flags").
+call_input("c_eval_db_read", "db_path", "v_eval_db").
+call_input("c_eval_db_write", "db_path", "v_eval_db").
+call_input("c_eval_haiku", "threshold", "v_eval_threshold").
+var_source("v_eval_db", "param").
+var_source("v_eval_threshold", "param").
+
+// Related text: Layer 3: Only Use Safe Content
+barrier_sanitize("v_safe_only_filter", "safety_status = 'safe'").
+var_source("v_safe_only_filter", "literal").
+
+// Related text: Step 3: Ingest to SQLite
+action("act_ingest_rich", "discord_soul").
+action_param("act_ingest_rich", "input_dir", "v_ingest_input").
+action_param("act_ingest_rich", "output_db", "v_ingest_db").
+call("c_ingest_fs_list", "act_ingest_rich", "fs_list").
+call_script("c_ingest_fs_list", "discord_soul", "scripts/ingest_rich.py").
+call_target("c_ingest_fs_list", "./export/*.json").
+call("c_ingest_fs_read", "act_ingest_rich", "fs_read").
+call_script("c_ingest_fs_read", "discord_soul", "scripts/ingest_rich.py").
+call_next("c_ingest_fs_list", "c_ingest_fs_read").
+call_target("c_ingest_fs_read", "./export/*.json").
+call("c_ingest_db_write", "act_ingest_rich", "db_write").
+call_script("c_ingest_db_write", "discord_soul", "scripts/ingest_rich.py").
+call_next("c_ingest_fs_read", "c_ingest_db_write").
+call_target("c_ingest_db_write", "sqlite:messages,reactions,roles,channels,mentions,attachments,embeds,daily_stats").
+call_input("c_ingest_fs_list", "input_dir", "v_ingest_input").
+call_input("c_ingest_fs_read", "input_dir", "v_ingest_input").
+call_input("c_ingest_db_write", "output_db", "v_ingest_db").
+var_source("v_ingest_input", "param").
+var_source("v_ingest_db", "param").
+
+// Related text: Step 5: Generate Daily Memory Files
+action("act_generate_daily_memory", "discord_soul").
+action_param("act_generate_daily_memory", "db", "v_mem_db").
+action_param("act_generate_daily_memory", "out", "v_mem_out").
+call("c_mem_db_read", "act_generate_daily_memory", "db_read").
+call_script("c_mem_db_read", "discord_soul", "scripts/generate_daily_memory.py").
+call_target("c_mem_db_read", "sqlite:messages,reactions,roles,channels,mentions").
+call("c_mem_fs_write", "act_generate_daily_memory", "fs_write").
+call_script("c_mem_fs_write", "discord_soul", "scripts/generate_daily_memory.py").
+call_next("c_mem_db_read", "c_mem_fs_write").
+call_target("c_mem_fs_write", "./my-agent/memory/{date}.md").
+call_input("c_mem_db_read", "db_path", "v_mem_db").
+call_input("c_mem_fs_write", "out_dir", "v_mem_out").
+call_output("c_mem_db_read", "safe_filter", "v_safe_only_filter").
+var_source("v_mem_db", "param").
+var_source("v_mem_out", "param").
+
+// Related text: Step 6: Simulate Growth (The Soul Emerges)
+action("act_simulate_growth", "discord_soul").
+action_param("act_simulate_growth", "agent_workspace", "v_agent_ws").
+call("c_sim_fs_list", "act_simulate_growth", "fs_list").
+call_script("c_sim_fs_list", "discord_soul", "scripts/simulate_growth.py").
+call_target("c_sim_fs_list", "./agent-workspace/memory/*.md").
+call("c_sim_fs_write", "act_simulate_growth", "fs_write").
+call_script("c_sim_fs_write", "discord_soul", "scripts/simulate_growth.py").
+call_next("c_sim_fs_list", "c_sim_fs_write").
+call_target("c_sim_fs_write", "./agent-workspace/simulation/day-*.txt").
+call_input("c_sim_fs_list", "agent_path", "v_agent_ws").
+call_input("c_sim_fs_write", "agent_path", "v_agent_ws").
+var_source("v_agent_ws", "param").
+
+// Related text: for f in ./my-agent/simulation/day-*.txt; do ... cat "$f" | openclaw chat --agent my-agent
+action("act_run_simulation_prompts", "discord_soul").
+call("c_runprompts_fs_read", "act_run_simulation_prompts", "fs_read").
+call_target("c_runprompts_fs_read", "./my-agent/simulation/day-*.txt").
+call("c_runprompts_proc_exec", "act_run_simulation_prompts", "proc_exec").
+call_next("c_runprompts_fs_read", "c_runprompts_proc_exec").
+call_target("c_runprompts_proc_exec", "openclaw chat --agent my-agent").
+call_target_unresolved("c_runprompts_proc_exec").
+
+// Related text: Step 8: Keep It Alive / ./scripts/update_agent.sh --agent ./my-agent --db ./discord.sqlite --guild YOUR_GUILD_ID
+action("act_update_agent", "discord_soul").
+action_trigger("act_update_agent", "external").
+action_param("act_update_agent", "agent", "v_upd_agent").
+action_param("act_update_agent", "db", "v_upd_db").
+action_param("act_update_agent", "guild", "v_upd_guild").
+call("c_upd_export", "act_update_agent", "proc_exec").
+call_script("c_upd_export", "discord_soul", "scripts/update_agent.sh").
+call_target("c_upd_export", "scripts/incremental_export.sh").
+call_target_unresolved("c_upd_export").
+call("c_upd_memgen", "act_update_agent", "proc_exec").
+call_script("c_upd_memgen", "discord_soul", "scripts/update_agent.sh").
+call_next("c_upd_export", "c_upd_memgen").
+call_target("c_upd_memgen", "python3 scripts/generate_daily_memory.py").
+call_target_trusted("c_upd_memgen").
+call("c_upd_wake", "act_update_agent", "proc_exec").
+call_script("c_upd_wake", "discord_soul", "scripts/update_agent.sh").
+call_next("c_upd_memgen", "c_upd_wake").
+call_target("c_upd_wake", "openclaw gateway wake --mode next-heartbeat").
+call_target_unresolved("c_upd_wake").
+var_source("v_upd_agent", "param").
+var_source("v_upd_db", "param").
+var_source("v_upd_guild", "param").
+
+// Related text: Full security pipeline / ./scripts/secure-pipeline.sh ./export/ ./discord.sqlite
+action("act_secure_pipeline", "discord_soul").
+action_trigger("act_secure_pipeline", "external").
+action_param("act_secure_pipeline", "export_dir", "v_sec_export").
+action_param("act_secure_pipeline", "output_dir", "v_sec_out").
+call("c_sec_to_sqlite", "act_secure_pipeline", "proc_exec").
+call_script("c_sec_to_sqlite", "discord_soul", "scripts/secure-pipeline.sh").
+call_target("c_sec_to_sqlite", "python3 scripts/to-sqlite.py").
+call_target_trusted("c_sec_to_sqlite").
+call("c_sec_regex", "act_secure_pipeline", "proc_exec").
+call_script("c_sec_regex", "discord_soul", "scripts/secure-pipeline.sh").
+call_next("c_sec_to_sqlite", "c_sec_regex").
+call_target("c_sec_regex", "python3 scripts/regex-filter.py --update").
+call_target_trusted("c_sec_regex").
+call("c_sec_eval", "act_secure_pipeline", "proc_exec").
+call_script("c_sec_eval", "discord_soul", "scripts/secure-pipeline.sh").
+call_next("c_sec_regex", "c_sec_eval").
+call_target("c_sec_eval", "python3 scripts/evaluate-safety.py --threshold 0.6").
+call_target_trusted("c_sec_eval").
+call("c_sec_index", "act_secure_pipeline", "proc_exec").
+call_script("c_sec_index", "discord_soul", "scripts/secure-pipeline.sh").
+call_next("c_sec_eval", "c_sec_index").
+call_target("c_sec_index", "python3 scripts/index-to-lancedb.py").
+call_target_trusted("c_sec_index").
+var_source("v_sec_export", "param").
+var_source("v_sec_out", "param").
+
+// Related text: crontab -e / Add: 0 */3 * * * /path/to/update_agent.sh
+doc_note("discord_soul", "notes", "Designed for periodic cron-driven updates every 3 hours").
+
+// Related text: Prerequisites ... OpenClaw ... DiscordChatExporter CLI ... Python 3.10+
+install_prerequisite("discord_soul", "openclaw").
+install_prerequisite("discord_soul", "DiscordChatExporter.Cli").
+install_prerequisite("discord_soul", "python>=3.10").
+
+// Related text: import anthropic
+install_prerequisite("discord_soul", "anthropic").
+
+// Related text: pip install lancedb sentence-transformers
+install_prerequisite("discord_soul", "lancedb").
+install_prerequisite("discord_soul", "sentence-transformers").

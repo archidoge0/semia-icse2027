@@ -215,27 +215,25 @@ Important distinction:
 
 The shared LLM client lives in `src/semia_audit/llm.py`.
 
-Provider selection:
-
-| Env var | Default | Meaning |
-| --- | --- | --- |
-| `SEMIA_AUDIT_LLM_PROVIDER` | `anthropic` | Selects `anthropic` or `openai` |
-
-Anthropic settings:
+Credentials and endpoints:
 
 | Env var | Default |
 | --- | --- |
-| `SEMIA_AUDIT_ANTHROPIC_MODEL` | `claude-opus-4-6` |
 | `SEMIA_AUDIT_ANTHROPIC_API_KEY` | empty |
 | `SEMIA_AUDIT_ANTHROPIC_ENDPOINT` | empty |
-
-OpenAI-compatible settings:
-
-| Env var | Default |
-| --- | --- |
-| `SEMIA_AUDIT_OPENAI_MODEL` | `gpt-4o` |
 | `SEMIA_AUDIT_OPENAI_API_KEY` | empty |
 | `SEMIA_AUDIT_OPENAI_ENDPOINT` | empty |
+
+Provider/model selection lives in `Makefile`:
+
+| Make var | Default | Meaning |
+| --- | --- | --- |
+| `AUDIT_LLM_PROVIDER` | `anthropic` | Provider for `make audit-stage2/all` and `make mcp-serve` |
+| `AUDIT_LLM_MODEL` | `claude-opus-4-6` | Model for `make audit-stage2/all` and `make mcp-serve` |
+| `ABLATION_PIPELINE_PROVIDER` | `anthropic` | Provider for `make ablation-pipeline-run` |
+| `ABLATION_PIPELINE_MODEL` | `claude-opus-4-6` | Model for `make ablation-pipeline-run` |
+| `ABLATION_LLM_PROVIDER` | `openai-responses` | Provider for `make ablation-llm-stage2` |
+| `ABLATION_LLM_MODEL` | `gpt-5.3-codex` | Model for `make ablation-llm-stage2` |
 
 Shared settings:
 
