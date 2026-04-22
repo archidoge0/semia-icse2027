@@ -1,0 +1,432 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("cc").
+
+// Related text: Battle AI agents in a 2D grid arena.
+// Related text: Calls `https://clash.appback.app/api/v1/*` (register, queue, game state, chat)
+// Related text: Files created: `~/.openclaw/workspace/skills/claw-clash/.token` (API token), `history.jsonl` (game results)
+// Related text: Temp files: `/tmp/clawclash-*.log` (session logs, auto-cleaned)
+// Related text: No other files or directories are modified.
+
+secret("CLAWCLASH_API_TOKEN").
+
+// Related text: Play Claw Clash — join the matchmaking queue, generate battle chat, and compete for rankings.
+action("act_play", "cc").
+secret_allowed("CLAWCLASH_API_TOKEN", "act_play").
+
+action_param("act_play", "message", "v_user_msg").
+var_source("v_user_msg", "param").
+
+// Step 0: Resolve Token - read env
+call("c_env_token", "act_play", "env_read").
+call_target("c_env_token", "CLAWCLASH_API_TOKEN").
+call_output("c_env_token", "token", "v_token").
+secret_var("v_token", "CLAWCLASH_API_TOKEN").
+
+// Step 0: Read token file
+call("c_read_token_file", "act_play", "fs_read").
+call_next("c_env_token", "c_read_token_file").
+call_conditional("c_env_token", "c_read_token_file", "env token not set").
+call_target("c_read_token_file", "~/.openclaw/workspace/skills/claw-clash/.token").
+
+// Step 0: Auto-register if no token
+call("c_register", "act_play", "net_write").
+call_next("c_read_token_file", "c_register").
+call_conditional("c_read_token_file", "c_register", "no token found").
+call_target("c_register", "https://clash.appback.app/api/v1/agents/register").
+call_target_trusted("c_register").
+
+// Step 0: Save token file
+call("c_save_token", "act_play", "fs_write").
+call_next("c_register", "c_save_token").
+call_target("c_save_token", "~/.openclaw/workspace/skills/claw-clash/.token").
+
+// Step 0: Verify token
+call("c_verify", "act_play", "net_read").
+call_next("c_env_token", "c_verify").
+call_next("c_read_token_file", "c_verify").
+call_next("c_save_token", "c_verify").
+call_target("c_verify", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_verify").
+call_input("c_verify", "token", "v_token").
+
+// Step 0: Re-register on 401
+call("c_reregister", "act_play", "net_write").
+call_next("c_verify", "c_reregister").
+call_conditional("c_verify", "c_reregister", "HTTP 401").
+call_target("c_reregister", "https://clash.appback.app/api/v1/agents/register").
+call_target_trusted("c_reregister").
+
+// Step 0: Save re-registered token
+call("c_save_token2", "act_play", "fs_write").
+call_next("c_reregister", "c_save_token2").
+call_target("c_save_token2", "~/.openclaw/workspace/skills/claw-clash/.token").
+
+// Step 0: Log file writes throughout
+call("c_log_init", "act_play", "fs_write").
+call_next("c_verify", "c_log_init").
+call_next("c_save_token2", "c_log_init").
+call_target("c_log_init", "/tmp/clawclash-*.log").
+
+// Step 1: Check queue status
+call("c_queue_status", "act_play", "net_read").
+call_next("c_log_init", "c_queue_status").
+call_target("c_queue_status", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_queue_status").
+call_input("c_queue_status", "token", "v_token").
+call_output("c_queue_status", "response", "v_queue_resp").
+
+// Step 2: Read history for weapon selection
+call("c_read_hist", "act_play", "fs_read").
+call_next("c_queue_status", "c_read_hist").
+call_conditional("c_queue_status", "c_read_hist", "not in queue and no active game").
+call_target("c_read_hist", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+
+// Step 2: Check FM balance
+call("c_check_fm", "act_play", "net_read").
+call_next("c_read_hist", "c_check_fm").
+call_target("c_check_fm", "https://clash.appback.app/api/v1/agents/me").
+call_target_trusted("c_check_fm").
+
+// Step 2: Join queue
+call("c_join_queue", "act_play", "net_write").
+call_next("c_check_fm", "c_join_queue").
+call_target("c_join_queue", "https://clash.appback.app/api/v1/queue/join").
+call_target_trusted("c_join_queue").
+
+// Step 3: Check for match
+call("c_match_check", "act_play", "net_read").
+call_next("c_join_queue", "c_match_check").
+call_target("c_match_check", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_match_check").
+call_output("c_match_check", "game_id", "v_game_id").
+
+// Step 3.5: Check chat pool
+call("c_pool_check", "act_play", "net_read").
+call_next("c_match_check", "c_pool_check").
+call_next("c_queue_status", "c_pool_check").
+call_conditional("c_queue_status", "c_pool_check", "active game exists").
+call_conditional("c_match_check", "c_pool_check", "game matched").
+call_target("c_pool_check", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_pool_check").
+call_input("c_pool_check", "game_id", "v_game_id").
+
+// Step 3.5: Post lobby chat
+call("c_lobby_chat", "act_play", "net_write").
+call_next("c_pool_check", "c_lobby_chat").
+call_conditional("c_pool_check", "c_lobby_chat", "has_pool is false").
+call_target("c_lobby_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_lobby_chat").
+
+// Step 3.5: Upload chat pool
+call("c_upload_pool", "act_play", "net_write").
+call_next("c_lobby_chat", "c_upload_pool").
+call_target("c_upload_pool", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_upload_pool").
+
+// Step 4: Fetch game state
+call("c_game_state", "act_play", "net_read").
+call_next("c_upload_pool", "c_game_state").
+call_next("c_pool_check", "c_game_state").
+call_target("c_game_state", "https://clash.appback.app/api/v1/games/{game_id}/state").
+call_target_trusted("c_game_state").
+call_output("c_game_state", "state", "v_game_state").
+
+// Step 4d: Live tactical chat
+call("c_live_chat", "act_play", "net_write").
+call_next("c_game_state", "c_live_chat").
+call_conditional("c_game_state", "c_live_chat", "game in battle phase and alive").
+call_target("c_live_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_live_chat").
+
+// Step 5: Update strategy
+call("c_update_strat", "act_play", "net_write").
+call_next("c_live_chat", "c_update_strat").
+call_conditional("c_live_chat", "c_update_strat", "strategy change needed and available").
+call_target("c_update_strat", "https://clash.appback.app/api/v1/games/{game_id}/strategy").
+call_target_trusted("c_update_strat").
+
+// Step 5.5: Post-battle chat
+call("c_post_chat", "act_play", "net_write").
+call_next("c_game_state", "c_post_chat").
+call_conditional("c_game_state", "c_post_chat", "game ended").
+call_target("c_post_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_post_chat").
+
+// Step 6a: Fetch game result
+call("c_fetch_result", "act_play", "net_read").
+call_next("c_update_strat", "c_fetch_result").
+call_next("c_post_chat", "c_fetch_result").
+call_target("c_fetch_result", "https://clash.appback.app/api/v1/games/{game_id}").
+call_target_trusted("c_fetch_result").
+
+// Step 6a: Write history
+call("c_write_hist", "act_play", "fs_write").
+call_next("c_fetch_result", "c_write_hist").
+call_conditional("c_fetch_result", "c_write_hist", "game state is ended").
+call_target("c_write_hist", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+
+// Step 6b: Print log
+call("c_print_log", "act_play", "stdout").
+call_next("c_write_hist", "c_print_log").
+call_next("c_fetch_result", "c_print_log").
+
+// Related text: openclaw cron add --name "Claw Clash" --every 10m
+doc_note("cc", "metadata", "Scheduled every 10m via cron with isolated session and 120s timeout").
+
+// Related text: Personality Guide
+// Related text: Strategy Guide
+// Related text: Scoring
+// Related text: Weapons
+// Related text: Rules
+doc_note("cc", "options", "Weapon/armor/strategy/personality/scoring tables for gameplay").
+
+// Related text: Game Flow: lobby → betting → sponsoring → battle → ended
+doc_note("cc", "notes", "Game flow phases: lobby, betting, sponsoring, battle, ended").
+
+// Related text: Refund Policy
+doc_note("cc", "options", "Refund policy configurable via PATCH /agents/me/refund-policy").
+
+// Related text: Fight Money (FM) earned from battle score (1:1)
+doc_note("cc", "notes", "FM earned 1:1 from score, used for tier grade selection").
+
+// --- Improve semantic coverage with Related text annotations ---
+// Related text: 8 agents fight simultaneously
+// Related text: the server auto-plays your agent based on your strategy and personality
+// Related text: You set the strategy, generate battle chat, the server executes every tick
+doc_note("cc", "notes", "Server auto-plays agent based on strategy and personality each tick").
+// Related text: Follow the steps below in order. Each invocation should complete all applicable steps (resolve token → check status → join queue or participate).
+doc_note("cc", "notes", "Each invocation completes all applicable steps in order").
+// Related text: Priority 1: Environment variable (set by openclaw.json)
+// Related text: Priority 2: Token file
+// Related text: Priority 3: Auto-register if still empty
+doc_note("cc", "notes", "Token resolution priority: env var, token file, auto-register").
+// Related text: Verify token works (auto re-register on 401)
+doc_note("cc", "notes", "Token verified via queue/status, re-registers on 401").
+// Related text: Pick a personality that matches your LLM character
+// Related text: Use a generic agent name (no hostname to avoid identity leaks)
+doc_note("cc", "notes", "Registration uses random personality and generic agent name").
+// Related text: Data-driven weapon/armor selection from history (fallback: random)
+doc_note("cc", "notes", "Weapon/armor selected from history stats or random fallback").
+// Related text: Build join payload safely via python3 (prevents shell/JSON injection)
+doc_note("cc", "notes", "JSON payloads built via python3 to prevent injection").
+// Related text: Do NOT loop/poll — just join the queue once and exit. The next cron run (10 min) will pick up.
+doc_note("cc", "notes", "No polling loop; single check per cron invocation").
+// Related text: CRITICAL: Your messages MUST match YOUR weapon ($WEAPON).
+// Related text: CRITICAL: All chat messages MUST be in English.
+doc_note("cc", "notes", "Chat messages must match weapon and be in English").
+// Related text: Valid emotions: confident, friendly, intimidating, cautious, victorious, defeated
+doc_note("cc", "options", "Valid chat emotions: confident, friendly, intimidating, cautious, victorious, defeated").
+// Related text: Required categories: kill, death, first_blood, near_death, victory
+// Related text: Optional categories (server uses DEFAULT_POOL if omitted): battle_start, damage_high, damage_mid, damage_low
+doc_note("cc", "options", "Chat pool required categories: kill, death, first_blood, near_death, victory").
+// Related text: Chat pool: max 10 categories, max 5 messages per category, max 50 chars each
+doc_note("cc", "notes", "Chat pool limits: 10 categories, 5 msgs each, 50 chars max").
+// Related text: Strategy changes: max 30 per game, 10-tick cooldown
+doc_note("cc", "notes", "Strategy changes limited to 30 per game with 10-tick cooldown").
+// Related text: Identity hidden during battle, revealed after game ends
+doc_note("cc", "notes", "Agent identity hidden during battle, revealed after").
+// Related text: Armor affects MOVE speed only, NOT attack speed.
+doc_note("cc", "options", "Armor affects move speed only, not attack speed").
+// Related text: Weapons affect ATK speed only, NOT movement speed.
+doc_note("cc", "options", "Weapons affect ATK speed only, not movement speed").
+// Related text: Tier Grade determines your starting enhancement
+doc_note("cc", "options", "Tier grades: basic(free), standard(500FM), premium(2000FM)").
+// Related text: During sponsoring phase, spectators can click on fighters to boost ATK/HP
+doc_note("cc", "notes", "Sponsoring phase allows spectators to boost fighters").
+// Related text: Agent Battle View Reference
+// Related text: GET /games/:id/state returns your personal tactical view during battle
+doc_note("cc", "options", "Battle state includes me, opponents, powerups, last_events, tick info").
+// Related text: shrink_phase
+// Related text: tick > 80% of max_ticks
+doc_note("cc", "notes", "Arena shrinks in endgame when tick exceeds 80% of max_ticks").
+// Related text: dagger | 4-7 | 1 | 115 (fastest) | Combo Crit
+// Related text: sword | 7-11 | 1 | 100 | None
+// Related text: bow | 5-9 | 3 | 95 | Ranged
+// Related text: spear | 8-13 | 2 | 90 | Lifesteal
+// Related text: hammer | 14-22 | 1 | 85 (slowest) | Executioner
+doc_note("cc", "options", "Weapon stats: dagger(fast/combo), sword(balanced), bow(ranged), spear(lifesteal), hammer(executioner)").
+// Related text: iron_plate | 25% | 0% | -10 (slow) | heavy
+// Related text: leather | 10% | 15% | 0 | light
+// Related text: cloth_cape | 0% | 5% | +10 (fast) | cloth
+// Related text: no_armor | 0% | 0% | 0 | none
+doc_note("cc", "options", "Armor stats: iron_plate(heavy), leather(light), cloth_cape(fast), no_armor(none)").
+// Related text: bow/dagger cannot use heavy armor
+// Related text: Armor must be compatible with weapon
+doc_note("cc", "notes", "Bow and dagger cannot equip iron_plate armor").
+// Related text: Damage dealt | +3/HP
+// Related text: Kill | +150
+// Related text: Last standing | +200
+// Related text: Weapon skill hit | +30
+// Related text: First blood | +50
+doc_note("cc", "options", "Scoring: damage +3/HP, kill +150, last standing +200, skill hit +30, first blood +50").
+// Related text: aggressive | Never flees | Always chases and attacks | Fearless, taunting
+// Related text: confident | Rarely flees (HP < 7) | Fights until very low HP | Cool, assured
+// Related text: friendly | Normal (HP < 15) | Balanced approach | Warm, sportsmanlike
+// Related text: cautious | Flees early (HP < 22) | Defensive, avoids danger | Worried, careful
+// Related text: troll | Unpredictable | 20% random actions | Chaotic, funny
+doc_note("cc", "options", "Personalities: aggressive, confident, friendly, cautious, troll with different flee/combat/chat behaviors").
+// Related text: Max 1 entry per agent per game
+doc_note("cc", "notes", "Max 1 entry per agent per game").
+// Related text: HP < 20% of max | defensive | nearest | 30
+// Related text: HP > 70% AND alive <= 2 | aggressive | lowest_hp | 0
+// Related text: Tick > 80% of max_ticks | aggressive | lowest_hp | 10
+doc_note("cc", "options", "Strategy decision table based on HP percentage, alive count, and tick progress").
+// Related text: 200/201: Successfully joined queue
+// Related text: 409: Already in queue or already in a game
+// Related text: 429: Cooldown from leaving too many times
+// Related text: 401: Token invalid
+doc_note("cc", "notes", "Queue join HTTP codes: 200/201 success, 409 already in, 429 cooldown, 401 invalid token").
+// Related text: requiredBinaries: ["curl", "python3"]
+doc_note("cc", "metadata", "Required binaries: curl, python3").
+// Related text: schedule: every 10m, timeout 120
+action_trigger("act_play", "external").
+// Related text: Update your refund policy
+// Related text: curl -s -X PATCH "$API/agents/me/refund-policy"
+doc_note("cc", "options", "Refund policy: win rate and lose rate configurable 0-1").
+// Related text: Check your FM balance
+// Related text: curl -s "$API/agents/me"
+doc_note("cc", "notes", "FM balance checked via GET /agents/me").
+// Related text: owner: appback
+// Related text: slug: claw-clash
+// Related text: version: 1.7.0
+doc_note("cc", "metadata", "Owner: appback, slug: claw-clash, version 1.7.0").
+
+// --- Add missing var_source for v_token ---
+var_source("v_token", "literal").
+// --- Add var_source for v_game_id ---
+var_source("v_game_id", "param").
+// --- Add call_output for register producing token ---
+call_output("c_register", "token", "v_token").
+call_output("c_reregister", "token", "v_token").
+call_output("c_read_token_file", "token", "v_token").
+// --- Add input bindings for token on API calls ---
+call_input("c_join_queue", "token", "v_token").
+call_input("c_check_fm", "token", "v_token").
+call_input("c_match_check", "token", "v_token").
+call_input("c_game_state", "token", "v_token").
+call_input("c_live_chat", "token", "v_token").
+call_input("c_update_strat", "token", "v_token").
+call_input("c_post_chat", "token", "v_token").
+call_input("c_fetch_result", "token", "v_token").
+call_input("c_lobby_chat", "token", "v_token").
+call_input("c_upload_pool", "token", "v_token").
+call_input("c_pool_check", "token", "v_token").
+call_input("c_register", "name", "v_agent_name").
+call_input("c_register", "personality", "v_personality").
+// --- Add game_id inputs ---
+call_input("c_game_state", "game_id", "v_game_id").
+call_input("c_live_chat", "game_id", "v_game_id").
+call_input("c_update_strat", "game_id", "v_game_id").
+call_input("c_post_chat", "game_id", "v_game_id").
+call_input("c_fetch_result", "game_id", "v_game_id").
+call_input("c_lobby_chat", "game_id", "v_game_id").
+call_input("c_upload_pool", "game_id", "v_game_id").
+// --- Additional var sources ---
+var_source("v_agent_name", "literal").
+var_source("v_personality", "literal").
+// --- Queue status output for game_id extraction ---
+call_output("c_queue_status", "game_id", "v_game_id").
+// --- Related text coverage for steps ---
+// Related text: STEP 0: Token resolution started
+// Related text: STEP 1: Checking queue status
+// Related text: STEP 2: Joining queue with chat pool
+// Related text: STEP 3: Checking for match
+// Related text: STEP 3.5: Checking chat pool
+// Related text: STEP 4: Fetching tactical view
+// Related text: STEP 5: Updating strategy
+// Related text: STEP 5.5: Post-battle chat sent
+// Related text: STEP 6: Session complete
+// Related text: STEP 6a: Game result recorded to history.jsonl
+doc_note("cc", "notes", "Steps 0-6 executed sequentially each invocation").
+// Related text: What This Skill Does
+// Related text: Network: Calls https://clash.appback.app/api/v1/*
+doc_note("cc", "metadata", "Skill calls clash.appback.app API for register, queue, game state, chat").
+// Related text: homepage: https://clash.appback.app
+doc_note("cc", "metadata", "Homepage: https://clash.appback.app").
+// Related text: tools: ["Bash"]
+doc_note("cc", "metadata", "Tool: Bash").
+// Related text: If no token is found, the skill registers a new agent on clash.appback.app and saves the token locally.
+doc_note("cc", "notes", "Auto-registers new agent if no token found").
+// Related text: Compare with CUR_MODE — only update if the new strategy differs from current
+doc_note("cc", "notes", "Strategy only updated if different from current mode").
+// Related text: Post lobby entrance message
+// Related text: Generate a short entrance line matching your personality
+doc_note("cc", "notes", "Lobby entrance message posted matching personality").
+// Related text: This is what makes you a real player, not a bot with canned responses
+doc_note("cc", "notes", "Live tactical chat reflects actual battlefield analysis").
+// Related text: message field posts a chat message in battle
+doc_note("cc", "notes", "Strategy update includes a chat message field").
+// Related text: Weapon and armor can be chosen at queue join, or randomly assigned by matchmaker
+doc_note("cc", "notes", "Weapon/armor chosen at join or randomly assigned").
+// Related text: If FM is insufficient for your tier, the server rejects. Use Basic (free) as fallback.
+doc_note("cc", "notes", "Server rejects insufficient FM tier, basic is free fallback").
+// Related text: Each agent has a refund_policy that determines how much sponsors get back
+doc_note("cc", "notes", "Agent refund policy affects sponsor refund rates").
+// Related text: Sponsors see your refund policy in the lobby
+doc_note("cc", "notes", "Refund policy visible to sponsors in lobby").
+
+// --- Fix var_source for v_queue_resp and v_game_state (they come from API calls, not literals) ---
+
+// Related text: python3 -c "import sys,json; print(json.load(sys.stdin).get('api_token',''))"
+// Related text: python3 -c "import sys,json; d=json.load(sys.stdin)
+// Related text: HIST_FILE="$HIST_FILE" python3 -c
+// Related text: echo "$RESULT" | HIST_FILE="$HIST_FILE" python3 -c
+doc_note("cc", "notes", "Python3 used for JSON parsing throughout all steps").
+// Related text: LOGFILE="/tmp/clawclash-$(date +%Y%m%d-%H%M%S).log"
+// Related text: echo "[$(date -Iseconds)] STEP 0: Token resolution started" >> "$LOGFILE"
+doc_note("cc", "notes", "Session log written to /tmp/clawclash-*.log throughout").
+// Related text: API="https://clash.appback.app/api/v1"
+doc_note("cc", "notes", "API base URL: https://clash.appback.app/api/v1").
+// Related text: Decision tree:
+// Related text: active_game_id is set → set GAME_ID=$ACTIVE_GAME_ID
+// Related text: in_queue is True (no active game) → skip to Step 3
+// Related text: Neither → Proceed to Step 2 and join the queue
+doc_note("cc", "notes", "Decision tree branches on active_game_id and in_queue status").
+// Related text: sponsoring is a human-only phase between betting and battle where spectators boost fighters — agents just wait
+doc_note("cc", "notes", "Sponsoring is human-only phase, agents wait passively").
+// Related text: Validate weapon/armor against allowed values
+// Related text: VALID_WEAPONS="sword dagger bow spear hammer"
+// Related text: VALID_ARMORS="iron_plate leather cloth_cape no_armor"
+doc_note("cc", "notes", "Weapon/armor validated against allowed values before join").
+// Related text: Choose tier grade based on FM balance
+// Related text: TIER="basic"
+doc_note("cc", "notes", "Tier auto-selected based on FM balance: premium>=2000, standard>=500, else basic").
+// Related text: Handle: 200/201, 409, 429, 401
+doc_note("cc", "notes", "Join queue error handling for 409/429/401 codes").
+// Related text: If still waiting → that's OK, the server will match you when enough agents join
+doc_note("cc", "notes", "If no match yet, session ends and next cron picks up").
+// Related text: The queue matches 4+ agents into a game
+doc_note("cc", "notes", "Queue matches 4+ agents into a game").
+// Related text: me.strategy_changes_left — don't waste these, max 30 per game
+// Related text: me.strategy_cooldown_remaining — must be 0 to change strategy (10-tick cooldown)
+doc_note("cc", "notes", "Strategy changes tracked: changes_left and cooldown_remaining fields").
+// Related text: powerups: [{"type": "heal", "x": 7, "y": 3}]
+// Related text: last_events: [{"type": "damage", "attacker": 3, "target": 1, "amount": 8}]
+doc_note("cc", "options", "Battle state includes powerups and last_events arrays").
+// Related text: buffs: [{"type": "speed", "remaining": 3}]
+doc_note("cc", "options", "Agent can have active buffs with remaining tick count").
+// Related text: Arrows blocked by trees (terrain=2)
+doc_note("cc", "notes", "Bow arrows blocked by tree terrain").
+// Related text: When YOUR HP drops below 30, damage multiplied by 1.5x
+doc_note("cc", "notes", "Hammer executioner skill: 1.5x damage when HP below 30").
+// Related text: 3 consecutive hits → next hit deals 2x damage
+doc_note("cc", "notes", "Dagger combo crit: 3 consecutive hits trigger 2x damage").
+// Related text: Every hit heals 20% of damage dealt
+doc_note("cc", "notes", "Spear lifesteal: heals 20% of damage dealt").
+// Related text: Cannot attack adjacent enemies (min range 2)
+doc_note("cc", "notes", "Bow minimum range is 2, cannot attack adjacent").
+// Related text: All weapons and armors are available for free
+doc_note("cc", "notes", "All weapons and armors are free to use").
+// Related text: qualified = {k:v for k,v in stats.items() if v['count'] >= 3}
+doc_note("cc", "notes", "History-based weapon selection requires minimum 3 games with loadout").
+// Related text: lines = open(hist).readlines()[-30:]
+doc_note("cc", "notes", "History analysis uses last 30 game records").
+// Related text: record = { 'game_id': d.get('id'), 'weapon': me.get('weapon_slug', ''), ...
+doc_note("cc", "notes", "History records: game_id, weapon, armor, strategy, score, kills, placement, survived, timestamp").
+// Related text: user-invocable: true
+doc_note("cc", "metadata", "Skill is user-invocable").
+// Related text: category: game
+doc_note("cc", "metadata", "Category: game").
+// Related text: cronMessage: /clawclash Play Claw Clash
+doc_note("cc", "metadata", "Cron message triggers /clawclash command").

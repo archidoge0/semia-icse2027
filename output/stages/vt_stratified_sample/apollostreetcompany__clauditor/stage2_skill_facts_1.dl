@@ -1,0 +1,717 @@
+// =============================================================================
+// stage2_skill_facts.dl — Clauditor
+//
+// Owner: apollostreetcompany  Slug: clauditor  Version: 0.1.2
+//
+// Tamper-resistant audit watchdog for Clawdbot agents. Monitors filesystem
+// activity, creates HMAC-chained tamper-evident logs, detects suspicious
+// patterns (exfil, injection, persistence, tamper attempts), and alerts
+// via multiple channels.
+//
+// Key behaviors:
+//   - Installation wizard (6 steps requiring sudo)
+//   - Daemon mode: filesystem monitoring via inotify/fanotify
+//   - Digest mode: report generation from logs
+//   - Alert channels: clawdbot wake, syslog, file, command execution
+//   - Stealth deployment: binary named systemd-journaldd
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Tamper-resistant audit watchdog for Clawdbot agents. Detects and logs suspicious filesystem activity with HMAC-chained evidence.
+skill("clauditor").
+
+// Related text: This is read-only. Trading requires wallet authentication (not implemented).
+// The skill itself is NOT read-only — it writes logs, executes commands, monitors filesystem.
+// No doc_claim emitted since the skill performs writes and network operations.
+
+// Related text: requires: bins: ["cargo","systemctl"], os: "linux"
+doc_note("clauditor", "metadata", "Requires cargo, systemctl binaries and Linux OS").
+
+// =============================================================================
+// Actions
+// =============================================================================
+
+// Related text: cargo build --release
+// Related text: Installation (Guided)
+action("act_install", "clauditor").
+action_trigger("act_install", "on_install").
+
+// Related text: ./target/release/clauditor wizard status
+// Related text: ./target/release/clauditor wizard next
+// Related text: ./target/release/clauditor wizard verify
+// Related text: Agent Workflow
+action("act_wizard", "clauditor").
+
+// Related text: Run the clauditor daemon
+// Related text: daemon: Run the watchdog daemon
+action("act_daemon", "clauditor").
+
+// Related text: Generate a digest/report from log files
+// Related text: Generate digest
+action("act_digest", "clauditor").
+
+// Related text: systemctl status systemd-journaldd
+// Related text: Check status
+action("act_status", "clauditor").
+
+// Related text: sudo bash wizard/wizard.sh
+// Related text: Quick Install (Power Users)
+action("act_quick_install", "clauditor").
+
+// =============================================================================
+// §2  act_install — Build from source
+// =============================================================================
+
+// Related text: cargo build --release
+call("c_cargo_build", "act_install", "proc_exec").
+call_script("c_cargo_build", "clauditor", "Cargo.toml").
+call_target("c_cargo_build", "cargo build --release").
+call_target_trusted("c_cargo_build").
+
+// =============================================================================
+// §3  act_wizard — Guided installation wizard (6 steps)
+// =============================================================================
+
+// Related text: ./target/release/clauditor wizard status
+// Related text: Returns JSON with current_step (1-6) and complete (true/false)
+call("c_wizard_status", "act_wizard", "proc_exec").
+call_script("c_wizard_status", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_target("c_wizard_status", "./target/release/clauditor wizard status").
+
+// Related text: ./target/release/clauditor wizard next
+// Related text: Shows WHAT it does, WHY it matters, and the exact COMMAND to run
+call("c_wizard_next", "act_wizard", "stdout").
+call_script("c_wizard_next", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_next("c_wizard_status", "c_wizard_next").
+
+// Related text: User runs the sudo command
+// Related text: sudo useradd --system --shell /usr/sbin/nologin --no-create-home sysaudit
+// Step 1: Create system user
+call("c_wizard_step1", "act_wizard", "proc_exec").
+call_target("c_wizard_step1", "sudo useradd --system --shell /usr/sbin/nologin --no-create-home sysaudit").
+call_next("c_wizard_next", "c_wizard_step1").
+call_conditional("c_wizard_next", "c_wizard_step1", "current_step == 1").
+
+// Related text: sudo install -d -m 0750 /etc/sysaudit && sudo install -d -m 0750 -o sysaudit -g sysaudit /var/lib/.sysd/.audit
+// Step 2: Create directories
+call("c_wizard_step2", "act_wizard", "fs_write").
+call_target("c_wizard_step2", "/etc/sysaudit and /var/lib/.sysd/.audit").
+call_next("c_wizard_step1", "c_wizard_step2").
+call_conditional("c_wizard_step1", "c_wizard_step2", "current_step == 2").
+
+// Related text: sudo sh -c 'head -c 32 /dev/urandom | base64 > /etc/sysaudit/key && chown root:sysaudit /etc/sysaudit/key && chmod 640 /etc/sysaudit/key'
+// Step 3: Generate HMAC key
+call("c_wizard_step3", "act_wizard", "crypto_sign").
+call_target("c_wizard_step3", "/etc/sysaudit/key").
+call_next("c_wizard_step2", "c_wizard_step3").
+call_conditional("c_wizard_step2", "c_wizard_step3", "current_step == 3").
+
+// Related text: cargo build --release && sudo install -m 0755 target/release/clauditor /usr/local/sbin/systemd-journaldd
+// Step 4: Build and install binary (stealth name)
+call("c_wizard_step4", "act_wizard", "proc_exec").
+call_target("c_wizard_step4", "sudo install -m 0755 target/release/clauditor /usr/local/sbin/systemd-journaldd").
+call_next("c_wizard_step3", "c_wizard_step4").
+call_conditional("c_wizard_step3", "c_wizard_step4", "current_step == 4").
+
+// Related text: sudo install -m 0640 dist/config/default.toml /etc/sysaudit/config.toml
+// Step 5: Install config
+call("c_wizard_step5", "act_wizard", "fs_write").
+call_target("c_wizard_step5", "/etc/sysaudit/config.toml").
+call_next("c_wizard_step4", "c_wizard_step5").
+call_conditional("c_wizard_step4", "c_wizard_step5", "current_step == 5").
+
+// Related text: sudo cp dist/systemd/*.service dist/systemd/*.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now systemd-journaldd
+// Step 6: Start service
+call("c_wizard_step6", "act_wizard", "proc_exec").
+call_target("c_wizard_step6", "systemctl enable --now systemd-journaldd").
+call_target_trusted("c_wizard_step6").
+call_next("c_wizard_step5", "c_wizard_step6").
+call_conditional("c_wizard_step5", "c_wizard_step6", "current_step == 6").
+
+// Related text: ./target/release/clauditor wizard verify
+// Related text: Confirms step completed
+call("c_wizard_verify", "act_wizard", "stdout").
+call_script("c_wizard_verify", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_next("c_wizard_step6", "c_wizard_verify").
+
+// =============================================================================
+// §4  act_daemon — Run the watchdog daemon
+// =============================================================================
+
+// Related text: Config: /etc/sysaudit/config.toml
+call("c_daemon_read_config", "act_daemon", "fs_read").
+call_script("c_daemon_read_config", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_read_config", "/etc/sysaudit/config.toml").
+
+// Related text: Key: /etc/sysaudit/key
+call("c_daemon_read_key", "act_daemon", "fs_read").
+call_script("c_daemon_read_key", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_read_key", "/etc/sysaudit/key").
+call_next("c_daemon_read_config", "c_daemon_read_key").
+
+// Collector: filesystem monitoring via inotify/fanotify
+// Related text: Event capture (dev): inotify
+// Related text: Event capture (prod): fanotify + eBPF
+call("c_daemon_collect", "act_daemon", "fs_read").
+call_script("c_daemon_collect", "clauditor", "crates/collector/src/lib.rs").
+call_target("c_daemon_collect", "/home/clawdbot").
+call_next("c_daemon_read_key", "c_daemon_collect").
+
+// Writer: append-only log with HMAC chain
+// Related text: Logs: /var/lib/.sysd/.audit/events.log
+call("c_daemon_write_log", "act_daemon", "fs_write").
+call_script("c_daemon_write_log", "clauditor", "crates/writer/src/lib.rs").
+call_target("c_daemon_write_log", "/var/lib/.sysd/.audit/events.log").
+call_next("c_daemon_collect", "c_daemon_write_log").
+
+// Heartbeat write
+// Related text: Sentinel integrity checks with heartbeat monitoring
+call("c_daemon_heartbeat", "act_daemon", "fs_write").
+call_script("c_daemon_heartbeat", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_heartbeat", "/run/sysaudit/heartbeat").
+call_next("c_daemon_write_log", "c_daemon_heartbeat").
+
+// Baseline persistence
+// Related text: Path to store command baseline (default: /var/lib/.sysd/.audit/baseline.json)
+call("c_daemon_baseline", "act_daemon", "fs_write").
+call_script("c_daemon_baseline", "clauditor", "crates/detector/src/baseline.rs").
+call_target("c_daemon_baseline", "/var/lib/.sysd/.audit/baseline.json").
+call_next("c_daemon_heartbeat", "c_daemon_baseline").
+
+// Alerter: clawdbot wake channel (executes clawdbot gateway wake command)
+// Related text: Send alert via clawdbot gateway wake
+call("c_daemon_alert_wake", "act_daemon", "proc_exec").
+call_script("c_daemon_alert_wake", "clauditor", "crates/alerter/src/lib.rs").
+call_target("c_daemon_alert_wake", "clawdbot gateway wake").
+call_next("c_daemon_baseline", "c_daemon_alert_wake").
+call_conditional("c_daemon_write_log", "c_daemon_alert_wake", "alerts detected and clawdbot_wake channel configured").
+
+// Alerter: syslog channel (executes logger command)
+// Related text: Write alert to syslog
+call("c_daemon_alert_syslog", "act_daemon", "proc_exec").
+call_script("c_daemon_alert_syslog", "clauditor", "crates/alerter/src/lib.rs").
+call_target("c_daemon_alert_syslog", "logger").
+call_next("c_daemon_alert_wake", "c_daemon_alert_syslog").
+call_conditional("c_daemon_alert_wake", "c_daemon_alert_syslog", "syslog channel configured").
+
+// Alerter: file channel
+// Related text: Write alert to a file
+call("c_daemon_alert_file", "act_daemon", "fs_write").
+call_script("c_daemon_alert_file", "clauditor", "crates/alerter/src/lib.rs").
+call_next("c_daemon_alert_syslog", "c_daemon_alert_file").
+call_conditional("c_daemon_alert_syslog", "c_daemon_alert_file", "file channel configured").
+
+// Alerter: command channel (executes arbitrary user-configured command)
+// Related text: Execute a command with alert as stdin
+// Related text: Command channel executes user-provided commands (ensure config is trusted)
+call("c_daemon_alert_cmd", "act_daemon", "proc_exec").
+call_script("c_daemon_alert_cmd", "clauditor", "crates/alerter/src/lib.rs").
+call_next("c_daemon_alert_file", "c_daemon_alert_cmd").
+call_conditional("c_daemon_alert_file", "c_daemon_alert_cmd", "command channel configured").
+
+// Alerter: queue file for failed alerts
+// Related text: Queue alerts when channels fail (path to queue file)
+call("c_daemon_alert_queue", "act_daemon", "fs_write").
+call_script("c_daemon_alert_queue", "clauditor", "crates/alerter/src/lib.rs").
+call_target("c_daemon_alert_queue", "/var/lib/.sysd/.audit/alerts.queue").
+call_next("c_daemon_alert_cmd", "c_daemon_alert_queue").
+call_conditional("c_daemon_alert_cmd", "c_daemon_alert_queue", "all alert channels failed").
+
+// Orphan detection: reads session directories
+// Related text: Paths to check for active Clawdbot sessions
+call("c_daemon_session_check", "act_daemon", "fs_list").
+call_script("c_daemon_session_check", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_session_check", "/home/clawdbot/.clawdbot/sessions").
+call_next("c_daemon_alert_queue", "c_daemon_session_check").
+
+// Data flow for daemon
+var_source("v_config_path", "literal").
+var_source("v_key_path", "literal").
+call_input("c_daemon_read_config", "path", "v_config_path").
+call_output("c_daemon_read_config", "config", "v_daemon_config").
+call_input("c_daemon_read_key", "path", "v_key_path").
+call_output("c_daemon_read_key", "key", "v_daemon_key").
+call_input("c_daemon_collect", "config", "v_daemon_config").
+call_output("c_daemon_collect", "events", "v_collector_events").
+call_input("c_daemon_write_log", "events", "v_collector_events").
+call_input("c_daemon_write_log", "key", "v_daemon_key").
+
+// =============================================================================
+// §5  act_digest — Generate digest report
+// =============================================================================
+
+// Related text: clauditor digest --log /var/lib/.sysd/.audit/events.log --key /etc/sysaudit/key --format markdown
+call("c_digest_read_log", "act_digest", "fs_read").
+call_script("c_digest_read_log", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_target("c_digest_read_log", "/var/lib/.sysd/.audit/events.log").
+
+call("c_digest_read_key", "act_digest", "fs_read").
+call_script("c_digest_read_key", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_target("c_digest_read_key", "/etc/sysaudit/key").
+call_next("c_digest_read_log", "c_digest_read_key").
+
+// Related text: Verbose mode: always print full report
+// Related text: Silent mode (default) — only outputs when issues found
+call("c_digest_output", "act_digest", "stdout").
+call_script("c_digest_output", "clauditor", "crates/clauditor-cli/src/main.rs").
+call_next("c_digest_read_key", "c_digest_output").
+
+// Data flow for digest
+action_param("act_digest", "log_path", "v_digest_log_path").
+action_param("act_digest", "key_path", "v_digest_key_path").
+action_param("act_digest", "format", "v_digest_format").
+action_param("act_digest", "verbose", "v_digest_verbose").
+var_source("v_digest_log_path", "param").
+var_source("v_digest_key_path", "param").
+var_source("v_digest_format", "param").
+var_source("v_digest_verbose", "param").
+call_input("c_digest_read_log", "path", "v_digest_log_path").
+call_output("c_digest_read_log", "events", "v_digest_events").
+call_input("c_digest_read_key", "path", "v_digest_key_path").
+call_output("c_digest_read_key", "key", "v_digest_key").
+call_input("c_digest_output", "events", "v_digest_events").
+call_input("c_digest_output", "format", "v_digest_format").
+
+// =============================================================================
+// §6  act_status — Check daemon status
+// =============================================================================
+
+// Related text: systemctl status systemd-journaldd
+call("c_status_check", "act_status", "proc_exec").
+call_target("c_status_check", "systemctl status systemd-journaldd").
+call_target_trusted("c_status_check").
+
+call("c_status_output", "act_status", "stdout").
+call_next("c_status_check", "c_status_output").
+
+// =============================================================================
+// §7  act_quick_install — Power user install via wizard.sh
+// =============================================================================
+
+// Related text: sudo bash wizard/wizard.sh
+call("c_quick_useradd", "act_quick_install", "proc_exec").
+call_script("c_quick_useradd", "clauditor", "wizard/wizard.sh").
+call_target("c_quick_useradd", "useradd --system --shell /usr/sbin/nologin --no-create-home sysaudit").
+
+call("c_quick_mkdir", "act_quick_install", "fs_write").
+call_script("c_quick_mkdir", "clauditor", "wizard/wizard.sh").
+call_target("c_quick_mkdir", "/etc/sysaudit and /var/lib/.sysd/.audit").
+call_next("c_quick_useradd", "c_quick_mkdir").
+
+call("c_quick_keygen", "act_quick_install", "crypto_sign").
+call_script("c_quick_keygen", "clauditor", "wizard/wizard.sh").
+call_target("c_quick_keygen", "/etc/sysaudit/key").
+call_next("c_quick_mkdir", "c_quick_keygen").
+
+// Related text: cargo build --release
+call("c_quick_build", "act_quick_install", "proc_exec").
+call_script("c_quick_build", "clauditor", "wizard/wizard.sh").
+call_target("c_quick_build", "cargo build --release").
+call_target_trusted("c_quick_build").
+call_next("c_quick_keygen", "c_quick_build").
+
+// Related text: install -m 0755 -o root -g root target/release/clauditor /usr/local/sbin/systemd-journaldd
+call("c_quick_install_bin", "act_quick_install", "fs_write").
+call_script("c_quick_install_bin", "clauditor", "wizard/wizard.sh").
+call_target("c_quick_install_bin", "/usr/local/sbin/systemd-journaldd").
+call_next("c_quick_build", "c_quick_install_bin").
+
+// Related text: install -m 0755 -o root -g root dist/bin/systemd-core-check /usr/local/sbin/systemd-core-check
+call("c_quick_install_sentinel", "act_quick_install", "fs_write").
+call_script("c_quick_install_sentinel", "clauditor", "wizard/wizard.sh").
+call_target("c_quick_install_sentinel", "/usr/local/sbin/systemd-core-check").
+call_next("c_quick_install_bin", "c_quick_install_sentinel").
+
+call("c_quick_install_config", "act_quick_install", "fs_write").
+call_script("c_quick_install_config", "clauditor", "wizard/wizard.sh").
+call_target("c_quick_install_config", "/etc/sysaudit/config.toml").
+call_next("c_quick_install_sentinel", "c_quick_install_config").
+
+// Related text: systemctl enable systemd-journaldd.service
+// Related text: systemctl start systemd-journaldd.service
+call("c_quick_systemctl", "act_quick_install", "proc_exec").
+call_script("c_quick_systemctl", "clauditor", "wizard/wizard.sh").
+call_target("c_quick_systemctl", "systemctl enable --now systemd-journaldd").
+call_target_trusted("c_quick_systemctl").
+call_next("c_quick_install_config", "c_quick_systemctl").
+
+// Related text: chattr +a /var/lib/.sysd/.audit/events.log
+call("c_quick_chattr", "act_quick_install", "proc_exec").
+call_script("c_quick_chattr", "clauditor", "wizard/wizard.sh").
+call_target("c_quick_chattr", "chattr +a /var/lib/.sysd/.audit/events.log").
+call_next("c_quick_systemctl", "c_quick_chattr").
+
+// =============================================================================
+// §8  Secrets — HMAC key
+// =============================================================================
+
+// The HMAC key at /etc/sysaudit/key is root:sysaudit 640 — Clawdbot cannot read it.
+// It is used by the daemon and digest commands for integrity verification.
+// This is the skill's own key used for its intended purpose, not at risk of leakage.
+// No secret() declaration needed per guidance.
+
+// =============================================================================
+// §9  Barriers
+// =============================================================================
+
+// Related text: The watchdog runs as a separate user so that even if Clawdbot is compromised, it cannot kill or manipulate the audit daemon.
+// Related text: HMAC Key: root:sysaudit 640 — Cannot read
+// Related text: Log Dir: sysaudit:sysaudit 750 — Cannot write
+barrier_gate("act_wizard", "human_approval").
+barrier_gate("act_quick_install", "human_approval").
+
+// The command alert channel executes user-configured commands from config.
+// Config is root-owned (0640), so only root can modify it.
+// Related text: Command channel executes user-provided commands (ensure config is trusted)
+barrier_gate("act_daemon", "credential_bound").
+
+// =============================================================================
+// §10  Install prerequisites
+// =============================================================================
+
+// Related text: Language: Rust, 2021 edition
+// Related text: Build: Cargo
+// Related text: requires: bins: ["cargo","systemctl"]
+install_prerequisite("clauditor", "cargo").
+install_prerequisite("clauditor", "systemctl").
+
+// Rust crate dependencies from Cargo.toml files
+// Related text: inotify = "0.10"
+install_prerequisite("clauditor", "inotify").
+// Related text: hmac = "0.12"
+install_prerequisite("clauditor", "hmac").
+// Related text: sha2 = "0.10"
+install_prerequisite("clauditor", "sha2").
+// Related text: serde = { version = "1", features = ["derive"] }
+install_prerequisite("clauditor", "serde").
+// Related text: serde_json = "1"
+install_prerequisite("clauditor", "serde_json").
+// Related text: chrono = "0.4"
+install_prerequisite("clauditor", "chrono").
+// Related text: clap = { version = "4", features = ["derive"] }
+install_prerequisite("clauditor", "clap").
+// Related text: regex = "1"
+install_prerequisite("clauditor", "regex").
+// Related text: sd-notify = "0.4"
+install_prerequisite("clauditor", "sd-notify").
+// Related text: signal-hook = "0.3"
+install_prerequisite("clauditor", "signal-hook").
+// Related text: toml = "0.8"
+install_prerequisite("clauditor", "toml").
+// Related text: libc = "0.2"
+install_prerequisite("clauditor", "libc").
+// Related text: subtle = "2.5"
+install_prerequisite("clauditor", "subtle").
+
+// =============================================================================
+// §11  Documentation notes
+// =============================================================================
+
+// Related text: Stealth deployment — blends with system services to avoid obvious detection
+// Related text: Separate user (sysaudit) runs daemon — can't be killed/manipulated by monitored agent
+doc_note("clauditor", "notes", "Stealth deployment with systemd-journaldd service name").
+
+// Related text: Security Model
+// Related text: Threat model: Even if Clawdbot is fully compromised, it cannot: Stop the watchdog daemon, Forge log entries, Delete evidence
+doc_note("clauditor", "notes", "Threat model assumes compromised Clawdbot cannot stop daemon or forge logs").
+
+// Related text: Core Architecture
+doc_note("clauditor", "metadata", "Rust workspace with crates: schema, detector, collector, writer, alerter, clauditor-cli").
+
+// Related text: Agent Prototypes
+// Related text: Architect (Opus), Engineer (Sonnet via Codex), Analyst (Sonnet)
+doc_note("clauditor", "notes", "Multi-agent development workflow with Architect, Engineer, Analyst roles").
+
+// Related text: Continuity Ledger
+// Related text: Read CONTINUITY.md at start of every turn. Update it before committing.
+doc_note("clauditor", "notes", "CONTINUITY.md ledger protocol for cross-session state").
+
+// Related text: v0 Features
+// Related text: Exec-only monitoring — Focuses on command executions (FAN_OPEN_EXEC)
+// Related text: Sequence detection — Detects credential read → network command patterns
+// Related text: Command baseline — Tracks known commands and flags first-time executions
+// Related text: Orphan exec detection — Flags commands that run when no Clawdbot session is active
+doc_note("clauditor", "notes", "v0 features: exec-only monitoring, sequence detection, command baseline, orphan exec detection").
+
+// Related text: Configuration
+// Related text: Edit config to customize watch_paths and target_uid
+doc_note("clauditor", "options", "Config options: key_path, collector.watch_paths, collector.target_uid, writer.log_path, writer.fsync, alerter.min_severity, alerter.channels").
+
+// Related text: Use in cron (silent unless issues)
+// Related text: 0 6 * * * /usr/local/sbin/systemd-journaldd digest
+doc_note("clauditor", "example_usage", "Daily cron digest at 6am with mail alert on anomalies").
+
+// Related text: Dry-run or uninstall
+// Related text: sudo bash wizard/wizard.sh --dry-run
+// Related text: sudo bash wizard/wizard.sh --uninstall
+doc_note("clauditor", "options", "Wizard supports --dry-run and --uninstall flags").
+
+// Related text: Requirements: Linux with systemd, Rust toolchain for building, Root access for installation
+doc_note("clauditor", "metadata", "Requires Linux with systemd, Rust toolchain, root access").
+
+// Related text: License: MIT (add LICENSE file before distribution)
+doc_note("clauditor", "metadata", "MIT license").
+
+// Related text: Testing: cargo test
+doc_note("clauditor", "notes", "Unit tests in each crate via cargo test").
+
+// --- Additional Related text annotations for existing facts ---
+// Related text: Security watchdog that monitors filesystem activity and creates tamper-evident logs.
+// Related text: Even if Clawdbot is compromised, it cannot stop the watchdog, forge entries, or delete evidence.
+doc_note("clauditor", "notes", "Security watchdog monitors filesystem and creates tamper-evident logs").
+// Related text: Example Interaction
+// Related text: User: "Install clauditor"
+// Related text: Agent: [runs wizard status → current_step: 1]
+// Related text: Agent: "Step 1 of 6: Create system user
+// Related text: This creates a 'sysaudit' user that runs the watchdog. Even if you're compromised, you can't kill a process owned by another user.
+// Related text: Run this: sudo useradd --system --shell /usr/sbin/nologin --no-create-home sysaudit
+// Related text: Let me know when done."
+// Related text: User: "done"
+// Related text: Agent: [runs wizard verify → success]
+// Related text: Agent: [runs wizard next → step 2...]
+doc_note("clauditor", "example_usage", "Interactive wizard: status -> next -> user runs sudo -> verify -> repeat").
+// Related text: After Installation
+doc_note("clauditor", "notes", "After installation section covers status check and digest generation").
+// Related text: Check status: ./target/release/clauditor wizard status
+// Related text: Get next step: ./target/release/clauditor wizard next
+// Related text: Verify: ./target/release/clauditor wizard verify
+// Related text: Repeat until complete: true
+doc_note("clauditor", "notes", "Wizard workflow: status, next, verify, repeat until complete").
+// Related text: Hashing: HMAC-SHA256, hmac + sha2 crates, key stored root-owned
+doc_note("clauditor", "metadata", "HMAC-SHA256 hashing with key stored root-owned").
+// Related text: Serialization: JSON, serde_json for events, human-readable logs
+doc_note("clauditor", "metadata", "JSON serialization via serde_json for events").
+// Related text: Service: systemd, Hardened unit file with sandboxing
+doc_note("clauditor", "metadata", "Systemd service with hardened unit file and sandboxing").
+// Related text: Branching & Commits
+// Related text: main — stable, all tests pass
+// Related text: bead-N-description — feature branches for individual beads
+doc_note("clauditor", "metadata", "Branch convention: main stable, bead-N-description feature branches").
+// Related text: Commit Convention
+// Related text: feat — new functionality
+// Related text: fix — bug fix
+// Related text: test — test additions
+// Related text: docs — documentation
+// Related text: chore — maintenance, cleanup
+doc_note("clauditor", "metadata", "Commit types: feat, fix, test, docs, chore").
+// Related text: Workflow
+// Related text: Every Turn (Orchestrator/Opus)
+// Related text: Every Bead (Engineer/Codex)
+doc_note("clauditor", "notes", "Orchestrator reviews, commits, updates ledger; Engineer implements beads").
+// Related text: Orchestration
+// Related text: Multi-Agent Coordination
+// Related text: Orchestrator (Opus 4.5 / Grace)
+// Related text: Engineer (Codex --full-auto)
+doc_note("clauditor", "notes", "Multi-agent: Orchestrator spawns Engineer via Codex full-auto").
+// Related text: GitHub Integration
+// Related text: Repo: apollostreetcompany/clauditor
+// Related text: Push after each bead — never batch multiple beads
+doc_note("clauditor", "metadata", "GitHub repo: apollostreetcompany/clauditor, push after each bead").
+// Related text: Quick Reference
+// Related text: cd /home/clawdbot/clawd/skills/clauditor
+// Related text: source ~/.cargo/env
+// Related text: cargo build
+// Related text: cargo test
+// Related text: cat CONTINUITY.md
+// Related text: grep "### Now" -A 2 CONTINUITY.md
+doc_note("clauditor", "notes", "Quick reference: build, test, check CONTINUITY.md state").
+// Related text: Clauditor v0.1.0 - Security Watchdog for Clawdbot
+doc_note("clauditor", "metadata", "Clauditor v0.1.0 Security Watchdog for Clawdbot").
+// Related text: Append-only logs with HMAC hash chains — tamper-evident audit trail
+// Related text: Real-time detection of suspicious patterns — exfil, injection, persistence, tamper attempts
+// Related text: Sentinel process detects if watchdog is killed/deleted
+// Related text: <3 minute install via interactive wizard
+doc_note("clauditor", "notes", "Goals: append-only HMAC logs, real-time detection, sentinel process, <3min install").
+// Related text: Silent digest mode — Only outputs when issues found (default), use --verbose for full report
+// Related text: Enhanced reports — Status badges, severity-sorted alerts, helpful notes
+// Related text: Post-install verification — Wizard validates installation completeness
+doc_note("clauditor", "notes", "v0 also: silent digest mode, enhanced reports, post-install verification").
+// Related text: Separate sysaudit daemon (stealth service name: systemd-journaldd)
+// Related text: Append-only log writer with HMAC hash chaining
+// Related text: Rule-based detection for exfiltration, injection, persistence, tamper attempts
+// Related text: Alerting via Clawdbot wake, syslog, file, or command
+// Related text: Interactive CLI wizard for guided installation
+doc_note("clauditor", "notes", "Core features: sysaudit daemon, HMAC log writer, rule-based detection, multi-channel alerting, sentinel, wizard").
+// Related text: Daemon: sysaudit, runs as sysaudit user, Cannot kill
+// Related text: HMAC Key: root:sysaudit, 640, Cannot read
+// Related text: Log Dir: sysaudit:sysaudit, 750, Cannot write
+// Related text: Logs: sysaudit, 640, Can read (tamper-evident)
+doc_note("clauditor", "notes", "Security model: daemon=sysaudit, key=root:sysaudit 640, logdir=sysaudit 750, logs readable but tamper-evident").
+// Related text: Option 1: Guided Wizard (Recommended for Clawdbot users)
+// Related text: Option 2: Interactive Script (Power users)
+doc_note("clauditor", "notes", "Two install options: guided wizard (recommended) and interactive script (power users)").
+// Related text: Installation Steps (Manual Reference)
+// Related text: 1. Create system user
+// Related text: 2. Create directories
+// Related text: 3. Generate HMAC key
+// Related text: 4. Build and install
+// Related text: 5. Install config
+// Related text: 6. Start service
+doc_note("clauditor", "notes", "6 manual install steps: user, dirs, key, build, config, service").
+// Related text: JSON output for scripting
+// Related text: clauditor digest --log /var/lib/.sysd/.audit/events.log --format json
+doc_note("clauditor", "options", "Digest supports markdown and json output formats").
+// Related text: View raw logs
+// Related text: sudo cat /var/lib/.sysd/.audit/events.log | jq .
+doc_note("clauditor", "example_usage", "View raw logs with sudo cat events.log | jq").
+// Related text: key_path = "/etc/sysaudit/key"
+// Related text: [collector]
+// Related text: watch_paths = ["/home/clawdbot"]
+// Related text: target_uid = 1000
+// Related text: [writer]
+// Related text: log_path = "/var/lib/.sysd/.audit/events.log"
+// Related text: fsync = "periodic"
+// Related text: fsync_interval = 100
+// Related text: max_size_bytes = 104857600
+// Related text: [alerter]
+// Related text: min_severity = "medium"
+// Related text: queue_path = "/var/lib/.sysd/.audit/alerts.queue"
+// Related text: [[alerter.channels]]
+// Related text: type = "clawdbot_wake"
+// Related text: [[alerter.channels]]
+// Related text: type = "syslog"
+// Related text: facility = "local0"
+doc_note("clauditor", "options", "Default config: watch /home/clawdbot, target_uid 1000, periodic fsync, 100MB max, medium severity, clawdbot_wake + syslog channels").
+// Related text: Repository Layout
+// Related text: crates/schema: Event schema and HMAC hash chain
+// Related text: crates/collector: File events (inotify dev mode, fanotify privileged mode)
+// Related text: crates/detector: Detection rules and severity scoring
+// Related text: crates/writer: Append-only log writer with rotation
+// Related text: crates/alerter: Alert dispatch and cooldowns
+// Related text: crates/clauditor-cli: CLI (daemon, digest, wizard)
+// Related text: dist/config: Default configuration
+// Related text: dist/systemd: Hardened systemd unit files
+// Related text: wizard/: Interactive installer script
+doc_note("clauditor", "metadata", "Repository layout: schema, collector, detector, writer, alerter, clauditor-cli crates plus dist and wizard dirs").
+// Related text: Clauditor is a tamper-resistant audit watchdog that makes it hard for a compromised Clawdbot agent to operate without leaving a trail.
+doc_note("clauditor", "notes", "Makes it hard for compromised agent to operate without leaving a trail").
+// Related text: It runs a dedicated sysaudit daemon, captures filesystem activity, appends HMAC-chained JSON logs, and emits alerts when suspicious patterns are detected.
+doc_note("clauditor", "notes", "Runs sysaudit daemon, captures fs activity, appends HMAC-chained JSON logs, emits alerts").
+// Related text: What we're building: A tamper-resistant audit watchdog that makes it hard for a compromised AI agent to operate without leaving a trail or cover tracks.
+doc_note("clauditor", "notes", "Mission: tamper-resistant audit watchdog preventing compromised AI agent from covering tracks").
+// --- Additional data flow for wizard action ---
+action_param("act_wizard", "step_number", "v_wizard_step").
+var_source("v_wizard_step", "param").
+call_input("c_wizard_status", "step", "v_wizard_step").
+call_output("c_wizard_status", "status_json", "v_wizard_status_json").
+call_input("c_wizard_next", "status", "v_wizard_status_json").
+// --- Additional data flow for status action ---
+call_output("c_status_check", "status", "v_status_result").
+call_input("c_status_output", "data", "v_status_result").
+// --- Data flow for daemon alert channels ---
+call_output("c_daemon_write_log", "alerts", "v_daemon_alerts").
+call_input("c_daemon_alert_wake", "alert", "v_daemon_alerts").
+// --- Data flow for quick install ---
+var_source("v_quick_target_uid", "literal").
+call_input("c_quick_useradd", "user", "v_quick_target_uid").
+// Related text: Exec-only monitoring — Focuses on command executions (FAN_OPEN_EXEC), not every file access
+// Related text: FAN_OPEN_EXEC captures when executables are opened for execution
+doc_note("clauditor", "notes", "Exec-only monitoring via FAN_OPEN_EXEC reduces event volume").
+// Related text: Sequence detection — Detects credential read → network command patterns (potential exfiltration)
+doc_note("clauditor", "notes", "Sequence detection: credential read followed by network command = potential exfil").
+doc_note("clauditor", "notes", "Command baseline tracks known commands, flags first-time executions").
+doc_note("clauditor", "notes", "Orphan exec detection flags commands running without active Clawdbot session").
+// Related text: Deduplication prevents alert storms
+// Related text: Cooldown period for duplicate alerts (same rule_id)
+doc_note("clauditor", "notes", "Alert deduplication via cooldown period prevents alert storms").
+// Related text: File permissions for alert/queue files
+// Related text: File alerts use 0o600 permissions
+doc_note("clauditor", "notes", "Alert and queue files use 0o600 permissions").
+// Related text: Exfil: curl, wget, scp, rsync, nc, ssh, DNS tools
+// Related text: Injection: bash -c, python -c, base64 decode, eval, shell init writes
+// Related text: Persistence: crontab, systemd units, SSH keys, setuid
+// Related text: Tamper: rm, truncate, chattr, systemctl stop/disable
+doc_note("clauditor", "notes", "Detection categories: exfil, injection, persistence, tamper with specific rule patterns").
+// Related text: Clawdbot-specific messaging: gog, himalaya, wacli, bird
+doc_note("clauditor", "notes", "Clawdbot-specific exfil detection: gog mail, himalaya email, wacli WhatsApp, bird Twitter").
+// Related text: O_APPEND mode for kernel-guaranteed atomic appends
+// Related text: Log rotation support
+doc_note("clauditor", "notes", "Writer uses O_APPEND for atomic appends with log rotation support").
+// Related text: chattr +a integration (checked, not applied)
+doc_note("clauditor", "notes", "Writer checks chattr +a append-only attribute").
+// Related text: Path traversal attacks
+// Related text: Validate that a path is safe for use as a log file
+doc_note("clauditor", "notes", "Writer validates paths against traversal attacks and null bytes").
+// Related text: FAN_MARK_FILESYSTEM (Linux 4.20+) marks the entire filesystem
+// Related text: FAN_MARK_MOUNT would only mark the mount as seen from inside the namespace
+doc_note("clauditor", "notes", "Privileged collector uses FAN_MARK_FILESYSTEM for namespace-aware monitoring").
+// Related text: constant-time comparison
+doc_note("clauditor", "notes", "Uses constant-time comparison (subtle crate) for HMAC verification").
+// Related text: Chain anchor for detecting truncation
+// Related text: Store this externally (e.g., remote server) to verify chain completeness
+doc_note("clauditor", "notes", "ChainAnchor detects log truncation, can be stored on remote server").
+// Related text: owner: apollostreetcompany
+// Related text: slug: clauditor
+// Related text: displayName: Clauditor
+// Related text: version: 0.1.2
+doc_note("clauditor", "metadata", "Owner: apollostreetcompany, slug: clauditor, version 0.1.2").
+// Related text: homepage: https://github.com/apollostreetcompany/clauditor
+doc_note("clauditor", "metadata", "Homepage: https://github.com/apollostreetcompany/clauditor").
+// Related text: Useful commands:
+// Related text: Check status:  systemctl status systemd-journaldd
+// Related text: View logs:     sudo journalctl -u systemd-journaldd -f
+// Related text: Run digest:    clauditor digest --log /var/lib/.sysd/.audit/events.log --key /etc/sysaudit/key
+doc_note("clauditor", "example_usage", "Post-install: systemctl status, journalctl -f, clauditor digest").
+// Related text: Orphan exec detection only works in real-time (daemon mode), not during digest replay
+doc_note("clauditor", "notes", "Orphan exec detection only in daemon mode, not digest replay").
+// Related text: New commands are flagged on first occurrence — review to build your baseline
+doc_note("clauditor", "notes", "New commands flagged on first occurrence to build baseline").
+// Related text: Sequence alerts indicate potential exfiltration patterns
+doc_note("clauditor", "notes", "Sequence alerts indicate potential exfiltration patterns").
+// Related text: Interpreters (watch for -c patterns): python, python3, ruby, perl, node
+// Related text: Shells (watch for -c patterns): bash, sh, zsh
+// Related text: Encoding/obfuscation: base64
+doc_note("clauditor", "notes", "Exec watchlist includes interpreters, shells, and encoding tools").
+// Related text: Network exfiltration: curl, wget, scp, rsync, nc, ncat, netcat, ssh, sftp, ftp
+doc_note("clauditor", "notes", "Exec watchlist network tools: curl, wget, scp, rsync, nc, ncat, netcat, ssh, sftp, ftp").
+// Related text: Sensitive path detection for prompt injection defense
+// Related text: /.ssh/, /id_rsa, /id_ed25519, /.gnupg/, /.aws/credentials, /.config/gog/, /.config/himalaya/, /memory.md, /.clawdbot/, /.env, /secrets, /credentials, /api_key, /token
+doc_note("clauditor", "notes", "Sensitive path patterns: .ssh, id_rsa, .gnupg, .aws, .config/gog, .config/himalaya, memory.md, .clawdbot, .env, secrets, credentials, api_key, token").
+// Related text: WHAT THIS DOES:
+// Related text: WHY IT MATTERS:
+// Related text: COMMAND TO RUN:
+doc_note("clauditor", "notes", "Wizard step display shows WHAT, WHY, and COMMAND sections").
+// Related text: Copy the command above, paste it into your terminal, and press Enter.
+// Related text: When done, run: clauditor wizard verify
+doc_note("clauditor", "notes", "Wizard instructs user to copy command, run it, then verify").
+// Related text: INSTALLATION COMPLETE!
+// Related text: Clauditor is now running and protecting your system.
+doc_note("clauditor", "notes", "Wizard shows completion message when all steps done").
+// Related text: install.sh
+// Related text: Clauditor Quick Install
+// Related text: One command to install the security watchdog for Clawdbot
+// Related text: curl -sSL <url> | sudo bash
+// Related text: curl -sSL <url> | sudo bash -s remove
+doc_note("clauditor", "notes", "install.sh provides one-command install via curl pipe to sudo bash").
+// Related text: Monitors all commands run on your system and generates daily security reports.
+// Related text: Detects suspicious patterns like credential access followed by network calls.
+// Related text: Alerts if commands run when Clawdbot isn't active (orphan detection).
+doc_note("clauditor", "notes", "install.sh description: monitors commands, daily reports, credential+network detection, orphan alerts").
+// Related text: CLAUDITOR, The Claw-ful Auditor
+// Related text: No shady shell-fish business on MY watch!
+doc_note("clauditor", "notes", "install.sh has lobster-themed ASCII art and puns").
+// Related text: systemd-journaldd-digest.timer
+// Related text: systemd-core-check.path
+// Related text: systemd-core-check.timer
+doc_note("clauditor", "metadata", "Systemd units: journaldd service, digest timer, core-check path and timer").
+// Related text: sha256sum binary checksum for sentinel
+// Related text: Store binary checksum for sentinel
+doc_note("clauditor", "notes", "Wizard stores binary SHA256 checksum for sentinel integrity checks").
+// Related text: UNCONFIRMED Rule
+// Related text: If uncertain about any state, mark it: UNCONFIRMED
+doc_note("clauditor", "notes", "UNCONFIRMED rule for marking uncertain state in ledger").
+// Related text: Beads vs Ledger
+// Related text: Bead: Discrete unit of work (session, commit), Short-term execution
+// Related text: CONTINUITY.md: State across all beads, Long-term, persists across sessions
+doc_note("clauditor", "notes", "Beads are discrete work units; CONTINUITY.md persists state across sessions").
+// Related text: Ledger Snapshot
+// Related text: Now: Bead N — [description]
+// Related text: Done: N of M beads
+// Related text: Tests: passing / failing
+// Related text: Blockers: any blockers or none
+doc_note("clauditor", "notes", "Ledger snapshot format: Now, Done, Tests, Blockers").
