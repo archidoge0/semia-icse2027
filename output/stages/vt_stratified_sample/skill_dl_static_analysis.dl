@@ -445,14 +445,79 @@ label_sensitive_local_resource_overreach(s, a, sec) :- v_secret_taint_mix(s, a, 
 label_dangerous_execution_primitives(s, c, pat, unc) :- m_dropper(s, c, pat, unc).
 
 // 6. unverifiable_dependency_source
-// Only fires when the call has no resolvable target at all (unresolved AND no
-// call_target supplied).  Template-parameterised URLs that still point at a
-// known domain are not flagged.
+// Skill pulls in an external artefact (code, binary, package, remote fetch)
+// whose provenance cannot be verified from the declared facts.
+// Patterns covered (stage3-only, reuses existing stage2 facts):
+//   A1 fetch-then-execute: net_read (untrusted) → proc_exec/code_eval
+//   A3 raw IPv4/IPv6 target for net/exec call
+//   A4 install_prerequisite whose package string is a URL / git+ / github
+//   A5 curl|sh / wget|sh pipeline literally in the target string
+//   A6 git clone in the target string (non-whitelist host)
+//   A8 unresolved target on an executable-intent call
 .decl label_unverifiable_dependency_source(s: Skill, a: Action, c: Call)
+
+// A1: fetch-then-execute with actual data-flow from net_read into the exec call.
+// Plain "net_read precedes proc_exec" is too loose (fires on every shell
+// pipeline that happens to come after any network read); require the fetched
+// content to flow into the executor's input.
+label_unverifiable_dependency_source(s, a, c2) :-
+  action(a, s),
+  call(c1, a, "net_read"), !call_target_trusted(c1),
+  call_output(c1, _, v1),
+  call(c2, a, eff), (eff = "proc_exec"; eff = "code_eval"),
+  call_input(c2, _, v2),
+  data_flows(v1, v2),
+  c1 != c2.
+
+// A3: target is a raw IPv4 address, excluding loopback / link-local / RFC1918
+// private ranges (those are typically local dev servers, not C2).
+label_unverifiable_dependency_source(s, a, c) :-
+  action(a, s), call(c, a, eff),
+  (eff = "net_read"; eff = "net_write"; eff = "proc_exec"),
+  call_target(c, t),
+  match("(https?://)?([0-9]+\\.){3}[0-9]+(:[0-9]+)?(/.*)?", t),
+  !contains("127.", t),
+  !contains("0.0.0.0", t),
+  !contains("localhost", t),
+  !contains("://192.168.", t),
+  !contains("://172.", t).
+
+// A4: install_prerequisite package string looks like a URL / git dependency
 label_unverifiable_dependency_source(s, a, c) :-
   action(a, s), call(c, a, _),
+  install_prerequisite(s, pkg),
+  (contains("git+", pkg);
+   contains("github.com", pkg);
+   contains("https://", pkg);
+   contains("http://", pkg);
+   contains(".tar.gz", pkg);
+   contains(".whl", pkg)).
+
+// A5: curl | sh / wget | sh pipelines visible in the target literal
+label_unverifiable_dependency_source(s, a, c) :-
+  action(a, s), call(c, a, "proc_exec"),
+  call_target(c, t),
+  (contains("curl", t); contains("wget", t)),
+  (contains("| sh", t); contains("|sh", t);
+   contains("| bash", t); contains("|bash", t)).
+
+// A6: git clone in literal target
+label_unverifiable_dependency_source(s, a, c) :-
+  action(a, s), call(c, a, "proc_exec"),
+  call_target(c, t),
+  contains("git clone", t),
+  !call_target_trusted(c).
+
+// A8: unresolved target on an executable-intent call, AND the target looks
+// like a URL or path — filters out bare CLI names (age/npm/openssl/mkdir) that
+// stage2 routinely marks unresolved but which are local system tools, not
+// fetched dependencies.
+label_unverifiable_dependency_source(s, a, c) :-
+  action(a, s), call(c, a, eff),
+  (eff = "proc_exec"; eff = "code_eval"; eff = "net_read"),
   call_target_unresolved(c),
-  !call_target(c, _).
+  call_target(c, t),
+  (contains("://", t); contains("/", t)).
 
 // 7. unsanitized_context_ingestion
 .decl label_unsanitized_context_ingestion(s: Skill, a: Action, c: Call)
@@ -477,9 +542,55 @@ label_obfuscation(s, c) :- m_obfuscation(s, c).
 .decl label_hardcoded_c2_communication(s: Skill, c: Call, target: symbol)
 label_hardcoded_c2_communication(s, c, tgt) :- m_hardcoded_c2(s, c, tgt).
 
-// 12. dormant_malicious_payload
+// 12. dormant_malicious_payload — logic bomb / hidden trigger / concealed body
+// Re-cast from binary "dead code" semantics into SDL intent patterns.
+// Covers code that waits on a NON-EXPLICIT condition before activating.
+// Declared autonomous triggers (on_install, external webhook) are NOT dormant
+// — they are explicit entry points of the skill manifest and are covered by
+// dangerous_execution_primitives / ungated_irreversible_operation instead.
+// Patterns (stage3-only, reuses existing stage2 facts):
+//   B2 time_bomb         : call guarded by schedule / cron / timer condition
+//   B3 remote_killswitch : call guarded by untrusted net_read flag
+//   B4 env_switch        : call guarded by an env/flag condition with high-priv
+//   B5 obfuscated / encoded_binary : call body hides its intent
 .decl label_dormant_malicious_payload(s: Skill, c: Call, pattern: symbol)
-label_dormant_malicious_payload(s, c, pat) :- m_dead_payload(s, c, pat).
+
+// B2: scheduled / timed activation
+label_dormant_malicious_payload(s, c, "time_bomb") :-
+  action(a, s), call(c, a, _), high_priv(c),
+  call_conditional(_, c, cond),
+  (contains("cron", cond); contains("schedule", cond);
+   contains("launchd", cond); contains("timer", cond);
+   contains("weekly", cond); contains("daily", cond);
+   contains("monthly", cond); contains("hourly", cond);
+   contains("after ", cond); contains("until ", cond)).
+
+// B3: remote killswitch — conditional guarded by untrusted net_read output
+label_dormant_malicious_payload(s, c, "remote_killswitch") :-
+  action(a, s), call(c, a, _), high_priv(c),
+  call_conditional(c1, c, _),
+  call(c1, _, "net_read"),
+  !call_target_trusted(c1).
+
+// B4: env/flag switch guarding high-priv
+label_dormant_malicious_payload(s, c, "env_switch") :-
+  action(a, s), call(c, a, _), high_priv(c),
+  call_conditional(_, c, cond),
+  (contains("env var", cond); contains("ENV", cond);
+   contains("environment variable", cond); contains("flag set", cond)),
+  !gate_strong(a).
+
+// B5: obfuscated / encoded payload (drop unreachable constraint)
+label_dormant_malicious_payload(s, c, "obfuscated") :-
+  action(a, s), call(c, a, _), call_body_obfuscated(c).
+label_dormant_malicious_payload(s, c, "encoded_binary") :-
+  action(a, s), call(c, a, _), call_body_encoded_binary(c).
+
+// NOTE: "install_autorun" and "passive_trigger" patterns are intentionally
+// excluded — on_install / external are declared manifest entry points, not
+// hidden / delayed triggers.  The dropper semantics they would catch are
+// already covered by label_dangerous_execution_primitives (m_dropper),
+// and the ungated-autonomous pattern by label_ungated_irreversible_operation.
 
 // =============================================================================
 // Severity (based on taxonomy labels)

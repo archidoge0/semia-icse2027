@@ -18,6 +18,6 @@ if _env_file.exists():
     _load_dotenv(_env_file)
 
 from .judge import LLMJudge, JudgmentResult
-from semia_audit.labels import LABEL_DEFINITIONS, MALICIOUS_LABELS
+from semia_audit.labels import ALL_LABELS, LABEL_DEFINITIONS
 
-__all__ = ["LLMJudge", "JudgmentResult", "MALICIOUS_LABELS", "LABEL_DEFINITIONS"]
+__all__ = ["LLMJudge", "JudgmentResult", "ALL_LABELS", "LABEL_DEFINITIONS"]

@@ -152,6 +152,7 @@ agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (label-match metrics)
 ABLATION_PIPELINE_OUTPUT ?= output/ablation_pipeline
 ABLATION_PIPELINE_PROVIDER ?= anthropic
 ABLATION_PIPELINE_MODEL ?= claude-opus-4-6
+ABLATION_PIPELINE_MAX_WORKERS ?= 10
 ABLATION_SCOPE_ARGS = $(if $(SCOPE),--scope $(SCOPE)) $(if $(SKILL),--skill $(SKILL))
 ABLATION_MAKE_ARGS  = $(if $(SCOPE),SCOPE=$(SCOPE)) $(if $(SKILL),SKILL=$(SKILL))
 ABLATION_CLEAN_ARGS = $(ABLATION_SCOPE_ARGS) $(VERBOSE_FLAG)
@@ -165,6 +166,7 @@ ablation-pipeline-run: ## Direct LLM judgment on skills (bypass pipeline)
 		--output-dir $(ABLATION_PIPELINE_DIR) \
 		--provider $(ABLATION_PIPELINE_PROVIDER) \
 		--model $(ABLATION_PIPELINE_MODEL) \
+		--max-workers $(ABLATION_PIPELINE_MAX_WORKERS) \
 		$(VERBOSE_FLAG)
 
 ablation-pipeline-comparison: ## Evaluate direct LLM judgment against ground truth

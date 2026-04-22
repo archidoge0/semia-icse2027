@@ -232,6 +232,7 @@ Provider/model selection lives in `Makefile`:
 | `AUDIT_LLM_MODEL` | `claude-opus-4-6` | Model for `make audit-stage2/all` and `make mcp-serve` |
 | `ABLATION_PIPELINE_PROVIDER` | `anthropic` | Provider for `make ablation-pipeline-run` |
 | `ABLATION_PIPELINE_MODEL` | `claude-opus-4-6` | Model for `make ablation-pipeline-run` |
+| `ABLATION_PIPELINE_MAX_WORKERS` | `10` | Max parallel workers for `make ablation-pipeline-run` |
 | `ABLATION_LLM_PROVIDER` | `openai-responses` | Provider for `make ablation-llm-stage2` |
 | `ABLATION_LLM_MODEL` | `gpt-5.3-codex` | Model for `make ablation-llm-stage2` |
 

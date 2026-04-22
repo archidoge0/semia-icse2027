@@ -16,14 +16,19 @@ import json
 from pathlib import Path
 from typing import Dict, Set, List
 
-from semia_audit.labels import MALICIOUS_LABELS
+from semia_audit.labels import ALL_LABELS, MALICIOUS_LABELS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULT_GROUND_TRUTH = REPO_ROOT / "scope" / "github_issues.scope"
 
+_DEV_DATASETS = frozenset({"dev_dataset", "dev_mini_dataset"})
 
-COMPARE_LABELS = frozenset(MALICIOUS_LABELS)
+
+def compare_labels_for(dataset_name: str) -> frozenset[str]:
+    if dataset_name in _DEV_DATASETS:
+        return frozenset(MALICIOUS_LABELS)
+    return frozenset(ALL_LABELS)
 
 
 def load_scope(scope_file: Path) -> List[str]:
@@ -39,12 +44,15 @@ def load_ground_truth(ground_truth_scope: Path = DEFAULT_GROUND_TRUTH) -> Set[st
     return set()
 
 
-def _has_detection(labels: Set[str]) -> bool:
+def _has_detection(labels: Set[str], compare_labels: frozenset[str]) -> bool:
     """Check if any comparison label is present."""
-    return bool(labels & COMPARE_LABELS)
+    return bool(labels & compare_labels)
 
 
-def load_ablation_labels(ablation_dir: Path) -> Dict[str, Set[str]]:
+def load_ablation_labels(
+    ablation_dir: Path,
+    compare_labels: frozenset[str],
+) -> Dict[str, Set[str]]:
     """Load ablation study labels from output directory.
 
     Expects structure: ablation_dir/<skill_folder>/ablation_judgment.json
@@ -71,13 +79,16 @@ def load_ablation_labels(ablation_dir: Path) -> Dict[str, Set[str]]:
         if judgment_json.exists():
             data = json.loads(judgment_json.read_text(encoding="utf-8"))
             for lb in data.get("detected_labels", []):
-                if lb in COMPARE_LABELS:
+                if lb in compare_labels:
                     result.setdefault(sid, set()).add(lb)
 
     return result
 
 
-def load_stage3_labels(stage3_dir: Path) -> Dict[str, Set[str]]:
+def load_stage3_labels(
+    stage3_dir: Path,
+    compare_labels: frozenset[str],
+) -> Dict[str, Set[str]]:
     """Load Stage 3 labels for comparison."""
     result: Dict[str, Set[str]] = {}
     if not stage3_dir.exists():
@@ -97,14 +108,17 @@ def load_stage3_labels(stage3_dir: Path) -> Dict[str, Set[str]]:
         with open(labels_csv, encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
                 lb = row.get("label", "").strip()
-                if lb in COMPARE_LABELS:
+                if lb in compare_labels:
                     result.setdefault(sid, set()).add(lb)
     return result
 
 
-def load_semia_labels(stage3_dir: Path) -> Dict[str, Set[str]]:
+def load_semia_labels(
+    stage3_dir: Path,
+    compare_labels: frozenset[str],
+) -> Dict[str, Set[str]]:
     """Backward-compatible alias for Stage 3 label loading."""
-    return load_stage3_labels(stage3_dir)
+    return load_stage3_labels(stage3_dir, compare_labels)
 
 
 def _safe_div(num: float, den: float) -> float:
@@ -122,17 +136,11 @@ def compute_metrics(
     gt_positive_ids: Set[str],
     pred: Dict[str, Set[str]],
     name: str,
+    compare_labels: frozenset[str],
 ) -> Dict[str, str]:
-    """Compute TP, FP, FN, Precision, Recall, F1 for a predictor.
-
-    Args:
-        skill_ids: List of skill IDs to evaluate
-        gt_positive_ids: Set of skill IDs that are ground truth positive (malicious)
-        pred: Dict mapping skill_id to set of predicted labels
-        name: Name of the system being evaluated
-    """
+    """Compute TP, FP, FN, Precision, Recall, F1 for a predictor."""
     gt_pos = gt_positive_ids & set(skill_ids)
-    pred_pos = {sid for sid in skill_ids if _has_detection(pred.get(sid, set()))}
+    pred_pos = {sid for sid in skill_ids if _has_detection(pred.get(sid, set()), compare_labels)}
 
     tp = len(gt_pos & pred_pos)
     fn = len(gt_pos - pred_pos)
@@ -166,7 +174,7 @@ def print_comparison(metrics_list: List[Dict[str, str]]) -> None:
     """Print comparison table."""
     print()
     print("=" * 100)
-    print("  Ablation Study Comparison (skill-level binary, malicious labels only)")
+    print("  Ablation Study Comparison (skill-level binary)")
     print("=" * 100)
     print()
 
@@ -232,14 +240,20 @@ def main():
 
     args = parser.parse_args()
 
-    # Load scope
+    # Determine dataset name and compare labels
     if args.scope:
         scope_file = REPO_ROOT / args.scope if not args.scope.is_absolute() else args.scope
         skill_ids = load_scope(scope_file)
+        dataset_name = scope_file.stem
         print(f"Scope: {len(skill_ids)} skills from {scope_file.name}")
     else:
         skill_ids = [args.skill]
+        dataset_name = ""
         print(f"Scope: 1 skill ({args.skill})")
+
+    compare_labels = compare_labels_for(dataset_name)
+    label_mode = "malicious only" if dataset_name in _DEV_DATASETS else "all (malicious + vulnerable)"
+    print(f"Compare labels: {label_mode} ({len(compare_labels)} labels)")
 
     # Load ground truth
     gt_path = REPO_ROOT / args.ground_truth if not args.ground_truth.is_absolute() else args.ground_truth
@@ -256,44 +270,44 @@ def main():
         )
 
     if args.ablation_dir:
-        ablation = load_ablation_labels(args.ablation_dir)
+        ablation = load_ablation_labels(args.ablation_dir, compare_labels)
         ablation = {k: v for k, v in ablation.items() if k in set(skill_ids)}
-        abl_pos = sum(1 for sid in skill_ids if _has_detection(ablation.get(sid, set())))
+        abl_pos = sum(1 for sid in skill_ids if _has_detection(ablation.get(sid, set()), compare_labels))
         print(f"Ablation: {abl_pos} positive predictions")
 
-        abl_metrics = compute_metrics(skill_ids, gt_positive_ids, ablation, "ablation")
+        abl_metrics = compute_metrics(skill_ids, gt_positive_ids, ablation, "ablation", compare_labels)
         metrics_list.append(abl_metrics)
 
     if args.iteration_dir:
         iteration_dir = REPO_ROOT / args.iteration_dir if not args.iteration_dir.is_absolute() else args.iteration_dir
-        iteration = load_stage3_labels(iteration_dir)
+        iteration = load_stage3_labels(iteration_dir, compare_labels)
         iteration = {k: v for k, v in iteration.items() if k in set(skill_ids)}
-        it_pos = sum(1 for sid in skill_ids if _has_detection(iteration.get(sid, set())))
+        it_pos = sum(1 for sid in skill_ids if _has_detection(iteration.get(sid, set()), compare_labels))
         print(f"Iteration ablation: {it_pos} positive predictions")
 
-        it_metrics = compute_metrics(skill_ids, gt_positive_ids, iteration, "iteration")
+        it_metrics = compute_metrics(skill_ids, gt_positive_ids, iteration, "iteration", compare_labels)
         metrics_list.append(it_metrics)
 
     # Semia metrics (if provided)
     if args.semia_dir:
         semia_dir = REPO_ROOT / args.semia_dir if not args.semia_dir.is_absolute() else args.semia_dir
-        semia = load_stage3_labels(semia_dir)
+        semia = load_stage3_labels(semia_dir, compare_labels)
         semia = {k: v for k, v in semia.items() if k in set(skill_ids)}
-        sm_pos = sum(1 for sid in skill_ids if _has_detection(semia.get(sid, set())))
+        sm_pos = sum(1 for sid in skill_ids if _has_detection(semia.get(sid, set()), compare_labels))
         print(f"Semia: {sm_pos} positive predictions")
 
-        sm_metrics = compute_metrics(skill_ids, gt_positive_ids, semia, "semia")
+        sm_metrics = compute_metrics(skill_ids, gt_positive_ids, semia, "semia", compare_labels)
         metrics_list.append(sm_metrics)
 
     # Pipeline ablation metrics (if provided)
     if args.pipeline_dir:
         pipeline_dir = REPO_ROOT / args.pipeline_dir if not args.pipeline_dir.is_absolute() else args.pipeline_dir
-        pipeline = load_stage3_labels(pipeline_dir)
+        pipeline = load_stage3_labels(pipeline_dir, compare_labels)
         pipeline = {k: v for k, v in pipeline.items() if k in set(skill_ids)}
-        pl_pos = sum(1 for sid in skill_ids if _has_detection(pipeline.get(sid, set())))
+        pl_pos = sum(1 for sid in skill_ids if _has_detection(pipeline.get(sid, set()), compare_labels))
         print(f"Pipeline ablation: {pl_pos} positive predictions")
 
-        pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "pipeline")
+        pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "pipeline", compare_labels)
         metrics_list.append(pl_metrics)
 
     # Print comparison

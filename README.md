@@ -241,6 +241,7 @@ Provider/model defaults from `Makefile`:
 | `AUDIT_LLM_MODEL`                  | Model for `make audit-stage2/all`        |
 | `ABLATION_PIPELINE_PROVIDER`       | Provider for `make ablation-pipeline-run` |
 | `ABLATION_PIPELINE_MODEL`          | Model for `make ablation-pipeline-run`   |
+| `ABLATION_PIPELINE_MAX_WORKERS`    | Max workers for `make ablation-pipeline-run` |
 | `ABLATION_LLM_PROVIDER`            | Provider for `make ablation-llm-stage2`  |
 | `ABLATION_LLM_MODEL`               | Model for `make ablation-llm-stage2`     |
 

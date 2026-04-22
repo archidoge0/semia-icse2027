@@ -1,13 +1,13 @@
 """Prompts for LLM-as-a-Judge ablation study."""
 
-from semia_audit.labels import LABEL_DEFINITIONS, MALICIOUS_LABELS
+from semia_audit.labels import ALL_LABELS, LABEL_DEFINITIONS
 
 def build_system_prompt() -> str:
     """Build the system prompt with all label definitions."""
 
     label_docs = "\n".join([
         f"### {i+1}. {label}\n{LABEL_DEFINITIONS[label]}"
-        for i, label in enumerate(MALICIOUS_LABELS)
+        for i, label in enumerate(ALL_LABELS)
     ])
 
     return f"""You are a security auditor specializing in AI agent skill vulnerability detection.
@@ -21,7 +21,7 @@ Your task is to analyze hybrid agent skills (natural language instructions + cod
 ## Instructions
 
 1. Carefully read the provided skill document (markdown + any inlined source code)
-2. Analyze for each of the {len(MALICIOUS_LABELS)} vulnerability categories
+2. Analyze for each of the {len(ALL_LABELS)} vulnerability categories
 3. For each category, determine if the skill exhibits that vulnerability
 4. Provide your judgment with evidence from the document
 
@@ -61,5 +61,5 @@ def build_user_prompt(skill_id: str, inlined_markdown: str) -> str:
 {inlined_markdown}
 ```
 
-Analyze this skill for all {len(MALICIOUS_LABELS)} vulnerability categories and provide your judgment in the specified JSON format.
+Analyze this skill for all {len(ALL_LABELS)} vulnerability categories and provide your judgment in the specified JSON format.
 """

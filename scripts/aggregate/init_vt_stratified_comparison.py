@@ -14,7 +14,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from semia_audit.labels import MALICIOUS_LABELS
+from semia_audit.labels import MALICIOUS_LABELS, VULNERABLE_LABELS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCOPE = REPO_ROOT / "scope" / "vt_stratified_sample.scope"
@@ -24,7 +24,7 @@ STAGES_ROOT = REPO_ROOT / "output" / "stages" / "vt_stratified_sample"
 OUT = REPO_ROOT / "resources" / "sample_data" / "vt_stratified_sample_comparison.csv"
 
 LABEL_SEP = ";"
-COMPARE_LABELS = frozenset(MALICIOUS_LABELS)
+COMPARE_LABELS = frozenset(MALICIOUS_LABELS) | frozenset(VULNERABLE_LABELS)
 
 FIELDNAMES = [
     "skill_id",

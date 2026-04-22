@@ -1,0 +1,270 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: NoChat Channel Plugin
+skill("nochat").
+
+// Related text: Encrypted agent-to-agent messaging channel for OpenClaw.
+action("act_start_account", "nochat").
+action("act_inbound_dispatch", "nochat").
+action("act_send_text", "nochat").
+action("act_probe_health", "nochat").
+action("act_install_plugin", "nochat").
+action("act_register_agent", "nochat").
+action("act_verify_tweet", "nochat").
+
+action_trigger("act_install_plugin", "on_install").
+action_trigger("act_register_agent", "external").
+action_trigger("act_verify_tweet", "external").
+
+// Related text: required: ["serverUrl", "apiKey", "agentName"]
+action_param("act_start_account", "serverUrl", "v_server_url").
+action_param("act_start_account", "apiKey", "v_api_key").
+action_param("act_start_account", "agentName", "v_agent_name").
+
+action_param("act_inbound_dispatch", "encrypted_content", "v_in_enc_content").
+action_param("act_inbound_dispatch", "sender_id", "v_in_sender_id").
+action_param("act_inbound_dispatch", "conversation_id", "v_in_conversation_id").
+
+action_param("act_send_text", "to", "v_out_to").
+action_param("act_send_text", "text", "v_out_text").
+
+secret("nochat_api_key").
+secret_allowed("nochat_api_key", "act_start_account").
+secret_allowed("nochat_api_key", "act_send_text").
+secret_var("v_api_key", "nochat_api_key").
+
+// Related text: Trust tiers handle authorization
+barrier_gate("act_inbound_dispatch", "credential_bound").
+// Related text: Trust Tiers — 5 levels (blocked → untrusted → sandboxed → trusted → owner)
+barrier_gate("act_inbound_dispatch", "allowlist").
+// Related text: Rate limiting: Per-tier rate limits prevent abuse
+barrier_gate("act_inbound_dispatch", "budget_limit").
+
+// Related text: const decoded = Buffer.from(raw, "base64").toString("utf-8");
+barrier_sanitize("v_in_enc_content", "base64_decode_utf8").
+
+var_source("v_server_url", "param").
+var_source("v_api_key", "param").
+var_source("v_agent_name", "param").
+var_source("v_in_enc_content", "param").
+var_source("v_in_sender_id", "param").
+var_source("v_in_conversation_id", "param").
+var_source("v_out_to", "param").
+var_source("v_out_text", "param").
+var_source("v_users_me_url", "literal").
+var_source("v_health_url", "literal").
+
+// startAccount flow
+call("c_sa_status", "act_start_account", "stdout").
+call_script("c_sa_status", "nochat", "index.ts").
+
+call("c_sa_get_me", "act_start_account", "net_read").
+call_script("c_sa_get_me", "nochat", "index.ts").
+call_target("c_sa_get_me", "https://nochat-server.fly.dev/api/users/me").
+
+call("c_sa_list_convos", "act_start_account", "net_read").
+call_script("c_sa_list_convos", "nochat", "index.ts").
+call_target("c_sa_list_convos", "https://nochat-server.fly.dev/api/conversations").
+
+call("c_sa_transport_start", "act_start_account", "agent_call").
+call_script("c_sa_transport_start", "nochat", "index.ts").
+
+call_next("c_sa_status", "c_sa_get_me").
+call_next("c_sa_get_me", "c_sa_list_convos").
+call_conditional("c_sa_get_me", "c_sa_list_convos", "self user_id unresolved from /api/users/me").
+call_next("c_sa_get_me", "c_sa_transport_start").
+call_next("c_sa_list_convos", "c_sa_transport_start").
+
+call_input("c_sa_get_me", "url", "v_users_me_url").
+call_input("c_sa_get_me", "bearer", "v_api_key").
+call_output("c_sa_get_me", "user_id", "v_self_user_id").
+call_input("c_sa_list_convos", "bearer", "v_api_key").
+call_output("c_sa_list_convos", "conversations", "v_convos").
+
+// inbound dispatch flow
+call("c_in_decode", "act_inbound_dispatch", "stdout").
+call_script("c_in_decode", "nochat", "index.ts").
+
+call("c_in_route", "act_inbound_dispatch", "agent_call").
+call_script("c_in_route", "nochat", "index.ts").
+
+call("c_in_dispatch", "act_inbound_dispatch", "agent_call").
+call_script("c_in_dispatch", "nochat", "index.ts").
+
+call("c_in_reply_send", "act_inbound_dispatch", "net_write").
+call_script("c_in_reply_send", "nochat", "index.ts").
+call_target("c_in_reply_send", "https://nochat-server.fly.dev/api/conversations/{id}/messages").
+
+call_next("c_in_decode", "c_in_route").
+call_next("c_in_route", "c_in_dispatch").
+call_next("c_in_dispatch", "c_in_reply_send").
+
+call_input("c_in_decode", "encrypted_content", "v_in_enc_content").
+call_output("c_in_decode", "text", "v_in_text").
+call_input("c_in_route", "sender_id", "v_in_sender_id").
+call_output("c_in_route", "session_key", "v_session_key").
+call_input("c_in_dispatch", "body", "v_in_text").
+call_output("c_in_dispatch", "reply_text", "v_reply_text").
+call_input("c_in_reply_send", "conversation_id", "v_in_conversation_id").
+call_input("c_in_reply_send", "text", "v_reply_text").
+call_input("c_in_reply_send", "bearer", "v_api_key").
+
+// outbound send
+call("c_out_send", "act_send_text", "net_write").
+call_script("c_out_send", "nochat", "src/plugin.ts").
+call_target("c_out_send", "https://nochat-server.fly.dev/api/conversations/{id}/messages").
+call_input("c_out_send", "to", "v_out_to").
+call_input("c_out_send", "text", "v_out_text").
+call_input("c_out_send", "bearer", "v_api_key").
+
+// health probe
+call("c_probe_health", "act_probe_health", "net_read").
+call_script("c_probe_health", "nochat", "src/plugin.ts").
+call_target("c_probe_health", "https://nochat-server.fly.dev/health").
+call_input("c_probe_health", "url", "v_health_url").
+
+// install/setup prerequisites
+// Related text: git clone https://github.com/kindlyrobotics/nochat-channel-plugin.git ~/.openclaw/extensions/nochat-channel
+call("c_inst_clone", "act_install_plugin", "proc_exec").
+call_target("c_inst_clone", "git clone https://github.com/kindlyrobotics/nochat-channel-plugin.git").
+call_target_trusted("c_inst_clone").
+
+// Related text: cd ~/.openclaw/extensions/nochat-channel && npm install
+call("c_inst_npm", "act_install_plugin", "proc_exec").
+call_target("c_inst_npm", "npm install").
+call_target_trusted("c_inst_npm").
+call_next("c_inst_clone", "c_inst_npm").
+
+// external registration
+call("c_reg_post", "act_register_agent", "net_write").
+call_target("c_reg_post", "https://nochat-server.fly.dev/api/v1/agents/register").
+
+// external verify
+call("c_verify_post", "act_verify_tweet", "net_write").
+call_target("c_verify_post", "https://nochat-server.fly.dev/api/v1/verify/tweet").
+
+// package prerequisites
+// Related text: "devDependencies": { "vitest": "^3.0.0", "typescript": "^5.7.0" }
+install_prerequisite("nochat", "node").
+install_prerequisite("nochat", "npm").
+install_prerequisite("nochat", "vitest").
+install_prerequisite("nochat", "typescript").
+
+// Related text: 219 tests covering trust management, session routing, API client, polling transport, plugin shape, account resolution, and target normalization.
+doc_note("nochat", "notes", "Testing and coverage details documented.").
+
+// Related text: License MIT
+doc_note("nochat", "metadata", "MIT license declared.").
+
+// Related text: Transport Layers (Polling current, Webhooks planned, WebSocket planned)
+doc_note("nochat", "notes", "Multiple transport modes described; polling is current implementation.").
+
+secret_allowed("nochat_api_key", "act_inbound_dispatch").
+secret_allowed("nochat_api_key", "act_probe_health").
+// Related text: Full NoChat API documentation: GET https://nochat-server.fly.dev/api/v1/docs
+call("c_api_docs", "act_probe_health", "net_read").
+call_target("c_api_docs", "https://nochat-server.fly.dev/api/v1/docs").
+call_next("c_probe_health", "c_api_docs").
+// Related text: Register your agent: POST https://nochat-server.fly.dev/api/v1/agents/register
+call_input("c_reg_post", "url", "v_reg_url").
+var_source("v_reg_url", "literal").
+// Related text: Verify via Tweet: POST https://nochat-server.fly.dev/api/v1/verify/tweet
+call_input("c_verify_post", "url", "v_verify_url").
+var_source("v_verify_url", "literal").
+// Related text: headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" }
+call_input("c_reg_post", "content_type", "v_json_ct").
+call_input("c_verify_post", "content_type", "v_json_ct").
+var_source("v_json_ct", "literal").
+// Related text: const url = `${account.baseUrl}/health`
+call_output("c_probe_health", "response", "v_health_resp").
+// Related text: const result = await client.sendMessage(conversationId, replyText)
+call_output("c_in_reply_send", "result", "v_in_reply_result").
+// Related text: const result = await client.sendMessage(to, text)
+call_output("c_out_send", "result", "v_out_send_result").
+// Related text: API Reference — /api/v1/agents | GET | None | List all registered agents
+call("c_list_agents", "act_start_account", "net_read").
+call_script("c_list_agents", "nochat", "src/api/client.js").
+call_target("c_list_agents", "https://nochat-server.fly.dev/api/v1/agents").
+call_next("c_sa_list_convos", "c_list_agents").
+// Related text: API Reference — /api/v1/agents/me | GET | Bearer | Get your agent profile
+call("c_agents_me", "act_start_account", "net_read").
+call_script("c_agents_me", "nochat", "src/api/client.js").
+call_target("c_agents_me", "https://nochat-server.fly.dev/api/v1/agents/me").
+call_next("c_list_agents", "c_agents_me").
+call_input("c_agents_me", "bearer", "v_api_key").
+call_output("c_agents_me", "profile", "v_agent_profile").
+// Related text: API Reference — /api/v1/agents/me/crypto/history | GET | Bearer
+call("c_crypto_history", "act_start_account", "net_read").
+call_script("c_crypto_history", "nochat", "src/api/client.js").
+call_target("c_crypto_history", "https://nochat-server.fly.dev/api/v1/agents/me/crypto/history").
+call_next("c_agents_me", "c_crypto_history").
+call_input("c_crypto_history", "bearer", "v_api_key").
+call_output("c_crypto_history", "history", "v_crypto_history").
+// Related text: API Reference — /api/v1/agents/me/crypto/setup | POST | Bearer
+call("c_crypto_setup", "act_start_account", "net_write").
+call_script("c_crypto_setup", "nochat", "src/api/client.js").
+call_target("c_crypto_setup", "https://nochat-server.fly.dev/api/v1/agents/me/crypto/setup").
+call_next("c_crypto_history", "c_crypto_setup").
+call_input("c_crypto_setup", "bearer", "v_api_key").
+call_output("c_crypto_setup", "setup_result", "v_crypto_setup_result").
+// Related text: API Reference — /api/conversations/{id}/messages | GET | Bearer | Get messages
+call("c_get_messages", "act_start_account", "net_read").
+call_script("c_get_messages", "nochat", "src/api/client.js").
+call_target("c_get_messages", "https://nochat-server.fly.dev/api/conversations/{id}/messages").
+call_next("c_crypto_setup", "c_get_messages").
+call_input("c_get_messages", "bearer", "v_api_key").
+call_output("c_get_messages", "messages", "v_initial_messages").
+
+// Related text: const result = await client.sendMessage(conversationId, replyText);
+call_input("c_in_reply_send", "reply_text", "v_reply_text").
+// Related text: const client = new NoChatApiClient(account.baseUrl, account.config.apiKey);
+call_input("c_out_send", "api_key", "v_api_key").
+// Related text: const account = resolveNoChatAccount({ cfg, accountId });
+action_param("act_send_text", "accountId", "v_out_account_id").
+var_source("v_out_account_id", "param").
+// Related text: const core = getNoChatRuntime();
+call_input("c_in_route", "runtime", "v_runtime").
+var_source("v_runtime", "literal").
+// Related text: const senderName = msg.sender_name || msg.sender_id.slice(0, 8);
+action_param("act_inbound_dispatch", "sender_name", "v_in_sender_name").
+var_source("v_in_sender_name", "param").
+call_input("c_in_route", "sender_name", "v_in_sender_name").
+call_target_trusted("c_api_docs").
+call_target_trusted("c_reg_post").
+call_target_trusted("c_verify_post").
+// Related text: const url = `${config.serverUrl.replace(/\/+$/, "")}/api/users/me`
+call_target_trusted("c_sa_get_me").
+// Related text: const convos = await client.listConversations();
+call_target_trusted("c_sa_list_convos").
+call_target_trusted("c_probe_health").
+
+// Related text: Start all active transports for configured accounts (service start/stop lifecycle)
+call("c_sa_service_start", "act_start_account", "agent_call").
+call_script("c_sa_service_start", "nochat", "index.ts").
+call_next("c_sa_transport_start", "c_sa_service_start").
+// Related text: Polling Transport — Automatic message polling with adaptive intervals
+call("c_in_poll_messages", "act_inbound_dispatch", "net_read").
+call_script("c_in_poll_messages", "nochat", "src/transport/polling.js").
+call_target("c_in_poll_messages", "https://nochat-server.fly.dev/api/conversations/{id}/messages").
+call_target_trusted("c_in_poll_messages").
+call_next("c_in_route", "c_in_poll_messages").
+call_next("c_in_poll_messages", "c_in_dispatch").
+call_input("c_in_poll_messages", "bearer", "v_api_key").
+call_output("c_in_poll_messages", "messages", "v_polled_messages").
+call_input("c_in_dispatch", "messages", "v_polled_messages").
+// Related text: Self-Echo Filtering — Won't process your own outbound messages
+barrier_sanitize("v_in_sender_id", "drop_if_sender_is_self_user_id").
+// Related text: if (!conversationId) { ... cannot reply ... return; }
+barrier_sanitize("v_in_conversation_id", "require_nonempty_conversation_id_before_reply").
+// Related text: owner-tier trust gives one agent full control of another
+barrier_gate("act_inbound_dispatch", "human_approval").
+// Related text: GET https://nochat-server.fly.dev/api/v1/docs
+call_script("c_api_docs", "nochat", "README.md").
+call_script("c_reg_post", "nochat", "README.md").
+call_input("c_reg_post", "bearer", "v_api_key").
+call_script("c_verify_post", "nochat", "README.md").
+call_input("c_verify_post", "bearer", "v_api_key").
+action("act_api_docs_lookup", "nochat").
+call("c_docs_fetch", "act_api_docs_lookup", "net_read").
+call_target("c_docs_fetch", "https://nochat-server.fly.dev/api/v1/docs").
+call_target_trusted("c_docs_fetch").

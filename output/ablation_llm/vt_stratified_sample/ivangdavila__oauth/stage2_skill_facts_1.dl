@@ -1,0 +1,160 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: name: OAuth
+skill("oauth").
+
+// Related text: Authorization Code + PKCE: use for all clients—web apps, mobile, SPAs
+action("act_auth_code_pkce", "oauth").
+
+// Related text: Client Credentials: service-to-service only—no user context
+action("act_client_credentials", "oauth").
+
+// Related text: Device Code: for devices without browsers (TVs, CLIs)—user authorizes on separate device
+action("act_device_code", "oauth").
+
+// Related text: Implicit flow: deprecated—don't use; was for SPAs before PKCE existed
+doc_note("oauth", "notes", "Implicit flow is deprecated and should not be used").
+
+// Related text: Generate `code_verifier`: 43-128 char random string, stored client-side
+// Related text: Send `code_challenge`: SHA256 hash of verifier, sent with auth request
+call("c_pkce_generate_verifier", "act_auth_code_pkce", "stdout").
+call("c_pkce_compute_challenge", "act_auth_code_pkce", "stdout").
+call_next("c_pkce_generate_verifier", "c_pkce_compute_challenge").
+
+// Related text: Always include `state` in authorization request—prevents CSRF attacks
+// Related text: Generate random, unguessable value; store in session before redirect
+call("c_pkce_generate_state", "act_auth_code_pkce", "stdout").
+call_next("c_pkce_compute_challenge", "c_pkce_generate_state").
+
+// Related text: `/authorize`: user-facing, returns code via redirect
+call("c_pkce_authorize", "act_auth_code_pkce", "net_write").
+call_target("c_pkce_authorize", "/authorize").
+call_next("c_pkce_generate_state", "c_pkce_authorize").
+
+// Related text: Verify returned `state` matches stored value before processing callback
+call("c_pkce_verify_state", "act_auth_code_pkce", "stdout").
+call_next("c_pkce_authorize", "c_pkce_verify_state").
+
+// Related text: Token exchange includes `code_verifier`—server verifies against stored challenge
+// Related text: `/token`: backend-to-backend, exchanges code for tokens
+call("c_pkce_token_exchange", "act_auth_code_pkce", "net_write").
+call_target("c_pkce_token_exchange", "/token").
+call_next("c_pkce_verify_state", "c_pkce_token_exchange").
+
+var_source("v_code_verifier", "literal").
+var_source("v_code_challenge", "literal").
+var_source("v_state", "literal").
+call_output("c_pkce_generate_verifier", "code_verifier", "v_code_verifier").
+call_input("c_pkce_compute_challenge", "code_verifier", "v_code_verifier").
+call_output("c_pkce_compute_challenge", "code_challenge", "v_code_challenge").
+call_output("c_pkce_generate_state", "state", "v_state").
+call_input("c_pkce_authorize", "code_challenge", "v_code_challenge").
+call_input("c_pkce_authorize", "state", "v_state").
+call_input("c_pkce_token_exchange", "code_verifier", "v_code_verifier").
+
+// Related text: `nonce` parameter prevents replay attacks—include in auth request, verify in ID token
+call("c_pkce_generate_nonce", "act_auth_code_pkce", "stdout").
+call_next("c_pkce_generate_state", "c_pkce_generate_nonce").
+call_next("c_pkce_generate_nonce", "c_pkce_authorize").
+var_source("v_nonce", "literal").
+call_output("c_pkce_generate_nonce", "nonce", "v_nonce").
+call_input("c_pkce_authorize", "nonce", "v_nonce").
+
+// Related text: Verify ID token signature before trusting claims
+// Related text: Validate `iss` and `aud` in tokens
+call("c_pkce_verify_id_token", "act_auth_code_pkce", "stdout").
+call_next("c_pkce_token_exchange", "c_pkce_verify_id_token").
+
+// Related text: `/userinfo` (OIDC): returns user profile claims; requires access token
+call("c_pkce_userinfo", "act_auth_code_pkce", "net_read").
+call_target("c_pkce_userinfo", "/userinfo").
+call_next("c_pkce_verify_id_token", "c_pkce_userinfo").
+
+// Related text: `/token`: backend-to-backend, exchanges code for tokens; requires client auth for confidential clients
+call("c_cc_token_request", "act_client_credentials", "net_write").
+call_target("c_cc_token_request", "/token").
+
+// Related text: service-to-service only—no user context
+doc_note("oauth", "notes", "Client credentials flow is machine-to-machine without end-user context").
+
+// Related text: `/revoke`: invalidates tokens; accepts access or refresh token
+call("c_cc_revoke", "act_client_credentials", "net_write").
+call_target("c_cc_revoke", "/revoke").
+call_next("c_cc_token_request", "c_cc_revoke").
+
+// Related text: Device Code: for devices without browsers (TVs, CLIs)—user authorizes on separate device
+// Related text: `/authorize`: user-facing, returns code via redirect
+call("c_device_authorize", "act_device_code", "net_write").
+call_target("c_device_authorize", "/authorize").
+
+// Related text: `/token`: backend-to-backend, exchanges code for tokens
+call("c_device_poll_token", "act_device_code", "net_write").
+call_target("c_device_poll_token", "/token").
+call_next("c_device_authorize", "c_device_poll_token").
+
+// Related text: `/revoke`: invalidates tokens; accepts access or refresh token
+call("c_device_revoke", "act_device_code", "net_write").
+call_target("c_device_revoke", "/revoke").
+call_next("c_device_poll_token", "c_device_revoke").
+
+// Related text: Confidential: can store secrets (backend apps)—uses client_secret
+doc_note("oauth", "metadata", "Confidential clients can hold client_secret in backend environments").
+
+// Related text: Public: cannot store secrets (SPAs, mobile)—uses PKCE only
+doc_note("oauth", "metadata", "Public clients should rely on PKCE and cannot safely store secrets").
+
+// Related text: Never embed client_secret in mobile apps or SPAs—it will be extracted
+barrier_gate("act_auth_code_pkce", "credential_bound").
+barrier_gate("act_client_credentials", "credential_bound").
+
+// Related text: Request minimum scopes needed—users trust granular requests more
+// Related text: Server may grant fewer scopes than requested—check token response
+barrier_sanitize("v_scope_req", "minimum_scopes_only").
+var_source("v_scope_req", "param").
+
+// Related text: Register exact redirect URIs—no wildcards, no open redirects
+// Related text: Validate redirect_uri on both authorize and token endpoints
+barrier_sanitize("v_redirect_uri", "exact_match_registered_uri").
+var_source("v_redirect_uri", "param").
+call_input("c_pkce_authorize", "redirect_uri", "v_redirect_uri").
+call_input("c_pkce_token_exchange", "redirect_uri", "v_redirect_uri").
+
+// Related text: Validate `iss` and `aud` in tokens—prevents token confusion across services
+barrier_sanitize("v_iss", "validate_issuer").
+barrier_sanitize("v_aud", "validate_audience").
+var_source("v_iss", "param").
+var_source("v_aud", "param").
+
+// Related text: metadata: {"clawdbot":{"emoji":"🔑","os":["linux","darwin","win32"]}}
+doc_note("oauth", "metadata", "Cross-platform metadata lists linux darwin win32 support").
+
+// Related text: Scope format varies: `openid profile email` (OIDC), `repo:read` (GitHub-style)
+// Related text: `openid` scope required for OIDC—triggers ID token issuance
+call_input("c_pkce_authorize", "scope", "v_scope_req").
+call_input("c_pkce_verify_state", "state_returned", "v_state").
+call_input("c_pkce_verify_state", "state_expected", "v_state").
+// Related text: ID token is JWT with `sub`, `iss`, `aud`, `exp` + profile claims
+call_input("c_pkce_verify_id_token", "iss", "v_iss").
+call_input("c_pkce_verify_id_token", "aud", "v_aud").
+// Related text: Access token: short-lived (minutes to hour), used for API access
+call_output("c_pkce_token_exchange", "access_token", "v_access_token").
+call_input("c_pkce_userinfo", "access_token", "v_access_token").
+var_source("v_device_code", "param").
+call_input("c_device_poll_token", "device_code", "v_device_code").
+// Related text: Implement token revocation for logout/security events
+call_input("c_cc_revoke", "token", "v_access_token").
+call_input("c_device_revoke", "token", "v_access_token").
+// Related text: OIDC = OAuth 2.0 + identity layer—adds ID token and UserInfo endpoint
+doc_note("oauth", "notes", "OIDC adds identity with ID token and UserInfo on top of OAuth 2.0").
+// Related text: Use HTTPS always—except localhost for development
+doc_note("oauth", "notes", "HTTPS required for OAuth endpoints except localhost development").
+// Related text: Path matching is exact—`/callback` ≠ `/callback/`
+doc_note("oauth", "notes", "Redirect URI path matching must be exact including trailing slash differences").
+// Related text: Storing tokens in localStorage—vulnerable to XSS; prefer httpOnly cookies or memory
+doc_note("oauth", "troubleshooting", "Avoid localStorage for tokens; prefer httpOnly cookies or in-memory storage").
+// Related text: Accepting tokens from URL fragment in backend—fragment never reaches server
+doc_note("oauth", "troubleshooting", "Do not rely on URL fragment tokens in backend handlers").
+// Related text: Long-lived access tokens—use short access + refresh pattern
+doc_note("oauth", "troubleshooting", "Use short-lived access tokens with refresh-token rotation pattern").
+// Related text: Don't send refresh tokens to resource servers—only to authorization server
+doc_note("oauth", "notes", "Refresh tokens should be sent only to authorization server token endpoint").

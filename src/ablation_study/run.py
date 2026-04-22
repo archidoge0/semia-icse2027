@@ -23,7 +23,7 @@ except ImportError:
     tqdm = None
 
 from .judge import LLMJudge, JudgmentResult, judge_from_file
-from semia_audit.labels import MALICIOUS_LABELS
+from semia_audit.labels import ALL_LABELS
 
 
 def run_single_skill(
@@ -149,7 +149,7 @@ def compute_summary(results: List[JudgmentResult]) -> dict:
     errors = sum(1 for r in results if r.error)
 
     # Count by label
-    label_counts = {label: 0 for label in MALICIOUS_LABELS}
+    label_counts = {label: 0 for label in ALL_LABELS}
     for result in results:
         for label in result.detected_labels:
             if label in label_counts:

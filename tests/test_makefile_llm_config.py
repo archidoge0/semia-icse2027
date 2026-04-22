@@ -38,6 +38,15 @@ class MakefileLlmConfigTests(unittest.TestCase):
         output = _make_dry_run("ablation-pipeline-run", "SKILL=alice/demo")
         self.assertIn("--provider anthropic", output)
         self.assertIn("--model claude-opus-4-6", output)
+        self.assertIn("--max-workers 10", output)
+
+    def test_ablation_pipeline_run_allows_worker_override(self) -> None:
+        output = _make_dry_run(
+            "ablation-pipeline-run",
+            "SKILL=alice/demo",
+            "ABLATION_PIPELINE_MAX_WORKERS=3",
+        )
+        self.assertIn("--max-workers 3", output)
 
     def test_ablation_iteration_stage2_copies_from_main_stage2_output(self) -> None:
         output = _make_dry_run("ablation-iteration-stage2", "SKILL=alice/demo")

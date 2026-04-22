@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from semia_audit.labels import MALICIOUS_LABELS
+from semia_audit.labels import ALL_LABELS
 from .prompts import (
     build_system_prompt,
     build_user_prompt,
@@ -113,7 +113,7 @@ class LLMJudge:
             data = self._parse_json_response(response)
 
             judgments = []
-            for label in MALICIOUS_LABELS:
+            for label in ALL_LABELS:
                 label_data = data.get("judgments", {}).get(label, {})
                 judgments.append(LabelJudgment(
                     label=label,

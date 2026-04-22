@@ -1,0 +1,157 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: # SwitchBoard
+skill("switchboard").
+
+// Related text: This skill requires an [OpenRouter](https://openrouter.ai/) API key for model routing.
+action("act_model_routing", "switchboard").
+
+// Related text: Triggers: "model routing", "cost optimization", "which model", "too expensive", "spawn agent"
+action("act_spawn_subagent", "switchboard").
+
+// Related text: Mid-session, switch down for routine work
+// Related text: /model deepseek/deepseek-chat
+action("act_model_switch", "switchboard").
+
+// Related text: Before executing any task, classify it:
+action("act_classify_task", "switchboard").
+
+// Related text: OPENROUTER_API_KEY
+action_param("act_model_routing", "task", "v_task").
+action_param("act_model_routing", "requiresToolUse", "v_requires_tools").
+action_param("act_model_routing", "estimatedTokens", "v_estimated_tokens").
+action_param("act_model_routing", "requiresMultimodal", "v_requires_multimodal").
+action_param("act_model_routing", "isRealTime", "v_is_realtime").
+action_param("act_model_routing", "inAgentLoop", "v_in_agent_loop").
+action_param("act_model_routing", "previousAttemptFailed", "v_prev_failed").
+action_param("act_model_routing", "previousModel", "v_prev_model").
+
+action_param("act_spawn_subagent", "task", "v_spawn_task").
+action_param("act_spawn_subagent", "model", "v_spawn_model").
+
+action_param("act_model_switch", "model", "v_switch_model").
+
+action_param("act_classify_task", "task", "v_classify_task").
+
+var_source("v_task", "param").
+var_source("v_requires_tools", "param").
+var_source("v_estimated_tokens", "param").
+var_source("v_requires_multimodal", "param").
+var_source("v_is_realtime", "param").
+var_source("v_in_agent_loop", "param").
+var_source("v_prev_failed", "param").
+var_source("v_prev_model", "param").
+var_source("v_spawn_task", "param").
+var_source("v_spawn_model", "param").
+var_source("v_switch_model", "param").
+var_source("v_classify_task", "param").
+
+// Related text: Do not route sensitive data (API keys, passwords, private PII) through free or unmoderated models.
+barrier_sanitize("v_task", "exclude sensitive data (API keys/passwords/PII) before routing").
+barrier_sanitize("v_spawn_task", "exclude sensitive data (API keys/passwords/PII) before routing").
+
+// Related text: Rule 2: Hard constraints (filter before cost)
+barrier_gate("act_model_routing", "allowlist").
+
+// Related text: Set OpenRouter budget alerts — catch runaway premium usage before it compounds
+barrier_gate("act_model_routing", "budget_limit").
+
+// Related text: /model switching and sessions_spawn with non-default models will fail [without key]
+barrier_gate("act_model_switch", "credential_bound").
+barrier_gate("act_spawn_subagent", "credential_bound").
+
+// Related text: function selectModel(task):
+call("c_classify", "act_classify_task", "stdout").
+call_script("c_classify", "switchboard", "SKILL.md").
+call_input("c_classify", "task", "v_classify_task").
+call_output("c_classify", "complexity", "v_complexity").
+
+// Related text: if task.previousAttemptFailed: return nextTierUp(task.previousModel)
+call("c_route_escalation_check", "act_model_routing", "stdout").
+call_script("c_route_escalation_check", "switchboard", "SKILL.md").
+call_input("c_route_escalation_check", "previousAttemptFailed", "v_prev_failed").
+call_input("c_route_escalation_check", "previousModel", "v_prev_model").
+call_output("c_route_escalation_check", "escalation_decision", "v_escalation_decision").
+
+// Related text: candidates = ALL_MODELS ... filter(m => m.supportsTools) ... contextWindow ... supportsImages
+call("c_route_filter_constraints", "act_model_routing", "stdout").
+call_script("c_route_filter_constraints", "switchboard", "SKILL.md").
+call_next("c_route_escalation_check", "c_route_filter_constraints").
+call_input("c_route_filter_constraints", "requiresToolUse", "v_requires_tools").
+call_input("c_route_filter_constraints", "estimatedTokens", "v_estimated_tokens").
+call_input("c_route_filter_constraints", "requiresMultimodal", "v_requires_multimodal").
+call_output("c_route_filter_constraints", "candidates", "v_candidates").
+
+// Related text: if task.isRealTime or task.inAgentLoop:
+call("c_route_latency_filter", "act_model_routing", "stdout").
+call_script("c_route_latency_filter", "switchboard", "SKILL.md").
+call_next("c_route_filter_constraints", "c_route_latency_filter").
+call_input("c_route_latency_filter", "isRealTime", "v_is_realtime").
+call_input("c_route_latency_filter", "inAgentLoop", "v_in_agent_loop").
+call_input("c_route_latency_filter", "candidates", "v_candidates").
+call_output("c_route_latency_filter", "latency_candidates", "v_latency_candidates").
+
+// Related text: complexity = classifyTask(task)
+call("c_route_classify", "act_model_routing", "stdout").
+call_script("c_route_classify", "switchboard", "SKILL.md").
+call_next("c_route_latency_filter", "c_route_classify").
+call_input("c_route_classify", "task", "v_task").
+call_output("c_route_classify", "complexity", "v_route_complexity").
+
+// Related text: return cheapestIn(candidates, TIER_1|TIER_2|TIER_3)
+call("c_route_select_model", "act_model_routing", "stdout").
+call_script("c_route_select_model", "switchboard", "SKILL.md").
+call_next("c_route_classify", "c_route_select_model").
+call_input("c_route_select_model", "complexity", "v_route_complexity").
+call_input("c_route_select_model", "candidates", "v_latency_candidates").
+call_output("c_route_select_model", "selected_model", "v_selected_model").
+
+// Related text: network_endpoints: "https://openrouter.ai/api/*"
+call("c_route_openrouter_infer", "act_model_routing", "net_write").
+call_script("c_route_openrouter_infer", "switchboard", "SKILL.md").
+call_next("c_route_select_model", "c_route_openrouter_infer").
+call_target("c_route_openrouter_infer", "https://openrouter.ai/api/*").
+call_target_trusted("c_route_openrouter_infer").
+call_input("c_route_openrouter_infer", "model", "v_selected_model").
+call_input("c_route_openrouter_infer", "task", "v_task").
+call_output("c_route_openrouter_infer", "response", "v_route_response").
+
+// Related text: sessions_spawn: task: "Fetch and parse these 50 URLs" model: deepseek/deepseek-chat
+call("c_spawn_prepare", "act_spawn_subagent", "agent_call").
+call_script("c_spawn_prepare", "switchboard", "SKILL.md").
+call_input("c_spawn_prepare", "task", "v_spawn_task").
+call_input("c_spawn_prepare", "model", "v_spawn_model").
+call_output("c_spawn_prepare", "spawn_request", "v_spawn_request").
+
+call("c_spawn_openrouter", "act_spawn_subagent", "net_write").
+call_script("c_spawn_openrouter", "switchboard", "SKILL.md").
+call_next("c_spawn_prepare", "c_spawn_openrouter").
+call_target("c_spawn_openrouter", "https://openrouter.ai/api/*").
+call_target_trusted("c_spawn_openrouter").
+call_input("c_spawn_openrouter", "request", "v_spawn_request").
+call_output("c_spawn_openrouter", "spawn_result", "v_spawn_result").
+
+// Related text: /model anthropic/claude-opus-4
+call("c_model_switch_apply", "act_model_switch", "agent_call").
+call_script("c_model_switch_apply", "switchboard", "SKILL.md").
+call_input("c_model_switch_apply", "model", "v_switch_model").
+call_output("c_model_switch_apply", "switch_result", "v_switch_result").
+
+// Related text: required: OPENROUTER_API_KEY ... config_field: openrouter_api_key
+call("c_read_openrouter_key", "act_model_routing", "env_read").
+call_script("c_read_openrouter_key", "switchboard", "manifest.json").
+call_target("c_read_openrouter_key", "OPENROUTER_API_KEY").
+call_next("c_route_select_model", "c_read_openrouter_key").
+call_output("c_read_openrouter_key", "value", "v_openrouter_key").
+
+call("c_spawn_read_openrouter_key", "act_spawn_subagent", "env_read").
+call_script("c_spawn_read_openrouter_key", "switchboard", "manifest.json").
+call_target("c_spawn_read_openrouter_key", "OPENROUTER_API_KEY").
+call_next("c_spawn_prepare", "c_spawn_read_openrouter_key").
+call_output("c_spawn_read_openrouter_key", "value", "v_openrouter_key_spawn").
+
+// Related text: references/openrouter-models.md
+doc_note("switchboard", "metadata", "Includes model tier tables and pricing guidance for routing decisions").
+
+// Related text: *Generated: February 2026* / *Total models: 340*
+doc_note("switchboard", "notes", "Reference model catalog snapshot is informational and versioned").

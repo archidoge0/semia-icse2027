@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compare GitHub human labels, VT labels, and Semia Stage3 labels.
 
-Matrix output stays label-level over malicious labels only. Summary output is
-binary at the skill level: malicious yes/no.
+Matrix output stays label-level over compare labels. Summary output is
+binary at the skill level: flagged yes/no.
 
 VT coverage: skills not present in VT at all are excluded from VT
 metrics (neither numerator nor denominator).  Semia is assumed to have
@@ -11,6 +11,7 @@ scanned every skill in scope.
 Usage:
     uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_mini_dataset.scope
     uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_dataset.scope
+    uv run python scripts/aggregate/agg_comparison.py --scope scope/vt_stratified_sample.scope
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import argparse
 import csv
 from pathlib import Path
 
-from semia_audit.labels import MALICIOUS_LABELS
+from semia_audit.labels import ALL_LABELS, MALICIOUS_LABELS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,7 +29,13 @@ VTS_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
 
 LABEL_SEPARATOR = ";"
 
-COMPARE_LABELS = frozenset(MALICIOUS_LABELS)
+_DEV_DATASETS = frozenset({"dev_dataset", "dev_mini_dataset"})
+
+
+def compare_labels_for(dataset_name: str) -> frozenset[str]:
+    if dataset_name in _DEV_DATASETS:
+        return frozenset(MALICIOUS_LABELS)
+    return frozenset(ALL_LABELS)
 
 
 # ── Loaders ──────────────────────────────────────────────────────────
@@ -68,8 +75,11 @@ def load_vt_labels() -> tuple[set[str], set[str]]:
     return malicious, scanned
 
 
-def load_semia_labels(stage3_dir: Path) -> dict[str, set[str]]:
-    """Load Stage3 malicious labels."""
+def load_semia_labels(
+    stage3_dir: Path,
+    compare_labels: frozenset[str],
+) -> dict[str, set[str]]:
+    """Load Stage3 labels filtered to compare_labels."""
     result: dict[str, set[str]] = {}
     if not stage3_dir.exists():
         return result
@@ -84,7 +94,7 @@ def load_semia_labels(stage3_dir: Path) -> dict[str, set[str]]:
         with open(labels_csv, encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
                 lb = row.get("label", "").strip()
-                if lb in COMPARE_LABELS:
+                if lb in compare_labels:
                     result.setdefault(sid, set()).add(lb)
     return result
 
@@ -106,6 +116,7 @@ def build_matrix(
     vt: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
+    compare_labels: frozenset[str],
 ) -> list[dict[str, str]]:
     """One row per skill with binary github/vt and label-level semia."""
     rows: list[dict[str, str]] = []
@@ -120,7 +131,7 @@ def build_matrix(
             "github": "1" if gt_pos else "0",
             "vt_scanned": "1" if in_vt else "0",
             "vt": "1" if vt_pos else ("0" if in_vt else ""),
-            "semia": "1" if bool(sm_labels & COMPARE_LABELS) else "0",
+            "semia": "1" if bool(sm_labels & compare_labels) else "0",
             "semia_labels": _labels_str(sm_labels),
         })
     return rows
@@ -203,15 +214,16 @@ def compute_summary(
     vt: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
+    compare_labels: frozenset[str],
 ) -> list[dict[str, str]]:
-    """Binary skill-level summary over malicious yes/no detection."""
+    """Binary skill-level summary over detection."""
 
     # -- VT (filtered to scanned skills) --
     vt_scope = [sid for sid in skill_ids if sid in vt_scanned]
     vt_metrics = _compute_binary_metrics(vt_scope, human, vt)
 
     # -- Semia (all skills) --
-    semia_positive = {sid for sid, labels in semia.items() if labels & COMPARE_LABELS}
+    semia_positive = {sid for sid, labels in semia.items() if labels & compare_labels}
     sm_metrics = _compute_binary_metrics(skill_ids, human, semia_positive)
 
     return [
@@ -235,6 +247,7 @@ def print_report(
     vt: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
+    compare_labels: frozenset[str],
 ) -> None:
     print()
     print("=" * 100)
@@ -253,11 +266,11 @@ def print_report(
         print(f"    Semia:  {_labels_pretty(sm_labels)}")
 
     # -- Overall summary --
-    summary = compute_summary(skill_ids, human, vt, semia, vt_scanned)
+    summary = compute_summary(skill_ids, human, vt, semia, vt_scanned, compare_labels)
 
     print()
     print("=" * 120)
-    print("  Overall Summary  (binary skill-level malicious yes/no)")
+    print("  Overall Summary  (binary skill-level)")
     print("=" * 120)
     print()
     print(
@@ -312,11 +325,13 @@ def main() -> None:
     output_matrix = REPO_ROOT / "output" / f"{dataset_name}_comparison.csv"
     output_summary = REPO_ROOT / "output" / f"{dataset_name}_comparison_summary.csv"
 
+    compare_labels = compare_labels_for(dataset_name)
+
     skill_ids = load_scope(scope_file)
 
     human = load_human_labels()
     vt, vt_scanned = load_vt_labels()
-    semia = load_semia_labels(stage3_dir)
+    semia = load_semia_labels(stage3_dir, compare_labels)
 
     # Filter to scope
     scope_set = set(skill_ids)
@@ -326,13 +341,15 @@ def main() -> None:
     vt_scanned_in_scope = vt_scanned & scope_set
 
     gt_pos = sum(1 for sid in skill_ids if sid in human)
+    label_mode = "malicious only" if dataset_name in _DEV_DATASETS else "all (malicious + vulnerable)"
     print(f"Scope: {len(skill_ids)} skills ({gt_pos} GT+) from {scope_file.name}")
+    print(f"Compare labels: {label_mode} ({len(compare_labels)} labels)")
     print(f"Stage3 dir: {stage3_dir}")
     print(f"VT scanned: {len(vt_scanned_in_scope)}/{len(skill_ids)} skills")
     print(f"Semia scanned: {len(skill_ids)}/{len(skill_ids)} skills")
 
     # Write hit matrix CSV
-    matrix = build_matrix(skill_ids, human, vt, semia, vt_scanned_in_scope)
+    matrix = build_matrix(skill_ids, human, vt, semia, vt_scanned_in_scope, compare_labels)
     output_matrix.parent.mkdir(parents=True, exist_ok=True)
     cols = [
         "skill_id",
@@ -349,7 +366,7 @@ def main() -> None:
     print(f"\nMatrix → {output_matrix}")
 
     # Write summary CSV
-    summary = compute_summary(skill_ids, human, vt, semia, vt_scanned_in_scope)
+    summary = compute_summary(skill_ids, human, vt, semia, vt_scanned_in_scope, compare_labels)
     summary_cols = [
         "system",
         "scope_skills",
@@ -372,7 +389,7 @@ def main() -> None:
         writer.writerows(summary)
     print(f"Summary → {output_summary}")
 
-    print_report(skill_ids, human, vt, semia, vt_scanned_in_scope)
+    print_report(skill_ids, human, vt, semia, vt_scanned_in_scope, compare_labels)
 
 
 if __name__ == "__main__":

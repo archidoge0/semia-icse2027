@@ -2,6 +2,57 @@
 
 To bridge the semantic gap between unstructured skill prose and rigorous static analysis, we first define a purpose-built intermediate representation---the Skill Description Language (SDL, \autoref{subsec:sdl})---and then detail the constraint-guided refinement loop that synthesizes SDL programs from hybrid skill documents (\autoref{subsec:cgrs_loop}). The key insight is that unconstrained LLM translation produces representations that are syntactically plausible but semantically incomplete: critical security-relevant facts such as secret scoping, authorization barriers, and trust provenance are routinely omitted or mischaracterized. \tool therefore imposes a set of structural and semantic constraints that guide an iterative synthesis process, progressively repairing the generated SDL until it faithfully captures the skill's security-relevant behavior.
 
+\subsection{End-to-End Algorithm}\label{sec:algorithm}
+
+\autoref{alg:cgrs} formalizes the CGRS synthesis loop. The skill document is first deterministically preprocessed into an inlined document $s$ and a set of \emph{semantic units} $U$---ground-truth textual anchors (paragraphs, list items, configuration fields) extracted from $s$ that serve as the reference for fidelity measurement. The loop is then orchestrated by three deterministic adapter interfaces:
+\begin{itemize}
+    \item \textbf{Verifier} $\mathcal{I}: \mathcal{P} \to \{\textsf{true}, \textsf{false}\}$ checks whether a candidate SDL program satisfies the well-formedness invariants (reference validity, data-flow continuity, and authorization binding). Rejection is immediate and deterministic.
+    \item \textbf{Diagnoser} $\mathcal{D}: \mathcal{P} \to \mathcal{E}^*$ converts each verification failure into a structured list of actionable error messages that steer the generator toward a valid repair.
+    \item \textbf{Evaluator} $\mathcal{F}: \mathcal{S} \times \mathcal{P} \to [0,1]$ scores the semantic fidelity of a verified candidate $p$ against the original skill document $s$ over security-relevant dimensions.
+\end{itemize}
+Given a hybrid skill $\mathcal{S}$, each iteration first invokes the LLM generator (cold-start or refinement), then subjects the candidate to the Verifier; on failure, the Diagnoser produces feedback for up to $R$ repair rounds. Valid candidates are scored by the Evaluator, and improvements are greedily retained while regressions trigger a rollback. Three early-stopping criteria bound the computation: a score ceiling $\tau$, a plateau detector (patience $P$ consecutive accepted iterations with improvement below $\delta$), and the iteration budget $N$.
+
+\begin{algorithm}[t]
+\caption{CGRS: Constraint-Guided Representation Synthesis}\label{alg:cgrs}
+\begin{algorithmic}[1]
+\Require Hybrid skill $\mathcal{S}$; iteration budget $N$; max retries $R$; plateau threshold $\delta$; plateau patience $P$; score ceiling $\tau$
+\Ensure Validated SDL program $p^*$
+\Statex
+\State $s \gets \textsc{Inline}(\mathcal{S})$ \Comment{Deterministic preprocessing}
+\State $U \gets \textsc{ExtractUnits}(s)$ \Comment{Semantic anchors from $s$}
+\State $p^* \gets \bot$;\; $\mathcal{F}^* \gets -\infty$;\; $\mathit{plateau} \gets 0$
+\For{$i = 0$ \textbf{to} $N - 1$}
+    \If{$p^* = \bot$} \Comment{Cold-start synthesis}
+        \State $\hat{p} \gets \textsc{LLM\_Synthesize}(s)$
+    \Else \Comment{Refinement from current best}
+        \State $\hat{p} \gets \textsc{LLM\_Refine}(s,\; p^*,\; \mathcal{F}^*)$
+    \EndIf
+
+    \For{$j = 0$ \textbf{to} $R$} \Comment{$\mathcal{I}$: Verifier + $\mathcal{D}$: Diagnoser}
+        \If{$\mathcal{I}(\hat{p}) = \textsf{true}$} \textbf{break}
+        \EndIf
+        \State $e \gets \mathcal{D}(\hat{p})$
+        \State $\hat{p} \gets \textsc{LLM\_Repair}(\hat{p},\; e)$
+    \EndFor
+    \If{$\mathcal{I}(\hat{p}) \neq \textsf{true}$} \textbf{continue} \Comment{Discard invalid candidate}
+    \EndIf
+
+    \State $\hat{\mathcal{F}} \gets \mathcal{F}(s,\; \hat{p},\; U)$ \Comment{$\mathcal{F}$: Evaluator}
+    \If{$\hat{\mathcal{F}} \geq \mathcal{F}^*$} \Comment{Greedy accept}
+        \State $p^* \gets \hat{p}$;\; $\mathcal{F}^* \gets \hat{\mathcal{F}}$
+        \If{$\mathcal{F}^* \geq \tau$} \textbf{break} \Comment{Early stop}
+        \EndIf
+        \If{$\hat{\mathcal{F}} - \mathcal{F}^*_{\mathit{prev}} < \delta$} $\mathit{plateau} \gets \mathit{plateau} + 1$
+        \Else{} $\mathit{plateau} \gets 0$
+        \EndIf
+        \If{$\mathit{plateau} \geq P$} \textbf{break} \Comment{Plateau stop}
+        \EndIf
+    \EndIf \Comment{Otherwise: rollback, discard $\hat{p}$}
+\EndFor
+\State \Return $p^*$
+\end{algorithmic}
+\end{algorithm}
+
 \subsection{Skill Description Language}\label{subsec:sdl}
 
 At the heart of our framework is the Skill Description Language (SDL), denoted as $\mathcal{L}_s$. Rather than encoding agent behavior as an abstract syntax tree, SDL adopts a \emph{relational fact schema}: each skill is decomposed into a typed hierarchy of ground facts that can be directly consumed by a Datalog-based analysis engine. This design choice is deliberate --- it elevates agent-specific properties such as trust provenance, authorization barriers, and secret scoping into first-class citizens of the representation, while abstracting away irrelevant API implementation details.
