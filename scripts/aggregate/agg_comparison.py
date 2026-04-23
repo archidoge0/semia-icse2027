@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare GitHub human labels, VT labels, and Semia Stage3 labels.
+"""Compare human labels, VT labels, and Semia Stage3 labels.
 
 Matrix output stays label-level over compare labels. Summary output is
 binary at the skill level: flagged yes/no.
@@ -26,6 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 ISSUES_CSV = REPO_ROOT / "output" / "benchmark_github_issues.csv"
 VTS_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
+SAMPLE_DATA_DIR = REPO_ROOT / "resources" / "sample_data"
 
 LABEL_SEPARATOR = ";"
 
@@ -47,15 +48,45 @@ def load_scope(scope_file: Path) -> list[str]:
 
 def load_human_labels() -> set[str]:
     """Return set of skill_ids marked as malicious in GitHub issues benchmark."""
+    return {
+        sid for sid, is_malicious in load_github_label_map().items()
+        if is_malicious
+    }
+
+
+def load_github_label_map() -> dict[str, bool]:
+    """Return GitHub benchmark labels keyed by skill_id."""
     if not ISSUES_CSV.exists():
-        return set()
-    result: set[str] = set()
+        return {}
+    result: dict[str, bool] = {}
     with open(ISSUES_CSV, encoding="utf-8", newline="") as fh:
         for row in csv.DictReader(fh):
             sid = row.get("skill_id", "").strip()
-            if sid and row.get("is_malicious", "").strip().lower() == "true":
+            if sid:
+                result[sid] = row.get("is_malicious", "").strip().lower() == "true"
+    return result
+
+
+def load_sample_data_b_labels(dataset_name: str) -> set[str]:
+    """Return positives from resources/sample_data/<dataset>_comparison.csv b_labels."""
+    sample_csv = SAMPLE_DATA_DIR / f"{dataset_name}_comparison.csv"
+    if not sample_csv.exists():
+        return set()
+    result: set[str] = set()
+    with open(sample_csv, encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            sid = row.get("skill_id", "").strip()
+            labels = row.get("b_labels", "").strip()
+            if sid and labels:
                 result.add(sid)
     return result
+
+
+def summary_ground_truth_for(dataset_name: str) -> tuple[set[str], str]:
+    """Return skill-level GT positives and a short source name for summary metrics."""
+    if dataset_name in _DEV_DATASETS:
+        return load_human_labels(), "github_issues"
+    return load_sample_data_b_labels(dataset_name), "b_labels"
 
 
 def load_vt_labels() -> tuple[set[str], set[str]]:
@@ -243,7 +274,8 @@ def compute_summary(
 
 def print_report(
     skill_ids: list[str],
-    human: set[str],
+    effective_human: set[str],
+    summary_gt_source: str,
     vt: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
@@ -255,22 +287,22 @@ def print_report(
     print("=" * 100)
 
     for sid in skill_ids:
-        gt_pos = sid in human
+        gt_pos = sid in effective_human
         in_vt = sid in vt_scanned
         vt_pos = sid in vt if in_vt else None
         sm_labels = semia.get(sid, set())
 
         print(f"\n  {sid}")
-        print(f"    GitHub: {'malicious' if gt_pos else 'benign'}")
+        print(f"    GT:     {'malicious' if gt_pos else 'benign'}")
         print(f"    VT:     {'malicious' if vt_pos else 'benign' if in_vt else 'n/a'}")
         print(f"    Semia:  {_labels_pretty(sm_labels)}")
 
     # -- Overall summary --
-    summary = compute_summary(skill_ids, human, vt, semia, vt_scanned, compare_labels)
+    summary = compute_summary(skill_ids, effective_human, vt, semia, vt_scanned, compare_labels)
 
     print()
     print("=" * 120)
-    print("  Overall Summary  (binary skill-level)")
+    print(f"  Overall Summary  (binary skill-level, GT={summary_gt_source})")
     print("=" * 120)
     print()
     print(
@@ -298,7 +330,7 @@ def print_report(
     if vt_skipped:
         print(f"\n  VT skipped ({len(vt_skipped)} skills not in VT scan):")
         for sid in vt_skipped:
-            gt = "GT+" if sid in human else "GT-"
+            gt = "GT+" if sid in effective_human else "GT-"
             print(f"    {sid} [{gt}]")
 
 
@@ -329,27 +361,28 @@ def main() -> None:
 
     skill_ids = load_scope(scope_file)
 
-    human = load_human_labels()
+    effective_human, summary_gt_source = summary_ground_truth_for(dataset_name)
     vt, vt_scanned = load_vt_labels()
     semia = load_semia_labels(stage3_dir, compare_labels)
 
     # Filter to scope
     scope_set = set(skill_ids)
-    human = human & scope_set
+    effective_human = effective_human & scope_set
     vt = vt & scope_set
     semia = {k: v for k, v in semia.items() if k in scope_set}
     vt_scanned_in_scope = vt_scanned & scope_set
 
-    gt_pos = sum(1 for sid in skill_ids if sid in human)
+    gt_pos = sum(1 for sid in skill_ids if sid in effective_human)
     label_mode = "malicious only" if dataset_name in _DEV_DATASETS else "all (malicious + vulnerable)"
     print(f"Scope: {len(skill_ids)} skills ({gt_pos} GT+) from {scope_file.name}")
+    print(f"Summary GT source: {summary_gt_source}")
     print(f"Compare labels: {label_mode} ({len(compare_labels)} labels)")
     print(f"Stage3 dir: {stage3_dir}")
     print(f"VT scanned: {len(vt_scanned_in_scope)}/{len(skill_ids)} skills")
     print(f"Semia scanned: {len(skill_ids)}/{len(skill_ids)} skills")
 
     # Write hit matrix CSV
-    matrix = build_matrix(skill_ids, human, vt, semia, vt_scanned_in_scope, compare_labels)
+    matrix = build_matrix(skill_ids, effective_human, vt, semia, vt_scanned_in_scope, compare_labels)
     output_matrix.parent.mkdir(parents=True, exist_ok=True)
     cols = [
         "skill_id",
@@ -366,7 +399,7 @@ def main() -> None:
     print(f"\nMatrix → {output_matrix}")
 
     # Write summary CSV
-    summary = compute_summary(skill_ids, human, vt, semia, vt_scanned_in_scope, compare_labels)
+    summary = compute_summary(skill_ids, effective_human, vt, semia, vt_scanned_in_scope, compare_labels)
     summary_cols = [
         "system",
         "scope_skills",
@@ -389,7 +422,15 @@ def main() -> None:
         writer.writerows(summary)
     print(f"Summary → {output_summary}")
 
-    print_report(skill_ids, human, vt, semia, vt_scanned_in_scope, compare_labels)
+    print_report(
+        skill_ids,
+        effective_human,
+        summary_gt_source,
+        vt,
+        semia,
+        vt_scanned_in_scope,
+        compare_labels,
+    )
 
 
 if __name__ == "__main__":

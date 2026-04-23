@@ -3,7 +3,7 @@
 from scope/vt_stratified_sample.scope.
 
 Pre-fills github/vt/semia columns from benchmark data; leaves human
-annotation columns (ying_labels, hongbo_labels) empty for manual review.
+annotation columns (a_labels, b_labels) empty for manual review.
 
 Usage:
     uv run python scripts/aggregate/init_vt_stratified_comparison.py
@@ -32,8 +32,8 @@ FIELDNAMES = [
     "vt",
     "semia",
     "semia_labels",
-    "ying_labels",
-    "hongbo_labels",
+    "a_labels",
+    "b_labels",
     "semia_fail_note",
 ]
 
@@ -112,8 +112,8 @@ def main() -> None:
                 "vt": int(sid in vt_malicious),
                 "semia": int(bool(semia_labels)),
                 "semia_labels": _labels_str(semia_labels),
-                "ying_labels": "",
-                "hongbo_labels": "",
+                "a_labels": "",
+                "b_labels": "",
                 "semia_fail_note": "",
             })
 

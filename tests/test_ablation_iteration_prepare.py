@@ -28,7 +28,7 @@ prepare_iteration = _load_module(
 
 
 class PrepareIterationDetectorInputTests(unittest.TestCase):
-    def test_defaults_to_first_available_candidate(self) -> None:
+    def test_defaults_to_iteration_zero(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             run_dir = tmp_path / "output" / "alice__demo" / "alice__demo"
@@ -52,7 +52,30 @@ class PrepareIterationDetectorInputTests(unittest.TestCase):
                 "iter0",
             )
 
-    def test_explicit_iteration_overrides_first_available(self) -> None:
+    def test_skips_skill_when_first_attempt_marked_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            run_dir = tmp_path / "output" / "alice__demo" / "alice__demo"
+            run_dir.mkdir(parents=True)
+            (run_dir / "stage2_skill_facts_0.dl").write_text("iter0", encoding="utf-8")
+            (run_dir / "stage2_metadata.json").write_text(
+                '{"first_attempt_valid": false}',
+                encoding="utf-8",
+            )
+
+            argv = [
+                "prepare_iteration_detector_input.py",
+                "--skill",
+                "alice/demo",
+                "--output-root",
+                str(tmp_path / "output"),
+            ]
+            with patch.object(sys, "argv", argv):
+                prepare_iteration.main()
+
+            self.assertFalse((run_dir / "stage2_skill_facts.dl").exists())
+
+    def test_explicit_iteration_overrides_default_iteration_zero(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             run_dir = tmp_path / "output" / "dev_dataset" / "alice__demo"

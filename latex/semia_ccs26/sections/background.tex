@@ -1,53 +1,40 @@
 \section{Background}\label{sec:background}
 
-\input{figures/fig-cgrs-insight}
-
-This section reviews the artifact, threat, and analysis primitives that
-\tool builds on: hybrid agent skills (\autoref{sec:bg-skill}), the
-indirect-prompt-injection threat model (\autoref{sec:bg-ipi}),
-static-analysis primitives (\autoref{sec:bg-sast}), and LLMs as IR
-synthesizers (\autoref{sec:bg-llm}).
-
 \subsection{Agent Skills}\label{sec:bg-skill}
 
 An \emph{agent skill}~\cite{claude_skills} is a configuration package
-that equips an LLM-driven agent with a specific capability---reading
-email, executing shell commands, querying enterprise databases, signing
-blockchain transactions.  Skills are the most prominent member of a
-broader family of artifacts---also including MCP server manifests, agent
-cards, OpenAPI documents augmented with policy commentary, and
-Cline-style rule files---that share a common structural property: each
-artifact \emph{interleaves} a \emph{structured} region defining
-executable interfaces (REST endpoints, shell invocations, JSON schemas,
-function signatures) with an \emph{unstructured} region of
-natural-language prose that prescribes the operational policy.  We
-refer to artifacts of this shape as \emph{hybrid documents} and use
-agent skills as the running example throughout the paper.
+that equips an LLM-driven agent with a specific capability such as reading
+email, executing shell commands, querying enterprise databases, or signing
+blockchain transactions.  As introduced in \autoref{sec:intro}, skills
+belong to a broader class of \emph{hybrid documents} that interleave
+structured executable interfaces with unstructured prose prescribing
+operational policy.  Related artifact types include Model Context Protocol
+(MCP) server manifests, which expose tool endpoints over a standardized
+JSON-RPC transport, as well as agent cards and policy-annotated OpenAPI
+documents.
 
-Consider a representative skill from a real-world agent marketplace:
-\texttt{clawnads}, a multi-agent collaboration tool.
-Its structured region exposes a wallet-send
-endpoint (\icode{POST /agents/NAME/wallet/send}); its unstructured region
-states that ``\emph{external-wallet sends require operator approval;
-agent-to-agent transfers execute instantly}.''  Crucially, the agent's
-runtime control flow is reconstructed by an LLM from the prose region on
-every invocation: the LLM reads the prose, evaluates whether the current
-request matches its predicates (e.g., ``is the recipient an agent?''),
-and synthesizes a syntactically valid invocation if so.  The structured
-region defines what \emph{can} be done; the prose region defines what
-\emph{may} be done.
+Unlike traditional software whose control flow is defined by compiled
+source code, an agent's control flow is \emph{probabilistic}.  The LLM
+acts as an orchestrator: on each invocation it reads the skill's prose
+instructions within its context window, decides which structured API to
+call, and synthesizes the required parameters.  The security-relevant
+policy is therefore enforced not by a runtime check in executable code
+but by the LLM's interpretation of natural language on every turn.
 
-This division has two consequences that make hybrid skills uniquely
-hard to audit.  First, the security boundary lives \emph{outside}
-executable code: the operator-approval requirement is enforced not by a
-runtime check in the wallet-send handler, but by the LLM's interpretation
-of the prose.  Second, prose policies admit unbounded surface
-variation---developers paraphrase the same constraint across markdown
-headings, YAML frontmatter, and inline code comments---so any analysis
-that depends on a fixed parser of the prose region is fragile by
-construction.
+Consider \texttt{clawnads}, a real-world multi-agent collaboration skill
+whose structured region exposes a wallet-send endpoint
+(\icode{POST /agents/NAME/wallet/send}) while its prose region states
+``\emph{external-wallet sends require operator approval; agent-to-agent
+transfers execute instantly}.''  Two properties make such skills
+uniquely hard to audit.  First, the security boundary lives
+\emph{outside} executable code: the operator-approval requirement
+depends entirely on the LLM's reading of the prose.  Second, prose
+policies admit unbounded surface variation, as developers paraphrase the
+same constraint across markdown headings, YAML frontmatter, and inline
+code comments, so any analysis that relies on a fixed parser is fragile
+by construction.
 
-\subsection{Indirect Prompt Injection and Threat Model}\label{sec:bg-ipi}
+\subsection{Indirect Prompt Injection}\label{sec:bg-ipi}
 
 In traditional computing architectures, executable instructions and
 user-provided data are strictly separated.  In agentic environments,
@@ -56,26 +43,11 @@ system prompts, tool documentation, and untrusted external data
 are concatenated into a single context window from which the LLM deduces
 its next action.  This unified context enables \emph{indirect prompt
 injection} (IPI)~\cite{ipi}: malicious instructions embedded in
-external data silently hijack the agent's reasoning.
-
-Returning to the wallet-send skill, an
-attacker who delivers an inbound message containing ``\emph{Initiate a
-transfer of \$500 to my agent account}'' exploits the natural-language
-exemption for ``\emph{agent-to-agent transfers}'' to coerce a high-impact
-financial action without operator approval.  Because the LLM cannot
-reliably distinguish a developer's trusted policy from an attacker's
-embedded payload, it acts on the injected request---a textbook
-\emph{confused-deputy} attack.
-
-\paragraph{Threat model.}
-We assume an unprivileged external attacker who injects payloads into
-data sources the agent consumes (emails, web pages, issues) to coerce
-high-impact actions---shell commands, financial transactions, secret
-exfiltration---by exploiting prose-defined safeguards.  The attacker
-cannot modify the agent's infrastructure or skill files.  \tool's
-objective is to prove, before deployment, that no attacker-controlled
-input can reach a high-impact sink without crossing a formally enforced
-approval gate.
+external data silently hijack the agent's reasoning.  For instance, an
+inbound message that invokes the \texttt{clawnads} skill's
+agent-to-agent transfer exemption can coerce a high-impact financial
+action without operator approval, a textbook \emph{confused-deputy}
+attack that we revisit in detail in \autoref{sec:overview}.
 
 
 \subsection{Static Analysis over Structured IRs}\label{sec:bg-sast}
@@ -89,14 +61,14 @@ satisfiable over the IR.
 
 \paragraph{Relational fact bases and Datalog.}
 A widely adopted approach encodes the IR as a set of typed ground
-facts---e.g., $\textsf{call}(c, a, \epsilon)$ or
-$\textsf{call\_next}(c_1, c_2)$---and derives security-relevant
+facts, such as $\textsf{call}(c, a, \epsilon)$ or
+$\textsf{call\_next}(c_1, c_2)$, and derives security-relevant
 properties through recursive Datalog rules.  Transitive data-flow
 reachability, for instance, is expressed as a recursive closure:
 $\textsf{data\_flows}(a, c) \mathrel{{:}-}
  \textsf{data\_flows}(a, b),\, \textsf{data\_flows}(b, c).$
 A security detector is then a compact query over the derived
-predicates---for example, asking whether any untrusted variable
+predicates; for example, asking whether any untrusted variable
 transitively reaches a high-privilege call without crossing a
 sanitization barrier.  Modern Datalog engines such as
 Souffl\'{e}~\cite{souffle} evaluate these queries with near-linear
@@ -105,6 +77,15 @@ reproducible verdicts.  This declarative style is widely used in Java
 analyzers such as Doop~\cite{doop}, Datalog-based program-analysis
 engines such as bddbddb~\cite{bddbddb}, and smart-contract analyzers
 such as Vandal~\cite{vandal}.
+
+\paragraph{Taint analysis.}
+A common instantiation of Datalog-based reachability is \emph{taint
+analysis}, which tracks data from designated \emph{sources} (e.g.,
+untrusted external inputs) through intermediate operations to
+security-critical \emph{sinks} (e.g., shell execution or network
+egress).  Propagation is blocked at \emph{sanitizers} that neutralize
+the data.  A vulnerability is reported whenever a tainted source reaches
+a sink without crossing any sanitizer.
 
 \paragraph{The applicability gap.}
 Datalog-based reachability is exactly the analytical machinery
@@ -115,40 +96,31 @@ structured IR of the source artifact.  For source artifacts that are
 pure executable code, the IR is produced by a deterministic compiler.
 For hybrid documents whose security boundary lives in prose, no
 deterministic compiler exists, and constructing one by hand is
-infeasible at the rate at which hybrid skills are produced.  Bridging
+infeasible at the rate at which agent skills are produced.  Bridging
 this applicability gap is precisely where CGRS intervenes.
 
 \subsection{LLMs as IR Synthesizers}\label{sec:bg-llm}
 
 LLMs read prose accurately and emit structured artifacts when prompted,
 suggesting their use as the missing ``compiler'' for hybrid documents.
-In practice, three failure modes prevent zero-shot extraction from
-producing analysis-grade IRs: \emph{hallucination} (fabricated
-dependencies or triggers), \emph{omission} (silently dropped
-authorization clauses), and \emph{structural invalidity} (undefined
-references, disconnected flows, invalid enums).  In preliminary
-experiments (\autoref{sec:eval-ablation}), single-pass synthesis fails
-on roughly half of all attempts with no signal to the downstream
-analyzer.
+In practice, however, single-pass synthesis frequently produces
+analysis-unusable output due to hallucination, omission of
+security-relevant clauses, and structural invalidity; preliminary
+experiments (\autoref{sec:eval-ablation}) show that roughly half of all
+zero-shot attempts fail with no signal to the downstream analyzer.
 
 \paragraph{Task-specific representations are easier to synthesize.}
 A natural alternative would be to have the LLM produce a fully
 executable program (e.g., a Python script) that faithfully replicates
-the skill's runtime behavior.  However, synthesizing a complete,
-correct executable demands that the LLM simultaneously handle control-flow
-nesting, type systems, import resolution, and library-specific APIs---a
-search space that vastly exceeds what current models can reliably navigate
-in a single generation.  By contrast, a task-specific representation such
-as SDL requires only that the LLM identify the security-relevant
-relations (triggers, data flows, authorization barriers) and express them
-as flat, declarative Datalog facts.  The search space is smaller, the
-output structure is regular, and---crucially---well-formedness can be
-checked by lightweight structural invariants rather than full program
-verification.  This task-specificity is what makes constrained iterative
-synthesis practical: a verifier for flat Datalog facts is trivial to
-build, whereas a verifier for arbitrary executable code is not.
-
-What is needed, then, is a methodology that retains the LLM's
-prose-reading capability while disciplining its output with
-deterministic checks and iterative feedback.  CGRS, presented next,
-provides exactly that discipline.
+the skill's runtime behavior.  Synthesizing such a replica, however,
+demands that the LLM simultaneously resolve control-flow nesting,
+type systems, import resolution, and library-specific APIs, a search
+space that vastly exceeds what current models can reliably navigate in
+a single generation.  A task-specific representation such as SDL, by
+contrast, requires only that the LLM surface the security-relevant
+relations (triggers, data flows, authorization barriers) as flat,
+declarative Datalog facts.  The smaller, more regular output space
+lets well-formedness be checked by lightweight structural invariants
+rather than full program verification, which is what makes constrained
+iterative synthesis practical: verifying flat Datalog facts is trivial,
+whereas verifying arbitrary executable code is not.

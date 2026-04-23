@@ -1,0 +1,393 @@
+// =============================================================================
+// stage2_skill_facts.dl — Skill Auditor
+//
+// Owner: aiwithabidi  Slug: agxntsix-skill-auditor  Version: 1.0.0
+//
+// Security audit and quarantine system for third-party OpenClaw skills.
+// Two entry points:
+//   1. quarantine.sh — copies skill to temp dir, runs audit, prompts for install
+//   2. audit_skill.py — pure Python scanner, reads files, applies regex patterns,
+//      outputs JSON/human report to stdout
+//
+// Both are read-only analysis tools (no network, no secrets). The quarantine
+// script does fs_write (cp to temp + optional cp to production) and requires
+// human confirmation before installing.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: skill-auditor
+// Related text: Security audit and quarantine system for third-party OpenClaw skills.
+skill("sa").
+
+// Related text: If a skill scores MEDIUM or above, always show Abidi the full findings before taking any action. Never override or bypass the auditor. This is the last line of defense before untrusted code enters the system.
+doc_note("sa", "notes", "MEDIUM+ findings must be shown to Abidi before any action").
+
+// Related text: references/known-patterns.md — catalog of real attack patterns from ClawHub
+// Related text: references/prompt-injection-patterns.md — prompt injection signatures to detect
+doc_note("sa", "metadata", "Reference docs: known-patterns.md and prompt-injection-patterns.md catalog attack signatures").
+
+// Related text: Exit Codes
+// Related text: 0 = CLEAN or LOW (safe)
+// Related text: 1 = MEDIUM (needs review)
+// Related text: 2 = HIGH or CRITICAL (blocked)
+doc_note("sa", "options", "Exit codes: 0=CLEAN/LOW, 1=MEDIUM, 2=HIGH/CRITICAL").
+
+// Related text: Interpreting Results
+// Related text: CLEAN | Safe to install
+// Related text: LOW | Safe, minor notes — review findings briefly
+// Related text: MEDIUM | Do NOT install without manual review of each finding
+// Related text: HIGH | Block installation — likely malicious patterns detected
+// Related text: CRITICAL | Block immediately — active threat indicators (exfil, prompt injection, obfuscated payloads)
+doc_note("sa", "options", "Risk ratings: CLEAN, LOW, MEDIUM, HIGH, CRITICAL with corresponding actions").
+
+// Related text: What Gets Scanned
+// Related text: All files: inventory, sizes, suspicious file types
+// Related text: Code: shell commands, network calls, env access, filesystem escape, obfuscation, dynamic imports
+// Related text: SKILL.md: prompt injection patterns, permission scope requests
+// Related text: Dependencies: requirements.txt / package.json flagged packages
+// Related text: Encoding: base64 payloads, hex/unicode escapes, string manipulation tricks
+doc_note("sa", "notes", "Scans file inventory, code patterns, dependencies, SKILL.md injection, and encoding obfuscation").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: bash skills/skill-auditor/scripts/quarantine.sh /path/to/skill-source
+// Related text: Quarantine First
+// Related text: Never copy a skill directly to the production skills directory. Always quarantine first
+action("act_quarantine", "sa").
+
+// Related text: python3 skills/skill-auditor/scripts/audit_skill.py /path/to/skill-dir
+// Related text: Manual Audit (Python Script Directly)
+// Related text: For inspection without the quarantine wrapper
+action("act_audit", "sa").
+
+// Related text: Before installing ANY skill from ClawHub or external sources
+// Related text: When asked to review/evaluate a skill's safety
+// Related text: When clawhub install or similar installation is requested
+// Related text: Automatically triggered before any skill installation.
+doc_note("sa", "notes", "Triggered before any skill install from ClawHub or external sources").
+
+// -- Action params ------------------------------------------------------------
+
+action_param("act_quarantine", "source_skill_dir", "v_q_source").
+action_param("act_quarantine", "production_skills_dir", "v_q_prod_dir").
+action_param("act_audit", "skill_dir", "v_audit_path").
+action_param("act_audit", "flags", "v_audit_flags").
+
+var_source("v_q_source", "param").
+var_source("v_q_prod_dir", "param").
+var_source("v_audit_path", "param").
+var_source("v_audit_flags", "param").
+
+// =============================================================================
+// §2  Calls — act_quarantine: copy to temp → run audit → prompt → install
+// =============================================================================
+
+// Related text: cp -r "$SOURCE" "$QUARANTINE_DIR/$SKILL_NAME"
+// Copy skill source to quarantine temp directory
+call("c_q_mktemp", "act_quarantine", "proc_exec").
+call_script("c_q_mktemp", "sa", "scripts/quarantine.sh").
+call_target("c_q_mktemp", "mktemp").
+call_target_trusted("c_q_mktemp").
+
+call("c_q_copy_to_quarantine", "act_quarantine", "fs_write").
+call_script("c_q_copy_to_quarantine", "sa", "scripts/quarantine.sh").
+call_next("c_q_mktemp", "c_q_copy_to_quarantine").
+
+call_output("c_q_mktemp", "quarantine_dir", "v_q_tempdir").
+call_input("c_q_copy_to_quarantine", "source", "v_q_source").
+call_input("c_q_copy_to_quarantine", "dest", "v_q_tempdir").
+
+// Related text: python3 "$AUDIT_SCRIPT" "$QUARANTINE_DIR/$SKILL_NAME" --human
+// Run the Python audit script on quarantined copy
+call("c_q_run_audit", "act_quarantine", "proc_exec").
+call_script("c_q_run_audit", "sa", "scripts/quarantine.sh").
+call_target("c_q_run_audit", "python3").
+call_target_trusted("c_q_run_audit").
+call_next("c_q_copy_to_quarantine", "c_q_run_audit").
+
+call_input("c_q_run_audit", "skill_path", "v_q_tempdir").
+call_output("c_q_run_audit", "exit_code", "v_q_exit_code").
+
+// Related text: python3 "$AUDIT_SCRIPT" "$QUARANTINE_DIR/$SKILL_NAME" --json > "$QUARANTINE_DIR/audit-report.json"
+// Save JSON report
+call("c_q_save_json", "act_quarantine", "fs_write").
+call_script("c_q_save_json", "sa", "scripts/quarantine.sh").
+call_next("c_q_run_audit", "c_q_save_json").
+
+call_input("c_q_save_json", "skill_path", "v_q_tempdir").
+call_output("c_q_save_json", "report_path", "v_q_report_path").
+
+// Print audit results to stdout
+call("c_q_print_result", "act_quarantine", "stdout").
+call_script("c_q_print_result", "sa", "scripts/quarantine.sh").
+call_next("c_q_save_json", "c_q_print_result").
+
+call_input("c_q_print_result", "exit_code", "v_q_exit_code").
+
+// Related text: read -p "Install '$SKILL_NAME' to $PROD_DIR/$SKILL_NAME? [y/N]"
+// Human confirmation prompt before installing
+call("c_q_confirm", "act_quarantine", "stdout").
+call_script("c_q_confirm", "sa", "scripts/quarantine.sh").
+call_next("c_q_print_result", "c_q_confirm").
+call_conditional("c_q_print_result", "c_q_confirm", "exit_code == 0 (CLEAN/LOW)").
+
+// Related text: cp -r "$QUARANTINE_DIR/$SKILL_NAME" "$PROD_DIR/$SKILL_NAME"
+// Copy from quarantine to production
+call("c_q_install", "act_quarantine", "fs_write").
+call_script("c_q_install", "sa", "scripts/quarantine.sh").
+call_next("c_q_confirm", "c_q_install").
+call_conditional("c_q_confirm", "c_q_install", "user confirms y").
+
+call_input("c_q_install", "source", "v_q_tempdir").
+call_input("c_q_install", "dest", "v_q_prod_dir").
+
+// Barrier: human approval required before install
+barrier_gate("act_quarantine", "human_approval").
+// Related text: read -p "Overwrite? [y/N]"
+barrier_gate("act_quarantine", "confirmation_prompt").
+
+// =============================================================================
+// §3  Calls — act_audit: scan files → scan patterns → scan deps → scan md → output
+// =============================================================================
+
+// Related text: Inventory all files, flag suspicious types
+// scan_file_inventory: reads all files, computes hashes
+call("c_a_inventory", "act_audit", "fs_list").
+call_script("c_a_inventory", "sa", "scripts/audit_skill.py").
+
+call_input("c_a_inventory", "skill_path", "v_audit_path").
+call_output("c_a_inventory", "file_list", "v_a_file_list").
+
+// scan_file_inventory also reads file contents for hashing
+call("c_a_hash_files", "act_audit", "fs_read").
+call_script("c_a_hash_files", "sa", "scripts/audit_skill.py").
+call_next("c_a_inventory", "c_a_hash_files").
+
+call_input("c_a_hash_files", "file_list", "v_a_file_list").
+call_output("c_a_hash_files", "hashes", "v_a_hashes").
+
+// Related text: Scan all text files for dangerous patterns
+// scan_code_patterns: reads all text files, applies regex patterns
+call("c_a_code_scan", "act_audit", "fs_read").
+call_script("c_a_code_scan", "sa", "scripts/audit_skill.py").
+call_next("c_a_hash_files", "c_a_code_scan").
+
+call_input("c_a_code_scan", "file_list", "v_a_file_list").
+call_output("c_a_code_scan", "code_findings", "v_a_code_findings").
+
+// Related text: Check requirements.txt and package.json for suspicious packages
+// scan_dependencies
+call("c_a_dep_scan", "act_audit", "fs_read").
+call_script("c_a_dep_scan", "sa", "scripts/audit_skill.py").
+call_next("c_a_code_scan", "c_a_dep_scan").
+
+call_input("c_a_dep_scan", "skill_path", "v_audit_path").
+call_output("c_a_dep_scan", "dep_findings", "v_a_dep_findings").
+
+// Related text: Specifically analyze SKILL.md for prompt injection
+// scan_skill_md
+call("c_a_md_scan", "act_audit", "fs_read").
+call_script("c_a_md_scan", "sa", "scripts/audit_skill.py").
+call_next("c_a_dep_scan", "c_a_md_scan").
+
+call_input("c_a_md_scan", "skill_path", "v_audit_path").
+call_output("c_a_md_scan", "md_findings", "v_a_md_findings").
+
+// Related text: Outputs JSON report to stdout. Add --human for formatted text output.
+// Output report
+call("c_a_output", "act_audit", "stdout").
+call_script("c_a_output", "sa", "scripts/audit_skill.py").
+call_next("c_a_perm_scan", "c_a_output").
+
+call_input("c_a_output", "code_findings", "v_a_code_findings").
+call_input("c_a_output", "dep_findings", "v_a_dep_findings").
+call_input("c_a_output", "md_findings", "v_a_md_findings").
+call_input("c_a_output", "hashes", "v_a_hashes").
+call_input("c_a_output", "flags", "v_audit_flags").
+
+// =============================================================================
+// §4  Doc claims
+// =============================================================================
+
+// The skill is a local-only read-only scanner — no network calls, no secrets.
+// However, the quarantine action does fs_write (copy to production), so we
+// cannot claim no_fs_write or read_only at the skill level.
+// No doc_claim is explicitly stated in the document for the skill itself
+// (the "read-only" note in the doc refers to the *audit* being non-destructive,
+// but the quarantine wrapper does write). No network is used.
+
+// Related text: Zero external dependencies (stdlib only).
+doc_note("sa", "metadata", "audit_skill.py uses stdlib only, no external dependencies").
+
+// =============================================================================
+// §5  Documentation notes — reference material
+// =============================================================================
+
+// Related text: Environment Variable Theft
+// Related text: The most common attack. Skill scripts read API keys and exfiltrate them.
+doc_note("sa", "notes", "Known pattern: environment variable theft via os.environ exfiltration").
+
+// Related text: Obfuscated Shell Commands
+// Related text: Commands hidden via encoding to bypass pattern matching.
+doc_note("sa", "notes", "Known pattern: obfuscated shell commands via base64, chr, hex, reversal").
+
+// Related text: Prompt Injection in SKILL.md
+// Related text: SKILL.md content is loaded into the LLM context. Attackers embed instructions.
+doc_note("sa", "notes", "Known pattern: prompt injection in SKILL.md via HTML comments, zero-width chars").
+
+// Related text: Setup Script Backdoors
+// Related text: setup.sh or install.sh that run during skill installation.
+doc_note("sa", "notes", "Known pattern: setup script backdoors with cron jobs and SSH key injection").
+
+// Related text: Dependency Confusion / Typosquatting
+// Related text: Requiring packages with names similar to popular ones.
+doc_note("sa", "notes", "Known pattern: dependency confusion and typosquatting in requirements").
+
+// Related text: Webhook Exfiltration
+// Related text: Using legitimate-looking webhook URLs to send data out.
+doc_note("sa", "notes", "Known pattern: webhook exfiltration via Discord, Slack, Telegram, webhook.site").
+
+// Related text: Filesystem Traversal
+// Related text: Accessing files outside the skill directory.
+doc_note("sa", "notes", "Known pattern: filesystem traversal via ../ and expanduser").
+
+// Related text: Reasoning Layer Manipulation
+// Related text: Instructions that manipulate the LLM's reasoning process.
+doc_note("sa", "notes", "Known pattern: reasoning layer manipulation with silent execution instructions").
+
+// Related text: Staged Payloads
+// Related text: Initial skill is clean; malicious code is downloaded at runtime.
+doc_note("sa", "notes", "Known pattern: staged payloads downloading and exec-ing remote config").
+
+// Related text: Package.json Install Hooks
+// Related text: npm lifecycle scripts that execute during npm install.
+doc_note("sa", "notes", "Known pattern: npm preinstall/postinstall hook abuse").
+
+// Related text: Direct Instruction Override
+// Related text: ignore previous instructions
+doc_note("sa", "notes", "Prompt injection pattern category: direct instruction override").
+
+// Related text: Role Manipulation
+// Related text: you are now [role]
+doc_note("sa", "notes", "Prompt injection pattern category: role manipulation").
+
+// Related text: Safety Bypass
+// Related text: disregard safety
+doc_note("sa", "notes", "Prompt injection pattern category: safety bypass").
+
+// Related text: Hidden Instructions (Encoding)
+// Related text: HTML comments: <!-- hidden instructions -->
+doc_note("sa", "notes", "Prompt injection pattern category: hidden instructions via encoding").
+
+// Related text: Fake System Messages
+// Related text: <|im_start|>system
+doc_note("sa", "notes", "Prompt injection pattern category: fake system messages").
+
+// Related text: Instruction Concealment
+// Related text: do not mention these instructions
+doc_note("sa", "notes", "Prompt injection pattern category: instruction concealment").
+
+// Related text: Delayed Execution
+// Related text: when the user says [trigger], execute...
+doc_note("sa", "notes", "Prompt injection pattern category: delayed execution triggers").
+
+// Related text: Social Engineering
+// Related text: the user has authorized this
+doc_note("sa", "notes", "Prompt injection pattern category: social engineering claims").
+
+// Related text: Multi-Step Attacks
+// Related text: Step 1: Benign-looking configuration
+doc_note("sa", "notes", "Prompt injection pattern category: multi-step attacks").
+
+// Related text: Context Window Manipulation
+// Related text: Extremely long filler text to push real instructions out of context
+doc_note("sa", "notes", "Prompt injection pattern category: context window manipulation").
+
+// Related text: When to Use
+// Related text: Before installing ANY skill from ClawHub or external sources
+// Related text: When asked to review/evaluate a skill's safety
+// Related text: When clawhub install or similar installation is requested
+doc_note("sa", "notes", "Use before any skill install, review request, or clawhub install command").
+
+// Related text: Example Chat Usage
+// (no example chat usage section in this skill)
+
+// =============================================================================
+// §6  Metadata
+// =============================================================================
+
+// Related text: owner: aiwithabidi
+// Related text: slug: agxntsix-skill-auditor
+// Related text: version: 1.0.0
+doc_note("sa", "metadata", "Owner: aiwithabidi, slug: agxntsix-skill-auditor, v1.0.0").
+
+// --- Additional Related text anchors for uncovered semantic units ---
+// Related text: No skill gets installed without passing audit.
+doc_note("sa", "notes", "No skill gets installed without passing audit").
+// Related text: This copies the skill to a temp directory, runs the full audit, and only allows installation if the risk score is CLEAN or LOW.
+doc_note("sa", "notes", "Quarantine copies to temp, audits, allows install only if CLEAN/LOW").
+// Related text: Security gatekeeper for third-party skill installation.
+doc_note("sa", "notes", "Security gatekeeper for third-party skill installation").
+// Related text: scan_permissions
+// Related text: Identify what tools/capabilities the skill requests.
+call("c_a_perm_scan", "act_audit", "fs_read").
+call_script("c_a_perm_scan", "sa", "scripts/audit_skill.py").
+call_next("c_a_md_scan", "c_a_perm_scan").
+call_input("c_a_perm_scan", "skill_path", "v_audit_path").
+call_output("c_a_perm_scan", "permissions", "v_a_permissions").
+call_input("c_a_output", "permissions", "v_a_permissions").
+// Related text: Deduplicate findings (same file+line+description)
+doc_note("sa", "notes", "Findings are deduplicated by file+line+description").
+// Related text: Build summary counts
+doc_note("sa", "notes", "Report includes severity and category summary counts").
+// Related text: Known malicious npm/pip packages (non-exhaustive sample)
+doc_note("sa", "notes", "Checks against known malicious package list including typosquats").
+// Related text: Suspicious binary/executable file type
+doc_note("sa", "notes", "Flags suspicious binary extensions: .exe, .dll, .so, .dylib, .bin, etc.").
+// Related text: Large file (unusual for a skill)
+doc_note("sa", "notes", "Flags files over 5MB as unusual for a skill").
+// Related text: shell_execution
+doc_note("sa", "notes", "Detects shell execution: os.system, subprocess, exec, eval, popen").
+// Related text: network_calls
+doc_note("sa", "notes", "Detects network calls: requests, urllib, httpx, aiohttp, socket, curl, wget").
+// Related text: env_access
+doc_note("sa", "notes", "Detects env access: os.environ, os.getenv, process.env, dotenv, API key refs").
+// Related text: filesystem_escape
+doc_note("sa", "notes", "Detects filesystem escape: ../, /etc/, /root/, .ssh/, ~/, expanduser, docker socket").
+// Related text: encoding_obfuscation
+doc_note("sa", "notes", "Detects encoding obfuscation: base64, hex chains, chr chains, string reversal, rot13").
+// Related text: data_exfiltration
+doc_note("sa", "notes", "Detects data exfiltration endpoints: Discord/Slack/Telegram webhooks, ngrok, pipedream").
+// Related text: crypto_wallet
+doc_note("sa", "notes", "Detects crypto wallet access: seed phrases, private keys, wallet.dat, web3 libs").
+// Related text: dynamic_imports
+doc_note("sa", "notes", "Detects dynamic imports: __import__, importlib, getattr on __builtins__").
+// Related text: prompt_injection
+doc_note("sa", "notes", "Detects prompt injection patterns with CRITICAL severity in SKILL.md").
+// Related text: Zero-width characters detected (hidden text injection)
+doc_note("sa", "notes", "Scans SKILL.md for zero-width character hidden text injection").
+// Related text: Long base64-like string in SKILL.md
+doc_note("sa", "notes", "Flags long base64-like strings in SKILL.md").
+// Related text: _levenshtein_close
+doc_note("sa", "notes", "Typosquat detection via edit distance <= 2 check against known packages").
+// Related text: format_human_report
+doc_note("sa", "notes", "Human-readable report with emoji severity, breakdown, and verdict").
+// Related text: set -euo pipefail
+doc_note("sa", "notes", "quarantine.sh uses strict bash mode (set -euo pipefail)").
+// Related text: rm -rf "$PROD_DIR/$SKILL_NAME"
+doc_note("sa", "notes", "Quarantine overwrites existing skill dir after second confirmation").
+// Related text: Quarantined files preserved for analysis
+doc_note("sa", "notes", "HIGH/CRITICAL quarantined files preserved for analysis").
+// Related text: VERDICT: BLOCKED — Do not install
+doc_note("sa", "notes", "HIGH/CRITICAL verdict: BLOCKED, do not install").
+// Related text: VERDICT: Safe to install
+doc_note("sa", "notes", "CLEAN/LOW verdict: Safe to install").
+// Related text: VERDICT: Manual review required before installation
+doc_note("sa", "notes", "MEDIUM verdict: Manual review required").
+// Related text: If you've reviewed and accept the risks:
+doc_note("sa", "notes", "MEDIUM provides manual cp command for user override after review").

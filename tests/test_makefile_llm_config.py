@@ -60,6 +60,23 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("--pipeline-dir output/ablation_llm/dev_dataset", output)
         self.assertIn("--semia-dir output/stages/dev_dataset", output)
 
+    def test_ablation_full_comparison_uses_vt_stratified_hongbo_ground_truth(self) -> None:
+        output = _make_dry_run("ablation-full-comparison")
+        self.assertIn("--scope scope/vt_stratified_sample.scope", output)
+        self.assertIn("--ground-truth-csv resources/sample_data/vt_stratified_sample_comparison.csv", output)
+        self.assertIn("--ground-truth-column b_labels", output)
+        self.assertIn("--metric-level label", output)
+        self.assertIn("--ablation-dir output/ablation_pipeline/vt_stratified_sample", output)
+        self.assertIn("--iteration-dir output/ablation_iteration/vt_stratified_sample", output)
+        self.assertIn("--semia-dir output/stages/vt_stratified_sample", output)
+        self.assertIn("--pipeline-dir output/ablation_llm/vt_stratified_sample", output)
+        self.assertNotIn("--vt-csv", output)
+        self.assertNotIn("--matrix-output", output)
+
+    def test_ablation_full_comparison_allows_output_override(self) -> None:
+        output = _make_dry_run("ablation-full-comparison", "OUTPUT=tmp/report.csv")
+        self.assertIn("--output tmp/report.csv", output)
+
 
 if __name__ == "__main__":
     unittest.main()

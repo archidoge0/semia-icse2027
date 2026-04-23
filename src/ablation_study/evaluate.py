@@ -21,6 +21,8 @@ from semia_audit.labels import ALL_LABELS, MALICIOUS_LABELS
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULT_GROUND_TRUTH = REPO_ROOT / "scope" / "github_issues.scope"
+DEFAULT_VT_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
+GT_LABEL_SEPARATOR = ";"
 
 _DEV_DATASETS = frozenset({"dev_dataset", "dev_mini_dataset"})
 
@@ -42,6 +44,73 @@ def load_ground_truth(ground_truth_scope: Path = DEFAULT_GROUND_TRUTH) -> Set[st
         return set(load_scope(ground_truth_scope))
     print(f"Warning: {ground_truth_scope} not found")
     return set()
+
+
+def load_ground_truth_label_map(
+    ground_truth_csv: Path,
+    label_column: str,
+    compare_labels: frozenset[str],
+) -> Dict[str, Set[str]]:
+    """Load filtered ground-truth labels from a CSV label column."""
+    if not ground_truth_csv.exists():
+        print(f"Warning: {ground_truth_csv} not found")
+        return {}
+
+    with open(ground_truth_csv, encoding="utf-8", newline="") as fh:
+        reader = csv.DictReader(fh)
+        fieldnames = reader.fieldnames or []
+        if "skill_id" not in fieldnames:
+            raise ValueError(f"{ground_truth_csv} missing required 'skill_id' column")
+        if label_column not in fieldnames:
+            raise ValueError(f"{ground_truth_csv} missing required '{label_column}' column")
+
+        result: Dict[str, Set[str]] = {}
+        for row in reader:
+            sid = row.get("skill_id", "").strip()
+            if not sid:
+                continue
+            labels = {
+                label.strip()
+                for label in row.get(label_column, "").split(GT_LABEL_SEPARATOR)
+                if label.strip()
+            } & compare_labels
+            if labels:
+                result[sid] = labels
+
+    return result
+
+
+def load_ground_truth_csv(
+    ground_truth_csv: Path,
+    label_column: str,
+    compare_labels: frozenset[str],
+) -> Set[str]:
+    """Load positive ground-truth skill IDs from a CSV label column."""
+    return set(load_ground_truth_label_map(ground_truth_csv, label_column, compare_labels))
+
+
+def load_vt_labels(vt_csv: Path = DEFAULT_VT_CSV) -> tuple[Set[str], Set[str]]:
+    """Return (positive_sids, scanned_sids) from benchmark VT CSV."""
+    if not vt_csv.exists():
+        print(f"Warning: {vt_csv} not found")
+        return set(), set()
+
+    positive: Set[str] = set()
+    scanned: Set[str] = set()
+    with open(vt_csv, encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            sid = row.get("skill_id", "").strip()
+            if not sid:
+                continue
+            scanned.add(sid)
+            if row.get("is_malicious", "").strip().lower() == "true":
+                positive.add(sid)
+
+    return positive, scanned
+
+
+def _labels_str(labels: Set[str]) -> str:
+    return GT_LABEL_SEPARATOR.join(sorted(labels))
 
 
 def _has_detection(labels: Set[str], compare_labels: frozenset[str]) -> bool:
@@ -131,21 +200,21 @@ def _f1(tp: int, fp: int, fn: int) -> float:
     return _safe_div(2 * prec * rec, prec + rec)
 
 
-def compute_metrics(
+def compute_positive_metrics(
     skill_ids: List[str],
     gt_positive_ids: Set[str],
-    pred: Dict[str, Set[str]],
+    pred_positive_ids: Set[str],
     name: str,
-    compare_labels: frozenset[str],
 ) -> Dict[str, str]:
-    """Compute TP, FP, FN, Precision, Recall, F1 for a predictor."""
-    gt_pos = gt_positive_ids & set(skill_ids)
-    pred_pos = {sid for sid in skill_ids if _has_detection(pred.get(sid, set()), compare_labels)}
+    """Compute TP, FP, FN, Precision, Recall, F1 for binary predictions."""
+    scope_set = set(skill_ids)
+    gt_pos = gt_positive_ids & scope_set
+    pred_pos = pred_positive_ids & scope_set
 
     tp = len(gt_pos & pred_pos)
     fn = len(gt_pos - pred_pos)
     fp = len(pred_pos - gt_pos)
-    tn = len(set(skill_ids) - gt_pos - pred_pos)
+    tn = len(scope_set - gt_pos - pred_pos)
 
     precision = _safe_div(tp, tp + fp)
     recall = _safe_div(tp, tp + fn)
@@ -170,11 +239,144 @@ def compute_metrics(
     }
 
 
+def compute_label_metrics(
+    skill_ids: List[str],
+    gt_label_map: Dict[str, Set[str]],
+    pred: Dict[str, Set[str]],
+    name: str,
+    compare_labels: frozenset[str],
+) -> Dict[str, str]:
+    """Compute label-level TP/FP/FN/TN over all skill/label pairs in scope."""
+    tp = 0
+    fn = 0
+    fp = 0
+    tn = 0
+
+    for sid in skill_ids:
+        gt_labels = gt_label_map.get(sid, set()) & compare_labels
+        pred_labels = pred.get(sid, set()) & compare_labels
+        for label in compare_labels:
+            if label in gt_labels and label in pred_labels:
+                tp += 1
+            elif label in gt_labels and label not in pred_labels:
+                fn += 1
+            elif label not in gt_labels and label in pred_labels:
+                fp += 1
+            else:
+                tn += 1
+
+    precision = _safe_div(tp, tp + fp)
+    recall = _safe_div(tp, tp + fn)
+    f1 = _f1(tp, fp, fn)
+    fpr = _safe_div(fp, fp + tn)
+    fnr = _safe_div(fn, fn + tp)
+
+    return {
+        "system": name,
+        "scope_skills": str(len(skill_ids)),
+        "gt_positives": str(sum(len(gt_label_map.get(sid, set()) & compare_labels) for sid in skill_ids)),
+        "pred_positives": str(sum(len(pred.get(sid, set()) & compare_labels) for sid in skill_ids)),
+        "tp": str(tp),
+        "fn": str(fn),
+        "fp": str(fp),
+        "tn": str(tn),
+        "precision": f"{precision:.4f}",
+        "recall": f"{recall:.4f}",
+        "f1": f"{f1:.4f}",
+        "fpr": f"{fpr:.4f}",
+        "fnr": f"{fnr:.4f}",
+    }
+
+
+def compute_metrics(
+    skill_ids: List[str],
+    gt_positive_ids: Set[str],
+    pred: Dict[str, Set[str]],
+    name: str,
+    compare_labels: frozenset[str],
+) -> Dict[str, str]:
+    """Compute TP, FP, FN, Precision, Recall, F1 for a predictor."""
+    pred_pos = {sid for sid in skill_ids if _has_detection(pred.get(sid, set()), compare_labels)}
+    return compute_positive_metrics(skill_ids, gt_positive_ids, pred_pos, name)
+
+
+def build_matrix(
+    skill_ids: List[str],
+    gt_positive_ids: Set[str],
+    gt_label_map: Dict[str, Set[str]],
+    vt_positive_ids: Set[str],
+    vt_scanned_ids: Set[str],
+    llm: Dict[str, Set[str]],
+    iteration: Dict[str, Set[str]],
+    semia: Dict[str, Set[str]],
+    pipeline: Dict[str, Set[str]],
+    compare_labels: frozenset[str],
+) -> List[Dict[str, str]]:
+    """Build a per-skill comparison matrix across all available systems."""
+    rows: List[Dict[str, str]] = []
+    for sid in skill_ids:
+        gt_labels = gt_label_map.get(sid, set()) & compare_labels
+        llm_labels = llm.get(sid, set()) & compare_labels
+        iteration_labels = iteration.get(sid, set()) & compare_labels
+        semia_labels = semia.get(sid, set()) & compare_labels
+        pipeline_labels = pipeline.get(sid, set()) & compare_labels
+        in_vt = sid in vt_scanned_ids
+
+        rows.append({
+            "skill_id": sid,
+            "gt": "1" if sid in gt_positive_ids else "0",
+            "gt_labels": _labels_str(gt_labels),
+            "vt_scanned": "1" if in_vt else "0",
+            "vt": "1" if sid in vt_positive_ids else ("0" if in_vt else ""),
+            "llm": "1" if llm_labels else "0",
+            "llm_labels": _labels_str(llm_labels),
+            "iteration": "1" if iteration_labels else "0",
+            "iteration_labels": _labels_str(iteration_labels),
+            "semia": "1" if semia_labels else "0",
+            "semia_labels": _labels_str(semia_labels),
+            "pipeline": "1" if pipeline_labels else "0",
+            "pipeline_labels": _labels_str(pipeline_labels),
+        })
+
+    return rows
+
+
 def print_comparison(metrics_list: List[Dict[str, str]]) -> None:
     """Print comparison table."""
     print()
     print("=" * 100)
     print("  Ablation Study Comparison (skill-level binary)")
+    print("=" * 100)
+    print()
+
+    headers = ["system", "skills", "GT+", "Pred+", "TP", "FN", "FP", "Precision", "Recall", "F1", "FPR", "FNR"]
+    print(f"  {headers[0]:<12} " + " ".join(f"{h:>8}" for h in headers[1:]))
+    print(f"  {'─'*12} " + " ".join(f"{'─'*8}" for _ in headers[1:]))
+
+    for m in metrics_list:
+        print(
+            f"  {m['system']:<12} "
+            f"{m['scope_skills']:>8} "
+            f"{m['gt_positives']:>8} "
+            f"{m['pred_positives']:>8} "
+            f"{m['tp']:>8} "
+            f"{m['fn']:>8} "
+            f"{m['fp']:>8} "
+            f"{float(m['precision'])*100:>7.1f}% "
+            f"{float(m['recall'])*100:>7.1f}% "
+            f"{float(m['f1'])*100:>7.1f}% "
+            f"{float(m['fpr'])*100:>7.1f}% "
+            f"{float(m['fnr'])*100:>7.1f}%"
+        )
+    print()
+
+
+def print_comparison_with_level(metrics_list: List[Dict[str, str]], metric_level: str) -> None:
+    """Print comparison table with explicit metric level in the title."""
+    print()
+    print("=" * 100)
+    title = "label-level" if metric_level == "label" else "skill-level binary"
+    print(f"  Ablation Study Comparison ({title})")
     print("=" * 100)
     print()
 
@@ -230,12 +432,32 @@ def main():
         help="Path to iteration ablation stage3 output directory"
     )
     parser.add_argument(
+        "--vt-csv", type=Path, default=None,
+        help="VT benchmark CSV with skill_id/is_malicious columns"
+    )
+    parser.add_argument(
         "--ground-truth", type=Path, default=DEFAULT_GROUND_TRUTH,
         help="Path to ground truth positive scope file (default: scope/github_issues.scope)"
     )
     parser.add_argument(
+        "--ground-truth-csv", type=Path, default=None,
+        help="CSV file containing ground truth labels by skill_id"
+    )
+    parser.add_argument(
+        "--ground-truth-column", type=str, default="label",
+        help="CSV column containing semicolon-delimited ground truth labels (used with --ground-truth-csv)"
+    )
+    parser.add_argument(
+        "--metric-level", choices=("skill", "label"), default="skill",
+        help="Whether to compare systems at skill-level binary or label-level"
+    )
+    parser.add_argument(
         "--output", type=Path, default=None,
-        help="Output CSV path for comparison results"
+        help="Output CSV path for summary comparison results"
+    )
+    parser.add_argument(
+        "--matrix-output", type=Path, default=None,
+        help="Output CSV path for per-skill comparison matrix"
     )
 
     args = parser.parse_args()
@@ -255,27 +477,66 @@ def main():
     label_mode = "malicious only" if dataset_name in _DEV_DATASETS else "all (malicious + vulnerable)"
     print(f"Compare labels: {label_mode} ({len(compare_labels)} labels)")
 
+    if args.metric_level == "label" and not args.ground_truth_csv:
+        parser.error("--metric-level label requires --ground-truth-csv with per-label annotations")
+
     # Load ground truth
-    gt_path = REPO_ROOT / args.ground_truth if not args.ground_truth.is_absolute() else args.ground_truth
-    gt_positive_ids = load_ground_truth(gt_path)
+    if args.ground_truth_csv:
+        gt_path = REPO_ROOT / args.ground_truth_csv if not args.ground_truth_csv.is_absolute() else args.ground_truth_csv
+        gt_label_map = load_ground_truth_label_map(gt_path, args.ground_truth_column, compare_labels)
+        gt_positive_ids = load_ground_truth_csv(gt_path, args.ground_truth_column, compare_labels)
+        gt_source = f"{gt_path.name}:{args.ground_truth_column}"
+    else:
+        gt_path = REPO_ROOT / args.ground_truth if not args.ground_truth.is_absolute() else args.ground_truth
+        gt_positive_ids = load_ground_truth(gt_path)
+        gt_label_map = {sid: set() for sid in gt_positive_ids}
+        gt_source = gt_path.name
     gt_pos_in_scope = gt_positive_ids & set(skill_ids)
-    print(f"Ground truth: {len(gt_pos_in_scope)} malicious, {len(skill_ids) - len(gt_pos_in_scope)} safe")
+    print(
+        f"Ground truth: {len(gt_pos_in_scope)} positive, "
+        f"{len(skill_ids) - len(gt_pos_in_scope)} safe ({gt_source})"
+    )
 
     # Load ablation results
     metrics_list = []
+    vt_positive_ids: Set[str] = set()
+    vt_scanned_ids: Set[str] = set()
+    ablation: Dict[str, Set[str]] = {}
+    iteration: Dict[str, Set[str]] = {}
+    semia: Dict[str, Set[str]] = {}
+    pipeline: Dict[str, Set[str]] = {}
 
-    if not any([args.ablation_dir, args.iteration_dir, args.pipeline_dir, args.semia_dir]):
+    if not any([args.ablation_dir, args.iteration_dir, args.pipeline_dir, args.semia_dir, args.vt_csv]):
         parser.error(
-            "at least one of --ablation-dir, --iteration-dir, --pipeline-dir, or --semia-dir is required"
+            "at least one of --ablation-dir, --iteration-dir, --pipeline-dir, --semia-dir, or --vt-csv is required"
         )
+
+    if args.vt_csv:
+        if args.metric_level == "label":
+            parser.error("VT does not support --metric-level label because benchmark_vts.csv has no label-level annotations")
+        vt_path = REPO_ROOT / args.vt_csv if not args.vt_csv.is_absolute() else args.vt_csv
+        vt_positive_ids, vt_scanned_ids = load_vt_labels(vt_path)
+        vt_positive_ids &= set(skill_ids)
+        vt_scanned_ids &= set(skill_ids)
+        vt_skill_ids = [sid for sid in skill_ids if sid in vt_scanned_ids]
+        print(
+            f"VT: {len(vt_positive_ids)} positive predictions "
+            f"({len(vt_scanned_ids)}/{len(skill_ids)} scanned)"
+        )
+
+        vt_metrics = compute_positive_metrics(vt_skill_ids, gt_positive_ids, vt_positive_ids, "vt")
+        metrics_list.append(vt_metrics)
 
     if args.ablation_dir:
         ablation = load_ablation_labels(args.ablation_dir, compare_labels)
         ablation = {k: v for k, v in ablation.items() if k in set(skill_ids)}
         abl_pos = sum(1 for sid in skill_ids if _has_detection(ablation.get(sid, set()), compare_labels))
-        print(f"Ablation: {abl_pos} positive predictions")
+        print(f"LLM ablation: {abl_pos} positive predictions")
 
-        abl_metrics = compute_metrics(skill_ids, gt_positive_ids, ablation, "ablation", compare_labels)
+        if args.metric_level == "label":
+            abl_metrics = compute_label_metrics(skill_ids, gt_label_map, ablation, "llm", compare_labels)
+        else:
+            abl_metrics = compute_metrics(skill_ids, gt_positive_ids, ablation, "llm", compare_labels)
         metrics_list.append(abl_metrics)
 
     if args.iteration_dir:
@@ -285,7 +546,10 @@ def main():
         it_pos = sum(1 for sid in skill_ids if _has_detection(iteration.get(sid, set()), compare_labels))
         print(f"Iteration ablation: {it_pos} positive predictions")
 
-        it_metrics = compute_metrics(skill_ids, gt_positive_ids, iteration, "iteration", compare_labels)
+        if args.metric_level == "label":
+            it_metrics = compute_label_metrics(skill_ids, gt_label_map, iteration, "iteration", compare_labels)
+        else:
+            it_metrics = compute_metrics(skill_ids, gt_positive_ids, iteration, "iteration", compare_labels)
         metrics_list.append(it_metrics)
 
     # Semia metrics (if provided)
@@ -296,7 +560,10 @@ def main():
         sm_pos = sum(1 for sid in skill_ids if _has_detection(semia.get(sid, set()), compare_labels))
         print(f"Semia: {sm_pos} positive predictions")
 
-        sm_metrics = compute_metrics(skill_ids, gt_positive_ids, semia, "semia", compare_labels)
+        if args.metric_level == "label":
+            sm_metrics = compute_label_metrics(skill_ids, gt_label_map, semia, "semia", compare_labels)
+        else:
+            sm_metrics = compute_metrics(skill_ids, gt_positive_ids, semia, "semia", compare_labels)
         metrics_list.append(sm_metrics)
 
     # Pipeline ablation metrics (if provided)
@@ -307,11 +574,14 @@ def main():
         pl_pos = sum(1 for sid in skill_ids if _has_detection(pipeline.get(sid, set()), compare_labels))
         print(f"Pipeline ablation: {pl_pos} positive predictions")
 
-        pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "pipeline", compare_labels)
+        if args.metric_level == "label":
+            pl_metrics = compute_label_metrics(skill_ids, gt_label_map, pipeline, "pipeline", compare_labels)
+        else:
+            pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "pipeline", compare_labels)
         metrics_list.append(pl_metrics)
 
     # Print comparison
-    print_comparison(metrics_list)
+    print_comparison_with_level(metrics_list, args.metric_level)
 
     # Write output CSV
     if args.output:
@@ -325,6 +595,45 @@ def main():
             writer.writeheader()
             writer.writerows(metrics_list)
         print(f"Results written to: {output_path}")
+
+    if args.matrix_output:
+        matrix_output_path = (
+            REPO_ROOT / args.matrix_output if not args.matrix_output.is_absolute() else args.matrix_output
+        )
+        matrix_output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        matrix_rows = build_matrix(
+            skill_ids,
+            gt_positive_ids,
+            gt_label_map,
+            vt_positive_ids,
+            vt_scanned_ids,
+            ablation,
+            iteration,
+            semia,
+            pipeline,
+            compare_labels,
+        )
+        matrix_cols = [
+            "skill_id",
+            "gt",
+            "gt_labels",
+            "vt_scanned",
+            "vt",
+            "llm",
+            "llm_labels",
+            "iteration",
+            "iteration_labels",
+            "semia",
+            "semia_labels",
+            "pipeline",
+            "pipeline_labels",
+        ]
+        with open(matrix_output_path, "w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=matrix_cols)
+            writer.writeheader()
+            writer.writerows(matrix_rows)
+        print(f"Matrix written to: {matrix_output_path}")
 
 
 if __name__ == "__main__":

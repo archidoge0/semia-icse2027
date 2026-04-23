@@ -60,7 +60,7 @@ def main() -> None:
         description=(
             "Copy Stage 2 iteration 0 output into "
             "stage2_skill_facts.dl for Stage 3 detection. "
-            "Skills without a valid _0.dl are skipped (no detection without iteration)."
+            "Skills whose first attempt failed or whose _0.dl is missing are skipped."
         ),
     )
     parser.add_argument("--skill", help="Single skill id (owner/slug)")
@@ -74,7 +74,7 @@ def main() -> None:
         "--iteration",
         type=int,
         default=None,
-        help="Specific Stage 2 iteration to use (default: first available candidate)",
+        help="Specific Stage 2 iteration to use (default: iteration 0 only)",
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()

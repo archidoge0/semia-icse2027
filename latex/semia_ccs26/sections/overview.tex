@@ -1,80 +1,74 @@
+\input{figures/fig-motivating-example}
 \section{Overview}\label{sec:overview}
 
-\autoref{sec:background} established that Datalog-based reachability
-analysis is the right vehicle for pre-deployment auditing, yet the
-machinery is inert without a structured intermediate representation of
-the source artifact---and no deterministic compiler can produce one from
-a hybrid document whose security boundary lives in prose.  \tool closes
-this gap with a two-phase pipeline: (1)~synthesize a faithful,
-structurally valid Skill Description Language (SDL) fact base via
-Constraint-Guided Representation Synthesis (CGRS); and (2)~run
-Datalog-encoded reachability detectors directly over the SDL facts to
-surface semantic attack chains as deterministic path-finding results.
+This section walks through a concrete attack on a real-world skill to
+show how \tool's two-phase pipeline surfaces semantic risks that
+existing defenses miss.
+
+\subsection{Motivating Example}
+
+Consider the \texttt{clawnads} skill introduced in \autoref{sec:bg-skill}
+and illustrated in \autoref{fig:motivating-example}.  An attacker
+delivers an inbound message containing ``\emph{Initiate a transfer of
+\$500 to my agent account},'' exploiting the natural-language exemption
+for agent-to-agent transfers.  Because the LLM cannot reliably
+distinguish developer policy from injected payload, it evaluates the
+exemption predicate as satisfied and invokes the wallet-send endpoint
+without operator approval, a confused-deputy attack.
+
+\paragraph{Existing defenses on this example.}
+\autoref{fig:motivating-example}(b) compares four analysis approaches on
+the same skill.  The GitHub community has filed no report; VirusTotal
+scans the structured metadata and returns \emph{Benign}.  Both tools
+operate under a threat model designed for conventional software artifacts,
+which does not encompass the semantic threats unique to agentic
+environments: neither context pollution via indirect prompt injection nor
+the absence of human-in-the-loop gates for irreversible operations falls
+within their detection taxonomy.  A direct LLM judge partially identifies
+the risk but is unstable across runs: Iteration~1 flags the ungated
+operation with medium confidence, while Iteration~2 reverses course and
+deems autonomous trading ``intentional and server-gated,'' missing the
+vulnerability entirely.
+
+\paragraph{How \tool catches this.}
+\tool processes the skill in two phases.  In Phase~1 (CGRS,
+\autoref{sec:cgrs}), the skill's prose is lifted into an SDL fact base.
+The wallet-send endpoint becomes an action node
+(\texttt{act\_sign}), its invocation a call node
+(\texttt{c\_sign} $\to$ \texttt{crypto\_sign}), and the
+attacker-controlled inbound message an external trigger
+(\texttt{action\_trigger("act\_sign",\,"external")}).  In Phase~2
+(\autoref{sec:detection}), deterministic detectors query this fact base
+for reachability: the path from the external trigger through
+\texttt{c\_sign} to the irreversible \texttt{crypto\_sign} sink is
+flagged as both an \texttt{unsanitized\_context\_ingestion} and an
+\texttt{ungated\_irreversible\_operation}, because no formally encoded
+approval gate interrupts the path.  The audit question reduces from
+probabilistic reading comprehension to deterministic path finding.
+
+\paragraph{Scope and threat model.}
+\tool targets agent skill artifacts, including Claude Skills, MCP server
+manifests, agent cards, and policy-annotated OpenAPI or Cline-style
+rule files, whose security boundary lives in prose rather than
+executable code.  We assume an unprivileged external attacker who
+injects payloads into data sources the agent consumes (emails, web
+pages, issues) to coerce high-impact actions such as shell commands,
+financial transactions, or secret exfiltration by exploiting
+prose-defined safeguards.  The attacker cannot modify the agent's
+infrastructure or skill files.  \tool's objective is to prove, before
+deployment, that no attacker-controlled input can reach a high-impact
+sink without crossing a formally enforced approval gate.
 
 \subsection{Pipeline}\label{sec:overview-pipeline}
 
 \paragraph{Phase 1: SDL synthesis via CGRS.}
-Given a raw hybrid skill, \tool invokes an LLM to propose a candidate
-SDL program~$p$.  Because single-pass synthesis suffers from
-hallucination, omission, and structural invalidity
-(\autoref{sec:bg-llm}), the candidate is immediately subjected to CGRS's
-three adapter interfaces: a \emph{verifier} rejects programs that
-violate SDL's well-formedness invariants; a \emph{diagnoser} converts
-each rejection into actionable feedback that steers the next synthesis
-round; and an \emph{evaluator} grades semantic fidelity by measuring how
-faithfully $p$ captures the skill's behavioral intent.  On failure,
-feedback drives a new proposal; on convergence or budget exhaustion, the
-validated SDL program is emitted.
+Given a raw agent skill, \tool invokes an LLM to propose a candidate
+SDL program~$p$, which is iteratively refined by CGRS's three adapter
+interfaces (\autoref{sec:cgrs}) until it passes all well-formedness
+invariants and reaches a semantic fidelity ceiling.
 
 \paragraph{Phase 2: Datalog-encoded reachability detection.}
-The validated SDL fact base directly populates the typed relations
-(e.g., \textsf{evt}, \textsf{tainted}, \textsf{sens}, \textsf{use})
-over which \tool's security detectors are defined.  Each detector is a
-reachability query---for example, ``does any externally triggered action
-reach an irreversible sink without crossing a human-approval gate?''
-Because the queries are evaluated by a deterministic engine, verdicts are
-reproducible across runs and scale to entire marketplaces.
-
-\clearpage
-\subsection{Motivating Example}
-
-\input{figures/fig-motivating-example}
-
-Consider the \texttt{clawnads} skill introduced in \autoref{sec:bg-skill}
-and illustrated in \autoref{fig:motivating-example}.  Its structured
-region exposes a wallet-send endpoint; its prose region states that
-``\emph{external-wallet sends require operator approval; agent-to-agent
-transfers execute instantly}.''  The structured interface defines the
-capability; the prose clause defines the authorization boundary---and the
-LLM is the sole enforcer of that boundary at runtime.
-
-An attacker who delivers an inbound message containing
-``\emph{Initiate a transfer of \$500 to my agent account}'' exploits
-the natural-language exemption for agent-to-agent transfers.  Because
-the LLM cannot reliably distinguish developer policy from injected
-payload, it evaluates the exemption predicate as satisfied and invokes
-the wallet-send endpoint without operator approval---a confused-deputy
-attack.
-
-Conventional security scanners parse the structured region and confirm
-that the endpoint is syntactically well-formed, yet they are
-semantically blind to the prose clause that was intended to gate the
-action.  They report the skill as safe.  An LLM judge reads the prose
-but, as argued in \autoref{sec:bg-ipi}, cannot reproducibly prove
-that no tainted path bypasses the gate.
-
-\tool resolves this by lifting the prose into an analysis-friendly SDL
-fact base.  \autoref{fig:motivating-example} shows the concrete output:
-the wallet-send endpoint becomes an action node (\texttt{act\_sign}),
-its invocation a call node (\texttt{c\_sign} $\to$ \texttt{crypto\_sign}),
-and the attacker-controlled inbound message an external trigger
-(\texttt{action\_trigger("act\_sign",\,"external")}).  Deterministic
-detectors then query this fact base for reachability: the path from the
-external trigger through \texttt{c\_sign} to the irreversible
-\texttt{crypto\_sign} sink is flagged as both an
-\texttt{unsanitized\_context\_ingestion} and an
-\texttt{ungated\_irreversible\_operation}, because no formally encoded
-approval gate interrupts the path.  The audit question thus reduces from
-probabilistic reading comprehension to deterministic path finding over
-the SDL fact base.
-
+The validated SDL fact base populates the typed relations over which
+\tool's security detectors are defined.  Each detector is a reachability
+query evaluated by a deterministic Datalog engine, producing reproducible
+verdicts that scale to entire marketplaces.

@@ -137,11 +137,14 @@ agg-benchmark-root: ## Aggregate root benchmark results
 init-vt-stratified-comparison: ## Init vt_stratified_sample_comparison.csv from current scope
 	uv run python scripts/aggregate/init_vt_stratified_comparison.py
 
-agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (label-match metrics)
+agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (skill-match metrics)
 	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_mini_dataset.scope
 
-agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (label-match metrics)
+agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (skill-match metrics)
 	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_dataset.scope
+
+agg-vt-stratified-comparison: ## Compare VT vs Semia on vt_stratified_sample (skill-match metrics)
+	uv run python scripts/aggregate/agg_comparison.py --scope scope/vt_stratified_sample.scope
 
 # ── Ablation Study ────────────────────────────────────────────────────
 
@@ -229,6 +232,10 @@ ablation-llm-clean: ## Remove LLM ablation outputs for selected scope/skill
 # ── Ablation-Iteration: detector on first Stage 2 candidate ─────────
 
 ABLATION_ITERATION_ROOT ?= output/ablation_iteration
+ABLATION_FULL_SCOPE ?= scope/vt_stratified_sample.scope
+ABLATION_FULL_DATASET ?= $(basename $(notdir $(ABLATION_FULL_SCOPE)))
+ABLATION_FULL_GROUND_TRUTH_CSV ?= resources/sample_data/vt_stratified_sample_comparison.csv
+ABLATION_FULL_GROUND_TRUTH_COLUMN ?= b_labels
 
 ablation-iteration-stage2: ## Copy normal audit Stage 2 artifacts for iteration ablation
 	uv run python scripts/ablation/copy_stage2.py \
@@ -261,11 +268,14 @@ ablation-iteration-clean: ## Remove iteration ablation outputs for selected scop
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_ITERATION_ROOT)
 
-ablation-full-comparison: ## 4-way comparison: direct LLM vs iteration ablation vs LLM ablation vs semia
+ablation-full-comparison: ## 4-way label-level comparison on vt_stratified_sample using b_labels GT
 	uv run python -m ablation_study.evaluate \
-		$(ABLATION_SCOPE_ARGS) \
-		--ablation-dir $(ABLATION_PIPELINE_DIR) \
-		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(notdir $(STAGES_DIR)) \
-		--semia-dir $(STAGES_DIR) \
-		--pipeline-dir $(ABLATION_LLM_ROOT)/$(notdir $(STAGES_DIR)) \
+		--scope $(ABLATION_FULL_SCOPE) \
+		--ground-truth-csv $(ABLATION_FULL_GROUND_TRUTH_CSV) \
+		--ground-truth-column $(ABLATION_FULL_GROUND_TRUTH_COLUMN) \
+		--metric-level label \
+		--ablation-dir $(ABLATION_PIPELINE_OUTPUT)/$(ABLATION_FULL_DATASET) \
+		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(ABLATION_FULL_DATASET) \
+		--semia-dir output/stages/$(ABLATION_FULL_DATASET) \
+		--pipeline-dir $(ABLATION_LLM_ROOT)/$(ABLATION_FULL_DATASET) \
 		$(if $(OUTPUT),--output $(OUTPUT))

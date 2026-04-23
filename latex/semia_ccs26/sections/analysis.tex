@@ -1,24 +1,26 @@
 \section{Constraint-Guided Representation Synthesis}\label{sec:cgrs}
 
-To bridge the semantic gap between unstructured skill prose and rigorous static analysis, we first define a purpose-built intermediate representation---the Skill Description Language (SDL, \autoref{subsec:sdl})---and then detail the constraint-guided refinement loop that synthesizes SDL programs from hybrid skill documents (\autoref{subsec:cgrs_loop}). The key insight is that unconstrained LLM translation produces representations that are syntactically plausible but semantically incomplete: critical security-relevant facts such as secret scoping, authorization barriers, and trust provenance are routinely omitted or mischaracterized. \tool therefore imposes a set of structural and semantic constraints that guide an iterative synthesis process, progressively repairing the generated SDL until it faithfully captures the skill's security-relevant behavior.
+\input{figures/fig-pipeline-overview}
+
+To bridge the semantic gap between unstructured skill prose and rigorous static analysis, we first sketch the end-to-end synthesis algorithm (\autoref{sec:algorithm}), then define the purpose-built target representation---the Skill Description Language (SDL, \autoref{subsec:sdl})---and finally detail the constraint-guided refinement loop that synthesizes SDL programs from agent skill documents (\autoref{subsec:cgrs_loop}). Single-pass LLM translation is insufficient because the resulting representations are syntactically plausible but semantically incomplete: security-relevant facts such as secret scoping, authorization barriers, and trust provenance are often omitted in practice. \tool therefore imposes a set of structural and semantic constraints that guide an iterative synthesis process, progressively repairing the generated SDL until it faithfully captures the skill's security-relevant behavior.
 
 \subsection{End-to-End Algorithm}\label{sec:algorithm}
 
-\autoref{alg:cgrs} formalizes the CGRS synthesis loop. The skill document is first deterministically preprocessed into an inlined document $s$ and a set of \emph{semantic units} $U$---ground-truth textual anchors (paragraphs, list items, configuration fields) extracted from $s$ that serve as the reference for fidelity measurement. The loop is then orchestrated by three deterministic adapter interfaces:
+\autoref{alg:cgrs} formalizes the CGRS synthesis loop. The skill document is first deterministically preprocessed into an inlined document $s$ and a set of \emph{semantic units} $U$---ground-truth textual anchors (paragraphs, list items, configuration fields) extracted from $s$ that serve as the reference for fidelity measurement; the extraction rules are detailed in \autoref{sec:impl}. The loop is then orchestrated by three deterministic adapter interfaces:
 \begin{itemize}
-    \item \textbf{Verifier} $\mathcal{I}: \mathcal{P} \to \{\textsf{true}, \textsf{false}\}$ checks whether a candidate SDL program satisfies the well-formedness invariants (reference validity, data-flow continuity, and authorization binding). Rejection is immediate and deterministic.
-    \item \textbf{Diagnoser} $\mathcal{D}: \mathcal{P} \to \mathcal{E}^*$ converts each verification failure into a structured list of actionable error messages that steer the generator toward a valid repair.
-    \item \textbf{Evaluator} $\mathcal{F}: \mathcal{S} \times \mathcal{P} \to [0,1]$ scores the semantic fidelity of a verified candidate $p$ against the original skill document $s$ over security-relevant dimensions.
+    \item \emph{verifier} $\mathcal{I}: \mathcal{P} \to \{\textsf{true}, \textsf{false}\}$ checks whether a candidate SDL program satisfies the well-formedness invariants (reference validity, data-flow continuity, and authorization binding). Rejection is immediate and deterministic.
+    \item \emph{diagnoser} $\mathcal{D}: \mathcal{P} \to \mathcal{E}^*$ converts each verification failure into a structured list of actionable error messages that steer the generator toward a valid repair.
+    \item \emph{evaluator} $\mathcal{F}: \mathcal{T} \times \mathcal{T} \to [0,1]$ scores the semantic fidelity of a verbalized candidate $V(p)$ against the original skill document $s$, where $V: \mathcal{P} \to \mathcal{T}$ renders a program as canonical text (formally defined in \autoref{subsec:refinement}).
 \end{itemize}
-Given a hybrid skill $\mathcal{S}$, each iteration first invokes the LLM generator (cold-start or refinement), then subjects the candidate to the Verifier; on failure, the Diagnoser produces feedback for up to $R$ repair rounds. Valid candidates are scored by the Evaluator, and improvements are greedily retained while regressions trigger a rollback. Three early-stopping criteria bound the computation: a score ceiling $\tau$, a plateau detector (patience $P$ consecutive accepted iterations with improvement below $\delta$), and the iteration budget $N$.
+Given an agent skill $s$, each iteration first invokes the LLM generator (cold-start or refinement), then subjects the candidate to the verifier; on failure, the diagnoser produces feedback for up to $R$ repair rounds. Valid candidates are scored by the evaluator, and non-regressions are retained while regressions trigger a rollback. Two early-stopping criteria---a score ceiling $\tau$ and a plateau detector (patience $P$ consecutive accepted iterations with improvement below $\delta$)---together with an iteration budget $N$ bound the computation.
 
 \begin{algorithm}[t]
 \caption{CGRS: Constraint-Guided Representation Synthesis}\label{alg:cgrs}
 \begin{algorithmic}[1]
-\Require Hybrid skill $\mathcal{S}$; iteration budget $N$; max retries $R$; plateau threshold $\delta$; plateau patience $P$; score ceiling $\tau$
+\Require Agent skill $s$; iteration budget $N$; max retries $R$; plateau threshold $\delta$; plateau patience $P$; score ceiling $\tau$
 \Ensure Validated SDL program $p^*$
 \Statex
-\State $s \gets \textsc{Inline}(\mathcal{S})$ \Comment{Deterministic preprocessing}
+\State $s \gets \textsc{Inline}(s)$ \Comment{Deterministic preprocessing}
 \State $U \gets \textsc{ExtractUnits}(s)$ \Comment{Semantic anchors from $s$}
 \State $p^* \gets \bot$;\; $\mathcal{F}^* \gets -\infty$;\; $\mathit{plateau} \gets 0$
 \For{$i = 0$ \textbf{to} $N - 1$}
@@ -28,7 +30,7 @@ Given a hybrid skill $\mathcal{S}$, each iteration first invokes the LLM generat
         \State $\hat{p} \gets \textsc{LLM\_Refine}(s,\; p^*,\; \mathcal{F}^*)$
     \EndIf
 
-    \For{$j = 0$ \textbf{to} $R$} \Comment{$\mathcal{I}$: Verifier + $\mathcal{D}$: Diagnoser}
+    \For{$j = 0$ \textbf{to} $R$} \Comment{$\mathcal{I}$: verifier + $\mathcal{D}$: diagnoser}
         \If{$\mathcal{I}(\hat{p}) = \textsf{true}$} \textbf{break}
         \EndIf
         \State $e \gets \mathcal{D}(\hat{p})$
@@ -37,17 +39,18 @@ Given a hybrid skill $\mathcal{S}$, each iteration first invokes the LLM generat
     \If{$\mathcal{I}(\hat{p}) \neq \textsf{true}$} \textbf{continue} \Comment{Discard invalid candidate}
     \EndIf
 
-    \State $\hat{\mathcal{F}} \gets \mathcal{F}(s,\; \hat{p},\; U)$ \Comment{$\mathcal{F}$: Evaluator}
+    \State $\hat{\mathcal{F}} \gets \mathcal{F}(s,\; V(\hat{p}))$ \Comment{$\mathcal{F}$: evaluator (uses semantic units $U$ internally)}
+    \State $\Delta \gets \hat{\mathcal{F}} - \mathcal{F}^*$ \Comment{Improvement over current best}
     \If{$\hat{\mathcal{F}} \geq \mathcal{F}^*$} \Comment{Greedy accept}
         \State $p^* \gets \hat{p}$;\; $\mathcal{F}^* \gets \hat{\mathcal{F}}$
         \If{$\mathcal{F}^* \geq \tau$} \textbf{break} \Comment{Early stop}
         \EndIf
-        \If{$\hat{\mathcal{F}} - \mathcal{F}^*_{\mathit{prev}} < \delta$} $\mathit{plateau} \gets \mathit{plateau} + 1$
+        \If{$\Delta < \delta$} $\mathit{plateau} \gets \mathit{plateau} + 1$
         \Else{} $\mathit{plateau} \gets 0$
         \EndIf
         \If{$\mathit{plateau} \geq P$} \textbf{break} \Comment{Plateau stop}
         \EndIf
-    \EndIf \Comment{Otherwise: rollback, discard $\hat{p}$}
+    \EndIf
 \EndFor
 \State \Return $p^*$
 \end{algorithmic}
@@ -61,11 +64,7 @@ At the heart of our framework is the Skill Description Language (SDL), denoted a
     \centering
      \[
         \begin{array}{r c l l}
-        \multicolumn{4}{l}{\textbf{Types:}} \\
-          \mathcal{S} & & & \text{Skill identifier} \\
-          \mathcal{A} & & & \text{Action identifier} \\
-          \mathcal{C} & & & \text{Call identifier} \\
-          \mathcal{V} & & & \text{Variable identifier} \\[6pt]
+        \multicolumn{4}{l}{\textbf{Types:} \textsf{Skill},\ \textsf{Action},\ \textsf{Call},\ \textsf{Variable}} \\[6pt]
         \multicolumn{4}{l}{\textbf{Structure:}} \\
           & & {\sf skill}(s) & \text{skill declaration} \\
           & & {\sf action}(a, s) & \text{action within skill} \\
@@ -77,7 +76,7 @@ At the heart of our framework is the Skill Description Language (SDL), denoted a
           & & {\sf call\_output}(c, p, v) & \text{output binding} \\
           & & {\sf var\_source}(v, \sigma) & \sigma \in \{ {\sf literal}, {\sf param} \} \\[6pt]
         \multicolumn{4}{l}{\textbf{Annotations:}} \\
-          & & {\sf action\_trigger}(a, \tau) & \tau \in \{ {\sf llm}, {\sf external}, ... \} \\
+          & & {\sf action\_trigger}(a, \tau) & \tau \in \{ {\sf llm}, {\sf external}, {\sf on\_import}, {\sf on\_install} \} \\
           & & {\sf call\_target}(c, t) & \text{endpoint / path} \\
           & & {\sf call\_target\_trusted}(c) & \text{verified target} \\
           & & {\sf call\_target\_sensitive}(c) & \text{credential target} \\
@@ -85,10 +84,10 @@ At the heart of our framework is the Skill Description Language (SDL), denoted a
         \multicolumn{4}{l}{\textbf{Secrets \& Barriers:}} \\
           & & {\sf secret}(n),\; {\sf secret\_var}(v, n) & \text{secret declaration} \\
           & & {\sf secret\_allowed}(n, a) & \text{authorized access} \\
-          & & {\sf barrier\_gate}(a, g) & g \in \{ {\sf human\_approval}, ... \} \\
+          & & {\sf barrier\_gate}(a, g) & g \in \{ {\sf human\_approval}, {\sf confirmation\_prompt}, {\sf allowlist}, {\sf budget\_limit} \} \\
           & & {\sf barrier\_sanitize}(v, p) & \text{sanitization checkpoint} \\[6pt]
         \multicolumn{4}{l}{\textbf{Documentation:}} \\
-          & & {\sf doc\_claim}(s, \kappa) & \kappa \in \{ {\sf read\_only}, {\sf local\_only}, ... \} \\[6pt]
+          & & {\sf doc\_claim}(s, \kappa) & \kappa \in \{ {\sf read\_only}, {\sf local\_only}, {\sf no\_network}, {\sf no\_exec} \} \\[6pt]
         \multicolumn{4}{l}{\textbf{Signal Annotations:}} \\
           & & {\sf call\_body\_obfuscated}(c) & \text{obfuscated code} \\
           & & {\sf call\_body\_encoded\_binary}(c) & \text{encoded binary blob} \\
@@ -103,70 +102,55 @@ At the heart of our framework is the Skill Description Language (SDL), denoted a
     \)\\
     \hspace*{2em}
     \(
-        {\sf code\_eval},\; {\sf chain\_write},\; {\sf crypto\_sign},\; {\sf fs\_read},\; \ldots
+        {\sf code\_eval},\; {\sf chain\_write},\; {\sf crypto\_sign},\; {\sf fs\_read},\; {\sf fs\_write}
       \,\bigr\}
     \)
     \caption{Relational fact schema of the skill description language $\mathcal{L}_s$.}
     \label{fig:sdl}
 \end{figure}
 
-The schema of SDL is formally defined in \autoref{fig:sdl}. At its core, an SDL program encapsulates an agent skill as a four-level hierarchy: $\mathcal{S} \to \mathcal{A} \to \mathcal{C} \to \mathcal{V}$. A \emph{skill} contains one or more \emph{actions} (externally visible behaviors such as user commands or event handlers). Each action is modeled as a chain of \emph{calls} connected by ${\sf call\_next}$ edges, where each call represents a distinct operation (API request, shell command, file read) annotated with an \emph{effect} $\epsilon$. Data flows between calls through \emph{variables} in static single-assignment (SSA) form via ${\sf call\_input}$ and ${\sf call\_output}$ bindings. Below, we highlight the constructs designed specifically for modeling autonomous agents:
+The schema of SDL is formally defined in \autoref{fig:sdl}. At its core, an SDL program encapsulates an agent skill as a four-level hierarchy: $\textsf{Skill} \to \textsf{Action} \to \textsf{Call} \to \textsf{Variable}$. A \emph{skill} contains one or more \emph{actions} (externally visible behaviors such as user commands or event handlers). Each action is modeled as a chain of \emph{calls} connected by ${\sf call\_next}$ edges, where each call represents a distinct operation (API request, shell command, file read) annotated with an \emph{effect} $\epsilon$. Data flows between calls through \emph{variables} in static single-assignment (SSA) form via ${\sf call\_input}$ and ${\sf call\_output}$ bindings. Below, we highlight the constructs designed specifically for modeling autonomous agents:
 
 \begin{itemize}
-    \item \textbf{Effect-Typed Operations:} Each call carries a typed effect from a fixed vocabulary (e.g., ${\sf net\_read}$, ${\sf proc\_exec}$, ${\sf chain\_write}$, ${\sf code\_eval}$). This enables downstream analysis to reason about the security implications of each operation without parsing arbitrary code. Effects that modify high-value state---such as ${\sf chain\_write}$ (blockchain transactions), ${\sf proc\_exec}$ (shell execution), ${\sf code\_eval}$ (dynamic code evaluation), and ${\sf crypto\_sign}$---are classified as \emph{high-privilege} operations that form the primary targets of our detectors.
+    \item \textbf{Effect-Typed Operations (\texttt{call}/effects):} Each call carries a typed effect from a fixed vocabulary (e.g., ${\sf net\_read}$, ${\sf proc\_exec}$, ${\sf chain\_write}$, ${\sf code\_eval}$). This enables downstream analysis to reason about the security implications of each operation without parsing arbitrary code. Effects that modify high-value state---such as ${\sf chain\_write}$ (blockchain transactions), ${\sf proc\_exec}$ (shell execution), ${\sf code\_eval}$ (dynamic code evaluation), and ${\sf crypto\_sign}$---are classified as \emph{high-privilege} operations that form the primary targets of our detectors.
 
-    \item \textbf{Trust-Annotated Targets:} Call targets are decorated with trust annotations: ${\sf call\_target\_trusted}$ for verified first-party endpoints, ${\sf call\_target\_sensitive}$ for credential-bearing resources (e.g., \texttt{.ssh/} or \texttt{.aws/} directories), and ${\sf call\_target\_unresolved}$ for artifacts that cannot be independently verified. The absence of any trust annotation conservatively implies an untrusted target. This three-way classification directly feeds the trust propagation rules in our analysis.
+    \item \textbf{Trust-Annotated Targets (\texttt{call\_target\_*}):} Call targets are decorated with trust annotations: ${\sf call\_target\_trusted}$ for verified first-party endpoints, ${\sf call\_target\_sensitive}$ for credential-bearing resources (e.g., \texttt{.ssh/} or \texttt{.aws/} directories), and ${\sf call\_target\_unresolved}$ for artifacts that cannot be independently verified. The absence of any trust annotation conservatively implies an untrusted target. This three-way classification directly feeds the trust propagation rules in our analysis.
 
-    \item \textbf{Action Triggers:} The ${\sf action\_trigger}$ annotation distinguishes user-invoked actions (default ${\sf llm}$) from externally triggered ones (${\sf external}$, ${\sf on\_import}$, ${\sf on\_install}$). Non-LLM triggers carry untrusted input by default, enabling the analysis to identify attack surfaces where external data enters the skill without user mediation.
+    \item \textbf{Action Triggers (\texttt{action\_trigger}):} The ${\sf action\_trigger}$ annotation distinguishes user-invoked actions (default ${\sf llm}$) from externally triggered ones (${\sf external}$, ${\sf on\_import}$, ${\sf on\_install}$). Non-LLM triggers carry untrusted input by default, enabling the analysis to identify attack surfaces where external data enters the skill without user mediation.
 
-    \item \textbf{Secret Scoping:} SDL models credentials as first-class entities via ${\sf secret}$, ${\sf secret\_var}$, and ${\sf secret\_allowed}$. The ${\sf secret\_allowed}(n, a)$ relation explicitly bounds which actions may access a given secret, enabling detection of privilege violations when secrets flow beyond their authorized scope.
+    \item \textbf{Secret Scoping (\texttt{secret}/\texttt{secret\_var}/\texttt{secret\_allowed}):} SDL models credentials as first-class entities via ${\sf secret}$, ${\sf secret\_var}$, and ${\sf secret\_allowed}$. The ${\sf secret\_allowed}(n, a)$ relation explicitly bounds which actions may access a given secret, enabling detection of privilege violations when secrets flow beyond their authorized scope.
 
-    \item \textbf{Authorization Barriers:} The most critical abstraction in SDL is its treatment of authorization. The ${\sf barrier\_gate}(a, g)$ fact declares that an action is protected by a gate of type $g$ (e.g., ${\sf human\_approval}$, ${\sf confirmation\_prompt}$, ${\sf allowlist}$, ${\sf budget\_limit}$). By making human-in-the-loop oversight a first-class fact, SDL structurally preserves the developer's intended security boundaries. This enables \tool to deterministically verify whether a high-impact action is adequately gated.
+    \item \textbf{Authorization Barriers (\texttt{barrier\_gate}/\texttt{barrier\_sanitize}):} The most critical abstraction in SDL is its treatment of authorization. The ${\sf barrier\_gate}(a, g)$ fact declares that an action is protected by a gate of type $g$ (e.g., ${\sf human\_approval}$, ${\sf confirmation\_prompt}$, ${\sf allowlist}$, ${\sf budget\_limit}$). By making human-in-the-loop oversight a first-class fact, SDL structurally preserves the developer's intended security boundaries. This enables \tool to deterministically verify whether a high-impact action is adequately gated.
 
-    \item \textbf{Documentation Claims:} The ${\sf doc\_claim}$ relation captures self-declared behavioral constraints from the skill's documentation (e.g., ``read-only,'' ``local only''). These claims serve as the specification against which actual behavior is checked, enabling detection of claim-behavior contradictions.
+    \item \textbf{Documentation Claims (\texttt{doc\_claim}):} The ${\sf doc\_claim}$ relation captures self-declared behavioral constraints from the skill's documentation (e.g., ``read-only,'' ``local only''). These claims serve as the specification against which actual behavior is checked, enabling detection of claim-behavior contradictions.
 \end{itemize}
 
-This relational design ensures that the intrinsic ambiguity of natural language is either resolved into typed facts or cleanly flagged as unresolvable (via ${\sf call\_target\_unresolved}$). By mapping unstructured instructions into this schema, an SDL fact base provides the precise structural foundation required for rigorous security analysis. We next detail the constraint-guided synthesis methodology that bridges the gap between unstructured hybrid skills and this formal representation.
+This relational design ensures that the intrinsic ambiguity of natural language is either resolved into typed facts or cleanly flagged as unresolvable (via ${\sf call\_target\_unresolved}$). By mapping unstructured instructions into this schema, an SDL fact base provides the precise structural foundation required for rigorous security analysis.
 \subsection{Synthesis via Constrained Refinement}\label{subsec:cgrs_loop}
 
-With the target representation defined in \autoref{subsec:sdl}, the remaining challenge is synthesizing well-formed SDL programs from real-world hybrid skill documents. These documents scatter operational semantics across prose, endpoint descriptions, and policy notes. We frame this translation as a constrained semantic parsing problem and solve it through an iterative refinement loop that disciplines the LLM's output with deterministic structural feedback.
-
-\subsubsection{Algorithm Overview}\label{subsec:algo_overview}
-
-\begin{figure*}
-    \centering
-    \includegraphics[width=0.7\linewidth]{figures/refinement-framework.pdf}
-    \caption{The self-supervised refinement loop of behavioral reconstruction for agent skills.}
-    \label{fig:refinement-framework}
-\end{figure*}
-
-\autoref{fig:refinement-framework} illustrates the high-level workflow of behavioral reconstruction. The fundamental insight driving this design is that Large Language Models (LLMs) or similar generative synthesizers often struggle to produce analysis-grade programs in a single ``zero-shot'' pass. When tasked with translating diffuse natural-language boundaries into rigid control flow, single-pass generators can hallucinate API interactions, break data dependency chains, or omit authorization policies. A candidate SDL program is largely ineffective for security verification if it is internally malformed or misrepresents the original intent of the developer.
-
-To mitigate the probabilistic nature of generative synthesis, \tool structures reconstruction as an iterative refinement loop. Given a hybrid source skill $s$, the system proposes a candidate SDL program $p$. Before any semantic comparison occurs, $p$ is subjected to strict, deterministic \emph{well-formedness invariants} that reject structurally broken programs. If $p$ is structurally sound, the system must then evaluate its semantic alignment with $s$. Because directly comparing code to diffuse text is challenging, \tool instead \emph{verbalizes} the candidate program back into a natural-language rendering $V(p)$. This rendered text makes the exact semantics of the SDL program explicit, allowing the system to compute a \emph{semantic fidelity objective} by comparing $V(p)$ against the original specification $s$.
-
-Viewed operationally, this process behaves as a constrained optimization problem. The well-formedness invariants define the \emph{feasible region} of structurally valid abstractions, while the fidelity objective provides the \emph{selection pressure} to find the most accurate representation of the developer's intent. If a candidate violates invariants or yields a poor fidelity score, the feedback is routed back to the generator to refine the program. This framework elegantly isolates the noise of natural-language understanding from the deterministic rigor required by our downstream static analyses.
+With the target representation defined in \autoref{subsec:sdl}, the remaining challenge is synthesizing well-formed SDL programs from real-world agent skill documents. These documents scatter operational semantics across prose, endpoint descriptions, and policy notes. We frame this translation as a constrained semantic parsing problem and solve it through an iterative refinement loop that disciplines the LLM's output with deterministic structural feedback.
 
 \subsubsection{Refinement of Skill Programs}\label{subsec:refinement}
 
-At a conceptual level, refinement is the process of turning an approximate behavioral guess into an analysis-grade skill program. We formalize this process as a bounded search over the space of all possible SDL programs, denoted as $\mathcal{P}$. Given a natural-language source skill $s$, our goal is to find an optimal reconstructed program $p^\ast \in \mathcal{P}$ that maximizes semantic equivalence while satisfying rigid structural rules.
+At a conceptual level, refinement is the process of turning an approximate behavioral guess into an analysis-grade skill program. We formalize this process as a bounded search over the space of all possible SDL programs, denoted as $\mathcal{P}$. Viewed operationally, this search behaves as a constrained optimization problem: the well-formedness invariants define the \emph{feasible region} of structurally valid abstractions, while the fidelity objective provides the \emph{selection pressure} to find the most accurate representation of the developer's intent. Given a natural-language source skill $s$, our goal is to find an optimal reconstructed program $p^\ast \in \mathcal{P}$ that maximizes semantic equivalence while satisfying rigid structural rules.
 
 Formally, we define the reconstruction task as the constrained optimization problem:
 $$
 p^\ast = \argmax_{p \in \mathcal{P}} \ \mathcal{F}\bigl(s, V(p)\bigr) \quad \text{s.t.} \quad \mathcal{I}(p) = \textsf{true}.
 $$
-Here, $\mathcal{I}: \mathcal{P} \to \{\textsf{true}, \textsf{false}\}$ is a conjunction of well-formedness invariants, $V: \mathcal{P} \to \mathcal{S}$ is a deterministic verbalization function mapping a program back to the space of natural-language text $\mathcal{S}$, and $\mathcal{F}: \mathcal{S} \times \mathcal{S} \to [0, 1]$ is the semantic fidelity scoring function. The remainder of this section details how these formally defined constraints and objectives guarantee the quality of the synthesized abstraction.
+Here, $\mathcal{I}: \mathcal{P} \to \{\textsf{true}, \textsf{false}\}$ is a conjunction of well-formedness invariants, $V: \mathcal{P} \to \mathcal{T}$ is a deterministic verbalization function mapping a program back to the space of natural-language text $\mathcal{T}$, and $\mathcal{F}: \mathcal{T} \times \mathcal{T} \to [0, 1]$ is the semantic fidelity scoring function. The remainder of this section details how these formally defined constraints and objectives guarantee the quality of the synthesized abstraction.
 
 \paragraph{Well-Formedness Invariants}
 
-The predicate $\mathcal{I}(p)$ acts as a hard admissibility criterion. It filters out candidates that, despite potentially high surface-level textual similarity to the source, are structurally broken and unusable for static analysis. We define a program $p$ as a tuple $p = (E, A, D, C)$, where $E$ represents trigger events, $A$ represents actions, $D$ represents data flow edges, and $C$ represents control flow and policy guards. The overall invariant $\mathcal{I}(p)$ is the conjunction of structural properties:
+The predicate $\mathcal{I}(p)$ acts as a hard admissibility criterion. It filters out candidates that, despite potentially high surface-level textual similarity to the source, are structurally broken and unusable for static analysis. We define a program $p$ as a finite set of SDL facts partitioned into four families: triggers $E = \{{\sf action\_trigger}(\cdot)\}$, actions and calls $A = \{{\sf action}(\cdot), {\sf call}(\cdot)\}$, data-flow bindings $D = \{{\sf call\_input}, {\sf call\_output}, {\sf var\_source}\}$, and authorization guards $G = \{{\sf barrier\_gate}, {\sf barrier\_sanitize}, {\sf call\_conditional}\}$. The overall invariant $\mathcal{I}(p)$ is the conjunction of structural properties:
 $$
 \mathcal{I}(p) \triangleq \mathcal{I}_{\text{def}}(p) \land \mathcal{I}_{\text{flow}}(p) \land \mathcal{I}_{\text{auth}}(p).
 $$
 These individual formalisms guarantee distinct properties of the abstraction:
 \begin{itemize}
-    \item \emph{Reference validity ($\mathcal{I}_{\text{def}}$):} Every variable or action referenced in the program must be explicitly defined entirely within the skill's scope. Formally, $\forall v \in \text{Uses}(p), v \in \text{Defs}(p)$. This prevents the synthesizer from hallucinating external state.
+    \item \emph{Reference validity ($\mathcal{I}_{\text{def}}$):} Every variable or action symbol used in $p$ must be bound by a corresponding \textsf{skill}/\textsf{action}/\textsf{var\_source} fact within $p$; targets explicitly flagged \textsf{call\_target\_unresolved} are exempt by construction. Formally, $\text{Uses}(p) \setminus \text{Unresolved}(p) \subseteq \text{Defs}(p)$. This prevents the synthesizer from hallucinating external state.
     \item \emph{Data flow continuity ($\mathcal{I}_{\text{flow}}$):} Data flow graphs must be connected from valid sources. If an action $a \in A$ consumes data $d$, there must exist a path in $D$ connecting $d$ either to a trigger event $e \in E$ or a prior deterministic action. This ensures static taint analysis can successfully traverse the graph.
-    \item \emph{Authorization binding ($\mathcal{I}_{\text{auth}}$):} Policy constraints cannot be floating annotations; they must dominantly govern actions. If a condition $c \in C$ is generated to represent an approval step, $\mathcal{I}_{\text{auth}}$ ensures that $c$ strictly dominates the execution path of its target sensitive action $a$.
+    \item \emph{Authorization binding ($\mathcal{I}_{\text{auth}}$):} Each \textsf{barrier\_gate}$(a, g)$ must reference a declared action $a \in A$, and every high-privilege call $c$ within that action must be preceded along the \textsf{call\_next} chain by the gate; concretely, for every \textsf{call}$(c, a, \epsilon)$ with $\epsilon$ high-privilege, there exists a predecessor along \textsf{call\_next}$^*$ that witnesses the gate.
 \end{itemize}
 
 By enforcing $\mathcal{I}(p) = \textsf{true}$, the refinement loop strictly bounds the search space. Any candidate violating these rules is trivially rejected, ensuring that downstream analyses never encounter degenerate graphs.
@@ -179,7 +163,7 @@ Because comparing an abstract syntax tree directly to unstructured text is inher
 $$
 \mathcal{F}\bigl(s, V(p)\bigr) = \sum_{k=1}^{K} w_k \cdot \text{sim}_k\Bigl(\text{Extract}_k(s), \text{Extract}_k\bigl(V(p)\bigr)\Bigr),
 $$
-where $w_k$ denotes the weight of the $k$-th dimension, and $\text{sim}_k$ calculates the semantic similarity (e.g., via parameterized embedding distance or LLM-based verification) between the extracted behaviors of the source $s$ and the verbalized program $V(p)$.
+where $w_k$ denotes the weight of the $k$-th dimension, and $\text{sim}_k$ is instantiated as an LLM-graded similarity following a per-dimension rubric (details in \autoref{sec:impl}); alternative embedding-based instantiations are discussed there as well. Here, $\text{Extract}_k(\cdot)$ is realized on the source side as the restriction of the semantic units $U$ (extracted per \autoref{sec:algorithm}) to the $k$-th security-relevant dimension, and on the verbalized side as the corresponding typed facts of $V(p)$.
 
 This formalized objective inherently penalizes two classes of semantic failure: hallucinations and omissions. Hallucinations are penalized when $V(p)$ verbalizes an action that does not exist in the behavior profile of $s$. Omissions are penalized when $s$ dictates a strict access control policy that is missing from $V(p)$. Consequently, maximizing $\mathcal{F}$ forces the generated SDL program to meticulously replicate the original operational intent, resulting in an abstraction that is simultaneously structurally robust and semantically precise.
 
