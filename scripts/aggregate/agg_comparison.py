@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Compare human labels, VT labels, and Semia Stage3 labels.
+"""Compare human labels, VT labels, ClawHub scan labels, and Semia Stage3 labels.
 
 Matrix output stays label-level over compare labels. Summary output is
 binary at the skill level: flagged yes/no.
 
-VT coverage: skills not present in VT at all are excluded from VT
-metrics (neither numerator nor denominator).  Semia is assumed to have
-scanned every skill in scope.
+VT / ClawHub coverage: skills not present in the local snapshot at all are
+excluded from those metrics (neither numerator nor denominator). Semia is
+assumed to have scanned every skill in scope.
 
 Usage:
     uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_mini_dataset.scope
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 from pathlib import Path
 
 from semia_audit.labels import ALL_LABELS, MALICIOUS_LABELS
@@ -26,9 +27,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 ISSUES_CSV = REPO_ROOT / "output" / "benchmark_github_issues.csv"
 VTS_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
+CLAWHUB_SCAN_DIR = REPO_ROOT / "resources" / "clawhub_scan_results"
 SAMPLE_DATA_DIR = REPO_ROOT / "resources" / "sample_data"
 
 LABEL_SEPARATOR = ";"
+COMPARE_LABELS = frozenset(MALICIOUS_LABELS)
 
 _DEV_DATASETS = frozenset({"dev_dataset", "dev_mini_dataset"})
 
@@ -106,6 +109,54 @@ def load_vt_labels() -> tuple[set[str], set[str]]:
     return malicious, scanned
 
 
+def load_clawhub_labels(scan_dir: Path) -> tuple[set[str], set[str]]:
+    """Return (flagged_sids, scanned_sids) from local ClawHub /scan JSON snapshots."""
+    if not scan_dir.exists():
+        return set(), set()
+
+    flagged: set[str] = set()
+    scanned: set[str] = set()
+
+    for path in sorted(scan_dir.glob("*.json")):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+
+        skill_id = str(doc.get("skill_id", "")).strip()
+        payload = doc.get("response") if isinstance(doc.get("response"), dict) else doc
+        security = payload.get("security")
+        moderation = payload.get("moderation") if isinstance(payload.get("moderation"), dict) else {}
+        scanners = security.get("scanners") if isinstance(security, dict) else None
+        llm = scanners.get("llm") if isinstance(scanners, dict) else None
+
+        if not skill_id or not isinstance(security, dict):
+            continue
+        if moderation.get("isPendingScan") is True:
+            continue
+        if not security.get("hasScanResult"):
+            continue
+
+        scanned.add(skill_id)
+
+        raw_llm_verdict = llm.get("verdict") if isinstance(llm, dict) else ""
+        llm_verdict = raw_llm_verdict.strip().lower() if isinstance(raw_llm_verdict, str) else ""
+        if llm_verdict:
+            is_flagged = llm_verdict in {"suspicious", "malicious"}
+        else:
+            status = str(security.get("status", "")).strip().lower()
+            is_flagged = (
+                status in {"suspicious", "malicious"}
+                or bool(security.get("hasWarnings"))
+                or bool(moderation.get("isSuspicious"))
+                or bool(moderation.get("isMalwareBlocked"))
+            )
+        if is_flagged:
+            flagged.add(skill_id)
+
+    return flagged, scanned
+
+
 def load_semia_labels(
     stage3_dir: Path,
     compare_labels: frozenset[str],
@@ -145,8 +196,10 @@ def build_matrix(
     skill_ids: list[str],
     human: set[str],
     vt: set[str],
+    clawhub: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
+    clawhub_scanned: set[str],
     compare_labels: frozenset[str],
 ) -> list[dict[str, str]]:
     """One row per skill with binary github/vt and label-level semia."""
@@ -155,6 +208,8 @@ def build_matrix(
         gt_pos = sid in human
         in_vt = sid in vt_scanned
         vt_pos = sid in vt if in_vt else False
+        in_clawhub = sid in clawhub_scanned
+        clawhub_pos = sid in clawhub if in_clawhub else False
         sm_labels = semia.get(sid, set())
 
         rows.append({
@@ -162,6 +217,8 @@ def build_matrix(
             "github": "1" if gt_pos else "0",
             "vt_scanned": "1" if in_vt else "0",
             "vt": "1" if vt_pos else ("0" if in_vt else ""),
+            "clawhub_scanned": "1" if in_clawhub else "0",
+            "clawhub": "1" if clawhub_pos else ("0" if in_clawhub else ""),
             "semia": "1" if bool(sm_labels & compare_labels) else "0",
             "semia_labels": _labels_str(sm_labels),
         })
@@ -243,8 +300,10 @@ def compute_summary(
     skill_ids: list[str],
     human: set[str],
     vt: set[str],
+    clawhub: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
+    clawhub_scanned: set[str],
     compare_labels: frozenset[str],
 ) -> list[dict[str, str]]:
     """Binary skill-level summary over detection."""
@@ -252,6 +311,10 @@ def compute_summary(
     # -- VT (filtered to scanned skills) --
     vt_scope = [sid for sid in skill_ids if sid in vt_scanned]
     vt_metrics = _compute_binary_metrics(vt_scope, human, vt)
+
+    # -- ClawHub (filtered to scanned skills) --
+    clawhub_scope = [sid for sid in skill_ids if sid in clawhub_scanned]
+    clawhub_metrics = _compute_binary_metrics(clawhub_scope, human, clawhub)
 
     # -- Semia (all skills) --
     semia_positive = {sid for sid, labels in semia.items() if labels & compare_labels}
@@ -261,6 +324,10 @@ def compute_summary(
         {
             "system": "vt",
             **vt_metrics,
+        },
+        {
+            "system": "clawhub",
+            **clawhub_metrics,
         },
         {
             "system": "semia",
@@ -277,8 +344,10 @@ def print_report(
     effective_human: set[str],
     summary_gt_source: str,
     vt: set[str],
+    clawhub: set[str],
     semia: dict[str, set[str]],
     vt_scanned: set[str],
+    clawhub_scanned: set[str],
     compare_labels: frozenset[str],
 ) -> None:
     print()
@@ -290,15 +359,27 @@ def print_report(
         gt_pos = sid in effective_human
         in_vt = sid in vt_scanned
         vt_pos = sid in vt if in_vt else None
+        in_clawhub = sid in clawhub_scanned
+        clawhub_pos = sid in clawhub if in_clawhub else None
         sm_labels = semia.get(sid, set())
 
         print(f"\n  {sid}")
         print(f"    GT:     {'malicious' if gt_pos else 'benign'}")
         print(f"    VT:     {'malicious' if vt_pos else 'benign' if in_vt else 'n/a'}")
+        print(f"    ClawHub:{' malicious' if clawhub_pos else ' benign' if in_clawhub else ' n/a'}")
         print(f"    Semia:  {_labels_pretty(sm_labels)}")
 
     # -- Overall summary --
-    summary = compute_summary(skill_ids, effective_human, vt, semia, vt_scanned, compare_labels)
+    summary = compute_summary(
+        skill_ids,
+        effective_human,
+        vt,
+        clawhub,
+        semia,
+        vt_scanned,
+        clawhub_scanned,
+        compare_labels,
+    )
 
     print()
     print("=" * 120)
@@ -326,10 +407,15 @@ def print_report(
             f" {_pct(float(row['accuracy'])):>8}"
         )
 
-    vt_skipped = [sid for sid in skill_ids if sid not in vt_scanned]
-    if vt_skipped:
-        print(f"\n  VT skipped ({len(vt_skipped)} skills not in VT scan):")
-        for sid in vt_skipped:
+    skipped_by_system = [
+        ("VT", [sid for sid in skill_ids if sid not in vt_scanned]),
+        ("ClawHub", [sid for sid in skill_ids if sid not in clawhub_scanned]),
+    ]
+    for system_name, skipped in skipped_by_system:
+        if not skipped:
+            continue
+        print(f"\n  {system_name} skipped ({len(skipped)} skills not in local snapshot):")
+        for sid in skipped:
             gt = "GT+" if sid in effective_human else "GT-"
             print(f"    {sid} [{gt}]")
 
@@ -343,12 +429,23 @@ def parse_args() -> argparse.Namespace:
         "--scope", required=True, type=Path,
         help="Path to scope file (e.g. scope/dev_mini_dataset.scope)",
     )
+    p.add_argument(
+        "--clawhub-scan-dir",
+        type=Path,
+        default=CLAWHUB_SCAN_DIR,
+        help="Path to local ClawHub /scan JSON snapshots",
+    )
     return p.parse_args()
 
 
 def main() -> None:
     args = parse_args()
     scope_file: Path = REPO_ROOT / args.scope if not args.scope.is_absolute() else args.scope
+    clawhub_scan_dir: Path = (
+        REPO_ROOT / args.clawhub_scan_dir
+        if not args.clawhub_scan_dir.is_absolute()
+        else args.clawhub_scan_dir
+    )
 
     # Derive dataset name and paths from scope filename
     # e.g. "dev_mini_dataset.scope" -> dataset_name = "dev_mini_dataset"
@@ -363,14 +460,17 @@ def main() -> None:
 
     effective_human, summary_gt_source = summary_ground_truth_for(dataset_name)
     vt, vt_scanned = load_vt_labels()
+    clawhub, clawhub_scanned = load_clawhub_labels(clawhub_scan_dir)
     semia = load_semia_labels(stage3_dir, compare_labels)
 
     # Filter to scope
     scope_set = set(skill_ids)
     effective_human = effective_human & scope_set
     vt = vt & scope_set
+    clawhub = clawhub & scope_set
     semia = {k: v for k, v in semia.items() if k in scope_set}
     vt_scanned_in_scope = vt_scanned & scope_set
+    clawhub_scanned_in_scope = clawhub_scanned & scope_set
 
     gt_pos = sum(1 for sid in skill_ids if sid in effective_human)
     label_mode = "malicious only" if dataset_name in _DEV_DATASETS else "all (malicious + vulnerable)"
@@ -379,16 +479,28 @@ def main() -> None:
     print(f"Compare labels: {label_mode} ({len(compare_labels)} labels)")
     print(f"Stage3 dir: {stage3_dir}")
     print(f"VT scanned: {len(vt_scanned_in_scope)}/{len(skill_ids)} skills")
+    print(f"ClawHub scanned: {len(clawhub_scanned_in_scope)}/{len(skill_ids)} skills")
     print(f"Semia scanned: {len(skill_ids)}/{len(skill_ids)} skills")
 
     # Write hit matrix CSV
-    matrix = build_matrix(skill_ids, effective_human, vt, semia, vt_scanned_in_scope, compare_labels)
+    matrix = build_matrix(
+        skill_ids,
+        effective_human,
+        vt,
+        clawhub,
+        semia,
+        vt_scanned_in_scope,
+        clawhub_scanned_in_scope,
+        compare_labels,
+    )
     output_matrix.parent.mkdir(parents=True, exist_ok=True)
     cols = [
         "skill_id",
         "github",
         "vt_scanned",
         "vt",
+        "clawhub_scanned",
+        "clawhub",
         "semia",
         "semia_labels",
     ]
@@ -399,7 +511,16 @@ def main() -> None:
     print(f"\nMatrix → {output_matrix}")
 
     # Write summary CSV
-    summary = compute_summary(skill_ids, effective_human, vt, semia, vt_scanned_in_scope, compare_labels)
+    summary = compute_summary(
+        skill_ids,
+        effective_human,
+        vt,
+        clawhub,
+        semia,
+        vt_scanned_in_scope,
+        clawhub_scanned_in_scope,
+        compare_labels,
+    )
     summary_cols = [
         "system",
         "scope_skills",
@@ -427,8 +548,10 @@ def main() -> None:
         effective_human,
         summary_gt_source,
         vt,
+        clawhub,
         semia,
         vt_scanned_in_scope,
+        clawhub_scanned_in_scope,
         compare_labels,
     )
 

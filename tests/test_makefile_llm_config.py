@@ -60,6 +60,23 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("--pipeline-dir output/ablation_llm/dev_dataset", output)
         self.assertIn("--semia-dir output/stages/dev_dataset", output)
 
+    def test_fetch_clawhub_scan_results_defaults_to_resume_all_skills_scope(self) -> None:
+        output = _make_dry_run("fetch-clawhub-scan-results")
+        self.assertIn("scripts/resources/fetch_clawhub_scan_results.py", output)
+        self.assertIn("--scope scope/all_skills.scope", output)
+        self.assertIn("--workers 16", output)
+        self.assertIn("--skip-existing", output)
+
+    def test_fetch_clawhub_scan_results_allows_disabling_resume(self) -> None:
+        output = _make_dry_run("fetch-clawhub-scan-results", "SKIP_EXISTING=0", "WORKERS=4")
+        self.assertIn("--no-skip-existing", output)
+        self.assertIn("--workers 4", output)
+
+    def test_agg_vt_stratified_comparison_uses_clawhub_scan_dir(self) -> None:
+        output = _make_dry_run("agg-vt-stratified-comparison")
+        self.assertIn("--scope scope/vt_stratified_sample.scope", output)
+        self.assertIn("--clawhub-scan-dir resources/clawhub_scan_results", output)
+
     def test_ablation_full_comparison_uses_vt_stratified_hongbo_ground_truth(self) -> None:
         output = _make_dry_run("ablation-full-comparison")
         self.assertIn("--scope scope/vt_stratified_sample.scope", output)

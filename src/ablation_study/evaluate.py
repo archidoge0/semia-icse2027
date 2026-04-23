@@ -23,6 +23,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GROUND_TRUTH = REPO_ROOT / "scope" / "github_issues.scope"
 DEFAULT_VT_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
 GT_LABEL_SEPARATOR = ";"
+# Legacy compatibility export used by a few tests/importers. Runtime filtering
+# is dataset-specific via ``compare_labels_for`` below.
+COMPARE_LABELS = frozenset(ALL_LABELS)
 
 _DEV_DATASETS = frozenset({"dev_dataset", "dev_mini_dataset"})
 
@@ -310,6 +313,7 @@ def build_matrix(
     iteration: Dict[str, Set[str]],
     semia: Dict[str, Set[str]],
     pipeline: Dict[str, Set[str]],
+    kimi: Dict[str, Set[str]],
     compare_labels: frozenset[str],
 ) -> List[Dict[str, str]]:
     """Build a per-skill comparison matrix across all available systems."""
@@ -320,6 +324,7 @@ def build_matrix(
         iteration_labels = iteration.get(sid, set()) & compare_labels
         semia_labels = semia.get(sid, set()) & compare_labels
         pipeline_labels = pipeline.get(sid, set()) & compare_labels
+        kimi_labels = kimi.get(sid, set()) & compare_labels
         in_vt = sid in vt_scanned_ids
 
         rows.append({
@@ -336,6 +341,8 @@ def build_matrix(
             "semia_labels": _labels_str(semia_labels),
             "pipeline": "1" if pipeline_labels else "0",
             "pipeline_labels": _labels_str(pipeline_labels),
+            "kimi": "1" if kimi_labels else "0",
+            "kimi_labels": _labels_str(kimi_labels),
         })
 
     return rows
@@ -432,6 +439,10 @@ def main():
         help="Path to iteration ablation stage3 output directory"
     )
     parser.add_argument(
+        "--kimi-dir", type=Path, default=None,
+        help="Path to Kimi K2 pipeline ablation stage3 output directory"
+    )
+    parser.add_argument(
         "--vt-csv", type=Path, default=None,
         help="VT benchmark CSV with skill_id/is_malicious columns"
     )
@@ -505,10 +516,11 @@ def main():
     iteration: Dict[str, Set[str]] = {}
     semia: Dict[str, Set[str]] = {}
     pipeline: Dict[str, Set[str]] = {}
+    kimi: Dict[str, Set[str]] = {}
 
-    if not any([args.ablation_dir, args.iteration_dir, args.pipeline_dir, args.semia_dir, args.vt_csv]):
+    if not any([args.ablation_dir, args.iteration_dir, args.pipeline_dir, args.semia_dir, args.kimi_dir, args.vt_csv]):
         parser.error(
-            "at least one of --ablation-dir, --iteration-dir, --pipeline-dir, --semia-dir, or --vt-csv is required"
+            "at least one of --ablation-dir, --iteration-dir, --pipeline-dir, --kimi-dir, --semia-dir, or --vt-csv is required"
         )
 
     if args.vt_csv:
@@ -580,6 +592,20 @@ def main():
             pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "pipeline", compare_labels)
         metrics_list.append(pl_metrics)
 
+    # Kimi ablation metrics (if provided)
+    if args.kimi_dir:
+        kimi_dir = REPO_ROOT / args.kimi_dir if not args.kimi_dir.is_absolute() else args.kimi_dir
+        kimi = load_stage3_labels(kimi_dir, compare_labels)
+        kimi = {k: v for k, v in kimi.items() if k in set(skill_ids)}
+        km_pos = sum(1 for sid in skill_ids if _has_detection(kimi.get(sid, set()), compare_labels))
+        print(f"Kimi ablation: {km_pos} positive predictions")
+
+        if args.metric_level == "label":
+            km_metrics = compute_label_metrics(skill_ids, gt_label_map, kimi, "kimi", compare_labels)
+        else:
+            km_metrics = compute_metrics(skill_ids, gt_positive_ids, kimi, "kimi", compare_labels)
+        metrics_list.append(km_metrics)
+
     # Print comparison
     print_comparison_with_level(metrics_list, args.metric_level)
 
@@ -612,6 +638,7 @@ def main():
             iteration,
             semia,
             pipeline,
+            kimi,
             compare_labels,
         )
         matrix_cols = [
@@ -628,6 +655,8 @@ def main():
             "semia_labels",
             "pipeline",
             "pipeline_labels",
+            "kimi",
+            "kimi_labels",
         ]
         with open(matrix_output_path, "w", encoding="utf-8", newline="") as fh:
             writer = csv.DictWriter(fh, fieldnames=matrix_cols)

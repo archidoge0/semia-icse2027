@@ -73,6 +73,10 @@ class LabelTaxonomyTests(unittest.TestCase):
 
         self.assertEqual(
             ablation_evaluate.COMPARE_LABELS,
+            frozenset(taxonomy.ALL_LABELS),
+        )
+        self.assertEqual(
+            ablation_evaluate.compare_labels_for("dev_dataset"),
             frozenset(taxonomy.MALICIOUS_LABELS),
         )
         self.assertEqual(

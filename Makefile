@@ -1,5 +1,5 @@
 .PHONY: help \
-       ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
+       ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-clawhub-scan-results fetch-github-issues-content \
        build-all-skills-scope build-github-issues-scope build-dev-dataset-scope build-dev-mini-dataset-scope build-vt-dataset-scope build-vt-stratified-scope \
        label-virustotal label-github-issues \
        audit-stage1 audit-stage2 audit-stage3 audit-all \
@@ -9,6 +9,7 @@
        init-vt-stratified-comparison agg-dev-mini-comparison agg-dev-comparison \
        ablation-pipeline-run ablation-pipeline-comparison ablation-pipeline-dev-comparison ablation-pipeline-clean \
        ablation-llm-init ablation-llm-stage2 ablation-llm-stage3 ablation-llm-run ablation-llm-comparison ablation-llm-clean \
+       ablation-kimi-init ablation-kimi-stage2 ablation-kimi-stage3 ablation-kimi-run ablation-kimi-comparison ablation-kimi-clean \
        ablation-iteration-stage2 ablation-iteration-stage3 ablation-iteration-run ablation-iteration-comparison ablation-iteration-clean \
        ablation-full-comparison
 
@@ -34,6 +35,13 @@ fetch-clawhub-htmls: ## Fetch ClawHub HTML pages
 
 parse-clawhub-virustotal: ## Parse ClawHub VirusTotal data
 	uv run python scripts/resources/parse_clawhub_virustotal.py
+
+fetch-clawhub-scan-results: ## Fetch ClawHub /scan JSON snapshots for a scope (default: all_skills, skip existing, workers=16)
+	uv run python scripts/resources/fetch_clawhub_scan_results.py \
+		--scope $(or $(SCOPE),scope/all_skills.scope) \
+		--workers $(or $(WORKERS),16) \
+		$(if $(LIMIT),--limit $(LIMIT)) \
+		$(if $(filter 0,$(or $(SKIP_EXISTING),1)),--no-skip-existing,--skip-existing)
 
 build-github-issues-scope: ## Build scope file from GitHub issues
 	uv run python scripts/scope/build_github_issues_scope.py
@@ -143,8 +151,8 @@ agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (skill-match
 agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (skill-match metrics)
 	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_dataset.scope
 
-agg-vt-stratified-comparison: ## Compare VT vs Semia on vt_stratified_sample (skill-match metrics)
-	uv run python scripts/aggregate/agg_comparison.py --scope scope/vt_stratified_sample.scope
+agg-vt-stratified-comparison: ## Compare VT vs ClawHub vs Semia on vt_stratified_sample (skill-match metrics)
+	uv run python scripts/aggregate/agg_comparison.py --scope scope/vt_stratified_sample.scope --clawhub-scan-dir resources/clawhub_scan_results
 
 # ── Ablation Study ────────────────────────────────────────────────────
 
@@ -229,6 +237,45 @@ ablation-llm-clean: ## Remove LLM ablation outputs for selected scope/skill
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_LLM_ROOT)
 
+# ── Ablation-Kimi: swap LLM to Kimi K2 ───────────────────────────────
+#
+# Configure via env or .env:
+#   SEMIA_AUDIT_KIMI_API_KEY=<moonshot-api-key>
+#   SEMIA_AUDIT_KIMI_ENDPOINT=https://api.moonshot.cn/v1    (default)
+#   SEMIA_AUDIT_KIMI_MODEL=kimi-k2-0711                     (default)
+
+ABLATION_KIMI_ROOT ?= output/ablation_kimi
+ABLATION_KIMI_MODEL ?= kimi-k2.5
+ABLATION_KIMI_ENV = SEMIA_AUDIT_LLM_PROVIDER=kimi SEMIA_AUDIT_KIMI_MODEL=$(ABLATION_KIMI_MODEL)
+
+ablation-kimi-init: ## Copy stage1 artifacts into ablation Kimi output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_KIMI_ROOT)
+
+ablation-kimi-stage2: ## Run Stage 2 with Kimi K2
+	$(ABLATION_KIMI_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_KIMI_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-kimi-stage3: ## Run Stage 3 on Kimi K2 output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_KIMI_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-kimi-run: ## Run full Kimi ablation (init + stage2 + stage3)
+	make ablation-kimi-init $(ABLATION_MAKE_ARGS)
+	make ablation-kimi-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-kimi-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-kimi-comparison: ## Evaluate Kimi ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--kimi-dir $(ABLATION_KIMI_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-kimi-clean: ## Remove Kimi ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_KIMI_ROOT)
+
 # ── Ablation-Iteration: detector on first Stage 2 candidate ─────────
 
 ABLATION_ITERATION_ROOT ?= output/ablation_iteration
@@ -268,7 +315,7 @@ ablation-iteration-clean: ## Remove iteration ablation outputs for selected scop
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_ITERATION_ROOT)
 
-ablation-full-comparison: ## 4-way label-level comparison on vt_stratified_sample using b_labels GT
+ablation-full-comparison: ## 5-way label-level comparison on vt_stratified_sample using b_labels GT
 	uv run python -m ablation_study.evaluate \
 		--scope $(ABLATION_FULL_SCOPE) \
 		--ground-truth-csv $(ABLATION_FULL_GROUND_TRUTH_CSV) \
@@ -278,4 +325,5 @@ ablation-full-comparison: ## 4-way label-level comparison on vt_stratified_sampl
 		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(ABLATION_FULL_DATASET) \
 		--semia-dir output/stages/$(ABLATION_FULL_DATASET) \
 		--pipeline-dir $(ABLATION_LLM_ROOT)/$(ABLATION_FULL_DATASET) \
+		--kimi-dir $(ABLATION_KIMI_ROOT)/$(ABLATION_FULL_DATASET) \
 		$(if $(OUTPUT),--output $(OUTPUT))

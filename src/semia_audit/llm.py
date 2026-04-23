@@ -1,12 +1,13 @@
 """Shared LLM client for synthesis stages.
 
-Supports three providers:
+Supports four providers:
   - "anthropic": Anthropic Messages API (optionally with extended thinking)
   - "openai": OpenAI Chat Completions endpoint (custom proxy, OpenRouter, etc.)
   - "openai-responses": OpenAI Responses API (for codex models like gpt-5.3-codex)
+  - "kimi": Moonshot Kimi API (OpenAI-compatible, uses separate credentials)
 
 Provider selection:
-  - SEMIA_AUDIT_LLM_PROVIDER=anthropic|openai|openai-responses  (explicit)
+  - SEMIA_AUDIT_LLM_PROVIDER=anthropic|openai|openai-responses|kimi  (explicit)
   - If unset, defaults to "anthropic"
 
 Per-provider configuration:
@@ -16,6 +17,9 @@ Per-provider configuration:
   - SEMIA_AUDIT_OPENAI_API_KEY      — API key (for direct or custom endpoint)
   - SEMIA_AUDIT_OPENAI_ENDPOINT     — custom OpenAI-compatible endpoint
   - SEMIA_AUDIT_OPENAI_MODEL        — required when provider=openai/openai-responses
+  - SEMIA_AUDIT_KIMI_API_KEY        — Moonshot API key
+  - SEMIA_AUDIT_KIMI_ENDPOINT       — Moonshot endpoint (default: https://api.moonshot.cn/v1)
+  - SEMIA_AUDIT_KIMI_MODEL          — required when provider=kimi
 
 Shared:
   - SEMIA_AUDIT_LLM_TIMEOUT           — request timeout in seconds (default 600)
@@ -231,6 +235,75 @@ def _chat_openai(
     return content
 
 
+# -- Kimi (Moonshot) client ----------------------------------------------------
+
+_kimi_client: Any = None
+
+
+def _get_kimi_client() -> Any:
+    global _kimi_client
+    if _kimi_client is None:
+        import httpx
+        import openai
+        kwargs: dict[str, Any] = {}
+        endpoint = os.environ.get(f"{_PREFIX}KIMI_ENDPOINT", "https://api.moonshot.cn/v1")
+        kwargs["base_url"] = endpoint
+        api_key = _require_env(f"{_PREFIX}KIMI_API_KEY")
+        kwargs["api_key"] = api_key
+        timeout = int(os.environ.get(f"{_PREFIX}LLM_TIMEOUT", "600"))
+        kwargs["timeout"] = httpx.Timeout(timeout, connect=30.0)
+        kwargs["max_retries"] = int(os.environ.get(f"{_PREFIX}LLM_MAX_RETRIES", "5"))
+        _kimi_client = openai.OpenAI(**kwargs)
+    return _kimi_client
+
+
+def _get_kimi_model() -> str:
+    return _require_env(f"{_PREFIX}KIMI_MODEL")
+
+
+def _chat_kimi(
+    messages: list[dict[str, Any]],
+    *,
+    temperature: float,
+    verbose: bool,
+) -> str:
+    client = _get_kimi_client()
+    model = _get_kimi_model()
+
+    msg_sizes = ", ".join(f"{m['role']}={len(m['content'])}ch" for m in messages)
+    if verbose:
+        print(f"      LLM request: provider=kimi  model={model}  endpoint={client.base_url}  messages=[{msg_sizes}]")
+
+    t0 = time.monotonic()
+    stream = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        stream=True,
+        stream_options={"include_usage": True},
+    )
+    chunks: list[str] = []
+    usage: Any = None
+    for chunk in stream:
+        if chunk.usage:
+            usage = chunk.usage
+        if chunk.choices and chunk.choices[0].delta.content:
+            chunks.append(chunk.choices[0].delta.content)
+    elapsed = time.monotonic() - t0
+
+    content = "".join(chunks)
+    if not content:
+        raise RuntimeError("LLM returned empty content")
+
+    if verbose:
+        usage_str = ""
+        if usage:
+            usage_str = f"  prompt={usage.prompt_tokens} completion={usage.completion_tokens} total={usage.total_tokens}"
+        print(f"      LLM response: {len(content)}ch  {elapsed:.1f}s{usage_str}")
+
+    return content
+
+
 # -- OpenAI Responses API client -----------------------------------------------
 
 
@@ -312,5 +385,7 @@ def chat_completion(
         return _chat_anthropic(messages, temperature=temperature, verbose=verbose)
     elif provider == "openai-responses":
         return _chat_openai_responses(messages, temperature=temperature, verbose=verbose)
+    elif provider == "kimi":
+        return _chat_kimi(messages, temperature=temperature, verbose=verbose)
     else:
         return _chat_openai(messages, temperature=temperature, verbose=verbose)

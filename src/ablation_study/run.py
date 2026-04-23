@@ -212,7 +212,7 @@ def main():
     # LLM options (default from env)
     parser.add_argument(
         "--provider",
-        choices=["anthropic", "openai", "openai-responses"],
+        choices=["anthropic", "openai", "openai-responses", "kimi"],
         help="LLM provider (defaults to SEMIA_AUDIT_LLM_PROVIDER or anthropic)",
     )
     parser.add_argument(
@@ -252,6 +252,11 @@ def main():
         if not model:
             parser.error("--model or SEMIA_AUDIT_ANTHROPIC_MODEL is required for anthropic runs")
         os.environ["SEMIA_AUDIT_ANTHROPIC_MODEL"] = model
+    elif provider == "kimi":
+        model = args.model or os.environ.get("SEMIA_AUDIT_KIMI_MODEL")
+        if not model:
+            parser.error("--model or SEMIA_AUDIT_KIMI_MODEL is required for kimi runs")
+        os.environ["SEMIA_AUDIT_KIMI_MODEL"] = model
     else:
         model = args.model or os.environ.get("SEMIA_AUDIT_OPENAI_MODEL")
         if not model:
