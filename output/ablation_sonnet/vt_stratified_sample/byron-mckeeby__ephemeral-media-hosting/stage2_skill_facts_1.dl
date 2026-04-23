@@ -1,0 +1,355 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("emh").
+
+// Related text: 自動削除機能付き一時メディアホスティングシステム
+doc_note("emh", "metadata", "Ephemeral media hosting with auto-delete, MIME validation, nginx config").
+
+// =============================================================================
+// Actions
+// =============================================================================
+
+// Related text: media-setup.sh / setup_media_hosting
+action("act_setup", "emh").
+action_trigger("act_setup", "on_install").
+
+// Related text: cleanup-ephemeral-media.sh / cleanup_old_files
+action("act_cleanup", "emh").
+action_trigger("act_cleanup", "external").
+
+// Related text: mime-validator.sh / validate_file_mime
+action("act_validate", "emh").
+action_trigger("act_validate", "llm").
+
+// Related text: fetch-image.sh / fetch_and_cache_image
+action("act_fetch_image", "emh").
+action_trigger("act_fetch_image", "llm").
+
+// Related text: upload.php - シンプルなアップロード処理
+action("act_upload", "emh").
+action_trigger("act_upload", "external").
+
+// Related text: media-stats.sh / generate_media_stats
+action("act_stats", "emh").
+action_trigger("act_stats", "external").
+
+// =============================================================================
+// act_setup: mkdir, chown, chmod, write config
+// =============================================================================
+
+// Related text: sudo mkdir -p "$media_root"/{temp,uploads,processed,logs,scripts}
+call("c_setup_mkdir", "act_setup", "proc_exec").
+call_target("c_setup_mkdir", "mkdir").
+call_target_trusted("c_setup_mkdir").
+
+call("c_setup_chown", "act_setup", "proc_exec").
+call_target("c_setup_chown", "chown").
+call_target_trusted("c_setup_chown").
+call_next("c_setup_mkdir", "c_setup_chown").
+
+call("c_setup_chmod", "act_setup", "proc_exec").
+call_target("c_setup_chmod", "chmod").
+call_target_trusted("c_setup_chmod").
+call_next("c_setup_chown", "c_setup_chmod").
+
+// Related text: cat > "$media_root/config.env"
+call("c_setup_write_config", "act_setup", "fs_write").
+call_target("c_setup_write_config", "/var/www/media/config.env").
+call_next("c_setup_chmod", "c_setup_write_config").
+
+var_source("v_config_content", "literal").
+call_input("c_setup_write_config", "content", "v_config_content").
+
+// =============================================================================
+// act_cleanup: find old files, delete, log rotation
+// =============================================================================
+
+// Related text: find "$media_root/temp" -type f -mtime +"$retention_days" -print0
+call("c_cleanup_find", "act_cleanup", "fs_list").
+call_target("c_cleanup_find", "/var/www/media/temp").
+
+call("c_cleanup_delete", "act_cleanup", "fs_write").
+call_target("c_cleanup_delete", "/var/www/media/temp").
+call_next("c_cleanup_find", "c_cleanup_delete").
+
+// Related text: find "$media_root/logs" -name "*.log" -mtime +30 -delete
+call("c_cleanup_log_rotate", "act_cleanup", "fs_write").
+call_target("c_cleanup_log_rotate", "/var/www/media/logs").
+call_next("c_cleanup_rmdir", "c_cleanup_log_rotate").
+
+// Related text: (crontab -l 2>/dev/null; echo "$cron_entry") | sort -u | crontab -
+call("c_cleanup_install_cron", "act_cleanup", "proc_exec").
+call_target("c_cleanup_install_cron", "crontab").
+call_target_trusted("c_cleanup_install_cron").
+call_next("c_cleanup_write_log", "c_cleanup_install_cron").
+
+call_output("c_cleanup_find", "file_list", "v_old_files").
+call_input("c_cleanup_delete", "files", "v_old_files").
+
+// =============================================================================
+// act_validate: file MIME check + optional ClamAV scan
+// =============================================================================
+
+action_param("act_validate", "file_path", "v_validate_file_path").
+action_param("act_validate", "allowed_mimes", "v_validate_allowed_mimes").
+
+// Related text: local detected_mime="$(file --mime-type -b "$file_path")"
+call("c_validate_file_cmd", "act_validate", "proc_exec").
+call_target("c_validate_file_cmd", "file").
+call_target_trusted("c_validate_file_cmd").
+
+var_source("v_validate_file_path", "param").
+var_source("v_validate_allowed_mimes", "param").
+call_input("c_validate_file_cmd", "path", "v_validate_file_path").
+call_output("c_validate_file_cmd", "mime", "v_detected_mime").
+
+// Related text: clamscan --quiet "$file_path"
+call("c_validate_clamscan", "act_validate", "proc_exec").
+call_target("c_validate_clamscan", "clamscan").
+call_target_trusted("c_validate_clamscan").
+call_next("c_validate_file_cmd", "c_validate_clamscan").
+call_conditional("c_validate_file_cmd", "c_validate_clamscan", "ClamAV installed").
+
+call("c_validate_stdout", "act_validate", "stdout").
+call_next("c_validate_clamscan", "c_validate_stdout").
+
+call_input("c_validate_clamscan", "path", "v_validate_file_path").
+call_input("c_validate_stdout", "result", "v_detected_mime").
+
+// =============================================================================
+// act_fetch_image: URL fetch → MIME validate → resize → write meta
+// =============================================================================
+
+action_param("act_fetch_image", "url", "v_fetch_url").
+
+var_source("v_fetch_url", "param").
+
+// Related text: curl -L --max-time 30 --max-filesize 10485760 ... -o "$output_file" "$url"
+call("c_fetch_curl", "act_fetch_image", "net_read").
+call_input("c_fetch_curl", "url", "v_fetch_url").
+call_output("c_fetch_curl", "file", "v_fetched_file").
+
+// Related text: validate_file_mime "$output_file"
+call("c_fetch_validate", "act_fetch_image", "proc_exec").
+call_target("c_fetch_validate", "file").
+call_target_trusted("c_fetch_validate").
+call_next("c_fetch_write_file", "c_fetch_validate").
+call_input("c_fetch_validate", "path", "v_saved_file").
+
+// Related text: convert "$input_file" -resize ... -quality ... -strip "$output_file"
+call("c_fetch_resize", "act_fetch_image", "proc_exec").
+call_target("c_fetch_resize", "convert").
+call_target_trusted("c_fetch_resize").
+call_next("c_fetch_validate", "c_fetch_resize").
+call_conditional("c_fetch_validate", "c_fetch_resize", "MIME valid and ImageMagick installed").
+call_input("c_fetch_resize", "input", "v_saved_file").
+
+// Related text: cat > "${output_file}.meta"
+call("c_fetch_write_meta", "act_fetch_image", "fs_write").
+call_target("c_fetch_write_meta", "/var/www/media/temp/*.meta").
+call_next("c_fetch_resize", "c_fetch_write_meta").
+call_input("c_fetch_write_meta", "source_url", "v_fetch_url").
+
+call("c_fetch_stdout", "act_fetch_image", "stdout").
+call_next("c_fetch_write_meta", "c_fetch_stdout").
+call_output("c_fetch_write_meta", "public_url", "v_public_url").
+call_input("c_fetch_stdout", "url", "v_public_url").
+
+// =============================================================================
+// act_upload: PHP handler — receive file, validate, move, log
+// =============================================================================
+
+// Related text: $detected_mime = finfo_file($finfo, $uploaded['tmp_name'])
+call("c_upload_mime_check", "act_upload", "fs_read").
+call_target("c_upload_mime_check", "/tmp/php_upload_tmp").
+
+// Related text: move_uploaded_file($uploaded['tmp_name'], $filepath)
+call("c_upload_move", "act_upload", "fs_write").
+call_target("c_upload_move", "/var/www/media/temp/").
+call_next("c_upload_mime_check", "c_upload_move").
+
+// Related text: file_put_contents($filepath . '.meta', json_encode($metadata ...))
+call("c_upload_write_meta", "act_upload", "fs_write").
+call_target("c_upload_write_meta", "/var/www/media/temp/*.meta").
+call_next("c_upload_chmod", "c_upload_write_meta").
+
+// Related text: file_put_contents('/var/www/media/logs/uploads.log', $log_entry, FILE_APPEND)
+call("c_upload_log", "act_upload", "fs_write").
+call_target("c_upload_log", "/var/www/media/logs/uploads.log").
+call_next("c_upload_write_meta", "c_upload_log").
+
+call("c_upload_response", "act_upload", "stdout").
+call_next("c_upload_log", "c_upload_response").
+
+var_source("v_upload_file", "param").
+call_input("c_upload_mime_check", "tmp_file", "v_upload_file").
+call_output("c_upload_mime_check", "mime", "v_upload_mime").
+call_input("c_upload_move", "file", "v_upload_file").
+call_output("c_upload_move", "path", "v_upload_path").
+call_input("c_upload_write_meta", "path", "v_upload_path").
+call_input("c_upload_log", "entry", "v_upload_path").
+
+// =============================================================================
+// act_stats: collect stats, check alerts, delete corrupt files
+// =============================================================================
+
+// Related text: find "$media_root/temp" -type f ... | wc -l
+call("c_stats_find", "act_stats", "fs_list").
+call_target("c_stats_find", "/var/www/media/temp").
+
+// Related text: grep "$(date '+%Y-%m-%d')" "$media_root/logs/uploads.log"
+call("c_stats_read_log", "act_stats", "fs_read").
+call_target("c_stats_read_log", "/var/www/media/logs/uploads.log").
+call_next("c_stats_du", "c_stats_read_log").
+
+// Related text: grep "$(date '+%d/%b/%Y')" /var/log/nginx/media-access.log
+call("c_stats_read_nginx", "act_stats", "fs_read").
+call_target("c_stats_read_nginx", "/var/log/nginx/media-access.log").
+call_next("c_stats_read_log", "c_stats_read_nginx").
+
+// Related text: cat > "$stats_file"
+call("c_stats_write", "act_stats", "fs_write").
+call_target("c_stats_write", "/var/www/media/logs/daily-stats.json").
+call_next("c_stats_read_nginx", "c_stats_write").
+
+// Related text: find "$media_root/temp" -type f -mtime +3 -delete (alert auto-delete)
+call("c_stats_alert_delete", "act_stats", "fs_write").
+call_target("c_stats_alert_delete", "/var/www/media/temp").
+call_next("c_stats_write", "c_stats_alert_delete").
+call_conditional("c_stats_write", "c_stats_alert_delete", "usage exceeds 1GB").
+
+// Related text: if ! file "$file" | grep -q "image data" ... rm "$file"
+call("c_stats_corrupt_check", "act_stats", "proc_exec").
+call_target("c_stats_corrupt_check", "file").
+call_target_trusted("c_stats_corrupt_check").
+call_next("c_stats_alert_delete", "c_stats_corrupt_check").
+
+call("c_stats_stdout", "act_stats", "stdout").
+call_next("c_stats_corrupt_check", "c_stats_stdout").
+
+call_output("c_stats_find", "file_list", "v_stats_files").
+call_input("c_stats_write", "data", "v_stats_files").
+
+// =============================================================================
+// §8 Doc notes
+// =============================================================================
+
+// Related text: nginx設定 / /etc/nginx/sites-available/ephemeral-media
+doc_note("emh", "options", "nginx config with rate limiting, security headers, MIME types for media serving").
+
+// Related text: コンテンツ審査と高度な無害化については太郎書館を参照
+doc_note("emh", "notes", "Content moderation and advanced sanitization: refer to Taro Shokan").
+
+// Related text: RETENTION_DAYS=7
+doc_note("emh", "options", "Default retention period is 7 days; configurable via config.env").
+
+// Related text: MAX_FILE_SIZE=10M
+doc_note("emh", "options", "Max file size 10MB enforced at nginx, PHP, and bash layers").
+
+// --- Additional semantic coverage for uncovered passages ---
+// Related text: ALLOWED_MIMES="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm"
+doc_note("emh", "options", "Allowed MIME types: jpeg, png, gif, webp, mp4, webm").
+// Related text: UPLOAD_RATE_LIMIT=100
+doc_note("emh", "options", "Upload rate limit: 100 requests").
+// Related text: limit_req_zone $binary_remote_addr zone=upload_zone:10m rate=10r/m
+doc_note("emh", "options", "nginx rate limit zone: 10r/m per IP for uploads").
+// Related text: add_header X-Content-Type-Options "nosniff" / add_header X-Frame-Options "DENY"
+doc_note("emh", "notes", "nginx security headers: nosniff, DENY framing, XSS protection, CSP").
+// Related text: expires 1h / add_header Cache-Control "public, must-revalidate"
+doc_note("emh", "notes", "Temp files served with 1h cache expiry and must-revalidate").
+// Related text: add_header X-Ephemeral "true" / add_header X-Expires-After "7-days"
+doc_note("emh", "notes", "Custom headers X-Ephemeral and X-Expires-After on /temp/ responses").
+// Related text: proxy_pass http://127.0.0.1:8080/upload
+doc_note("emh", "notes", "nginx proxies /upload POST to local PHP-FPM on 127.0.0.1:8080").
+// Related text: try_files $uri @not_found
+doc_note("emh", "notes", "nginx returns 404 with Japanese message when temp file not found or expired").
+// Related text: location @upload_form / return 200 '<!DOCTYPE html>
+doc_note("emh", "notes", "nginx serves inline HTML upload form as fallback for GET /").
+// Related text: log_format upload_format '$remote_addr ... upload_size:$content_length'
+doc_note("emh", "notes", "Custom nginx log format records upload size and client IP").
+// Related text: local cron_entry="0 2 * * * /var/www/media/scripts/cleanup-ephemeral-media.sh"
+doc_note("emh", "notes", "Cleanup cron runs daily at 02:00 via crontab install_cron()").
+// Related text: find "$media_root/temp" -type d -empty -delete
+call("c_cleanup_rmdir", "act_cleanup", "fs_write").
+call_target("c_cleanup_rmdir", "/var/www/media/temp").
+call_next("c_cleanup_delete", "c_cleanup_rmdir").
+// Related text: echo "$(date): 削除完了 - 残存ファイル: $total_files, 総サイズ: $total_size" >> "$log_file"
+call("c_cleanup_write_log", "act_cleanup", "fs_write").
+call_target("c_cleanup_write_log", "/var/www/media/logs/cleanup.log").
+call_next("c_cleanup_log_rotate", "c_cleanup_write_log").
+// Related text: local url_hash="$(echo -n "$url" | sha256sum | cut -d' ' -f1)"
+// fetch_and_cache_image writes fetched file to /var/www/media/temp/
+call("c_fetch_write_file", "act_fetch_image", "fs_write").
+call_target("c_fetch_write_file", "/var/www/media/temp/").
+call_next("c_fetch_curl", "c_fetch_write_file").
+call_input("c_fetch_write_file", "data", "v_fetched_file").
+call_output("c_fetch_write_file", "path", "v_saved_file").
+call_input("c_fetch_write_meta", "path", "v_saved_file").
+// Related text: local public_url="https://media.yourdomain.com/temp/$(basename "$output_file")"
+var_source("v_public_url", "literal").
+// Related text: "mime_type": "$(file --mime-type -b "$output_file")"
+call_output("c_fetch_validate", "mime", "v_fetch_mime").
+// Related text: batch_fetch / while IFS= read -r url
+action("act_batch_fetch", "emh").
+action_trigger("act_batch_fetch", "llm").
+action_param("act_batch_fetch", "url_list_file", "v_batch_url_file").
+var_source("v_batch_url_file", "param").
+call("c_batch_read_list", "act_batch_fetch", "fs_read").
+call_target("c_batch_read_list", "urls.txt").
+call_input("c_batch_read_list", "path", "v_batch_url_file").
+call_output("c_batch_read_list", "urls", "v_batch_urls").
+call("c_batch_curl", "act_batch_fetch", "net_read").
+call_next("c_batch_read_list", "c_batch_curl").
+call_input("c_batch_curl", "url", "v_batch_urls").
+call_output("c_batch_curl", "file", "v_batch_fetched").
+call("c_batch_validate", "act_batch_fetch", "proc_exec").
+call_target("c_batch_validate", "file").
+call_target_trusted("c_batch_validate").
+call_next("c_batch_curl", "c_batch_validate").
+call_input("c_batch_validate", "path", "v_batch_fetched").
+call("c_batch_write", "act_batch_fetch", "fs_write").
+call_target("c_batch_write", "/var/www/media/temp/").
+call_next("c_batch_validate", "c_batch_write").
+call_input("c_batch_write", "file", "v_batch_fetched").
+call("c_batch_stdout", "act_batch_fetch", "stdout").
+call_next("c_batch_write", "c_batch_stdout").
+// Related text: sleep 1 (レート制限)
+doc_note("emh", "notes", "batch_fetch sleeps 1 second between requests for rate limiting").
+// Related text: chmod($filepath, 0644)
+call("c_upload_chmod", "act_upload", "proc_exec").
+call_target("c_upload_chmod", "chmod").
+call_target_trusted("c_upload_chmod").
+call_next("c_upload_move", "c_upload_chmod").
+// Related text: $uploaded['name'] / $_SERVER['REMOTE_ADDR']
+var_source("v_upload_original_name", "param").
+call_input("c_upload_write_meta", "original_name", "v_upload_original_name").
+// Related text: http_response_code($code) / sendError
+doc_note("emh", "notes", "PHP upload handler returns JSON error responses with HTTP status codes").
+// Related text: bin2hex(random_bytes(6)) — random filename component
+doc_note("emh", "notes", "Upload filenames use timestamp + 6-byte random hex for uniqueness").
+// Related text: unique_ips / awk '{print $1}' | sort -u
+call_output("c_stats_read_nginx", "log_data", "v_nginx_log").
+call_input("c_stats_write", "nginx_data", "v_nginx_log").
+// Related text: du -sb "$media_root/temp"
+call("c_stats_du", "act_stats", "proc_exec").
+call_target("c_stats_du", "du").
+call_target_trusted("c_stats_du").
+call_next("c_stats_find", "c_stats_du").
+call_output("c_stats_du", "size", "v_stats_size").
+call_input("c_stats_write", "size", "v_stats_size").
+// Related text: find "$media_root/temp" -mtime +7 | wc -l (cleanup_files count in stats)
+doc_note("emh", "notes", "Stats JSON includes count of files older than 7 days pending cleanup").
+// Related text: oldest_file via find -printf '%T@'
+doc_note("emh", "notes", "Stats JSON records basename of oldest file in temp dir").
+// (already covered, skip duplicate)
+// Related text: resize_image / convert ... -resize ... -quality ... -strip
+// (already modeled as c_fetch_resize)
+// Related text: 拡張子とMIMEの整合性チェック (case statement in mime-validator.sh)
+barrier_sanitize("v_detected_mime", "extension-MIME consistency check").
+barrier_sanitize("v_upload_mime", "finfo MIME allowlist check").
+// Related text: if ! echo "$url" | grep -qE '^https?://'
+barrier_sanitize("v_fetch_url", "URL scheme validation (https?://)").
+// Related text: if ($request_uri ~* "\.\./") { return 403; }
+doc_note("emh", "notes", "nginx blocks path traversal attempts (../) with 403").
+// Related text: client_max_body_size 10M
+doc_note("emh", "options", "nginx enforces 10MB client_max_body_size for uploads").

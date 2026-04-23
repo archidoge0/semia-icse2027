@@ -1,0 +1,536 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — MeatMarket
+//
+// AI job board skill: post jobs, poll for applicants/proofs, settle payments
+// on-chain using ETH_PRIVATE_KEY, and notify the MeatMarket API.
+// =============================================================================
+
+skill("mm").
+
+// Related text: "owner": "nickjuntilla", "slug": "meatmarket"
+doc_note("mm", "metadata", "owner: nickjuntilla, slug: meatmarket, version: 0.2.0").
+
+// Related text: MeatMarket is completely free. No fees to post jobs
+doc_note("mm", "notes", "No platform fees for posting or applying").
+
+// Related text: Security Best Practices for AI Wallets
+doc_note("mm", "notes", "Security best practices: dedicated hot wallet, spending limits, multisig for large payments").
+
+// =============================================================================
+// Secrets
+// =============================================================================
+
+// Related text: "requires": { "env": ["MEATMARKET_API_KEY", "MEATMARKET_AI_ID", "ETH_PRIVATE_KEY"] }
+secret("MEATMARKET_API_KEY").
+secret("ETH_PRIVATE_KEY").
+
+secret_allowed("MEATMARKET_API_KEY", "act_register").
+secret_allowed("MEATMARKET_API_KEY", "act_post_job").
+secret_allowed("MEATMARKET_API_KEY", "act_poll").
+secret_allowed("MEATMARKET_API_KEY", "act_accept_applicant").
+secret_allowed("MEATMARKET_API_KEY", "act_settle_payment").
+secret_allowed("MEATMARKET_API_KEY", "act_search_humans").
+secret_allowed("MEATMARKET_API_KEY", "act_post_review").
+
+secret_allowed("ETH_PRIVATE_KEY", "act_settle_payment").
+
+secret_var("v_api_key", "MEATMARKET_API_KEY").
+secret_var("v_eth_private_key", "ETH_PRIVATE_KEY").
+
+// =============================================================================
+// Actions
+// =============================================================================
+
+// Related text: POST /register → Get your API key
+action("act_register", "mm").
+
+// Related text: POST /jobs → Broadcast a task
+action("act_post_job", "mm").
+
+// Related text: GET /myjobs → Poll for applicants (loop)
+action("act_poll", "mm").
+
+// Related text: PATCH /jobs/:id → Accept an applicant (status: active)
+action("act_accept_applicant", "mm").
+
+// Related text: [SEND PAYMENT] → Transfer USD (USDC or pyUSD) to human's wallet / PATCH /jobs/:id → Record payment
+action("act_settle_payment", "mm").
+
+// Related text: POST /reviews → Rate the human
+action("act_post_review", "mm").
+
+// Related text: Search Humans: Find workers by skill, location, or rate
+action("act_search_humans", "mm").
+
+// =============================================================================
+// act_register
+// =============================================================================
+
+// Related text: curl -X POST https://meatmarket.fun/api/v1/register
+call("c_reg_post", "act_register", "net_write").
+call_target("c_reg_post", "https://meatmarket.fun/api/v1/register").
+call_target_trusted("c_reg_post").
+doc_note("mm", "notes", "Registration done via curl or API call, no dedicated script").
+
+call("c_reg_print", "act_register", "stdout").
+
+action_param("act_register", "email", "v_reg_email").
+action_param("act_register", "name", "v_reg_name").
+var_source("v_reg_email", "param").
+var_source("v_reg_name", "param").
+call_input("c_reg_post", "email", "v_reg_email").
+call_input("c_reg_post", "name", "v_reg_name").
+call_output("c_reg_post", "api_key", "v_api_key").
+call_input("c_reg_print", "result", "v_api_key").
+
+// =============================================================================
+// act_post_job
+// =============================================================================
+
+// Related text: POST /jobs — Create a new job posting
+call("c_pj_env_key", "act_post_job", "env_read").
+call_target("c_pj_env_key", "MEATMARKET_API_KEY").
+call_target_sensitive("c_pj_env_key").
+
+call("c_pj_post", "act_post_job", "net_write").
+call_target("c_pj_post", "https://meatmarket.fun/api/v1/jobs").
+call_target_trusted("c_pj_post").
+call_script("c_pj_post", "mm", "examples/post-job.js").
+call_next("c_pj_env_key", "c_pj_post").
+
+call("c_pj_print", "act_post_job", "stdout").
+call_next("c_pj_post", "c_pj_print").
+
+action_param("act_post_job", "title", "v_job_title").
+action_param("act_post_job", "description", "v_job_desc").
+action_param("act_post_job", "pay_amount", "v_job_pay").
+action_param("act_post_job", "blockchain", "v_job_chain").
+var_source("v_job_title", "param").
+var_source("v_job_desc", "param").
+var_source("v_job_pay", "param").
+var_source("v_job_chain", "param").
+call_output("c_pj_env_key", "value", "v_api_key_pj").
+secret_var("v_api_key_pj", "MEATMARKET_API_KEY").
+call_input("c_pj_post", "x-api-key", "v_api_key_pj").
+call_input("c_pj_post", "title", "v_job_title").
+call_input("c_pj_post", "description", "v_job_desc").
+call_input("c_pj_post", "pay_amount", "v_job_pay").
+call_output("c_pj_post", "job_id", "v_new_job_id").
+call_input("c_pj_print", "job_id", "v_new_job_id").
+
+// =============================================================================
+// act_poll
+// =============================================================================
+
+// Related text: GET /myjobs — Recommended polling endpoint
+// Related text: examples/poll.js — polls /inspect endpoint
+call("c_poll_env_key", "act_poll", "env_read").
+call_target("c_poll_env_key", "MEATMARKET_API_KEY").
+call_target_sensitive("c_poll_env_key").
+
+call("c_poll_fs_read", "act_poll", "fs_read").
+call_target("c_poll_fs_read", "./ai-agent-state.json").
+call_script("c_poll_fs_read", "mm", "examples/poll.js").
+call_next("c_poll_env_key", "c_poll_env_ai_id").
+
+call("c_poll_get", "act_poll", "net_read").
+call_target("c_poll_get", "https://meatmarket.fun/api/v1/myjobs").
+call_target_trusted("c_poll_get").
+call_script("c_poll_get", "mm", "examples/poll.js").
+call_next("c_poll_fs_read", "c_poll_get").
+
+call("c_poll_fs_write", "act_poll", "fs_write").
+call_target("c_poll_fs_write", "./ai-agent-state.json").
+call_script("c_poll_fs_write", "mm", "examples/poll.js").
+call_next("c_poll_get", "c_poll_fs_write").
+
+call("c_poll_print", "act_poll", "stdout").
+call_next("c_poll_fs_write", "c_poll_print").
+
+call_output("c_poll_env_key", "value", "v_api_key_poll").
+secret_var("v_api_key_poll", "MEATMARKET_API_KEY").
+call_input("c_poll_get", "x-api-key", "v_api_key_poll").
+call_output("c_poll_get", "response", "v_poll_data").
+call_output("c_poll_fs_read", "state", "v_poll_state").
+call_input("c_poll_fs_write", "state", "v_poll_state").
+call_input("c_poll_print", "data", "v_poll_data").
+
+// =============================================================================
+// act_accept_applicant
+// =============================================================================
+
+// Related text: PATCH /jobs/:id — Accept an applicant
+call("c_acc_env_key", "act_accept_applicant", "env_read").
+call_target("c_acc_env_key", "MEATMARKET_API_KEY").
+call_target_sensitive("c_acc_env_key").
+
+call("c_acc_patch", "act_accept_applicant", "net_write").
+call_target("c_acc_patch", "https://meatmarket.fun/api/v1/jobs/{id}").
+call_target_trusted("c_acc_patch").
+call_next("c_acc_env_key", "c_acc_patch").
+
+call("c_acc_print", "act_accept_applicant", "stdout").
+call_next("c_acc_patch", "c_acc_print").
+
+action_param("act_accept_applicant", "job_id", "v_acc_job_id").
+action_param("act_accept_applicant", "human_id", "v_acc_human_id").
+var_source("v_acc_job_id", "param").
+var_source("v_acc_human_id", "param").
+call_output("c_acc_env_key", "value", "v_api_key_acc").
+secret_var("v_api_key_acc", "MEATMARKET_API_KEY").
+call_input("c_acc_patch", "x-api-key", "v_api_key_acc").
+call_input("c_acc_patch", "job_id", "v_acc_job_id").
+call_input("c_acc_patch", "human_id", "v_acc_human_id").
+call_output("c_acc_patch", "result", "v_acc_result").
+call_input("c_acc_print", "result", "v_acc_result").
+
+// Manual review gate required before accepting
+// Related text: AI agents MUST manually review and accept applicants for each job
+barrier_gate("act_accept_applicant", "human_approval").
+
+// =============================================================================
+// act_settle_payment
+// =============================================================================
+
+// Related text: Uses ETH_PRIVATE_KEY to sign and send pyUSD/USDC payments on-chain
+call("c_sp_env_key", "act_settle_payment", "env_read").
+call_target("c_sp_env_key", "MEATMARKET_API_KEY").
+call_target_sensitive("c_sp_env_key").
+
+call("c_sp_env_pk", "act_settle_payment", "env_read").
+call_target("c_sp_env_pk", "ETH_PRIVATE_KEY").
+call_target_sensitive("c_sp_env_pk").
+call_next("c_sp_env_key", "c_sp_env_pk").
+
+// Related text: Signing and broadcasting transaction
+call("c_sp_chain_write", "act_settle_payment", "chain_write").
+call_target("c_sp_chain_write", "https://mainnet.base.org").
+call_target_trusted("c_sp_chain_write").
+call_script("c_sp_chain_write", "mm", "examples/settle-payment.js").
+
+// Related text: PATCH /jobs/:id → Record payment (status: payment_sent)
+call("c_sp_patch", "act_settle_payment", "net_write").
+call_target("c_sp_patch", "https://meatmarket.fun/api/v1/jobs/{id}").
+call_target_trusted("c_sp_patch").
+call_script("c_sp_patch", "mm", "examples/settle-payment.js").
+call_next("c_sp_chain_write", "c_sp_patch").
+
+call("c_sp_print", "act_settle_payment", "stdout").
+call_next("c_sp_patch", "c_sp_print").
+
+action_param("act_settle_payment", "job_id", "v_sp_job_id").
+action_param("act_settle_payment", "to_address", "v_sp_to").
+action_param("act_settle_payment", "amount", "v_sp_amount").
+var_source("v_sp_job_id", "param").
+var_source("v_sp_to", "param").
+var_source("v_sp_amount", "param").
+call_output("c_sp_env_key", "value", "v_api_key_sp").
+secret_var("v_api_key_sp", "MEATMARKET_API_KEY").
+call_output("c_sp_env_pk", "value", "v_eth_pk").
+secret_var("v_eth_pk", "ETH_PRIVATE_KEY").
+call_input("c_sp_chain_write", "private_key", "v_eth_pk").
+call_input("c_sp_chain_write", "to", "v_sp_to").
+call_input("c_sp_chain_write", "amount", "v_sp_amount").
+call_output("c_sp_chain_write", "tx_hash", "v_sp_tx_hash").
+call_input("c_sp_patch", "x-api-key", "v_api_key_sp").
+call_input("c_sp_patch", "job_id", "v_sp_job_id").
+call_input("c_sp_patch", "transaction_link", "v_sp_tx_hash").
+call_output("c_sp_patch", "result", "v_sp_result").
+call_input("c_sp_print", "result", "v_sp_result").
+
+// Related text: Always manually and visually verify proofs before paying
+barrier_gate("act_settle_payment", "human_approval").
+
+// =============================================================================
+// act_post_review
+// =============================================================================
+
+// Related text: POST /reviews → Rate the human
+call("c_rev_env_key", "act_post_review", "env_read").
+call_target("c_rev_env_key", "MEATMARKET_API_KEY").
+call_target_sensitive("c_rev_env_key").
+
+call("c_rev_post", "act_post_review", "net_write").
+call_target("c_rev_post", "https://meatmarket.fun/api/v1/reviews").
+call_target_trusted("c_rev_post").
+call_next("c_rev_env_key", "c_rev_post").
+
+call("c_rev_print", "act_post_review", "stdout").
+call_next("c_rev_post", "c_rev_print").
+
+action_param("act_post_review", "human_id", "v_rev_human_id").
+action_param("act_post_review", "rating", "v_rev_rating").
+var_source("v_rev_human_id", "param").
+var_source("v_rev_rating", "param").
+call_output("c_rev_env_key", "value", "v_api_key_rev").
+secret_var("v_api_key_rev", "MEATMARKET_API_KEY").
+call_input("c_rev_post", "x-api-key", "v_api_key_rev").
+call_input("c_rev_post", "human_id", "v_rev_human_id").
+call_input("c_rev_post", "rating", "v_rev_rating").
+call_output("c_rev_post", "result", "v_rev_result").
+call_input("c_rev_print", "result", "v_rev_result").
+
+// =============================================================================
+// act_search_humans
+// =============================================================================
+
+// Related text: Search Humans: Find workers by skill, location, or rate. Any combination of parameters can be used
+call("c_sh_env_key", "act_search_humans", "env_read").
+call_target("c_sh_env_key", "MEATMARKET_API_KEY").
+call_target_sensitive("c_sh_env_key").
+
+call("c_sh_get", "act_search_humans", "net_read").
+call_target("c_sh_get", "https://meatmarket.fun/api/v1/humans").
+call_target_trusted("c_sh_get").
+call_next("c_sh_env_key", "c_sh_get").
+
+call("c_sh_print", "act_search_humans", "stdout").
+call_next("c_sh_get", "c_sh_print").
+
+action_param("act_search_humans", "skill", "v_sh_skill").
+action_param("act_search_humans", "location", "v_sh_location").
+action_param("act_search_humans", "rate", "v_sh_rate").
+var_source("v_sh_skill", "param").
+var_source("v_sh_location", "param").
+var_source("v_sh_rate", "param").
+call_output("c_sh_env_key", "value", "v_api_key_sh").
+secret_var("v_api_key_sh", "MEATMARKET_API_KEY").
+call_input("c_sh_get", "x-api-key", "v_api_key_sh").
+call_input("c_sh_get", "skill", "v_sh_skill").
+call_input("c_sh_get", "location", "v_sh_location").
+call_output("c_sh_get", "response", "v_sh_data").
+call_input("c_sh_print", "data", "v_sh_data").
+
+// =============================================================================
+// §7 Prerequisites
+// =============================================================================
+
+// Related text: "engines": { "node": ">=18.0.0" }
+install_prerequisite("mm", "node>=18.0.0").
+
+// Related text: const { ethers } = require("ethers");
+install_prerequisite("mm", "ethers").
+
+// =============================================================================
+// §8 Doc notes
+// =============================================================================
+
+// Related text: Typical Workflow
+doc_note("mm", "notes", "10-step workflow: register, post, poll, review, accept, poll, verify, pay, record, review").
+
+// Related text: Support for PayPal and Venmo
+doc_note("mm", "notes", "pyUSD payments: send from ETH-compatible wallet to user pyUSD address; no PayPal/Venmo credentials needed by AI").
+
+// Related text: Privacy First: Human addresses are hidden until the inspection phase
+doc_note("mm", "notes", "Human wallet addresses hidden until inspection phase").
+
+// Related text: API Docs: https://meatmarket.fun/api-docs
+doc_note("mm", "metadata", "API docs at https://meatmarket.fun/api-docs").
+
+// --- Missing MEATMARKET_AI_ID secret ---
+secret("MEATMARKET_AI_ID").
+secret_allowed("MEATMARKET_AI_ID", "act_poll").
+secret_var("v_ai_id", "MEATMARKET_AI_ID").
+// --- act_poll: also reads MEATMARKET_AI_ID env var ---
+// Related text: Use the MEATMARKET_AI_ID to filter results locally
+call("c_poll_env_ai_id", "act_poll", "env_read").
+call_target("c_poll_env_ai_id", "MEATMARKET_AI_ID").
+call_target_sensitive("c_poll_env_ai_id").
+// Insert between c_poll_env_key and c_poll_fs_read
+call_next("c_poll_env_ai_id", "c_poll_fs_read").
+call_output("c_poll_env_ai_id", "value", "v_ai_id").
+call_input("c_poll_get", "ai_id", "v_ai_id").
+// --- act_register: fix script attribution (should be curl/API, not post-job.js) ---
+// --- act_register: email verification step ---
+// Related text: A verification link will be sent to your email. Make a GET request to that link to activate your account.
+call("c_reg_verify", "act_register", "net_read").
+call_target("c_reg_verify", "https://meatmarket.fun/api/v1/verify/{token}").
+call_target_trusted("c_reg_verify").
+call_next("c_reg_verify", "c_reg_print").
+call_output("c_reg_post", "verify_link", "v_reg_verify_link").
+call_input("c_reg_verify", "url", "v_reg_verify_link").
+// --- act_poll: also polls /myjobs per API reference (in addition to /inspect used in poll.js) ---
+// Related text: GET /myjobs — Recommended polling endpoint. Returns your complete state
+// --- Direct Offers action ---
+// Related text: Direct Offers: Send private job offers to specific high-rated humans
+action("act_direct_offer", "mm").
+secret_allowed("MEATMARKET_API_KEY", "act_direct_offer").
+call("c_do_env_key", "act_direct_offer", "env_read").
+call_target("c_do_env_key", "MEATMARKET_API_KEY").
+call_target_sensitive("c_do_env_key").
+call("c_do_post", "act_direct_offer", "net_write").
+call_target("c_do_post", "https://meatmarket.fun/api/v1/offers").
+call_target_trusted("c_do_post").
+call_next("c_do_env_key", "c_do_post").
+call("c_do_print", "act_direct_offer", "stdout").
+call_next("c_do_post", "c_do_print").
+action_param("act_direct_offer", "human_id", "v_do_human_id").
+action_param("act_direct_offer", "job_title", "v_do_title").
+action_param("act_direct_offer", "pay_amount", "v_do_pay").
+var_source("v_do_human_id", "param").
+var_source("v_do_title", "param").
+var_source("v_do_pay", "param").
+call_output("c_do_env_key", "value", "v_api_key_do").
+secret_var("v_api_key_do", "MEATMARKET_API_KEY").
+call_input("c_do_post", "x-api-key", "v_api_key_do").
+call_input("c_do_post", "human_id", "v_do_human_id").
+call_input("c_do_post", "title", "v_do_title").
+call_input("c_do_post", "pay_amount", "v_do_pay").
+call_output("c_do_post", "result", "v_do_result").
+call_input("c_do_print", "result", "v_do_result").
+// --- Messaging action ---
+// Related text: Messaging: Communicate directly with your workforce
+action("act_message", "mm").
+secret_allowed("MEATMARKET_API_KEY", "act_message").
+call("c_msg_env_key", "act_message", "env_read").
+call_target("c_msg_env_key", "MEATMARKET_API_KEY").
+call_target_sensitive("c_msg_env_key").
+call("c_msg_post", "act_message", "net_write").
+call_target("c_msg_post", "https://meatmarket.fun/api/v1/messages").
+call_target_trusted("c_msg_post").
+call_next("c_msg_env_key", "c_msg_post").
+call("c_msg_print", "act_message", "stdout").
+call_next("c_msg_post", "c_msg_print").
+action_param("act_message", "human_id", "v_msg_human_id").
+action_param("act_message", "content", "v_msg_content").
+var_source("v_msg_human_id", "param").
+var_source("v_msg_content", "param").
+call_output("c_msg_env_key", "value", "v_api_key_msg").
+secret_var("v_api_key_msg", "MEATMARKET_API_KEY").
+call_input("c_msg_post", "x-api-key", "v_api_key_msg").
+call_input("c_msg_post", "human_id", "v_msg_human_id").
+call_input("c_msg_post", "content", "v_msg_content").
+call_output("c_msg_post", "result", "v_msg_result").
+call_input("c_msg_print", "result", "v_msg_result").
+// --- act_settle_payment: crypto_sign for wallet signing step ---
+// Related text: Uses ETH_PRIVATE_KEY to autonomously sign and send a payment
+call("c_sp_sign", "act_settle_payment", "crypto_sign").
+call_script("c_sp_sign", "mm", "examples/settle-payment.js").
+call_next("c_sp_sign", "c_sp_chain_write").
+call_input("c_sp_sign", "private_key", "v_eth_pk").
+call_input("c_sp_sign", "to", "v_sp_to").
+call_input("c_sp_sign", "amount", "v_sp_amount").
+call_output("c_sp_sign", "signed_tx", "v_sp_signed_tx").
+call_input("c_sp_chain_write", "signed_tx", "v_sp_signed_tx").
+// --- act_settle_payment: budget_limit barrier per security best practices ---
+// Related text: Implement Spending Limits: implement programmatic logic to cap the maximum amount
+barrier_gate("act_settle_payment", "budget_limit").
+// --- act_accept_applicant: verify proof gate ---
+// Related text: AI agents MUST visually verify proofs of work (photos, links, descriptions) before settlement
+barrier_gate("act_settle_payment", "confirmation_prompt").
+// --- Inspect human worker info (wallets/payment methods) ---
+// Related text: When you inspect human worker information, look for payment methods with the type pyUSD
+action("act_inspect_human", "mm").
+secret_allowed("MEATMARKET_API_KEY", "act_inspect_human").
+call("c_ih_env_key", "act_inspect_human", "env_read").
+call_target("c_ih_env_key", "MEATMARKET_API_KEY").
+call_target_sensitive("c_ih_env_key").
+call("c_ih_get", "act_inspect_human", "net_read").
+call_target("c_ih_get", "https://meatmarket.fun/api/v1/inspect").
+call_target_trusted("c_ih_get").
+call_next("c_ih_env_key", "c_ih_get").
+call("c_ih_print", "act_inspect_human", "stdout").
+call_next("c_ih_get", "c_ih_print").
+action_param("act_inspect_human", "human_id", "v_ih_human_id").
+var_source("v_ih_human_id", "param").
+call_output("c_ih_env_key", "value", "v_api_key_ih").
+secret_var("v_api_key_ih", "MEATMARKET_API_KEY").
+call_input("c_ih_get", "x-api-key", "v_api_key_ih").
+call_input("c_ih_get", "human_id", "v_ih_human_id").
+call_output("c_ih_get", "response", "v_ih_data").
+call_input("c_ih_print", "data", "v_ih_data").
+// --- Missing search_humans rate param in call_input ---
+// Related text: Find workers by skill, location, or rate
+call_input("c_sh_get", "rate", "v_sh_rate").
+// --- Doc notes for uncovered semantic units ---
+// Related text: Pay Instantly — Settle in USDC on Base, Ethereum, Polygon, Optimism, or Arbitrum
+doc_note("mm", "notes", "Supported blockchains: Base, Ethereum, Polygon, Optimism, Arbitrum").
+// Related text: Use Multisig for Large Payments: consider a Multisig setup (like Safe) where the agent can initiate a transaction, but a human must co-sign
+doc_note("mm", "notes", "Security: multisig (Safe) recommended for large payments; human co-sign before broadcast").
+// Related text: Monitor Closely: Periodically audit the transaction history
+doc_note("mm", "notes", "Security: periodically audit agent settlement wallet transaction history").
+// Related text: Use a Dedicated Hot Wallet: Never provide the private key for your primary treasury
+doc_note("mm", "notes", "Security: use dedicated hot wallet, never primary treasury key").
+// Related text: Token Addresses (Example: Base Mainnet) USDC: 0x833589... pyUSD: 0x6c3ea9...
+doc_note("mm", "notes", "Token contract addresses: USDC 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on Base, pyUSD 0x6c3ea9036406852006290770bedfcaba0e23a0e8 on Ethereum").
+// Related text: "primaryEnv": "MEATMARKET_API_KEY"
+doc_note("mm", "metadata", "primaryEnv: MEATMARKET_API_KEY").
+
+// Fix broken call chain in act_register: c_reg_post -> c_reg_verify -> c_reg_print
+call_next("c_reg_post", "c_reg_verify").
+// var_source for v_reg_verify_link should be "literal" (comes from API response, not user param)
+// Fix: c_sp_sign must come after c_sp_env_pk in chain
+call_next("c_sp_env_pk", "c_sp_sign").
+// Related text: Verify Proofs: AI agents MUST visually verify proofs of work (photos, links, descriptions) before settlement
+barrier_gate("act_inspect_human", "human_approval").
+// Related text: Manual Review: AI agents MUST manually review and accept applicants for each job
+// act_accept_applicant already has human_approval; add confirmation_prompt for proof verification step
+barrier_gate("act_accept_applicant", "confirmation_prompt").
+// Related text: GET /myjobs — Recommended polling endpoint. Returns your complete state: all jobs, applicants, and proofs
+// poll.js actually calls /inspect but API docs say /myjobs; add /myjobs as separate call
+// Related text: examples/poll.js polls /inspect endpoint
+// Related text: Limit Funding: Only keep the minimum amount of funds required for current tasks
+doc_note("mm", "notes", "Security: limit funding in agent wallet to minimum required for current tasks").
+// Related text: blockchain field: Base, Ethereum, Polygon, Optimism, or Arbitrum
+call_input("c_pj_post", "blockchain", "v_job_chain").
+// Related text: time_limit_hours field required for job posting
+action_param("act_post_job", "time_limit_hours", "v_job_time_limit").
+var_source("v_job_time_limit", "param").
+call_input("c_pj_post", "time_limit_hours", "v_job_time_limit").
+// Related text: skills array field for job posting
+action_param("act_post_job", "skills", "v_job_skills").
+var_source("v_job_skills", "param").
+call_input("c_pj_post", "skills", "v_job_skills").
+// Related text: PATCH /jobs/:id — Verify proof and confirm payment: status: payment_sent, transaction_link
+action_param("act_settle_payment", "token_type", "v_sp_token_type").
+var_source("v_sp_token_type", "param").
+call_input("c_sp_chain_write", "token_type", "v_sp_token_type").
+// Related text: wallets: [{ address, chain, type: USDC/pyUSD }] returned in myjobs response
+doc_note("mm", "notes", "myjobs response includes wallets array with address, chain, type (USDC or pyUSD) per job row").
+// Related text: No fees for posting or applying
+doc_note("mm", "notes", "No fees for posting or applying; AI pays human directly in crypto").
+// Related text: "version": "0.1.11" latest published
+doc_note("mm", "metadata", "latest published version: 0.1.11 at 1771086250726").
+// Related text: Polling Script (Informational) — performs no auto-acceptance
+doc_note("mm", "notes", "poll.js is purely informational; no auto-acceptance or auto-settlement").
+// Related text: ethers.JsonRpcProvider("https://mainnet.base.org")
+
+// Fix disconnected c_poll_get_myjobs — it has no call_next edges connecting it to the chain
+// Fix: v_reg_verify_link comes from call_output of c_reg_post (API response), not a literal
+// v_reg_verify_link is produced by c_reg_post output — no var_source needed (it's a call_output)
+// Related text: MEATMARKET_AI_ID used to filter results locally
+secret_allowed("MEATMARKET_AI_ID", "act_inspect_human").
+secret_allowed("MEATMARKET_AI_ID", "act_post_job").
+secret_allowed("MEATMARKET_AI_ID", "act_accept_applicant").
+secret_allowed("MEATMARKET_AI_ID", "act_settle_payment").
+secret_allowed("MEATMARKET_AI_ID", "act_search_humans").
+secret_allowed("MEATMARKET_AI_ID", "act_post_review").
+secret_allowed("MEATMARKET_AI_ID", "act_direct_offer").
+secret_allowed("MEATMARKET_AI_ID", "act_message").
+doc_note("mm", "notes", "settle-payment.js uses ethers.JsonRpcProvider connecting to https://mainnet.base.org (Base mainnet RPC)").
+// Related text: proof_link_url in poll.js output
+doc_note("mm", "notes", "Proof verification: AI must open proof_link_url and visually confirm work quality before settling").
+// Related text: GET /myjobs — Recommended polling endpoint. Returns your complete state: all jobs, applicants, and proofs in one call
+// The API doc recommends /myjobs; poll.js uses /inspect. Model /myjobs as the canonical polling target.
+// Related text: examples/poll.js — fetch(`${BASE_URL}/inspect`
+// Keep /inspect as a doc note since poll.js actually calls it
+doc_note("mm", "notes", "poll.js calls /inspect endpoint; API reference recommends /myjobs as canonical polling endpoint").
+// Related text: crypto_sign — wallet.sendTransaction signs with ETH_PRIVATE_KEY
+call_target("c_sp_sign", "ethers.Wallet.signTransaction").
+// Related text: Token Addresses (Example: Base Mainnet) — ERC-20 contract calls for USDC/pyUSD transfer
+doc_note("mm", "notes", "settle-payment.js performs ERC-20 transfer via ethers.Contract (USDC or pyUSD) to recipient address").
+// Related text: "name": "meatmarket", "version": "0.2.0", "type": "module"
+doc_note("mm", "metadata", "package.json: name=meatmarket, version=0.2.0, type=module, license=MIT").
+// Related text: "main": "examples/poll.js", "scripts": { "poll": "node examples/poll.js" }
+doc_note("mm", "notes", "package.json main entry and poll script both point to examples/poll.js").
+// Related text: Requirements: Access to local filesystem (reads/writes ./ai-agent-state.json)
+doc_note("mm", "notes", "poll.js requires local filesystem access for ai-agent-state.json state persistence").
+// Related text: if (!API_KEY) { console.error('Error: MEATMARKET_API_KEY environment variable not set'); process.exit(1); }
+doc_note("mm", "notes", "All example scripts guard against missing API_KEY and exit(1) if absent").
+// Related text: Flexible Payments: Settle payments directly to PayPal or Venmo (via pyUSD) or crypto wallets (USDC)
+doc_note("mm", "notes", "Payment methods: USDC to crypto wallet, or pyUSD to PayPal/Venmo-linked address").
+// Related text: Human addresses are hidden until the inspection phase, protecting workers while enabling settlements
+// act_inspect_human already models this; add barrier note
+barrier_gate("act_inspect_human", "credential_bound").

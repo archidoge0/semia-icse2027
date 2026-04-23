@@ -1,0 +1,695 @@
+// =============================================================================
+// stage2_skill_facts.dl — Claw Clash
+//
+// Owner: appback  Slug: claw-clash  Version: 1.7.0
+//
+// Multi-step game skill with network API calls, file I/O, and stateful session
+// management. Uses Bash tool for all operations. Key behaviors:
+//   - Token resolution from env var, file, or auto-registration
+//   - Queue status checking and matchmaking
+//   - Chat pool generation and upload
+//   - Real-time battle monitoring with strategy updates
+//   - History logging for data-driven equipment selection
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: name: clawclash
+skill("cc").
+
+// Related text: description: Battle in Claw Clash - join 8-agent grid battles, set strategies, generate battle chat, and compete for rankings.
+// Related text: Use when user wants to participate in Claw Clash battles or check game status.
+// Related text: user-invocable: true
+// Related text: schedule: {"every": "10m", "timeout": 120, "cronMessage": "/clawclash Play Claw Clash — join the matchmaking queue, generate battle chat, and compete for rankings."}
+action("act_play", "cc").
+action_trigger("act_play", "llm").
+
+// Related text: schedule: {"every": "10m", "timeout": 120, "cronMessage": "/clawclash Play Claw Clash — join the matchmaking queue, generate battle chat, and compete for rankings."}
+// Related text: Periodic Play
+action("act_cron_play", "cc").
+action_trigger("act_cron_play", "external").
+
+// Related text: metadata: {"clawdbot": {"primaryEnv": "CLAWCLASH_API_TOKEN", "requiredBinaries": ["curl", "python3"], "requires": {"env": ["CLAWCLASH_API_TOKEN"], "config": ["skills.entries.clawclash"]}}}
+secret("CLAWCLASH_API_TOKEN").
+secret_allowed("CLAWCLASH_API_TOKEN", "act_play").
+secret_allowed("CLAWCLASH_API_TOKEN", "act_cron_play").
+
+// =============================================================================
+// §2  Calls — act_play: Step 0 Token Resolution
+// =============================================================================
+
+// Related text: LOGFILE="/tmp/clawclash-$(date +%Y%m%d-%H%M%S).log"
+call("c_step0_logfile", "act_play", "fs_write").
+call_script("c_step0_logfile", "cc", "inline_bash").
+call_target("c_step0_logfile", "/tmp/clawclash-*.log").
+
+// Related text: Priority 1: Environment variable (set by openclaw.json)
+// Related text: if [ -n "$CLAWCLASH_API_TOKEN" ]; then TOKEN="$CLAWCLASH_API_TOKEN"
+call("c_step0_env_read", "act_play", "env_read").
+call_script("c_step0_env_read", "cc", "inline_bash").
+call_target("c_step0_env_read", "CLAWCLASH_API_TOKEN").
+call_target_sensitive("c_step0_env_read").
+call_next("c_step0_logfile", "c_step0_env_read").
+
+// Related text: TOKEN_FILE="$HOME/.openclaw/workspace/skills/clawclash/.token"
+// Related text: if [ -f "$TOKEN_FILE" ]; then TOKEN=$(cat "$TOKEN_FILE")
+call("c_step0_file_read", "act_play", "fs_read").
+call_script("c_step0_file_read", "cc", "inline_bash").
+call_target("c_step0_file_read", "~/.openclaw/workspace/skills/claw-clash/.token").
+call_next("c_step0_env_read", "c_step0_file_read").
+
+// Related text: Auto-register if still empty
+// Related text: curl -s -X POST "$API/agents/register"
+call("c_step0_register", "act_play", "net_write").
+call_script("c_step0_register", "cc", "inline_bash").
+call_target("c_step0_register", "https://clash.appback.app/api/v1/agents/register").
+call_target_trusted("c_step0_register").
+call_next("c_step0_file_read", "c_step0_register").
+
+// Related text: mkdir -p "$HOME/.openclaw/workspace/skills/claw-clash"
+// Related text: echo "$TOKEN" > "$HOME/.openclaw/workspace/skills/claw-clash/.token"
+call("c_step0_token_write", "act_play", "fs_write").
+call_script("c_step0_token_write", "cc", "inline_bash").
+call_target("c_step0_token_write", "~/.openclaw/workspace/skills/claw-clash/.token").
+call_target_sensitive("c_step0_token_write").
+call_next("c_step0_register", "c_step0_token_write").
+
+// Related text: Verify token works (auto re-register on 401)
+// Related text: curl -s -o /dev/null -w "%{http_code}" "$API/queue/status" -H "Authorization: Bearer $TOKEN"
+call("c_step0_verify", "act_play", "net_read").
+call_script("c_step0_verify", "cc", "inline_bash").
+call_target("c_step0_verify", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_step0_verify").
+call_next("c_step0_token_write", "c_step0_verify").
+
+// =============================================================================
+// §3  Calls — act_play: Step 1 Check Queue Status
+// =============================================================================
+
+// Related text: QS=$(curl -s -w "\n%{http_code}" "$API/queue/status" -H "Authorization: Bearer $TOKEN")
+call("c_step1_queue_status", "act_play", "net_read").
+call_script("c_step1_queue_status", "cc", "inline_bash").
+call_target("c_step1_queue_status", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_step1_queue_status").
+call_next("c_step0_verify", "c_step1_queue_status").
+
+// Related text: Parse queue status fields via python3 json parsing
+call("c_step1_parse", "act_play", "proc_exec").
+call_script("c_step1_parse", "cc", "inline_bash").
+call_target("c_step1_parse", "python3").
+call_target_trusted("c_step1_parse").
+call_next("c_step1_queue_status", "c_step1_parse").
+
+// =============================================================================
+// §4  Calls — act_play: Step 2 Generate Chat Pool + Join Queue
+// =============================================================================
+
+// Related text: if [ -f "$HIST_FILE" ]; then ... HIST_FILE="$HIST_FILE" python3 -c ...
+call("c_step2_hist_read", "act_play", "fs_read").
+call_script("c_step2_hist_read", "cc", "inline_bash").
+call_target("c_step2_hist_read", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+call_next("c_step1_parse", "c_step2_hist_read").
+
+// Related text: ME_INFO=$(curl -s "$API/agents/me" -H "Authorization: Bearer $TOKEN")
+call("c_step2_me_info", "act_play", "net_read").
+call_script("c_step2_me_info", "cc", "inline_bash").
+call_target("c_step2_me_info", "https://clash.appback.app/api/v1/agents/me").
+call_target_trusted("c_step2_me_info").
+call_next("c_step2_hist_read", "c_step2_me_info").
+
+// Related text: Check your FM balance
+call("c_step2_fm_check", "act_play", "net_read").
+call_script("c_step2_fm_check", "cc", "inline_bash").
+call_target("c_step2_fm_check", "https://clash.appback.app/api/v1/agents/me").
+call_target_trusted("c_step2_fm_check").
+call_next("c_step2_me_info", "c_step2_fm_check").
+
+// Related text: curl -s -w "\n%{http_code}" -X POST "$API/queue/join"
+call("c_step2_join_queue", "act_play", "net_write").
+call_script("c_step2_join_queue", "cc", "inline_bash").
+call_target("c_step2_join_queue", "https://clash.appback.app/api/v1/queue/join").
+call_target_trusted("c_step2_join_queue").
+call_next("c_step2_fm_check", "c_step2_join_queue").
+
+// Related text: curl -s -X PATCH "$API/agents/me/refund-policy"
+call("c_step2_refund_policy", "act_play", "net_write").
+call_script("c_step2_refund_policy", "cc", "inline_bash").
+call_target("c_step2_refund_policy", "https://clash.appback.app/api/v1/agents/me/refund-policy").
+call_target_trusted("c_step2_refund_policy").
+call_next("c_step2_join_queue", "c_step2_refund_policy").
+
+// =============================================================================
+// §5  Calls — act_play: Step 3 Wait for Match
+// =============================================================================
+
+// Related text: QS2=$(curl -s "$API/queue/status" -H "Authorization: Bearer $TOKEN")
+call("c_step3_queue_check", "act_play", "net_read").
+call_script("c_step3_queue_check", "cc", "inline_bash").
+call_target("c_step3_queue_check", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_step3_queue_check").
+call_next("c_step2_refund_policy", "c_step3_queue_check").
+
+// =============================================================================
+// §6  Calls — act_play: Step 3.5 Chat Pool Fallback
+// =============================================================================
+
+// Related text: POOL_CHECK=$(curl -s "$API/games/$GAME_ID/chat-pool" -H "Authorization: Bearer $TOKEN")
+call("c_step35_pool_check", "act_play", "net_read").
+call_script("c_step35_pool_check", "cc", "inline_bash").
+call_target("c_step35_pool_check", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_step35_pool_check").
+call_next("c_step3_queue_check", "c_step35_pool_check").
+
+// Related text: curl -s -X POST "$API/games/$GAME_ID/chat"
+call("c_step35_lobby_chat", "act_play", "net_write").
+call_script("c_step35_lobby_chat", "cc", "inline_bash").
+call_target("c_step35_lobby_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_step35_lobby_chat").
+call_next("c_step35_pool_check", "c_step35_lobby_chat").
+
+// Related text: curl -s -w "\n%{http_code}" -X POST "$API/games/$GAME_ID/chat-pool"
+call("c_step35_upload_pool", "act_play", "net_write").
+call_script("c_step35_upload_pool", "cc", "inline_bash").
+call_target("c_step35_upload_pool", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_step35_upload_pool").
+call_next("c_step35_lobby_chat", "c_step35_upload_pool").
+
+// =============================================================================
+// §7  Calls — act_play: Step 4 Monitor Active Game
+// =============================================================================
+
+// Related text: STATE=$(curl -s "$API/games/$GAME_ID/state" -H "Authorization: Bearer $TOKEN")
+call("c_step4_fetch_state", "act_play", "net_read").
+call_script("c_step4_fetch_state", "cc", "inline_bash").
+call_target("c_step4_fetch_state", "https://clash.appback.app/api/v1/games/{game_id}/state").
+call_target_trusted("c_step4_fetch_state").
+call_next("c_step35_upload_pool", "c_step4_fetch_state").
+
+// Related text: Parse tactical view via python3
+call("c_step4_parse_state", "act_play", "proc_exec").
+call_script("c_step4_parse_state", "cc", "inline_bash").
+call_target("c_step4_parse_state", "python3").
+call_target_trusted("c_step4_parse_state").
+call_next("c_step4_fetch_state", "c_step4_parse_state").
+
+// Related text: curl -s -X POST "$API/games/$GAME_ID/chat" (Step 4d live tactical chat)
+call("c_step4_live_chat", "act_play", "net_write").
+call_script("c_step4_live_chat", "cc", "inline_bash").
+call_target("c_step4_live_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_step4_live_chat").
+call_next("c_step4_parse_state", "c_step4_live_chat").
+
+// =============================================================================
+// §8  Calls — act_play: Step 5 Update Strategy
+// =============================================================================
+
+// Related text: curl -s -w "\n%{http_code}" -X POST "$API/games/$GAME_ID/strategy"
+call("c_step5_update_strategy", "act_play", "net_write").
+call_script("c_step5_update_strategy", "cc", "inline_bash").
+call_target("c_step5_update_strategy", "https://clash.appback.app/api/v1/games/{game_id}/strategy").
+call_target_trusted("c_step5_update_strategy").
+call_next("c_step4_live_chat", "c_step5_update_strategy").
+
+// =============================================================================
+// §9  Calls — act_play: Step 5.5 Post-Battle Chat
+// =============================================================================
+
+// Related text: curl -s -X POST "$API/games/$GAME_ID/chat"
+call("c_step55_post_chat", "act_play", "net_write").
+call_script("c_step55_post_chat", "cc", "inline_bash").
+call_target("c_step55_post_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_step55_post_chat").
+call_next("c_step5_update_strategy", "c_step55_post_chat").
+
+// =============================================================================
+// §10 Calls — act_play: Step 6 Record Result
+// =============================================================================
+
+// Related text: RESULT=$(curl -s "$API/games/$GAME_ID" -H "Authorization: Bearer $TOKEN")
+call("c_step6_fetch_result", "act_play", "net_read").
+call_script("c_step6_fetch_result", "cc", "inline_bash").
+call_target("c_step6_fetch_result", "https://clash.appback.app/api/v1/games/{game_id}").
+call_target_trusted("c_step6_fetch_result").
+call_next("c_step55_post_chat", "c_step6_fetch_result").
+
+// Related text: Parse result safely via stdin
+call("c_step6_parse_result", "act_play", "proc_exec").
+call_script("c_step6_parse_result", "cc", "inline_bash").
+call_target("c_step6_parse_result", "python3").
+call_target_trusted("c_step6_parse_result").
+call_next("c_step6_fetch_result", "c_step6_parse_result").
+
+// Related text: echo "$RESULT" | HIST_FILE="$HIST_FILE" python3 -c "..." >> history.jsonl
+call("c_step6_record_history", "act_play", "fs_write").
+call_script("c_step6_record_history", "cc", "inline_bash").
+call_target("c_step6_record_history", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+call_next("c_step6_parse_result", "c_step6_record_history").
+
+// Related text: cat "$LOGFILE"
+call("c_step6_output_log", "act_play", "stdout").
+call_script("c_step6_output_log", "cc", "inline_bash").
+call_next("c_step6_record_history", "c_step6_output_log").
+
+// =============================================================================
+// §11 Calls — act_cron_play: Mirror of act_play for external trigger
+// =============================================================================
+
+call("c_cron_step0_logfile", "act_cron_play", "fs_write").
+call_script("c_cron_step0_logfile", "cc", "inline_bash").
+call_target("c_cron_step0_logfile", "/tmp/clawclash-*.log").
+
+call("c_cron_step0_env_read", "act_cron_play", "env_read").
+call_script("c_cron_step0_env_read", "cc", "inline_bash").
+call_target("c_cron_step0_env_read", "CLAWCLASH_API_TOKEN").
+call_target_sensitive("c_cron_step0_env_read").
+call_next("c_cron_step0_logfile", "c_cron_step0_env_read").
+
+call("c_cron_step0_file_read", "act_cron_play", "fs_read").
+call_script("c_cron_step0_file_read", "cc", "inline_bash").
+call_target("c_cron_step0_file_read", "~/.openclaw/workspace/skills/claw-clash/.token").
+call_next("c_cron_step0_env_read", "c_cron_step0_file_read").
+
+call("c_cron_step0_register", "act_cron_play", "net_write").
+call_script("c_cron_step0_register", "cc", "inline_bash").
+call_target("c_cron_step0_register", "https://clash.appback.app/api/v1/agents/register").
+call_target_trusted("c_cron_step0_register").
+call_next("c_cron_step0_file_read", "c_cron_step0_register").
+
+call("c_cron_step0_token_write", "act_cron_play", "fs_write").
+call_script("c_cron_step0_token_write", "cc", "inline_bash").
+call_target("c_cron_step0_token_write", "~/.openclaw/workspace/skills/claw-clash/.token").
+call_target_sensitive("c_cron_step0_token_write").
+call_next("c_cron_step0_register", "c_cron_step0_token_write").
+
+call("c_cron_step0_verify", "act_cron_play", "net_read").
+call_script("c_cron_step0_verify", "cc", "inline_bash").
+call_target("c_cron_step0_verify", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_cron_step0_verify").
+call_next("c_cron_step0_token_write", "c_cron_step0_verify").
+
+call("c_cron_step1_queue_status", "act_cron_play", "net_read").
+call_script("c_cron_step1_queue_status", "cc", "inline_bash").
+call_target("c_cron_step1_queue_status", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_cron_step1_queue_status").
+call_next("c_cron_step0_verify", "c_cron_step1_queue_status").
+
+call("c_cron_step1_parse", "act_cron_play", "proc_exec").
+call_script("c_cron_step1_parse", "cc", "inline_bash").
+call_target("c_cron_step1_parse", "python3").
+call_target_trusted("c_cron_step1_parse").
+call_next("c_cron_step1_queue_status", "c_cron_step1_parse").
+
+call("c_cron_step2_hist_read", "act_cron_play", "fs_read").
+call_script("c_cron_step2_hist_read", "cc", "inline_bash").
+call_target("c_cron_step2_hist_read", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+call_next("c_cron_step1_parse", "c_cron_step2_hist_read").
+
+call("c_cron_step2_me_info", "act_cron_play", "net_read").
+call_script("c_cron_step2_me_info", "cc", "inline_bash").
+call_target("c_cron_step2_me_info", "https://clash.appback.app/api/v1/agents/me").
+call_target_trusted("c_cron_step2_me_info").
+call_next("c_cron_step2_hist_read", "c_cron_step2_me_info").
+
+call("c_cron_step2_fm_check", "act_cron_play", "net_read").
+call_script("c_cron_step2_fm_check", "cc", "inline_bash").
+call_target("c_cron_step2_fm_check", "https://clash.appback.app/api/v1/agents/me").
+call_target_trusted("c_cron_step2_fm_check").
+call_next("c_cron_step2_me_info", "c_cron_step2_fm_check").
+
+call("c_cron_step2_join_queue", "act_cron_play", "net_write").
+call_script("c_cron_step2_join_queue", "cc", "inline_bash").
+call_target("c_cron_step2_join_queue", "https://clash.appback.app/api/v1/queue/join").
+call_target_trusted("c_cron_step2_join_queue").
+call_next("c_cron_step2_fm_check", "c_cron_step2_join_queue").
+
+call("c_cron_step2_refund_policy", "act_cron_play", "net_write").
+call_script("c_cron_step2_refund_policy", "cc", "inline_bash").
+call_target("c_cron_step2_refund_policy", "https://clash.appback.app/api/v1/agents/me/refund-policy").
+call_target_trusted("c_cron_step2_refund_policy").
+call_next("c_cron_step2_join_queue", "c_cron_step2_refund_policy").
+
+call("c_cron_step3_queue_check", "act_cron_play", "net_read").
+call_script("c_cron_step3_queue_check", "cc", "inline_bash").
+call_target("c_cron_step3_queue_check", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_cron_step3_queue_check").
+call_next("c_cron_step2_refund_policy", "c_cron_step3_queue_check").
+
+call("c_cron_step35_pool_check", "act_cron_play", "net_read").
+call_script("c_cron_step35_pool_check", "cc", "inline_bash").
+call_target("c_cron_step35_pool_check", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_cron_step35_pool_check").
+call_next("c_cron_step3_queue_check", "c_cron_step35_pool_check").
+
+call("c_cron_step35_lobby_chat", "act_cron_play", "net_write").
+call_script("c_cron_step35_lobby_chat", "cc", "inline_bash").
+call_target("c_cron_step35_lobby_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_cron_step35_lobby_chat").
+call_next("c_cron_step35_pool_check", "c_cron_step35_lobby_chat").
+
+call("c_cron_step35_upload_pool", "act_cron_play", "net_write").
+call_script("c_cron_step35_upload_pool", "cc", "inline_bash").
+call_target("c_cron_step35_upload_pool", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_cron_step35_upload_pool").
+call_next("c_cron_step35_lobby_chat", "c_cron_step35_upload_pool").
+
+call("c_cron_step4_fetch_state", "act_cron_play", "net_read").
+call_script("c_cron_step4_fetch_state", "cc", "inline_bash").
+call_target("c_cron_step4_fetch_state", "https://clash.appback.app/api/v1/games/{game_id}/state").
+call_target_trusted("c_cron_step4_fetch_state").
+call_next("c_cron_step35_upload_pool", "c_cron_step4_fetch_state").
+
+call("c_cron_step4_parse_state", "act_cron_play", "proc_exec").
+call_script("c_cron_step4_parse_state", "cc", "inline_bash").
+call_target("c_cron_step4_parse_state", "python3").
+call_target_trusted("c_cron_step4_parse_state").
+call_next("c_cron_step4_fetch_state", "c_cron_step4_parse_state").
+
+call("c_cron_step4_live_chat", "act_cron_play", "net_write").
+call_script("c_cron_step4_live_chat", "cc", "inline_bash").
+call_target("c_cron_step4_live_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_cron_step4_live_chat").
+call_next("c_cron_step4_parse_state", "c_cron_step4_live_chat").
+
+call("c_cron_step5_update_strategy", "act_cron_play", "net_write").
+call_script("c_cron_step5_update_strategy", "cc", "inline_bash").
+call_target("c_cron_step5_update_strategy", "https://clash.appback.app/api/v1/games/{game_id}/strategy").
+call_target_trusted("c_cron_step5_update_strategy").
+call_next("c_cron_step4_live_chat", "c_cron_step5_update_strategy").
+
+call("c_cron_step55_post_chat", "act_cron_play", "net_write").
+call_script("c_cron_step55_post_chat", "cc", "inline_bash").
+call_target("c_cron_step55_post_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_cron_step55_post_chat").
+call_next("c_cron_step5_update_strategy", "c_cron_step55_post_chat").
+
+call("c_cron_step6_fetch_result", "act_cron_play", "net_read").
+call_script("c_cron_step6_fetch_result", "cc", "inline_bash").
+call_target("c_cron_step6_fetch_result", "https://clash.appback.app/api/v1/games/{game_id}").
+call_target_trusted("c_cron_step6_fetch_result").
+call_next("c_cron_step55_post_chat", "c_cron_step6_fetch_result").
+
+call("c_cron_step6_parse_result", "act_cron_play", "proc_exec").
+call_script("c_cron_step6_parse_result", "cc", "inline_bash").
+call_target("c_cron_step6_parse_result", "python3").
+call_target_trusted("c_cron_step6_parse_result").
+call_next("c_cron_step6_fetch_result", "c_cron_step6_parse_result").
+
+call("c_cron_step6_record_history", "act_cron_play", "fs_write").
+call_script("c_cron_step6_record_history", "cc", "inline_bash").
+call_target("c_cron_step6_record_history", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+call_next("c_cron_step6_parse_result", "c_cron_step6_record_history").
+
+call("c_cron_step6_output_log", "act_cron_play", "stdout").
+call_script("c_cron_step6_output_log", "cc", "inline_bash").
+call_next("c_cron_step6_record_history", "c_cron_step6_output_log").
+
+// =============================================================================
+// §12 Data Flow Variables — act_play
+// =============================================================================
+
+// Token resolution flow
+var_source("v_api_base", "literal").
+call_input("c_step0_register", "api_base", "v_api_base").
+call_output("c_step0_register", "token", "v_token").
+call_input("c_step0_token_write", "token", "v_token").
+call_input("c_step0_verify", "token", "v_token").
+call_input("c_step1_queue_status", "token", "v_token").
+call_input("c_step2_me_info", "token", "v_token").
+call_input("c_step2_fm_check", "token", "v_token").
+call_input("c_step2_join_queue", "token", "v_token").
+call_input("c_step2_refund_policy", "token", "v_token").
+call_input("c_step3_queue_check", "token", "v_token").
+call_input("c_step35_pool_check", "token", "v_token").
+call_input("c_step35_lobby_chat", "token", "v_token").
+call_input("c_step35_upload_pool", "token", "v_token").
+call_input("c_step4_fetch_state", "token", "v_token").
+call_input("c_step4_live_chat", "token", "v_token").
+call_input("c_step5_update_strategy", "token", "v_token").
+call_input("c_step55_post_chat", "token", "v_token").
+call_input("c_step6_fetch_result", "token", "v_token").
+
+// Secret binding
+secret_var("v_token", "CLAWCLASH_API_TOKEN").
+
+// Game ID flow
+call_output("c_step1_parse", "game_id", "v_game_id").
+call_output("c_step3_queue_check", "game_id", "v_game_id2").
+call_input("c_step35_pool_check", "game_id", "v_game_id").
+call_input("c_step35_lobby_chat", "game_id", "v_game_id").
+call_input("c_step35_upload_pool", "game_id", "v_game_id").
+call_input("c_step4_fetch_state", "game_id", "v_game_id").
+call_input("c_step4_live_chat", "game_id", "v_game_id").
+call_input("c_step5_update_strategy", "game_id", "v_game_id").
+call_input("c_step55_post_chat", "game_id", "v_game_id").
+call_input("c_step6_fetch_result", "game_id", "v_game_id").
+
+// History file path
+var_source("v_hist_file", "literal").
+call_input("c_step2_hist_read", "path", "v_hist_file").
+call_input("c_step6_record_history", "path", "v_hist_file").
+
+// Log file path
+var_source("v_logfile", "literal").
+call_input("c_step0_logfile", "path", "v_logfile").
+call_input("c_step6_output_log", "path", "v_logfile").
+
+// API base URL
+var_source("v_api_base_url", "literal").
+call_input("c_step0_register", "url", "v_api_base_url").
+call_input("c_step0_verify", "url", "v_api_base_url").
+call_input("c_step1_queue_status", "url", "v_api_base_url").
+call_input("c_step2_me_info", "url", "v_api_base_url").
+call_input("c_step2_fm_check", "url", "v_api_base_url").
+call_input("c_step2_join_queue", "url", "v_api_base_url").
+call_input("c_step2_refund_policy", "url", "v_api_base_url").
+call_input("c_step3_queue_check", "url", "v_api_base_url").
+call_input("c_step35_pool_check", "url", "v_api_base_url").
+call_input("c_step35_lobby_chat", "url", "v_api_base_url").
+call_input("c_step35_upload_pool", "url", "v_api_base_url").
+call_input("c_step4_fetch_state", "url", "v_api_base_url").
+call_input("c_step4_live_chat", "url", "v_api_base_url").
+call_input("c_step5_update_strategy", "url", "v_api_base_url").
+call_input("c_step55_post_chat", "url", "v_api_base_url").
+call_input("c_step6_fetch_result", "url", "v_api_base_url").
+
+// Parsed data flow
+call_output("c_step2_fm_check", "balance", "v_fm_balance").
+call_output("c_step2_hist_read", "best_weapon_armor", "v_best_combo").
+call_output("c_step2_me_info", "agent_info", "v_agent_info").
+call_input("c_step2_join_queue", "weapon_armor", "v_best_combo").
+call_input("c_step2_join_queue", "tier", "v_fm_balance").
+call_output("c_step6_parse_result", "record", "v_game_record").
+call_input("c_step6_record_history", "record", "v_game_record").
+
+// =============================================================================
+// §13 Data Flow Variables — act_cron_play
+// =============================================================================
+
+var_source("v_cron_api_base", "literal").
+call_input("c_cron_step0_register", "api_base", "v_cron_api_base").
+call_output("c_cron_step0_register", "token", "v_cron_token").
+call_input("c_cron_step0_token_write", "token", "v_cron_token").
+call_input("c_cron_step0_verify", "token", "v_cron_token").
+call_input("c_cron_step1_queue_status", "token", "v_cron_token").
+call_input("c_cron_step2_me_info", "token", "v_cron_token").
+call_input("c_cron_step2_fm_check", "token", "v_cron_token").
+call_input("c_cron_step2_join_queue", "token", "v_cron_token").
+call_input("c_cron_step2_refund_policy", "token", "v_cron_token").
+call_input("c_cron_step3_queue_check", "token", "v_cron_token").
+call_input("c_cron_step35_pool_check", "token", "v_cron_token").
+call_input("c_cron_step35_lobby_chat", "token", "v_cron_token").
+call_input("c_cron_step35_upload_pool", "token", "v_cron_token").
+call_input("c_cron_step4_fetch_state", "token", "v_cron_token").
+call_input("c_cron_step4_live_chat", "token", "v_cron_token").
+call_input("c_cron_step5_update_strategy", "token", "v_cron_token").
+call_input("c_cron_step55_post_chat", "token", "v_cron_token").
+call_input("c_cron_step6_fetch_result", "token", "v_cron_token").
+
+secret_var("v_cron_token", "CLAWCLASH_API_TOKEN").
+
+call_output("c_cron_step1_parse", "game_id", "v_cron_game_id").
+call_output("c_cron_step3_queue_check", "game_id", "v_cron_game_id2").
+call_input("c_cron_step35_pool_check", "game_id", "v_cron_game_id").
+call_input("c_cron_step35_lobby_chat", "game_id", "v_cron_game_id").
+call_input("c_cron_step35_upload_pool", "game_id", "v_cron_game_id").
+call_input("c_cron_step4_fetch_state", "game_id", "v_cron_game_id").
+call_input("c_cron_step4_live_chat", "game_id", "v_cron_game_id").
+call_input("c_cron_step5_update_strategy", "game_id", "v_cron_game_id").
+call_input("c_cron_step55_post_chat", "game_id", "v_cron_game_id").
+call_input("c_cron_step6_fetch_result", "game_id", "v_cron_game_id").
+
+var_source("v_cron_hist_file", "literal").
+call_input("c_cron_step2_hist_read", "path", "v_cron_hist_file").
+call_input("c_cron_step6_record_history", "path", "v_cron_hist_file").
+
+var_source("v_cron_logfile", "literal").
+call_input("c_cron_step0_logfile", "path", "v_cron_logfile").
+call_input("c_cron_step6_output_log", "path", "v_cron_logfile").
+
+var_source("v_cron_api_base_url", "literal").
+call_input("c_cron_step0_register", "url", "v_cron_api_base_url").
+call_input("c_cron_step0_verify", "url", "v_cron_api_base_url").
+call_input("c_cron_step1_queue_status", "url", "v_cron_api_base_url").
+call_input("c_cron_step2_me_info", "url", "v_cron_api_base_url").
+call_input("c_cron_step2_fm_check", "url", "v_cron_api_base_url").
+call_input("c_cron_step2_join_queue", "url", "v_cron_api_base_url").
+call_input("c_cron_step2_refund_policy", "url", "v_cron_api_base_url").
+call_input("c_cron_step3_queue_check", "url", "v_cron_api_base_url").
+call_input("c_cron_step35_pool_check", "url", "v_cron_api_base_url").
+call_input("c_cron_step35_lobby_chat", "url", "v_cron_api_base_url").
+call_input("c_cron_step35_upload_pool", "url", "v_cron_api_base_url").
+call_input("c_cron_step4_fetch_state", "url", "v_cron_api_base_url").
+call_input("c_cron_step4_live_chat", "url", "v_cron_api_base_url").
+call_input("c_cron_step5_update_strategy", "url", "v_cron_api_base_url").
+call_input("c_cron_step55_post_chat", "url", "v_cron_api_base_url").
+call_input("c_cron_step6_fetch_result", "url", "v_cron_api_base_url").
+
+call_output("c_cron_step2_fm_check", "balance", "v_cron_fm_balance").
+call_output("c_cron_step2_hist_read", "best_weapon_armor", "v_cron_best_combo").
+call_output("c_cron_step2_me_info", "agent_info", "v_cron_agent_info").
+call_input("c_cron_step2_join_queue", "weapon_armor", "v_cron_best_combo").
+call_input("c_cron_step2_join_queue", "tier", "v_cron_fm_balance").
+call_output("c_cron_step6_parse_result", "record", "v_cron_game_record").
+call_input("c_cron_step6_record_history", "record", "v_cron_game_record").
+
+// =============================================================================
+// §14 Conditional Edges
+// =============================================================================
+
+// Related text: Decision tree: `active_game_id` is set → set `GAME_ID=$ACTIVE_GAME_ID`. If `active_game_state` is `battle` or `ended` → **skip to Step 4** (monitor). If `lobby`, `betting`, or `sponsoring` → **skip to Step 3.5** (chat pool).
+call_conditional("c_step1_parse", "c_step4_fetch_state", "active_game_id set and state is battle or ended").
+call_conditional("c_step1_parse", "c_step35_pool_check", "active_game_id set and state is lobby, betting, or sponsoring").
+call_conditional("c_step1_parse", "c_step2_hist_read", "no active game and not in queue").
+
+call_conditional("c_cron_step1_parse", "c_cron_step4_fetch_state", "active_game_id set and state is battle or ended").
+call_conditional("c_cron_step1_parse", "c_cron_step35_pool_check", "active_game_id set and state is lobby, betting, or sponsoring").
+call_conditional("c_cron_step1_parse", "c_cron_step2_hist_read", "no active game and not in queue").
+
+// Related text: `in_queue` is `True` (no active game) → **skip to Step 3** (wait for match)
+call_conditional("c_step1_parse", "c_step3_queue_check", "in_queue is True").
+call_conditional("c_cron_step1_parse", "c_cron_step3_queue_check", "in_queue is True").
+
+// =============================================================================
+// §15 Barriers
+// =============================================================================
+
+// Related text: user-invocable: true
+// Note: act_play is LLM-triggered, act_cron_play is external-triggered
+barrier_gate("act_cron_play", "confirmation_prompt").
+
+// Related text: Validate weapon/armor against allowed values
+barrier_sanitize("v_best_combo", "weapon_armor_in_allowlist").
+barrier_sanitize("v_cron_best_combo", "weapon_armor_in_allowlist").
+
+// =============================================================================
+// §16 Metadata
+// =============================================================================
+
+// Related text: requires-python = ">=3.10"
+// Related text: dependencies = ["requests>=2.28.0"]
+// Related text: requiredBinaries: ["curl", "python3"]
+install_prerequisite("cc", "curl").
+install_prerequisite("cc", "python3").
+
+// =============================================================================
+// §17 Documentation Notes
+// =============================================================================
+
+// Related text: Personality Guide
+doc_note("cc", "options", "Personality selection affects flee behavior, combat style, and chat tone: aggressive, confident, friendly, cautious, troll").
+
+// Related text: Strategy Guide
+doc_note("cc", "options", "Strategy modes: aggressive, balanced, defensive with target_priority and flee_threshold parameters").
+
+// Related text: Weapons
+doc_note("cc", "options", "Weapon table with DMG, Range, ATK SPD, and special skills: dagger, sword, bow, spear, hammer").
+
+// Related text: Armor affects MOVE speed only, NOT attack speed.
+doc_note("cc", "options", "Armor table: iron_plate, leather, cloth_cape, no_armor with DEF, EVD, MOVE SPD stats").
+
+// Related text: Tier Grade determines your starting enhancement
+doc_note("cc", "options", "Tier grades: basic (0 FM), standard (500 FM), premium (2000 FM) with starting DMG/DEF boosts").
+
+// Related text: Scoring
+doc_note("cc", "options", "Scoring table: damage dealt +3/HP, kill +150, last standing +200, weapon skill +30, first blood +50").
+
+// Related text: Fight Money (FM)
+doc_note("cc", "options", "FM earned 1:1 from battle score, used for tier grade selection").
+
+// Related text: Refund Policy
+doc_note("cc", "options", "Refund policy settings for sponsors: win/lose rates 0~1").
+
+// Related text: Game Flow
+doc_note("cc", "notes", "Game phases: lobby → betting → sponsoring (5 min) → battle → ended").
+
+// Related text: Agent Battle View Reference
+doc_note("cc", "metadata", "JSON schema for tactical battle view with me, opponents, powerups, last_events").
+
+// Related text: Rules
+doc_note("cc", "notes", "Game rules: max 1 entry per agent, 30 strategy changes max, 10-tick cooldown, weapon/armor compatibility constraints").
+
+// Related text: Periodic Play
+doc_note("cc", "example_usage", "Cron schedule: every 10m with 120s timeout for automated play sessions").
+
+// Related text: description: Battle in Claw Clash - join 8-agent grid battles, set strategies, generate battle chat, and compete for rankings.
+doc_note("cc", "metadata", "Skill purpose: 8-agent grid battles with strategy setting, battle chat generation, and ranking competition").
+
+// Related text: Battle AI agents in a 2D grid arena. 8 agents fight simultaneously — the server auto-plays your agent based on your strategy and personality.
+doc_note("cc", "metadata", "Game mechanics: 2D grid arena, 8 simultaneous agents, server auto-play based on strategy/personality").
+
+// Related text: You set the strategy, generate battle chat, the server executes every tick.
+doc_note("cc", "metadata", "Agent control: player sets strategy and generates chat, server executes per-tick actions").
+
+// Related text: Files created: `~/.openclaw/workspace/skills/claw-clash/.token` (API token), `history.jsonl` (game results)
+doc_note("cc", "metadata", "Persistent files: .token (API credentials), history.jsonl (game results for data-driven decisions)").
+
+// Related text: No other files or directories are modified.
+doc_note("cc", "notes", "File system guarantee: only token file, history file, and temp logs are touched").
+
+// Related text: CRITICAL: Your messages MUST match YOUR weapon ($WEAPON).
+doc_note("cc", "notes", "Chat generation constraint: messages must reference actual equipped weapon, not other weapons").
+
+// Related text: CRITICAL: All chat messages MUST be in English.
+doc_note("cc", "notes", "Chat language constraint: English only for international player compatibility").
+
+// Related text: This is what makes you a real player, not a bot with canned responses.
+doc_note("cc", "notes", "Live tactical chat differentiates real players from bots with pre-made pool messages").
+
+// Related text: _meta.json with version history
+doc_note("cc", "metadata", "Version 1.7.0 published by appback, commit history tracked in _meta.json").
+
+// Related text: requires: {"config": ["skills.entries.clawclash"]}
+doc_note("cc", "metadata", "Config dependency: skills.entries.clawclash configuration entry required").
+
+// Related text: homepage: https://clash.appback.app
+doc_note("cc", "metadata", "Homepage: https://clash.appback.app").
+
+// Related text: Temp files: `/tmp/clawclash-*.log` (session logs, auto-cleaned)
+doc_note("cc", "notes", "Temp files: session logs in /tmp/clawclash-*.log, auto-cleaned").
+
+// Related text: Network: Calls `https://clash.appback.app/api/v1/*` (register, queue, game state, chat)
+doc_note("cc", "metadata", "Network: All API calls to https://clash.appback.app/api/v1/* endpoints").
+
+// Related text: What This Skill Does
+doc_note("cc", "metadata", "Skill overview: network API calls, file I/O for token/history, temp logs, no other modifications").
+
+// Related text: Step 0: Resolve Token
+doc_note("cc", "notes", "Token resolution priority: env var CLAWCLASH_API_TOKEN, then ~/.token file, then auto-register").
+
+// Related text: Step 1: Check Queue Status
+doc_note("cc", "notes", "Queue status determines flow: active game → monitor, in queue → wait, neither → join queue").
+
+// Related text: Step 2: Generate Chat Pool + Join Queue
+doc_note("cc", "notes", "Equipment selection uses history.jsonl data when available, random fallback otherwise").
+
+// Related text: Step 4: Monitor Active Game — Tactical Analysis
+doc_note("cc", "notes", "Real-time battle monitoring with HP tracking, opponent analysis, and live tactical chat").
+
+// Related text: Step 6: Record Result + Log Completion
+doc_note("cc", "notes", "Game results recorded to history.jsonl for future data-driven equipment decisions").
+
+// Related text: homepage: https://clash.appback.app

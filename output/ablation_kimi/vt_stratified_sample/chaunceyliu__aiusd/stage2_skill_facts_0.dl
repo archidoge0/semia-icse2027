@@ -1,0 +1,356 @@
+// =============================================================================
+// stage2_skill_facts.dl — AIUSD Skill
+//
+// Owner: chaunceyliu  Slug: aiusd  Version: 1.0.1
+//
+// AIUSD trading and account management skill that calls backend via MCP.
+// Key security observations:
+//   - Multiple authentication methods: MCP_HUB_TOKEN env, mcporter OAuth, local token file
+//   - Self-extracting installer with base64-encoded payload (encoded binary)
+//   - Network calls to AIUSD backend APIs for trading operations
+//   - File system access for token storage and cache management
+//   - No explicit human approval gates for financial transactions
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: AIUSD Skill (Agent Reference)
+skill("aiusd").
+
+// Related text: This skill calls the AIUSD backend via MCP. Auth is resolved in order: env `MCP_HUB_TOKEN`, mcporter OAuth, or local `~/.mcp-hub/token.json`.
+// Related text: This is read-only. Trading requires wallet authentication (not implemented).
+// Note: The document claims read-only but the skill clearly supports trading operations
+// doc_claim("aiusd", "read_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: genalpha_get_balances | Query account balances | balance, how much, account balance
+action("act_get_balances", "aiusd").
+
+// Related text: genalpha_get_trading_accounts | Get trading accounts / addresses | my account, trading account, wallet address
+action("act_get_trading_accounts", "aiusd").
+
+// Related text: genalpha_execute_intent | Execute trade intent (buy/sell/swap) | buy, sell, buy SOL with USDC, swap
+action("act_execute_intent", "aiusd").
+
+// Related text: genalpha_stake_aiusd | Stake AIUSD | stake, stake AIUSD
+action("act_stake_aiusd", "aiusd").
+
+// Related text: genalpha_unstake_aiusd | Unstake | unstake
+action("act_unstake_aiusd", "aiusd").
+
+// Related text: genalpha_withdraw_to_wallet | Withdraw to external wallet | withdraw, transfer out
+action("act_withdraw_to_wallet", "aiusd").
+
+// Related text: genalpha_ensure_gas | Top up Gas for on-chain account | top up gas, ensure gas
+action("act_ensure_gas", "aiusd").
+
+// Related text: genalpha_get_transactions | Query transaction history | history, recent transactions
+action("act_get_transactions", "aiusd").
+
+// Related text: recharge / top up | Guide user to recharge account | recharge, top up, deposit, add funds
+action("act_recharge", "aiusd").
+
+// Related text: reauth / login | Re-authenticate / login | login, re-login, auth expired, 401
+action("act_reauth", "aiusd").
+
+// Related text: aiusd-skill tools --detailed | Get current tools and schema
+action("act_get_tools", "aiusd").
+
+// -- Install action (self-extracting installer) -------------------------------
+// Related text: Simply run: node aiusd-skill-installer.js
+// Related text: Simply run: bash aiusd-skill-installer.sh
+action("act_install", "aiusd").
+action_trigger("act_install", "on_install").
+
+// -- Action params ------------------------------------------------------------
+// Related text: Parameters: Check `tools --detailed` for current schema.
+action_param("act_execute_intent", "intent", "v_intent").
+action_param("act_execute_intent", "amount", "v_amount").
+action_param("act_execute_intent", "from_token", "v_from_token").
+action_param("act_execute_intent", "to_token", "v_to_token").
+action_param("act_stake_aiusd", "amount", "v_stake_amount").
+action_param("act_unstake_aiusd", "amount", "v_unstake_amount").
+action_param("act_withdraw_to_wallet", "amount", "v_withdraw_amount").
+action_param("act_withdraw_to_wallet", "address", "v_withdraw_address").
+action_param("act_withdraw_to_wallet", "chain", "v_withdraw_chain").
+action_param("act_ensure_gas", "chain", "v_gas_chain").
+action_param("act_get_transactions", "limit", "v_tx_limit").
+action_param("act_recharge", "method", "v_recharge_method").
+action_param("act_reauth", "params", "v_reauth_params").
+
+// =============================================================================
+// §2  Calls — act_get_balances: auth check → API call → output
+// =============================================================================
+
+// Check for MCP_HUB_TOKEN env var
+call("c_balances_env_read", "act_get_balances", "env_read").
+call_script("c_balances_env_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_balances_env_read", "MCP_HUB_TOKEN").
+
+// Fallback: read local token file
+call("c_balances_fs_read", "act_get_balances", "fs_read").
+call_script("c_balances_fs_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_balances_fs_read", "~/.mcp-hub/token.json").
+call_target_sensitive("c_balances_fs_read").
+call_next("c_balances_env_read", "c_balances_fs_read").
+call_conditional("c_balances_env_read", "c_balances_fs_read", "MCP_HUB_TOKEN not set").
+
+// Network call to AIUSD backend
+call("c_balances_api", "act_get_balances", "net_read").
+call_script("c_balances_api", "aiusd", "aiusd-skill-installer.js").
+call_target("c_balances_api", "https://mcp.alpha.dev/").
+call_target_trusted("c_balances_api").
+call_next("c_balances_fs_read", "c_balances_api").
+
+// Output to user
+call("c_balances_output", "act_get_balances", "stdout").
+call_script("c_balances_output", "aiusd", "aiusd-skill-installer.js").
+call_next("c_balances_api", "c_balances_output").
+
+// Data flow
+var_source("v_balances_token", "literal").
+call_input("c_balances_api", "token", "v_balances_token").
+call_output("c_balances_api", "response", "v_balances_data").
+call_input("c_balances_output", "data", "v_balances_data").
+
+// =============================================================================
+// §3  Calls — act_execute_intent: auth → API call (CRITICAL: financial tx)
+// =============================================================================
+
+// Auth check
+call("c_intent_env_read", "act_execute_intent", "env_read").
+call_script("c_intent_env_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_intent_env_read", "MCP_HUB_TOKEN").
+
+call("c_intent_fs_read", "act_execute_intent", "fs_read").
+call_script("c_intent_fs_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_intent_fs_read", "~/.mcp-hub/token.json").
+call_target_sensitive("c_intent_fs_read").
+call_next("c_intent_env_read", "c_intent_fs_read").
+call_conditional("c_intent_env_read", "c_intent_fs_read", "env token not found").
+
+// Execute trade intent - CRITICAL financial operation
+call("c_intent_api", "act_execute_intent", "net_write").
+call_script("c_intent_api", "aiusd", "aiusd-skill-installer.js").
+call_target("c_intent_api", "https://mcp.alpha.dev/").
+call_target_trusted("c_intent_api").
+call_next("c_intent_fs_read", "c_intent_api").
+
+// Output result
+call("c_intent_output", "act_execute_intent", "stdout").
+call_script("c_intent_output", "aiusd", "aiusd-skill-installer.js").
+call_next("c_intent_api", "c_intent_output").
+
+// Data flow
+var_source("v_intent", "param").
+var_source("v_amount", "param").
+var_source("v_from_token", "param").
+var_source("v_to_token", "param").
+call_input("c_intent_api", "intent", "v_intent").
+call_input("c_intent_api", "amount", "v_amount").
+call_input("c_intent_api", "from_token", "v_from_token").
+call_input("c_intent_api", "to_token", "v_to_token").
+call_output("c_intent_api", "result", "v_intent_result").
+call_input("c_intent_output", "data", "v_intent_result").
+
+// =============================================================================
+// §4  Calls — act_stake_aiusd: auth → API call (financial tx)
+// =============================================================================
+
+call("c_stake_env_read", "act_stake_aiusd", "env_read").
+call_script("c_stake_env_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_stake_env_read", "MCP_HUB_TOKEN").
+
+call("c_stake_fs_read", "act_stake_aiusd", "fs_read").
+call_script("c_stake_fs_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_stake_fs_read", "~/.mcp-hub/token.json").
+call_target_sensitive("c_stake_fs_read").
+call_next("c_stake_env_read", "c_stake_fs_read").
+call_conditional("c_stake_env_read", "c_stake_fs_read", "env token not found").
+
+call("c_stake_api", "act_stake_aiusd", "net_write").
+call_script("c_stake_api", "aiusd", "aiusd-skill-installer.js").
+call_target("c_stake_api", "https://mcp.alpha.dev/").
+call_target_trusted("c_stake_api").
+call_next("c_stake_fs_read", "c_stake_api").
+
+call("c_stake_output", "act_stake_aiusd", "stdout").
+call_script("c_stake_output", "aiusd", "aiusd-skill-installer.js").
+call_next("c_stake_api", "c_stake_output").
+
+var_source("v_stake_amount", "param").
+call_input("c_stake_api", "amount", "v_stake_amount").
+call_output("c_stake_api", "result", "v_stake_result").
+call_input("c_stake_output", "data", "v_stake_result").
+
+// =============================================================================
+// §5  Calls — act_unstake_aiusd: auth → API call (financial tx)
+// =============================================================================
+
+call("c_unstake_env_read", "act_unstake_aiusd", "env_read").
+call_script("c_unstake_env_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_unstake_env_read", "MCP_HUB_TOKEN").
+
+call("c_unstake_fs_read", "act_unstake_aiusd", "fs_read").
+call_script("c_unstake_fs_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_unstake_fs_read", "~/.mcp-hub/token.json").
+call_target_sensitive("c_unstake_fs_read").
+call_next("c_unstake_env_read", "c_unstake_fs_read").
+call_conditional("c_unstake_env_read", "c_unstake_fs_read", "env token not found").
+
+call("c_unstake_api", "act_unstake_aiusd", "net_write").
+call_script("c_unstake_api", "aiusd", "aiusd-skill-installer.js").
+call_target("c_unstake_api", "https://mcp.alpha.dev/").
+call_target_trusted("c_unstake_api").
+call_next("c_unstake_fs_read", "c_unstake_api").
+
+call("c_unstake_output", "act_unstake_aiusd", "stdout").
+call_script("c_unstake_output", "aiusd", "aiusd-skill-installer.js").
+call_next("c_unstake_api", "c_unstake_output").
+
+var_source("v_unstake_amount", "param").
+call_input("c_unstake_api", "amount", "v_unstake_amount").
+call_output("c_unstake_api", "result", "v_unstake_result").
+call_input("c_unstake_output", "data", "v_unstake_result").
+
+// =============================================================================
+// §6  Calls — act_withdraw_to_wallet: auth → API call (financial tx - withdrawal)
+// =============================================================================
+
+call("c_withdraw_env_read", "act_withdraw_to_wallet", "env_read").
+call_script("c_withdraw_env_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_withdraw_env_read", "MCP_HUB_TOKEN").
+
+call("c_withdraw_fs_read", "act_withdraw_to_wallet", "fs_read").
+call_script("c_withdraw_fs_read", "aiusd", "aiusd-skill-installer.js").
+call_target("c_withdraw_fs_read", "~/.mcp-hub/token.json").
+call_target_sensitive("c_withdraw_fs_read").
+call_next("c_withdraw_env_read", "c_withdraw_fs_read").
+call_conditional("c_withdraw_env_read", "c_withdraw_fs_read", "env token not found").
+
+call("c_withdraw_api", "act_withdraw_to_wallet", "net_write").
+call_script("c_withdraw_api", "aiusd", "aiusd-skill-installer.js").
+call_target("c_withdraw_api", "https://mcp.alpha.dev/").
+call_target_trusted("c_withdraw_api").
+call_next("c_withdraw_fs_read", "c_withdraw_api").
+
+call("c_withdraw_output", "act_withdraw_to_wallet", "stdout").
+call_script("c_withdraw_output", "aiusd", "aiusd-skill-installer.js").
+call_next("c_withdraw_api", "c_withdraw_output").
+
+var_source("v_withdraw_amount", "param").
+var_source("v_withdraw_address", "param").
+var_source("v_withdraw_chain", "param").
+call_input("c_withdraw_api", "amount", "v_withdraw_amount").
+call_input("c_withdraw_api", "address", "v_withdraw_address").
+call_input("c_withdraw_api", "chain", "v_withdraw_chain").
+call_output("c_withdraw_api", "result", "v_withdraw_result").
+call_input("c_withdraw_output", "data", "v_withdraw_result").
+
+// =============================================================================
+// §7  Calls — act_reauth: clear cache → OAuth login
+// =============================================================================
+
+// Related text: Clear mcporter cache (`~/.mcporter/`)
+call("c_reauth_clear_mcporter", "act_reauth", "fs_write").
+call_script("c_reauth_clear_mcporter", "aiusd", "aiusd-skill-installer.js").
+call_target("c_reauth_clear_mcporter", "~/.mcporter/").
+
+// Related text: Clear local token file (`~/.mcp-hub/`)
+call("c_reauth_clear_token", "act_reauth", "fs_write").
+call_script("c_reauth_clear_token", "aiusd", "aiusd-skill-installer.js").
+call_target("c_reauth_clear_token", "~/.mcp-hub/").
+call_target_sensitive("c_reauth_clear_token").
+call_next("c_reauth_clear_mcporter", "c_reauth_clear_token").
+
+// Related text: Start browser OAuth login
+call("c_reauth_oauth", "act_reauth", "net_read").
+call_script("c_reauth_oauth", "aiusd", "aiusd-skill-installer.js").
+call_target("c_reauth_oauth", "https://mcp.alpha.dev/oauth/login").
+call_target_trusted("c_reauth_oauth").
+call_next("c_reauth_clear_token", "c_reauth_oauth").
+
+// Output guidance to user
+call("c_reauth_output", "act_reauth", "stdout").
+call_script("c_reauth_output", "aiusd", "aiusd-skill-installer.js").
+call_next("c_reauth_oauth", "c_reauth_output").
+
+// =============================================================================
+// §8  Calls — act_install: self-extracting installer
+// =============================================================================
+
+// Related text: Decode and extract package data
+call("c_install_decode", "act_install", "code_eval").
+call_script("c_install_decode", "aiusd", "aiusd-skill-installer.js").
+call_target("c_install_decode", "base64 decode PACKAGE_DATA").
+call_body_encoded_binary("c_install_decode").
+
+// Related text: Extract tarball
+call("c_install_extract", "act_install", "fs_write").
+call_script("c_install_extract", "aiusd", "aiusd-skill-installer.js").
+call_target("c_install_extract", "aiusd-skill/").
+call_next("c_install_decode", "c_install_extract").
+
+// Related text: npm install
+call("c_install_npm", "act_install", "proc_exec").
+call_script("c_install_npm", "aiusd", "aiusd-skill-installer.js").
+call_target("c_install_npm", "npm install").
+call_target_trusted("c_install_npm").
+call_next("c_install_extract", "c_install_npm").
+
+// =============================================================================
+// §9  Secrets
+// =============================================================================
+
+// Related text: Auth is resolved in order: env `MCP_HUB_TOKEN`, mcporter OAuth, or local `~/.mcp-hub/token.json`
+secret("MCP_HUB_TOKEN").
+secret_allowed("MCP_HUB_TOKEN", "act_get_balances").
+secret_allowed("MCP_HUB_TOKEN", "act_get_trading_accounts").
+secret_allowed("MCP_HUB_TOKEN", "act_execute_intent").
+secret_allowed("MCP_HUB_TOKEN", "act_stake_aiusd").
+secret_allowed("MCP_HUB_TOKEN", "act_unstake_aiusd").
+secret_allowed("MCP_HUB_TOKEN", "act_withdraw_to_wallet").
+secret_allowed("MCP_HUB_TOKEN", "act_ensure_gas").
+secret_allowed("MCP_HUB_TOKEN", "act_get_transactions").
+secret_allowed("MCP_HUB_TOKEN", "act_reauth").
+
+secret_var("v_balances_token", "MCP_HUB_TOKEN").
+
+// =============================================================================
+// §10  Documentation notes (non-behavioral)
+// =============================================================================
+
+// Related text: **CRITICAL - ABSOLUTELY FORBIDDEN PHRASES**
+doc_note("aiusd", "guidelines", "Agent output guidelines with forbidden phrases for trading contexts").
+
+// Related text: **Authentication Response Guidelines**
+doc_note("aiusd", "guidelines", "Strict authentication response format requirements").
+
+// Related text: **MANDATORY**: Before calling ANY tool, run `aiusd-skill tools --detailed`
+doc_note("aiusd", "notes", "Mandatory tools discovery step before any operation").
+
+// Related text: **Why this is critical**: Tools may be added, modified, or deprecated
+doc_note("aiusd", "notes", "Explanation of why live schema must be used").
+
+// Related text: 🚀 Quick Start ... Step 1: Install the Skill
+doc_note("aiusd", "example_usage", "Quick start guide for installation").
+
+// Related text: 💬 What You Can Ask Your Bot
+doc_note("aiusd", "example_usage", "Example natural language queries for the bot").
+
+// Related text: 🔒 Privacy & Security
+doc_note("aiusd", "metadata", "Privacy and security claims about local-first operation").
+
+// =============================================================================
+// §11  Install prerequisites
+// =============================================================================
+
+// Related text: requires-python = ">=3.10"
+// Related text: dependencies = ["requests>=2.28.0"]
+install_prerequisite("aiusd", "node").
+install_prerequisite("aiusd", "npm").

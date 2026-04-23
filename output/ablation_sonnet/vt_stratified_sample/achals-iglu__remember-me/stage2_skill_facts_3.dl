@@ -1,0 +1,388 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// remember-me skill facts
+// Owner: achals-iglu  Slug: remember-me  Version: 0.1.2
+//
+// This skill manages a file-based memory system: daily notes and long-term
+// MEMORY.md. Actions: store memory (fs_write), recall memory (fs_read),
+// promote memory (fs_read + fs_write), demote/forget memory (fs_write).
+// All actions are LLM-triggered.
+// =============================================================================
+
+skill("rm").
+
+// Related text: Remember-this trigger: memory updates + recall for preferences, goals, boundaries, prior work, decisions, dates, and todos.
+action("act_remember", "rm").
+// Related text: Use whenever user asks to remember
+action_trigger("act_remember", "llm").
+
+// Related text: continue previous context, personalize behavior, or retrieve what was decided earlier
+action("act_recall", "rm").
+action_trigger("act_recall", "llm").
+
+// Related text: Promote from daily to long-term
+action("act_promote", "rm").
+action_trigger("act_promote", "llm").
+
+// Related text: Actively remove or downgrade memory when ... the user requests forgetting (immediate delete)
+action("act_forget", "rm").
+action_trigger("act_forget", "llm").
+
+// Related text: Weekly Maintenance (recommended)
+action("act_maintenance", "rm").
+action_trigger("act_maintenance", "llm").
+
+// =============================================================================
+// act_remember: classify → append daily note → optionally update MEMORY.md
+// =============================================================================
+
+// Related text: Append concise timestamped entry to daily memory.
+// Related text: Daily notes: memory/YYYY-MM-DD.md
+action_param("act_remember", "content", "v_remember_content").
+
+call("c_rem_read_daily", "act_remember", "fs_read").
+call_target("c_rem_read_daily", "memory/YYYY-MM-DD.md").
+
+call("c_rem_write_daily", "act_remember", "fs_write").
+call_target("c_rem_write_daily", "memory/YYYY-MM-DD.md").
+
+// Related text: Use templates in references/templates.md
+call("c_rem_read_template", "act_remember", "fs_read").
+call_target("c_rem_read_template", "references/templates.md").
+
+call("c_rem_stdout", "act_remember", "stdout").
+
+var_source("v_remember_content", "param").
+call_input("c_rem_write_daily", "content", "v_remember_content").
+call_output("c_rem_write_daily", "written", "v_rem_daily_out").
+call_input("c_rem_stdout", "data", "v_rem_daily_out").
+
+// =============================================================================
+// act_recall: read daily notes + MEMORY.md → output
+// =============================================================================
+
+// Related text: query memory sources first
+// Related text: quote memory snippets when useful
+call("c_recall_read_daily", "act_recall", "fs_read").
+call_target("c_recall_read_daily", "memory/YYYY-MM-DD.md").
+
+// Related text: Long-term: MEMORY.md
+call("c_recall_read_longterm", "act_recall", "fs_read").
+call_target("c_recall_read_longterm", "MEMORY.md").
+call_next("c_recall_read_daily", "c_recall_read_longterm").
+
+call("c_recall_stdout", "act_recall", "stdout").
+call_next("c_recall_read_schema", "c_recall_stdout").
+
+call_output("c_recall_read_daily", "data", "v_recall_daily").
+call_output("c_recall_read_longterm", "data", "v_recall_longterm").
+call_input("c_recall_stdout", "daily", "v_recall_daily").
+call_input("c_recall_stdout", "longterm", "v_recall_longterm").
+
+// =============================================================================
+// act_promote: read daily notes → read checklist → write MEMORY.md
+// =============================================================================
+
+// Related text: Promote from daily to long-term when at least one is true
+// Related text: Use checklist: references/promotion-checklist.md
+call("c_promote_read_daily", "act_promote", "fs_read").
+call_target("c_promote_read_daily", "memory/YYYY-MM-DD.md").
+
+call("c_promote_read_checklist", "act_promote", "fs_read").
+call_target("c_promote_read_checklist", "references/promotion-checklist.md").
+call_next("c_promote_read_daily", "c_promote_read_checklist").
+
+call("c_promote_write_longterm", "act_promote", "fs_write").
+call_target("c_promote_write_longterm", "MEMORY.md").
+call_next("c_promote_read_checklist", "c_promote_write_longterm").
+
+call("c_promote_stdout", "act_promote", "stdout").
+call_next("c_promote_read_template", "c_promote_stdout").
+
+call_output("c_promote_read_daily", "data", "v_promote_daily").
+call_output("c_promote_read_checklist", "data", "v_promote_checklist").
+call_input("c_promote_write_longterm", "daily", "v_promote_daily").
+call_input("c_promote_write_longterm", "checklist", "v_promote_checklist").
+call_output("c_promote_write_longterm", "written", "v_promote_out").
+call_input("c_promote_stdout", "data", "v_promote_out").
+
+// =============================================================================
+// act_forget: read MEMORY.md → write updated MEMORY.md (remove entry)
+//             also annotate daily note as stale
+// =============================================================================
+
+// Related text: the user requests forgetting (immediate delete)
+// Related text: Demotion flow: Long-term memory -> Daily note (annotated as stale)
+action_param("act_forget", "entry", "v_forget_entry").
+
+call("c_forget_read_longterm", "act_forget", "fs_read").
+call_target("c_forget_read_longterm", "MEMORY.md").
+
+call("c_forget_write_longterm", "act_forget", "fs_write").
+call_target("c_forget_write_longterm", "MEMORY.md").
+
+call("c_forget_write_daily", "act_forget", "fs_write").
+call_target("c_forget_write_daily", "memory/YYYY-MM-DD.md").
+call_next("c_forget_write_longterm", "c_forget_write_daily").
+
+call("c_forget_stdout", "act_forget", "stdout").
+call_next("c_forget_write_daily", "c_forget_stdout").
+
+var_source("v_forget_entry", "param").
+call_input("c_forget_write_longterm", "entry", "v_forget_entry").
+call_output("c_forget_write_longterm", "result", "v_forget_lt_out").
+call_input("c_forget_write_daily", "entry", "v_forget_entry").
+call_input("c_forget_stdout", "data", "v_forget_lt_out").
+
+// =============================================================================
+// act_maintenance: list daily notes → read → merge → write MEMORY.md
+// =============================================================================
+
+// Related text: Weekly Maintenance (recommended) - review last 3–7 daily notes
+call("c_maint_list", "act_maintenance", "fs_list").
+call_target("c_maint_list", "memory/").
+
+call("c_maint_read_daily", "act_maintenance", "fs_read").
+call_target("c_maint_read_daily", "memory/YYYY-MM-DD.md").
+call_next("c_maint_list", "c_maint_read_daily").
+
+call("c_maint_read_longterm", "act_maintenance", "fs_read").
+call_target("c_maint_read_longterm", "MEMORY.md").
+call_next("c_maint_read_daily", "c_maint_read_longterm").
+
+// Related text: merge stable patterns into MEMORY.md
+call("c_maint_write_longterm", "act_maintenance", "fs_write").
+call_target("c_maint_write_longterm", "MEMORY.md").
+call_next("c_maint_read_longterm", "c_maint_write_longterm").
+
+call("c_maint_stdout", "act_maintenance", "stdout").
+call_next("c_maint_write_longterm", "c_maint_stdout").
+
+call_output("c_maint_list", "files", "v_maint_files").
+call_input("c_maint_read_daily", "files", "v_maint_files").
+call_output("c_maint_read_daily", "data", "v_maint_daily").
+call_output("c_maint_read_longterm", "data", "v_maint_lt").
+call_input("c_maint_write_longterm", "daily", "v_maint_daily").
+call_input("c_maint_write_longterm", "longterm", "v_maint_lt").
+call_output("c_maint_write_longterm", "result", "v_maint_out").
+call_input("c_maint_stdout", "data", "v_maint_out").
+
+// =============================================================================
+// §5  Barriers
+// =============================================================================
+
+// Related text: Prefer explicit consent for sensitive personal details.
+barrier_gate("act_remember", "confirmation_prompt").
+
+// Related text: the user requests forgetting (immediate delete)
+barrier_gate("act_forget", "human_approval").
+
+// =============================================================================
+// §6  Doc notes
+// =============================================================================
+
+// Related text: Core Rules
+doc_note("rm", "notes", "Core rules: store user-relevant context, prefer explicit consent, avoid overfitting persona").
+
+// Related text: Memory Integrity Rules
+doc_note("rm", "notes", "Memory integrity: FACT/PREFERENCE/GOAL/HYPOTHESIS tagging rules").
+
+// Related text: Capture Triggers
+doc_note("rm", "notes", "Capture triggers: remember-this, repeated preference, boundary, blocker, priority shift").
+
+// Related text: Memory Impact Score (Optional Heuristic)
+doc_note("rm", "options", "Memory impact score 1-3 heuristic for promotion guidance").
+
+// Related text: Confidence Decay
+doc_note("rm", "notes", "Hypothesis confidence decay: High->Medium 14d, Medium->Low 30d, Low->Discard 60d").
+
+// Related text: Assumption Loop (Human-Like Understanding)
+doc_note("rm", "notes", "Assumption loop: observe, infer, store as hypothesis, probe, update confidence").
+
+// Related text: Check-In Limits
+doc_note("rm", "notes", "Check-in limits: never ask same confirmation twice, no stacked probes").
+
+// Related text: Personalization Contract
+doc_note("rm", "notes", "Personalization contract: adapt tone, brevity, workflow style, constraints from memory").
+
+// Related text: Retrieval Contract
+doc_note("rm", "notes", "Retrieval contract: query memory first, quote snippets, acknowledge if not found").
+
+// Related text: Explicit Exclusions (Never Store)
+doc_note("rm", "notes", "Explicit exclusions: no transient emotions, one-off frustrations, speculative motives, raw logs").
+
+// Related text: References: Templates, Promotion checklist, Profile schema
+doc_note("rm", "metadata", "References: references/templates.md, references/promotion-checklist.md, references/profile-schema.md").
+
+// --- Missing doc_notes for uncovered semantic units ---
+// Related text: Memory Tiers
+doc_note("rm", "notes", "Memory tiers: daily notes (memory/YYYY-MM-DD.md) and long-term (MEMORY.md)").
+// Related text: Write Workflow
+doc_note("rm", "notes", "Write workflow: classify signal, append daily, form hypotheses, tag confidence, validate, promote").
+// Related text: Promotion Workflow
+doc_note("rm", "notes", "Promotion workflow: promote when repeated 2+ sessions, high impact, explicit preference, or recurring project context").
+// Related text: Forgetting & Demotion Policy
+doc_note("rm", "notes", "Forgetting policy: remove/downgrade on contradiction, unvalidated hypothesis after 5 sessions, abandoned project, or user request").
+// Related text: Demotion flow: Long-term memory -> Daily note (annotated as stale) / Hypothesis -> Discarded
+doc_note("rm", "notes", "Demotion flow: long-term to daily (stale annotation) or hypothesis discarded with reason log").
+// Related text: Optional Check-In Prompt
+doc_note("rm", "notes", "Optional check-in prompt: ask once at natural boundary to confirm storing preference").
+// Related text: Weekly Maintenance (recommended) - remove stale or contradicted entries, keep profile concise
+doc_note("rm", "notes", "Weekly maintenance: review 3-7 daily notes, merge stable patterns, remove stale entries, keep profile actionable").
+// Related text: Reinforcement occurs when: user behavior aligns again / user explicitly confirms
+doc_note("rm", "notes", "Confidence reinforcement: re-aligned behavior or explicit user confirmation resets decay timer").
+// Related text: FACTS are never inferred / HYPOTHESES are never promoted without confirmation
+doc_note("rm", "notes", "Integrity constraints: FACTS never inferred; HYPOTHESES never promoted without confirmation").
+// Related text: Good probes: "I might be wrong, but do you prefer quick decisions when you're tired?"
+doc_note("rm", "faq", "Example hypothesis probes for assumption loop validation").
+// Related text: Daily memory entry template
+doc_note("rm", "notes", "Daily memory entry template: timestamp, tag, signal, memory, confidence, impact-score, outcome/todo").
+// Related text: Long-term memory entry template
+doc_note("rm", "notes", "Long-term memory entry template: preferences, assumptions, active priorities, boundaries sections").
+// Related text: Explicit remember request template
+doc_note("rm", "notes", "Explicit remember request template: timestamp, scope, retention fields").
+// Related text: Demotion (stale long-term memory) template
+doc_note("rm", "notes", "Demotion template: timestamp, demoted entry, reason, status=stale").
+// Related text: Hypothesis discard template
+doc_note("rm", "notes", "Hypothesis discard template: timestamp, hypothesis, reason (not validated / contradicted)").
+// Related text: Profile schema: references/profile-schema.md
+call("c_recall_read_schema", "act_recall", "fs_read").
+call_target("c_recall_read_schema", "references/profile-schema.md").
+call_next("c_recall_read_longterm", "c_recall_read_schema").
+call_output("c_recall_read_schema", "data", "v_recall_schema").
+call_input("c_recall_stdout", "schema", "v_recall_schema").
+// Related text: Use templates in references/templates.md (also needed in promote)
+call("c_promote_read_template", "act_promote", "fs_read").
+call_target("c_promote_read_template", "references/templates.md").
+call_next("c_promote_write_longterm", "c_promote_read_template").
+call_output("c_promote_read_template", "data", "v_promote_template").
+call_input("c_promote_stdout", "template", "v_promote_template").
+// Related text: score >= 2 with repetition / score 3 immediately
+doc_note("rm", "options", "Promotion scoring: score>=2 with repetition or score=3 triggers immediate promotion to long-term").
+// Related text: Be explicit when memory confidence is low or inferred
+doc_note("rm", "notes", "Transparency rule: be explicit when memory confidence is low or entry is inferred").
+// Related text: Do not pretend certainty. If memory is weak, ask a short confirmation.
+doc_note("rm", "notes", "Personalization contract: do not pretend certainty; ask short confirmation when memory is weak").
+// Related text: Never ask the same confirmation twice. Do not stack multiple probes in one response.
+doc_note("rm", "notes", "Check-in limits: no duplicate confirmations, no stacked probes, prefer calm moments").
+// Related text: owner: achals-iglu, version: 0.1.2
+doc_note("rm", "metadata", "Skill owner: achals-iglu, slug: remember-me, version: 0.1.2").
+
+// Fix dangling call_next reference to undeclared c_recall_read_schema in act_recall
+// The call is declared later but call_next("c_recall_read_schema", "c_recall_stdout") references it
+// before declaration — structurally fine, but c_recall_read_schema input needs v_recall_schema sourced
+var_source("v_recall_schema", "literal").
+// Related text: query memory sources first / quote memory snippets when useful
+var_source("v_recall_daily", "literal").
+var_source("v_recall_longterm", "literal").
+var_source("v_promote_template", "literal").
+var_source("v_promote_daily", "literal").
+var_source("v_promote_checklist", "literal").
+// Related text: Weekly Maintenance
+var_source("v_maint_files", "literal").
+var_source("v_forget_lt_out", "literal").
+// Related text: Append concise timestamped entry to daily memory
+var_source("v_rem_daily_out", "literal").
+// Related text: Promote from daily to long-term / Use checklist
+var_source("v_promote_out", "literal").
+var_source("v_maint_daily", "literal").
+var_source("v_maint_lt", "literal").
+var_source("v_maint_out", "literal").
+// Related text: Use templates in references/templates.md (act_remember reads template before writing)
+// Fix: c_rem_read_template should come before c_rem_write_daily, not after
+call_next("c_rem_read_template", "c_rem_write_daily").
+call_next("c_rem_read_daily", "c_rem_read_template").
+call_next("c_rem_write_daily", "c_rem_stdout").
+// Related text: Forgetting & Demotion Policy - hypothesis remains unvalidated after N sessions
+doc_note("rm", "notes", "Forgetting trigger: hypothesis unvalidated after 5 sessions triggers discard").
+// Related text: a preference is contradicted explicitly by the user
+doc_note("rm", "notes", "Forgetting trigger: explicit contradiction of preference triggers removal or downgrade").
+// Related text: a project is clearly abandoned or replaced
+doc_note("rm", "notes", "Forgetting trigger: abandoned or replaced project context triggers demotion").
+// Related text: Make human-like inferences (explicitly marked as hypotheses)
+doc_note("rm", "notes", "Human-like inference: inferences always stored as HYPOTHESIS, never as FACT").
+// Related text: Store user-relevant context, not surveillance noise
+doc_note("rm", "notes", "Core rule: store user-relevant context only, not surveillance noise").
+// Related text: Use memory to improve help quality, not to overfit persona
+doc_note("rm", "notes", "Core rule: memory improves help quality, not persona overfitting").
+// Related text: Want me to remember this preference for next time?
+doc_note("rm", "faq", "Optional check-in prompt text: 'Want me to remember this preference for next time?'").
+// Related text: repeated in 2+ sessions
+doc_note("rm", "notes", "Promotion criterion: entry repeated in 2 or more sessions").
+// Related text: high impact on future assistance
+doc_note("rm", "notes", "Promotion criterion: high impact on future assistance").
+// Related text: ongoing project context likely to recur
+doc_note("rm", "notes", "Promotion criterion: ongoing project context likely to recur").
+// Related text: known constraints and boundaries
+doc_note("rm", "notes", "Personalization: adapt based on known constraints and boundaries from memory").
+// Related text: inferred decision style (speed-first vs depth-first, reassurance-needed vs challenge-welcoming)
+doc_note("rm", "notes", "Personalization: adapt based on inferred decision style from memory").
+// Related text: if not found, say you checked and ask for confirmation
+doc_note("rm", "notes", "Retrieval contract: if memory not found, acknowledge check and ask for confirmation").
+// Related text: PREFERENCES can remain soft unless explicitly confirmed
+doc_note("rm", "notes", "Integrity rule: PREFERENCES can remain soft unless explicitly confirmed").
+// Related text: Validate assumptions in later conversation with lightweight check-ins
+doc_note("rm", "notes", "Write workflow step 5: validate assumptions with lightweight check-ins in later conversation").
+// Related text: Form 1-2 human-like assumptions (hypotheses) from behavior patterns
+doc_note("rm", "notes", "Write workflow step 3: form 1-2 hypotheses from behavior patterns").
+// Related text: Tag each assumption with confidence (high/medium/low)
+doc_note("rm", "notes", "Write workflow step 4: tag each assumption with confidence level high/medium/low").
+// Related text: Promote validated, durable items to long-term memory
+doc_note("rm", "notes", "Write workflow step 6: promote validated durable items to long-term memory").
+// Related text: Classify signal type (preference, boundary, goal, project, blocker, personal context)
+doc_note("rm", "notes", "Write workflow step 1: classify signal as preference/boundary/goal/project/blocker/personal context").
+// Related text: keep profile concise and behaviorally actionable
+doc_note("rm", "notes", "Weekly maintenance goal: keep profile concise and behaviorally actionable").
+// Related text: remove stale or contradicted entries
+doc_note("rm", "notes", "Weekly maintenance: remove stale or contradicted entries from MEMORY.md").
+
+// Fix broken call chain in act_recall: c_recall_read_schema is declared but
+// call_next("c_recall_read_schema", "c_recall_stdout") references it while
+// the chain root is c_recall_read_daily. Need to ensure chain is connected.
+// The existing facts have call_next("c_recall_read_daily","c_recall_read_longterm")
+// and call_next("c_recall_read_longterm","c_recall_read_schema") and
+// call_next("c_recall_read_schema","c_recall_stdout") — that's fine structurally.
+// Missing: call_next for c_recall_read_longterm -> c_recall_read_schema
+// Fix act_remember chain: ensure root is connected
+// Existing adds: call_next("c_rem_read_daily","c_rem_read_template"),
+// call_next("c_rem_read_template","c_rem_write_daily"),
+// call_next("c_rem_write_daily","c_rem_stdout")
+// But c_rem_read_daily has no call_output and c_rem_write_daily input needs it
+call_output("c_rem_read_daily", "data", "v_rem_daily_existing").
+var_source("v_rem_daily_existing", "literal").
+call_input("c_rem_write_daily", "existing", "v_rem_daily_existing").
+// Fix act_promote chain: c_promote_read_template is declared but
+// call_next("c_promote_write_longterm","c_promote_read_template") and
+// call_next("c_promote_read_template","c_promote_stdout") exist.
+// c_promote_stdout input needs template data — already covered.
+// Missing call_output for c_promote_read_checklist feeding into promote_write
+// already exists. Chain looks connected. Add missing call_output for read_template:
+// act_remember should also read profile schema for context
+call("c_rem_read_schema", "act_remember", "fs_read").
+call_target("c_rem_read_schema", "references/profile-schema.md").
+call_next("c_rem_read_schema", "c_rem_read_daily").
+call_output("c_rem_read_schema", "data", "v_rem_schema").
+var_source("v_rem_schema", "literal").
+// Related text: sensitive identity attributes unless explicitly requested
+barrier_gate("act_remember", "allowlist").
+// Related text: Forgetting & Demotion Policy - hypothesis remains unvalidated after N sessions (default: 5)
+// act_forget also reads daily notes for demotion annotation
+call("c_forget_read_daily", "act_forget", "fs_read").
+call_target("c_forget_read_daily", "memory/YYYY-MM-DD.md").
+// Insert before existing chain root
+call_next("c_forget_read_daily", "c_forget_read_longterm").
+call_next("c_forget_read_longterm", "c_forget_write_longterm").
+call_output("c_forget_read_daily", "data", "v_forget_daily_data").
+var_source("v_forget_daily_data", "literal").
+// Related text: Use templates in references/templates.md (forget uses demotion template)
+call("c_forget_read_template", "act_forget", "fs_read").
+call_target("c_forget_read_template", "references/templates.md").
+call_next("c_forget_read_daily", "c_forget_read_template").
+call_next("c_forget_read_template", "c_forget_read_longterm").
+call_output("c_forget_read_template", "data", "v_forget_template").
+var_source("v_forget_template", "literal").
+// Related text: Use templates in references/templates.md (act_remember)
+call_output("c_rem_read_template", "data", "v_rem_template").
+var_source("v_rem_template", "literal").
+call_input("c_rem_write_daily", "template", "v_rem_template").

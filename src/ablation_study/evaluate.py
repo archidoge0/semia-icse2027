@@ -314,6 +314,8 @@ def build_matrix(
     semia: Dict[str, Set[str]],
     pipeline: Dict[str, Set[str]],
     kimi: Dict[str, Set[str]],
+    sonnet: Dict[str, Set[str]],
+    gpt54: Dict[str, Set[str]],
     compare_labels: frozenset[str],
 ) -> List[Dict[str, str]]:
     """Build a per-skill comparison matrix across all available systems."""
@@ -325,6 +327,8 @@ def build_matrix(
         semia_labels = semia.get(sid, set()) & compare_labels
         pipeline_labels = pipeline.get(sid, set()) & compare_labels
         kimi_labels = kimi.get(sid, set()) & compare_labels
+        sonnet_labels = sonnet.get(sid, set()) & compare_labels
+        gpt54_labels = gpt54.get(sid, set()) & compare_labels
         in_vt = sid in vt_scanned_ids
 
         rows.append({
@@ -333,16 +337,20 @@ def build_matrix(
             "gt_labels": _labels_str(gt_labels),
             "vt_scanned": "1" if in_vt else "0",
             "vt": "1" if sid in vt_positive_ids else ("0" if in_vt else ""),
-            "llm": "1" if llm_labels else "0",
-            "llm_labels": _labels_str(llm_labels),
+            "pipeline": "1" if llm_labels else "0",
+            "pipeline_labels": _labels_str(llm_labels),
             "iteration": "1" if iteration_labels else "0",
             "iteration_labels": _labels_str(iteration_labels),
             "semia": "1" if semia_labels else "0",
             "semia_labels": _labels_str(semia_labels),
-            "pipeline": "1" if pipeline_labels else "0",
-            "pipeline_labels": _labels_str(pipeline_labels),
+            "llm": "1" if pipeline_labels else "0",
+            "llm_labels": _labels_str(pipeline_labels),
             "kimi": "1" if kimi_labels else "0",
             "kimi_labels": _labels_str(kimi_labels),
+            "sonnet": "1" if sonnet_labels else "0",
+            "sonnet_labels": _labels_str(sonnet_labels),
+            "gpt54": "1" if gpt54_labels else "0",
+            "gpt54_labels": _labels_str(gpt54_labels),
         })
 
     return rows
@@ -443,6 +451,14 @@ def main():
         help="Path to Kimi K2 pipeline ablation stage3 output directory"
     )
     parser.add_argument(
+        "--sonnet-dir", type=Path, default=None,
+        help="Path to Claude Sonnet pipeline ablation stage3 output directory"
+    )
+    parser.add_argument(
+        "--gpt54-dir", type=Path, default=None,
+        help="Path to GPT-5.4 pipeline ablation stage3 output directory"
+    )
+    parser.add_argument(
         "--vt-csv", type=Path, default=None,
         help="VT benchmark CSV with skill_id/is_malicious columns"
     )
@@ -517,10 +533,12 @@ def main():
     semia: Dict[str, Set[str]] = {}
     pipeline: Dict[str, Set[str]] = {}
     kimi: Dict[str, Set[str]] = {}
+    sonnet: Dict[str, Set[str]] = {}
+    gpt54: Dict[str, Set[str]] = {}
 
-    if not any([args.ablation_dir, args.iteration_dir, args.pipeline_dir, args.semia_dir, args.kimi_dir, args.vt_csv]):
+    if not any([args.ablation_dir, args.iteration_dir, args.pipeline_dir, args.semia_dir, args.kimi_dir, args.sonnet_dir, args.gpt54_dir, args.vt_csv]):
         parser.error(
-            "at least one of --ablation-dir, --iteration-dir, --pipeline-dir, --kimi-dir, --semia-dir, or --vt-csv is required"
+            "at least one of --ablation-dir, --iteration-dir, --pipeline-dir, --kimi-dir, --sonnet-dir, --gpt54-dir, --semia-dir, or --vt-csv is required"
         )
 
     if args.vt_csv:
@@ -543,12 +561,12 @@ def main():
         ablation = load_ablation_labels(args.ablation_dir, compare_labels)
         ablation = {k: v for k, v in ablation.items() if k in set(skill_ids)}
         abl_pos = sum(1 for sid in skill_ids if _has_detection(ablation.get(sid, set()), compare_labels))
-        print(f"LLM ablation: {abl_pos} positive predictions")
+        print(f"Pipeline ablation: {abl_pos} positive predictions")
 
         if args.metric_level == "label":
-            abl_metrics = compute_label_metrics(skill_ids, gt_label_map, ablation, "llm", compare_labels)
+            abl_metrics = compute_label_metrics(skill_ids, gt_label_map, ablation, "pipeline", compare_labels)
         else:
-            abl_metrics = compute_metrics(skill_ids, gt_positive_ids, ablation, "llm", compare_labels)
+            abl_metrics = compute_metrics(skill_ids, gt_positive_ids, ablation, "pipeline", compare_labels)
         metrics_list.append(abl_metrics)
 
     if args.iteration_dir:
@@ -584,12 +602,12 @@ def main():
         pipeline = load_stage3_labels(pipeline_dir, compare_labels)
         pipeline = {k: v for k, v in pipeline.items() if k in set(skill_ids)}
         pl_pos = sum(1 for sid in skill_ids if _has_detection(pipeline.get(sid, set()), compare_labels))
-        print(f"Pipeline ablation: {pl_pos} positive predictions")
+        print(f"LLM ablation: {pl_pos} positive predictions")
 
         if args.metric_level == "label":
-            pl_metrics = compute_label_metrics(skill_ids, gt_label_map, pipeline, "pipeline", compare_labels)
+            pl_metrics = compute_label_metrics(skill_ids, gt_label_map, pipeline, "llm", compare_labels)
         else:
-            pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "pipeline", compare_labels)
+            pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "llm", compare_labels)
         metrics_list.append(pl_metrics)
 
     # Kimi ablation metrics (if provided)
@@ -605,6 +623,34 @@ def main():
         else:
             km_metrics = compute_metrics(skill_ids, gt_positive_ids, kimi, "kimi", compare_labels)
         metrics_list.append(km_metrics)
+
+    # Sonnet ablation metrics (if provided)
+    if args.sonnet_dir:
+        sonnet_dir = REPO_ROOT / args.sonnet_dir if not args.sonnet_dir.is_absolute() else args.sonnet_dir
+        sonnet = load_stage3_labels(sonnet_dir, compare_labels)
+        sonnet = {k: v for k, v in sonnet.items() if k in set(skill_ids)}
+        sn_pos = sum(1 for sid in skill_ids if _has_detection(sonnet.get(sid, set()), compare_labels))
+        print(f"Sonnet ablation: {sn_pos} positive predictions")
+
+        if args.metric_level == "label":
+            sn_metrics = compute_label_metrics(skill_ids, gt_label_map, sonnet, "sonnet", compare_labels)
+        else:
+            sn_metrics = compute_metrics(skill_ids, gt_positive_ids, sonnet, "sonnet", compare_labels)
+        metrics_list.append(sn_metrics)
+
+    # GPT-5.4 ablation metrics (if provided)
+    if args.gpt54_dir:
+        gpt54_dir = REPO_ROOT / args.gpt54_dir if not args.gpt54_dir.is_absolute() else args.gpt54_dir
+        gpt54 = load_stage3_labels(gpt54_dir, compare_labels)
+        gpt54 = {k: v for k, v in gpt54.items() if k in set(skill_ids)}
+        g54_pos = sum(1 for sid in skill_ids if _has_detection(gpt54.get(sid, set()), compare_labels))
+        print(f"GPT-5.4 ablation: {g54_pos} positive predictions")
+
+        if args.metric_level == "label":
+            g54_metrics = compute_label_metrics(skill_ids, gt_label_map, gpt54, "gpt54", compare_labels)
+        else:
+            g54_metrics = compute_metrics(skill_ids, gt_positive_ids, gpt54, "gpt54", compare_labels)
+        metrics_list.append(g54_metrics)
 
     # Print comparison
     print_comparison_with_level(metrics_list, args.metric_level)
@@ -639,6 +685,8 @@ def main():
             semia,
             pipeline,
             kimi,
+            sonnet,
+            gpt54,
             compare_labels,
         )
         matrix_cols = [
@@ -657,6 +705,10 @@ def main():
             "pipeline_labels",
             "kimi",
             "kimi_labels",
+            "sonnet",
+            "sonnet_labels",
+            "gpt54",
+            "gpt54_labels",
         ]
         with open(matrix_output_path, "w", encoding="utf-8", newline="") as fh:
             writer = csv.DictWriter(fh, fieldnames=matrix_cols)

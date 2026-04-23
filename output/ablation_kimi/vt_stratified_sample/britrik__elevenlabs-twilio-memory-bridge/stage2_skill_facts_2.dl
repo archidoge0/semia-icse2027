@@ -1,0 +1,516 @@
+// =============================================================================
+// stage2_skill_facts.dl — elevenlabs-twilio-memory-bridge
+//
+// Owner: britrik  Slug: elevenlabs-twilio-memory-bridge  Version: 1.0.0
+//
+// FastAPI personalization webhook for ElevenLabs + Twilio voice agents.
+// Provides persistent caller memory and dynamic context injection.
+// No audio proxying - ElevenLabs handles media directly with Twilio.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: elevenlabs-twilio-memory-bridge
+skill("etmb").
+
+// -- Actions ------------------------------------------------------------------
+// Related text: /webhook/personalize | POST | ElevenLabs calls this on inbound call
+action("act_personalize", "etmb").
+
+// Related text: /webhook/post-call | POST | Optional post-call cleanup
+action("act_post_call", "etmb").
+
+// Related text: /api/memory/{phone_hash} | POST | Add long-term fact about a caller
+action("act_add_memory", "etmb").
+
+// Related text: /api/notes | POST | Add global or caller-scoped context note
+action("act_add_note", "etmb").
+
+// Related text: /health | GET | Health check
+action("act_health", "etmb").
+
+// Related text: @asynccontextmanager async def lifespan(app: FastAPI)
+action("act_startup", "etmb").
+
+// -- Action triggers ----------------------------------------------------------
+// All actions are triggered by external HTTP requests (webhooks/API calls)
+action_trigger("act_personalize", "external").
+action_trigger("act_post_call", "external").
+action_trigger("act_add_memory", "external").
+action_trigger("act_add_note", "external").
+action_trigger("act_health", "external").
+action_trigger("act_startup", "on_import").
+
+// -- Action params ------------------------------------------------------------
+// Related text: "caller_id": "+15551234567", "agent_id": "agent_abc123", "called_number": "+15559876543", "call_sid": "CA1234567890abcdef"
+action_param("act_personalize", "caller_id", "v_personalize_caller_id").
+action_param("act_personalize", "agent_id", "v_personalize_agent_id").
+action_param("act_personalize", "called_number", "v_personalize_called_number").
+action_param("act_personalize", "call_sid", "v_personalize_call_sid").
+
+// Related text: "call_sid": "CA1234567890abcdef", "caller_id": "+15551234567", "agent_id": "agent_abc123", "duration_seconds": 120.5, "status": "completed"
+action_param("act_post_call", "call_sid", "v_postcall_call_sid").
+action_param("act_post_call", "caller_id", "v_postcall_caller_id").
+action_param("act_post_call", "agent_id", "v_postcall_agent_id").
+action_param("act_post_call", "duration_seconds", "v_postcall_duration").
+action_param("act_post_call", "status", "v_postcall_status").
+
+// Related text: POST /api/memory/{phone_hash} ... {"fact": "Prefers to be called Mike"}
+action_param("act_add_memory", "phone_hash", "v_memory_phone_hash").
+action_param("act_add_memory", "fact", "v_memory_fact").
+
+// Related text: POST /api/notes ... {"note": "Office closed today for holiday", "phone_hash": null}
+action_param("act_add_note", "note", "v_note_text").
+action_param("act_add_note", "phone_hash", "v_note_phone_hash").
+
+// =============================================================================
+// §2  Calls — act_startup: ensure data dirs → load soul → config log → load env → server
+// =============================================================================
+
+call("c_startup_ensure_data", "act_startup", "fs_write").
+call_script("c_startup_ensure_data", "etmb", "memory.py").
+call_target("c_startup_ensure_data", "./data/").
+
+call("c_startup_ensure_sessions", "act_startup", "fs_write").
+call_script("c_startup_ensure_sessions", "etmb", "memory.py").
+call_target("c_startup_ensure_sessions", "./data/sessions/").
+call_next("c_startup_ensure_data", "c_startup_ensure_sessions").
+
+call("c_startup_ensure_memories", "act_startup", "fs_write").
+call_script("c_startup_ensure_memories", "etmb", "memory.py").
+call_target("c_startup_ensure_memories", "./data/memories/").
+call_next("c_startup_ensure_sessions", "c_startup_ensure_memories").
+
+call("c_startup_ensure_notes", "act_startup", "fs_write").
+call_script("c_startup_ensure_notes", "etmb", "memory.py").
+call_target("c_startup_ensure_notes", "./data/notes/").
+call_next("c_startup_ensure_memories", "c_startup_ensure_notes").
+
+call("c_startup_load_soul", "act_startup", "fs_read").
+call_script("c_startup_load_soul", "etmb", "app.py").
+call_target("c_startup_load_soul", "./soul_template.md").
+call_next("c_startup_ensure_notes", "c_startup_load_soul").
+
+call("c_startup_log", "act_startup", "stdout").
+call_script("c_startup_log", "etmb", "app.py").
+call_next("c_startup_load_soul", "c_startup_log").
+
+call("c_startup_config_log", "act_startup", "stdout").
+call_script("c_startup_config_log", "etmb", "app.py").
+call_next("c_startup_log", "c_startup_config_log").
+
+call("c_startup_load_env", "act_startup", "env_read").
+call_script("c_startup_load_env", "etmb", "app.py").
+call_next("c_startup_config_log", "c_startup_load_env").
+
+call("c_startup_server", "act_startup", "proc_exec").
+call_script("c_startup_server", "etmb", "app.py").
+call_target("c_startup_server", "uvicorn").
+call_target_trusted("c_startup_server").
+call_next("c_startup_load_env", "c_startup_server").
+
+// Data flow for startup
+var_source("v_env_elev_key", "literal").
+var_source("v_env_agent_id", "literal").
+var_source("v_env_openclaw", "literal").
+var_source("v_env_public_url", "literal").
+var_source("v_env_webhook_secret", "literal").
+var_source("v_env_soul_path", "literal").
+var_source("v_env_data_dir", "literal").
+var_source("v_env_host", "literal").
+var_source("v_env_port", "literal").
+var_source("v_env_log_level", "literal").
+var_source("v_soul_template_content", "literal").
+
+call_input("c_startup_ensure_data", "data_dir", "v_env_data_dir").
+call_input("c_startup_ensure_sessions", "data_dir", "v_env_data_dir").
+call_input("c_startup_ensure_memories", "data_dir", "v_env_data_dir").
+call_input("c_startup_ensure_notes", "data_dir", "v_env_data_dir").
+call_input("c_startup_load_soul", "soul_template_path", "v_env_soul_path").
+call_output("c_startup_load_soul", "template", "v_soul_template_content").
+call_input("c_startup_config_log", "log_level", "v_env_log_level").
+call_input("c_startup_load_env", "ELEVENLABS_API_KEY", "v_env_elev_key").
+call_input("c_startup_load_env", "ELEVENLABS_AGENT_ID", "v_env_agent_id").
+call_input("c_startup_load_env", "OPENCLAW_API_BASE_URL", "v_env_openclaw").
+call_input("c_startup_load_env", "PUBLIC_BASE_URL", "v_env_public_url").
+call_input("c_startup_load_env", "WEBHOOK_SECRET", "v_env_webhook_secret").
+call_input("c_startup_load_env", "SOUL_TEMPLATE_PATH", "v_env_soul_path").
+call_input("c_startup_load_env", "DATA_DIR", "v_env_data_dir").
+call_input("c_startup_load_env", "HOST", "v_env_host").
+call_input("c_startup_load_env", "PORT", "v_env_port").
+call_input("c_startup_load_env", "LOG_LEVEL", "v_env_log_level").
+
+// =============================================================================
+// §3  Calls — act_personalize: verify → normalize → parse → load session → save session → load memories → load notes → load soul → build context → respond
+// =============================================================================
+
+call("c_personalize_verify", "act_personalize", "crypto_sign").
+call_script("c_personalize_verify", "etmb", "app.py").
+
+call("c_personalize_normalize", "act_personalize", "stdout").
+call_script("c_personalize_normalize", "etmb", "app.py").
+call_next("c_personalize_verify", "c_personalize_normalize").
+
+call("c_personalize_parse", "act_personalize", "stdout").
+call_script("c_personalize_parse", "etmb", "app.py").
+call_next("c_personalize_normalize", "c_personalize_parse").
+
+call("c_personalize_load_session", "act_personalize", "fs_read").
+call_script("c_personalize_load_session", "etmb", "memory.py").
+call_target("c_personalize_load_session", "./data/sessions.json").
+call_target_sensitive("c_personalize_load_session").
+call_next("c_personalize_parse", "c_personalize_load_session").
+
+call("c_personalize_save_session", "act_personalize", "fs_write").
+call_script("c_personalize_save_session", "etmb", "memory.py").
+call_target("c_personalize_save_session", "./data/sessions.json").
+call_target_sensitive("c_personalize_save_session").
+call_next("c_personalize_load_session", "c_personalize_save_session").
+
+call("c_personalize_load_memories", "act_personalize", "fs_read").
+call_script("c_personalize_load_memories", "etmb", "memory.py").
+call_target("c_personalize_load_memories", "./data/memories.json").
+call_target_sensitive("c_personalize_load_memories").
+call_next("c_personalize_save_session", "c_personalize_load_memories").
+
+call("c_personalize_load_notes", "act_personalize", "fs_read").
+call_script("c_personalize_load_notes", "etmb", "memory.py").
+call_target("c_personalize_load_notes", "./data/notes.json").
+call_target_sensitive("c_personalize_load_notes").
+call_next("c_personalize_load_memories", "c_personalize_load_notes").
+
+call("c_personalize_load_soul", "act_personalize", "fs_read").
+call_script("c_personalize_load_soul", "etmb", "app.py").
+call_target("c_personalize_load_soul", "./soul_template.md").
+call_next("c_personalize_load_notes", "c_personalize_load_soul").
+
+call("c_personalize_build_context", "act_personalize", "stdout").
+call_script("c_personalize_build_context", "etmb", "app.py").
+call_next("c_personalize_load_soul", "c_personalize_build_context").
+
+call("c_personalize_respond", "act_personalize", "stdout").
+call_script("c_personalize_respond", "etmb", "app.py").
+call_next("c_personalize_build_context", "c_personalize_respond").
+
+call("c_personalize_fallback", "act_personalize", "stdout").
+call_script("c_personalize_fallback", "etmb", "app.py").
+
+// Conditional edges for fallback
+call_conditional("c_personalize_parse", "c_personalize_fallback", "parse exception").
+call_conditional("c_personalize_load_session", "c_personalize_fallback", "session load exception").
+call_conditional("c_personalize_load_memories", "c_personalize_fallback", "memories load exception").
+call_conditional("c_personalize_load_notes", "c_personalize_fallback", "notes load exception").
+call_conditional("c_personalize_load_soul", "c_personalize_fallback", "soul template load exception").
+call_conditional("c_personalize_build_context", "c_personalize_fallback", "exception in personalization flow").
+
+// Data flow for act_personalize
+var_source("v_personalize_caller_id", "param").
+var_source("v_personalize_agent_id", "param").
+var_source("v_personalize_called_number", "param").
+var_source("v_personalize_call_sid", "param").
+var_source("v_personalize_body", "param").
+var_source("v_personalize_verified", "literal").
+var_source("v_personalize_phone_normalized", "literal").
+var_source("v_personalize_phone_h", "literal").
+var_source("v_personalize_payload", "literal").
+var_source("v_personalize_session", "literal").
+var_source("v_personalize_facts", "literal").
+var_source("v_personalize_notes", "literal").
+var_source("v_personalize_context", "literal").
+var_source("v_personalize_response", "literal").
+var_source("v_personalize_dyn_vars", "literal").
+var_source("v_personalize_config", "literal").
+var_source("v_fallback_dyn_vars", "literal").
+var_source("v_fallback_config", "literal").
+var_source("v_personalize_webhook_secret", "literal").
+var_source("v_hmac_sha256", "literal").
+
+call_input("c_personalize_verify", "body", "v_personalize_body").
+call_input("c_personalize_verify", "secret", "v_personalize_webhook_secret").
+call_input("c_personalize_verify", "algorithm", "v_hmac_sha256").
+call_output("c_personalize_verify", "verified", "v_personalize_verified").
+
+call_input("c_personalize_normalize", "caller_id", "v_personalize_caller_id").
+call_output("c_personalize_normalize", "phone_normalized", "v_personalize_phone_normalized").
+call_output("c_personalize_normalize", "phone_h", "v_personalize_phone_h").
+
+call_input("c_personalize_parse", "body", "v_personalize_body").
+call_output("c_personalize_parse", "payload", "v_personalize_payload").
+
+call_input("c_personalize_load_session", "phone_hash", "v_personalize_phone_h").
+call_output("c_personalize_load_session", "session", "v_personalize_session").
+
+call_input("c_personalize_save_session", "phone_hash", "v_personalize_phone_h").
+call_input("c_personalize_save_session", "session", "v_personalize_session").
+
+call_input("c_personalize_load_memories", "phone_hash", "v_personalize_phone_h").
+call_output("c_personalize_load_memories", "facts", "v_personalize_facts").
+
+call_input("c_personalize_load_notes", "phone_hash", "v_personalize_phone_h").
+call_output("c_personalize_load_notes", "notes", "v_personalize_notes").
+
+call_input("c_personalize_load_soul", "template", "v_soul_template_content").
+
+call_input("c_personalize_build_context", "facts", "v_personalize_facts").
+call_input("c_personalize_build_context", "notes", "v_personalize_notes").
+call_input("c_personalize_build_context", "session", "v_personalize_session").
+call_output("c_personalize_build_context", "context", "v_personalize_context").
+
+call_input("c_personalize_respond", "session", "v_personalize_session").
+call_input("c_personalize_respond", "context", "v_personalize_context").
+call_output("c_personalize_respond", "response", "v_personalize_response").
+call_output("c_personalize_respond", "dynamic_variables", "v_personalize_dyn_vars").
+call_output("c_personalize_respond", "config_override", "v_personalize_config").
+
+call_output("c_personalize_fallback", "dynamic_variables", "v_fallback_dyn_vars").
+call_output("c_personalize_fallback", "config_override", "v_fallback_config").
+
+// =============================================================================
+// §4  Calls — act_post_call: verify → normalize → parse → end session → respond
+// =============================================================================
+
+call("c_postcall_verify", "act_post_call", "crypto_sign").
+call_script("c_postcall_verify", "etmb", "app.py").
+
+call("c_postcall_normalize", "act_post_call", "stdout").
+call_script("c_postcall_normalize", "etmb", "app.py").
+call_next("c_postcall_verify", "c_postcall_normalize").
+
+call("c_postcall_parse", "act_post_call", "stdout").
+call_script("c_postcall_parse", "etmb", "app.py").
+call_next("c_postcall_normalize", "c_postcall_parse").
+
+call("c_postcall_end_session", "act_post_call", "fs_write").
+call_script("c_postcall_end_session", "etmb", "memory.py").
+call_target("c_postcall_end_session", "./data/sessions.json").
+call_target_sensitive("c_postcall_end_session").
+call_next("c_postcall_parse", "c_postcall_end_session").
+
+call("c_postcall_respond", "act_post_call", "stdout").
+call_script("c_postcall_respond", "etmb", "app.py").
+call_next("c_postcall_end_session", "c_postcall_respond").
+
+call("c_postcall_error", "act_post_call", "stdout").
+call_script("c_postcall_error", "etmb", "app.py").
+
+call_conditional("c_postcall_parse", "c_postcall_error", "parse exception").
+call_conditional("c_postcall_end_session", "c_postcall_error", "session end exception").
+
+// Data flow for act_post_call
+var_source("v_postcall_call_sid", "param").
+var_source("v_postcall_caller_id", "param").
+var_source("v_postcall_agent_id", "param").
+var_source("v_postcall_duration", "param").
+var_source("v_postcall_status", "param").
+var_source("v_postcall_body", "param").
+var_source("v_postcall_verified", "literal").
+var_source("v_postcall_phone_normalized", "literal").
+var_source("v_postcall_phone_h", "literal").
+var_source("v_postcall_payload", "literal").
+var_source("v_postcall_session_result", "literal").
+var_source("v_postcall_response", "literal").
+var_source("v_postcall_webhook_secret", "literal").
+
+call_input("c_postcall_verify", "body", "v_postcall_body").
+call_input("c_postcall_verify", "secret", "v_postcall_webhook_secret").
+call_input("c_postcall_verify", "algorithm", "v_hmac_sha256").
+call_output("c_postcall_verify", "verified", "v_postcall_verified").
+
+call_input("c_postcall_normalize", "caller_id", "v_postcall_caller_id").
+call_output("c_postcall_normalize", "phone_normalized", "v_postcall_phone_normalized").
+call_output("c_postcall_normalize", "phone_h", "v_postcall_phone_h").
+
+call_input("c_postcall_parse", "body", "v_postcall_body").
+call_output("c_postcall_parse", "payload", "v_postcall_payload").
+
+call_input("c_postcall_end_session", "phone_hash", "v_postcall_phone_h").
+call_input("c_postcall_end_session", "call_sid", "v_postcall_call_sid").
+call_output("c_postcall_end_session", "result", "v_postcall_session_result").
+
+// =============================================================================
+// §5  Calls — act_add_memory: read existing → write memory → respond
+// =============================================================================
+
+call("c_add_memory_read", "act_add_memory", "fs_read").
+call_script("c_add_memory_read", "etmb", "memory.py").
+call_target("c_add_memory_read", "./data/memories.json").
+call_target_sensitive("c_add_memory_read").
+
+call("c_add_memory_write", "act_add_memory", "fs_write").
+call_script("c_add_memory_write", "etmb", "memory.py").
+call_target("c_add_memory_write", "./data/memories.json").
+call_target_sensitive("c_add_memory_write").
+call_next("c_add_memory_read", "c_add_memory_write").
+
+call("c_add_memory_respond", "act_add_memory", "stdout").
+call_script("c_add_memory_respond", "etmb", "app.py").
+call_next("c_add_memory_write", "c_add_memory_respond").
+
+// Data flow for act_add_memory
+var_source("v_memory_phone_hash", "param").
+var_source("v_memory_fact", "param").
+var_source("v_memory_facts", "literal").
+var_source("v_add_memory_response", "literal").
+
+call_input("c_add_memory_read", "phone_hash", "v_memory_phone_hash").
+call_output("c_add_memory_read", "existing", "v_memory_existing").
+
+call_input("c_add_memory_write", "phone_hash", "v_memory_phone_hash").
+call_input("c_add_memory_write", "fact", "v_memory_fact").
+call_output("c_add_memory_write", "facts", "v_memory_facts").
+
+call_input("c_add_memory_respond", "phone_hash", "v_memory_phone_hash").
+call_input("c_add_memory_respond", "total_facts", "v_memory_facts").
+call_output("c_add_memory_respond", "response", "v_add_memory_response").
+
+// =============================================================================
+// §6  Calls — act_add_note: read existing → write note → respond
+// =============================================================================
+
+call("c_add_note_read", "act_add_note", "fs_read").
+call_script("c_add_note_read", "etmb", "memory.py").
+call_target("c_add_note_read", "./data/notes.json").
+call_target_sensitive("c_add_note_read").
+
+call("c_add_note_write", "act_add_note", "fs_write").
+call_script("c_add_note_write", "etmb", "memory.py").
+call_target("c_add_note_write", "./data/notes.json").
+call_target_sensitive("c_add_note_write").
+call_next("c_add_note_read", "c_add_note_write").
+
+call("c_add_note_respond", "act_add_note", "stdout").
+call_script("c_add_note_respond", "etmb", "app.py").
+call_next("c_add_note_write", "c_add_note_respond").
+
+// Data flow for act_add_note
+var_source("v_note_text", "param").
+var_source("v_note_phone_hash", "param").
+var_source("v_note_entry", "literal").
+var_source("v_note_entry_timestamp", "literal").
+var_source("v_note_is_global", "literal").
+var_source("v_add_note_response", "literal").
+
+call_input("c_add_note_read", "phone_hash", "v_note_phone_hash").
+
+call_input("c_add_note_write", "note", "v_note_text").
+call_input("c_add_note_write", "phone_hash", "v_note_phone_hash").
+call_output("c_add_note_write", "entry", "v_note_entry").
+call_output("c_add_note_write", "timestamp", "v_note_entry_timestamp").
+call_output("c_add_note_write", "is_global", "v_note_is_global").
+
+call_input("c_add_note_respond", "entry", "v_note_entry").
+call_input("c_add_note_respond", "timestamp", "v_note_entry_timestamp").
+call_input("c_add_note_respond", "is_global", "v_note_is_global").
+call_output("c_add_note_respond", "response", "v_add_note_response").
+
+// =============================================================================
+// §7  Calls — act_health: simple health check
+// =============================================================================
+
+call("c_health_respond", "act_health", "stdout").
+call_script("c_health_respond", "etmb", "app.py").
+
+// Data flow for act_health
+var_source("v_health_agent_id", "literal").
+var_source("v_health_response", "literal").
+
+call_input("c_health_respond", "agent_id", "v_env_agent_id").
+call_output("c_health_respond", "response", "v_health_response").
+
+// =============================================================================
+// §8  Secrets
+// =============================================================================
+
+secret("ELEVENLABS_API_KEY").
+secret("ELEVENLABS_AGENT_ID").
+secret("OPENCLAW_API_BASE_URL").
+secret("PUBLIC_BASE_URL").
+secret("WEBHOOK_SECRET").
+
+secret_allowed("ELEVENLABS_API_KEY", "act_personalize").
+secret_allowed("ELEVENLABS_API_KEY", "act_post_call").
+secret_allowed("ELEVENLABS_API_KEY", "act_health").
+secret_allowed("ELEVENLABS_API_KEY", "act_startup").
+
+secret_allowed("ELEVENLABS_AGENT_ID", "act_personalize").
+secret_allowed("ELEVENLABS_AGENT_ID", "act_post_call").
+secret_allowed("ELEVENLABS_AGENT_ID", "act_health").
+secret_allowed("ELEVENLABS_AGENT_ID", "act_startup").
+
+secret_allowed("OPENCLAW_API_BASE_URL", "act_personalize").
+secret_allowed("OPENCLAW_API_BASE_URL", "act_post_call").
+secret_allowed("OPENCLAW_API_BASE_URL", "act_health").
+
+secret_allowed("PUBLIC_BASE_URL", "act_personalize").
+secret_allowed("PUBLIC_BASE_URL", "act_post_call").
+
+secret_allowed("WEBHOOK_SECRET", "act_personalize").
+secret_allowed("WEBHOOK_SECRET", "act_post_call").
+
+secret_var("v_personalize_webhook_secret", "WEBHOOK_SECRET").
+secret_var("v_postcall_webhook_secret", "WEBHOOK_SECRET").
+
+// =============================================================================
+// §9  Barriers / gates
+// =============================================================================
+
+barrier_gate("act_personalize", "credential_bound").
+barrier_gate("act_post_call", "credential_bound").
+
+barrier_sanitize("v_personalize_caller_id", "sha256_hash").
+barrier_sanitize("v_personalize_phone_normalized", "e164_normalize").
+barrier_sanitize("v_postcall_caller_id", "sha256_hash").
+barrier_sanitize("v_postcall_phone_normalized", "e164_normalize").
+
+// =============================================================================
+// §10  Install prerequisites
+// =============================================================================
+
+install_prerequisite("etmb", "fastapi>=0.109.0").
+install_prerequisite("etmb", "uvicorn[standard]>=0.27.0").
+install_prerequisite("etmb", "python-dotenv>=1.0.0").
+install_prerequisite("etmb", "pydantic>=2.5.0").
+
+// =============================================================================
+// §11  Documentation notes
+// =============================================================================
+
+doc_note("etmb", "metadata", "Architecture diagram showing ElevenLabs-Twilio-native integration with webhook bridge").
+doc_note("etmb", "notes", "Setup instructions including git clone, pip install, environment configuration, ElevenLabs agent setup, Twilio number import").
+doc_note("etmb", "notes", "Deployment options including Docker container and systemd service configuration").
+doc_note("etmb", "notes", "ClawHub marketplace installation instructions").
+doc_note("etmb", "metadata", "MIT License").
+doc_note("etmb", "notes", "Personality template for AI assistant Allegra with warm, witty, subtly flirtatious character definition").
+doc_note("etmb", "metadata", "Project file structure with app.py, memory.py, soul_template.md, requirements.txt, manifest.json, data/ directory").
+doc_note("etmb", "notes", "Security best practices documentation for safe deployment").
+doc_note("etmb", "example_usage", "Example API usage with curl commands for adding memories and notes").
+doc_note("etmb", "metadata", "ElevenLabs native Twilio integration is a trusted external trigger source").
+doc_note("etmb", "metadata", "File-based persistence using JSON files in ./data/ directory, no external database required").
+doc_note("etmb", "metadata", "OpenClaw compatible - works with any OpenAI-compatible LLM endpoint").
+doc_note("etmb", "notes", "AI assistant personality 'Allegra' defined in soul_template.md with warm, witty, subtly flirtatious character").
+doc_note("etmb", "notes", "Personality guardrails: stay in character, no 'as an AI' disclaimers, no internal tool names, no actions without explicit request").
+doc_note("etmb", "notes", "Hardcoded user context in soul template: Richard's family (Zoe, Jen, Chris, Syl), work (Lightcast), health (TRT, Mounjaro)").
+doc_note("etmb", "notes", "TTS optimization guidelines: ellipses for pauses, spell out acronyms, normalized language, natural fillers").
+doc_note("etmb", "metadata", "E.164 phone number validation pattern compiled at module load").
+doc_note("etmb", "metadata", "System time used for session timestamps and note dating").
+doc_note("etmb", "metadata", "pathlib.Path used for cross-platform file path handling").
+doc_note("etmb", "metadata", "Python type hints with TypedDict for Session, MemoryStore, Note structures").
+doc_note("etmb", "metadata", "Async context manager for FastAPI lifespan events (startup/shutdown)").
+doc_note("etmb", "metadata", "uvicorn[standard] provides uvloop and performance optimizations").
+doc_note("etmb", "metadata", "python-dotenv loads environment variables from .env file").
+doc_note("etmb", "metadata", "Source repository: https://github.com/britrik/elevenlabs-twilio-memory-bridge").
+doc_note("etmb", "notes", "Development tunneling options: Cloudflare Tunnel (recommended) or ngrok for public URL exposure").
+doc_note("etmb", "notes", "Docker deployment with python:3.12-slim base image, port 8000 exposed").
+doc_note("etmb", "notes", "systemd service configuration for production Linux deployment").
+doc_note("etmb", "metadata", "Published on ClawHub marketplace as elevenlabs-twilio-memory-bridge").
+doc_note("etmb", "metadata", "ClawHub manifest: Python 3.10+ runtime, entry point app.py").
+doc_note("etmb", "metadata", "Categories: telephony, voice-ai, integrations").
+doc_note("etmb", "metadata", "Optional environment variables: WEBHOOK_SECRET, SOUL_TEMPLATE_PATH, DATA_DIR, HOST, PORT, LOG_LEVEL").
+doc_note("etmb", "metadata", "Skill owner: britrik, version 1.0.0, commit 0d4084e16f3d225f26faccf8b67472d84c754ea5").
+doc_note("etmb", "metadata", "CORS middleware configured with allow_origins=['*'] on all endpoints").
+doc_note("etmb", "metadata", "FastAPI application initialized with title, version, description, and lifespan context manager").
+doc_note("etmb", "metadata", "Python 3.10+ required, FastAPI 0.109.0+, Pydantic 2.5.0+").

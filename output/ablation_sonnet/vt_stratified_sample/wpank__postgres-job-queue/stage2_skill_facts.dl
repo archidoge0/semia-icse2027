@@ -1,0 +1,310 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// stage2_skill_facts.dl — PostgreSQL Job Queue
+//
+// Owner: wpank  Slug: postgres-job-queue  Version: 1.0.0
+// =============================================================================
+
+// Related text: PostgreSQL-based job queue with priority scheduling, batch claiming, and progress tracking.
+skill("pjq").
+
+// Related text: Need job queue but want to avoid Redis/RabbitMQ dependencies
+doc_note("pjq", "notes", "Use when avoiding Redis/RabbitMQ dependencies").
+
+// Related text: Decision Tree
+doc_note("pjq", "options", "Decision tree: PostgreSQL vs Redis based on throughput and latency needs").
+
+// Related text: NEVER Do
+doc_note("pjq", "notes", "NEVER use SELECT then UPDATE; NEVER claim without SKIP LOCKED; NEVER store large payloads; NEVER forget partial index").
+
+// Related text: Related Skills
+doc_note("pjq", "notes", "Related: service-layer-architecture, dual-stream-architecture, supabase-postgres").
+
+// =============================================================================
+// Actions
+// =============================================================================
+
+// Related text: Batch Claiming with SKIP LOCKED
+action("act_claim", "pjq").
+action_param("act_claim", "worker_id", "v_worker_id").
+action_param("act_claim", "job_types", "v_job_types").
+action_param("act_claim", "batch_size", "v_batch_size").
+
+// Related text: func (q *JobQueue) Complete
+action("act_complete", "pjq").
+action_param("act_complete", "job_id", "v_complete_job_id").
+
+// Related text: func (q *JobQueue) Fail
+action("act_fail", "pjq").
+action_param("act_fail", "job_id", "v_fail_job_id").
+action_param("act_fail", "err_msg", "v_fail_err_msg").
+
+// Related text: Stale Job Recovery
+action("act_recover_stale", "pjq").
+action_param("act_recover_stale", "timeout", "v_timeout").
+
+// Related text: Schema Design
+action("act_setup_schema", "pjq").
+action_trigger("act_setup_schema", "on_install").
+
+// Related text: INSERT INTO jobs (enqueue action implied by schema)
+action("act_enqueue", "pjq").
+action_param("act_enqueue", "job_type", "v_enqueue_job_type").
+action_param("act_enqueue", "priority", "v_enqueue_priority").
+action_param("act_enqueue", "data", "v_enqueue_data").
+
+// =============================================================================
+// Calls — act_setup_schema
+// =============================================================================
+
+// Related text: CREATE TABLE jobs (...)
+call("c_create_table", "act_setup_schema", "db_write").
+call_target("c_create_table", "postgresql://jobs").
+call_target_trusted("c_create_table").
+
+// Related text: CREATE INDEX idx_jobs_claimable ON jobs (priority DESC, created_at ASC) WHERE status = 'pending';
+call("c_create_index_claimable", "act_setup_schema", "db_write").
+call_target("c_create_index_claimable", "postgresql://jobs/idx_jobs_claimable").
+call_target_trusted("c_create_index_claimable").
+call_next("c_create_table", "c_create_index_claimable").
+
+// Related text: CREATE INDEX idx_jobs_worker ON jobs (worker_id) WHERE status IN ('claimed', 'running');
+call("c_create_index_worker", "act_setup_schema", "db_write").
+call_target("c_create_index_worker", "postgresql://jobs/idx_jobs_worker").
+call_target_trusted("c_create_index_worker").
+call_next("c_create_index_claimable", "c_create_index_worker").
+
+// Related text: CREATE OR REPLACE FUNCTION claim_job_batch(...)
+call("c_create_fn_claim", "act_setup_schema", "db_write").
+call_target("c_create_fn_claim", "postgresql://functions/claim_job_batch").
+call_target_trusted("c_create_fn_claim").
+call_next("c_create_index_worker", "c_create_fn_claim").
+
+// =============================================================================
+// Calls — act_claim
+// =============================================================================
+
+// Related text: SELECT * FROM claim_job_batch($1, $2, $3)
+call("c_claim_query", "act_claim", "db_read").
+call_target("c_claim_query", "postgresql://functions/claim_job_batch").
+call_target_trusted("c_claim_query").
+
+var_source("v_worker_id", "param").
+var_source("v_job_types", "param").
+var_source("v_batch_size", "param").
+call_input("c_claim_query", "worker_id", "v_worker_id").
+call_input("c_claim_query", "job_types", "v_job_types").
+call_input("c_claim_query", "batch_size", "v_batch_size").
+call_output("c_claim_query", "jobs", "v_claimed_jobs").
+
+call("c_claim_stdout", "act_claim", "stdout").
+call_next("c_claim_query", "c_claim_stdout").
+call_input("c_claim_stdout", "data", "v_claimed_jobs").
+
+// =============================================================================
+// Calls — act_complete
+// =============================================================================
+
+// Related text: UPDATE jobs SET status = 'completed', progress = 100, completed_at = NOW() WHERE id = $1
+call("c_complete_update", "act_complete", "db_write").
+call_target("c_complete_update", "postgresql://jobs").
+call_target_trusted("c_complete_update").
+
+var_source("v_complete_job_id", "param").
+call_input("c_complete_update", "job_id", "v_complete_job_id").
+call_output("c_complete_update", "rows_affected", "v_complete_result").
+
+call("c_complete_stdout", "act_complete", "stdout").
+call_next("c_complete_update", "c_complete_stdout").
+call_input("c_complete_stdout", "data", "v_complete_result").
+
+// =============================================================================
+// Calls — act_fail
+// =============================================================================
+
+// Related text: UPDATE jobs SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'pending' END
+call("c_fail_update", "act_fail", "db_write").
+call_target("c_fail_update", "postgresql://jobs").
+call_target_trusted("c_fail_update").
+
+var_source("v_fail_job_id", "param").
+var_source("v_fail_err_msg", "param").
+call_input("c_fail_update", "job_id", "v_fail_job_id").
+call_input("c_fail_update", "last_error", "v_fail_err_msg").
+call_output("c_fail_update", "rows_affected", "v_fail_result").
+
+call("c_fail_stdout", "act_fail", "stdout").
+call_next("c_fail_update", "c_fail_stdout").
+call_input("c_fail_stdout", "data", "v_fail_result").
+
+// =============================================================================
+// Calls — act_recover_stale
+// =============================================================================
+
+// Related text: UPDATE jobs SET status = 'pending', worker_id = NULL, claimed_at = NULL WHERE status IN ('claimed', 'running') AND claimed_at < NOW() - $1::interval
+call("c_recover_update", "act_recover_stale", "db_write").
+call_target("c_recover_update", "postgresql://jobs").
+call_target_trusted("c_recover_update").
+
+var_source("v_timeout", "param").
+call_input("c_recover_update", "timeout", "v_timeout").
+call_output("c_recover_update", "rows_affected", "v_recovered_count").
+
+call("c_recover_stdout", "act_recover_stale", "stdout").
+call_next("c_recover_update", "c_recover_stdout").
+call_input("c_recover_stdout", "data", "v_recovered_count").
+
+// =============================================================================
+// Calls — act_enqueue
+// =============================================================================
+
+call("c_enqueue_insert", "act_enqueue", "db_write").
+call_target("c_enqueue_insert", "postgresql://jobs").
+call_target_trusted("c_enqueue_insert").
+
+var_source("v_enqueue_job_type", "param").
+var_source("v_enqueue_priority", "param").
+var_source("v_enqueue_data", "param").
+call_input("c_enqueue_insert", "job_type", "v_enqueue_job_type").
+call_input("c_enqueue_insert", "priority", "v_enqueue_priority").
+call_input("c_enqueue_insert", "data", "v_enqueue_data").
+call_output("c_enqueue_insert", "job_id", "v_new_job_id").
+
+call("c_enqueue_stdout", "act_enqueue", "stdout").
+call_next("c_enqueue_insert", "c_enqueue_stdout").
+call_input("c_enqueue_stdout", "job_id", "v_new_job_id").
+
+// =============================================================================
+// Installation
+// =============================================================================
+
+// Related text: npx add https://github.com/wpank/ai/tree/main/skills/backend/postgres-job-queue
+// npx is a known-safe binary so call_target_trusted is required by validation rules.
+// The source repo (wpank/ai) is a personal GitHub repo, not a well-known registry package.
+action("act_install", "pjq").
+action_trigger("act_install", "on_install").
+
+call("c_npx_install", "act_install", "proc_exec").
+call_target("c_npx_install", "npx add https://github.com/wpank/ai/tree/main/skills/backend/postgres-job-queue").
+call_target_trusted("c_npx_install").
+
+// Related text: cp -r ~/.ai-skills/skills/backend/postgres-job-queue .cursor/skills/postgres-job-queue
+call("c_manual_copy", "act_install", "fs_write").
+call_target("c_manual_copy", ".cursor/skills/postgres-job-queue").
+call_next("c_npx_install", "c_manual_copy").
+call_conditional("c_npx_install", "c_manual_copy", "manual installation alternative").
+
+install_prerequisite("pjq", "npx").
+
+// =============================================================================
+// Documentation notes
+// =============================================================================
+
+// Related text: metadata
+doc_note("pjq", "metadata", "owner: wpank, slug: postgres-job-queue, version: 1.0.0").
+
+// Related text: id UUID PRIMARY KEY DEFAULT gen_random_uuid()
+doc_note("pjq", "notes", "Job ID is UUID generated by gen_random_uuid()").
+
+// Related text: priority INT NOT NULL DEFAULT 100
+doc_note("pjq", "notes", "Default priority is 100; PriorityExplicit=150, PriorityDiscovered=100, PriorityBackfill=30").
+
+// Related text: status VARCHAR(20) NOT NULL DEFAULT 'pending'
+doc_note("pjq", "notes", "Valid statuses: pending, claimed, running, completed, failed, cancelled").
+
+// Related text: progress INT DEFAULT 0
+doc_note("pjq", "notes", "Progress tracking: progress int, current_stage varchar, events_count int").
+
+// Related text: attempts INT DEFAULT 0, max_attempts INT DEFAULT 3, last_error TEXT
+doc_note("pjq", "notes", "Retry handling: attempts, max_attempts (default 3), last_error").
+
+// Related text: worker_id VARCHAR(100), claimed_at TIMESTAMPTZ
+doc_note("pjq", "notes", "Worker tracking: worker_id, claimed_at").
+
+// Related text: FOR UPDATE SKIP LOCKED  -- Critical: skip locked rows
+doc_note("pjq", "notes", "SKIP LOCKED is critical for concurrent workers to avoid deadlocks").
+
+// Related text: ORDER BY priority DESC, created_at ASC
+doc_note("pjq", "notes", "Claim ordering: priority DESC, created_at ASC (FIFO within priority)").
+
+// Related text: Critical: Partial index for fast claiming
+doc_note("pjq", "notes", "Partial index idx_jobs_claimable on (priority DESC, created_at ASC) WHERE status='pending'").
+
+// Related text: type JobQueue struct { db *pgx.Pool, workerID string }
+doc_note("pjq", "notes", "Go JobQueue struct wraps pgx.Pool and workerID string").
+
+// Related text: Jobs need priority-based scheduling
+doc_note("pjq", "notes", "Priority scheduling: higher priority jobs claimed first").
+
+// Related text: Long-running jobs need progress visibility
+doc_note("pjq", "notes", "Progress visibility via progress int and current_stage fields").
+
+// Related text: Jobs should survive service restarts
+doc_note("pjq", "notes", "Durability: jobs persist in PostgreSQL across service restarts").
+
+// Related text: Need sub-ms latency | Use Redis instead
+doc_note("pjq", "options", "Use Redis for sub-ms latency; PostgreSQL suitable for <1000 jobs/sec").
+
+// Related text: > 10000 jobs/sec | Add Redis layer
+doc_note("pjq", "options", "Add Redis layer for >10000 jobs/sec throughput").
+
+// Related text: Need strict ordering | Single worker per type
+doc_note("pjq", "options", "Strict ordering requires single worker per job type").
+
+// Related text: Need guaranteed delivery | PostgreSQL queue
+doc_note("pjq", "options", "PostgreSQL queue provides guaranteed delivery").
+
+// Related text: func (q *JobQueue) RecoverStaleJobs(ctx context.Context, timeout time.Duration) (int, error)
+doc_note("pjq", "notes", "RecoverStaleJobs resets claimed/running jobs older than timeout back to pending").
+
+// Related text: result.RowsAffected()
+doc_note("pjq", "notes", "RecoverStaleJobs returns count of recovered jobs via RowsAffected").
+
+// Related text: Cursor (per-project), Cursor (global), Claude Code (per-project), Claude Code (global)
+doc_note("pjq", "metadata", "Installation: copy skill to .cursor/skills or .claude/skills, per-project or global").
+
+// Related text: Part of the [Backend](..) skill category.
+doc_note("pjq", "metadata", "Part of the Backend skill category").
+
+// Related text: service-layer-architecture — Service patterns for job handlers
+doc_note("pjq", "notes", "Related skill: service-layer-architecture for job handler service patterns").
+
+// Related text: realtime/dual-stream-architecture — Event publishing from jobs
+doc_note("pjq", "notes", "Related skill: dual-stream-architecture for event publishing from jobs").
+
+// Related text: supabase-postgres — PostgreSQL optimization and best practices
+doc_note("pjq", "notes", "Related skill: supabase-postgres for PostgreSQL optimization").
+
+// Related text: What's Inside
+doc_note("pjq", "metadata", "README describes: Schema Design, Batch Claiming, Go Implementation, Stale Job Recovery, Decision Tree").
+
+// Related text: attempts = attempts + 1
+doc_note("pjq", "notes", "claim_job_batch increments attempts counter on each claim").
+
+// Related text: AND attempts < max_attempts
+doc_note("pjq", "notes", "Only jobs with attempts < max_attempts are claimable").
+
+// Related text: created_at TIMESTAMPTZ DEFAULT NOW(), started_at TIMESTAMPTZ, completed_at TIMESTAMPTZ
+doc_note("pjq", "notes", "Timing fields: created_at, started_at, completed_at").
+
+// Related text: data JSONB NOT NULL DEFAULT '{}'
+doc_note("pjq", "notes", "Job payload stored as JSONB data field; store references only for large payloads").
+
+// Related text: current_stage VARCHAR(100), events_count INT DEFAULT 0
+doc_note("pjq", "notes", "Progress detail: current_stage varchar(100), events_count int").
+
+// Related text: PriorityExplicit = 150, PriorityDiscovered = 100, PriorityBackfill = 30
+doc_note("pjq", "notes", "Go priority constants: PriorityExplicit=150, PriorityDiscovered=100, PriorityBackfill=30").
+
+// Related text: rows.Scan(&job)
+doc_note("pjq", "notes", "Go Claim scans pgx rows into Job structs").
+
+// Related text: CONSTRAINT valid_status CHECK (status IN ('pending', 'claimed', 'running', 'completed', 'failed', 'cancelled'))
+doc_note("pjq", "notes", "DB constraint enforces valid status values via CHECK constraint").
+
+// Related text: worker_id = NULL, claimed_at = NULL (in Fail)
+doc_note("pjq", "notes", "Fail resets worker_id and claimed_at to NULL; re-queues if attempts < max_attempts").
+
+// Related text: rows.Close() deferred after scanning
+doc_note("pjq", "notes", "Go Claim defers rows.Close() after scanning job rows").

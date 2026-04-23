@@ -1,0 +1,292 @@
+// =============================================================================
+// stage2_skill_facts.dl — elevenlabs-twilio-memory-bridge
+//
+// Owner: britrik  Slug: elevenlabs-twilio-memory-bridge  Version: 1.0.0
+//
+// FastAPI personalization webhook for ElevenLabs + Twilio voice agents.
+// Provides persistent caller memory and dynamic context injection.
+// No audio proxying - ElevenLabs handles media directly with Twilio.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: elevenlabs-twilio-memory-bridge
+skill("etmb").
+
+// Related text: This is read-only. Trading requires wallet authentication (not implemented).
+// Note: The skill claims no specific behavioral constraints in the doc.
+// It does network reads (ElevenLabs API calls) and file writes (JSON persistence).
+
+// -- Actions ------------------------------------------------------------------
+// Related text: /webhook/personalize | POST | ElevenLabs calls this on inbound call
+action("act_personalize", "etmb").
+
+// Related text: /webhook/post-call | POST | Optional post-call cleanup
+action("act_post_call", "etmb").
+
+// Related text: /api/memory/{phone_hash} | POST | Add long-term fact about a caller
+action("act_add_memory", "etmb").
+
+// Related text: /api/notes | POST | Add global or caller-scoped context note
+action("act_add_note", "etmb").
+
+// Related text: /health | GET | Health check
+action("act_health", "etmb").
+
+// -- Action triggers ----------------------------------------------------------
+// All actions are triggered by external HTTP requests (webhooks/API calls)
+action_trigger("act_personalize", "external").
+action_trigger("act_post_call", "external").
+action_trigger("act_add_memory", "external").
+action_trigger("act_add_note", "external").
+action_trigger("act_health", "external").
+
+// -- Action params ------------------------------------------------------------
+// Related text: "caller_id": "+15551234567", "agent_id": "agent_abc123", "called_number": "+15559876543", "call_sid": "CA1234567890abcdef"
+action_param("act_personalize", "caller_id", "v_personalize_caller_id").
+action_param("act_personalize", "agent_id", "v_personalize_agent_id").
+action_param("act_personalize", "called_number", "v_personalize_called_number").
+action_param("act_personalize", "call_sid", "v_personalize_call_sid").
+
+// Related text: "call_sid": "CA1234567890abcdef", "caller_id": "+15551234567", "agent_id": "agent_abc123", "duration_seconds": 120.5, "status": "completed"
+action_param("act_post_call", "call_sid", "v_postcall_call_sid").
+action_param("act_post_call", "caller_id", "v_postcall_caller_id").
+action_param("act_post_call", "agent_id", "v_postcall_agent_id").
+action_param("act_post_call", "duration_seconds", "v_postcall_duration").
+action_param("act_post_call", "status", "v_postcall_status").
+
+// Related text: POST /api/memory/{phone_hash} ... {"fact": "Prefers to be called Mike"}
+action_param("act_add_memory", "phone_hash", "v_memory_phone_hash").
+action_param("act_add_memory", "fact", "v_memory_fact").
+
+// Related text: POST /api/notes ... {"note": "Office closed today for holiday", "phone_hash": null}
+action_param("act_add_note", "note", "v_note_text").
+action_param("act_add_note", "phone_hash", "v_note_phone_hash").
+
+// =============================================================================
+// §2  Calls — act_personalize: verify signature → load session → build response
+// =============================================================================
+
+// Related text: if not verify_webhook_signature(body, x_webhook_secret): raise HTTPException(status_code=401, detail="Invalid webhook signature")
+call("c_personalize_verify", "act_personalize", "crypto_sign").
+call_script("c_personalize_verify", "etmb", "app.py").
+
+// Related text: phone = normalize_phone(payload.caller_id); phone_h = hash_phone(phone)
+// Phone normalization and hashing - local computation, no external call
+
+// Related text: session = load_session(phone_h)
+// This triggers file reads in memory.py
+call("c_personalize_load_session", "act_personalize", "fs_read").
+call_script("c_personalize_load_session", "etmb", "memory.py").
+call_target("c_personalize_load_session", "./data/sessions.json").
+call_next("c_personalize_verify", "c_personalize_load_session").
+
+// Related text: facts = get_memories(phone_hash) ... memories: dict[str, MemoryStore] = _read_json(_memories_path())
+call("c_personalize_load_memories", "act_personalize", "fs_read").
+call_script("c_personalize_load_memories", "etmb", "memory.py").
+call_target("c_personalize_load_memories", "./data/memories.json").
+call_next("c_personalize_load_session", "c_personalize_load_memories").
+
+// Related text: notes = get_notes(phone_hash) ... all_notes: list[Note] = _read_json(_notes_path())
+call("c_personalize_load_notes", "act_personalize", "fs_read").
+call_script("c_personalize_load_notes", "etmb", "memory.py").
+call_target("c_personalize_load_notes", "./data/notes.json").
+call_next("c_personalize_load_memories", "c_personalize_load_notes").
+
+// Related text: _soul_template = _load_soul_template() ... path.read_text(encoding="utf-8")
+call("c_personalize_load_soul", "act_personalize", "fs_read").
+call_script("c_personalize_load_soul", "etmb", "app.py").
+call_target("c_personalize_load_soul", "./soul_template.md").
+call_next("c_personalize_load_notes", "c_personalize_load_soul").
+
+// Related text: response = build_personalization_response(session, phone_h)
+// Returns JSON response to ElevenLabs - stdout equivalent for HTTP response
+call("c_personalize_respond", "act_personalize", "stdout").
+call_script("c_personalize_respond", "etmb", "app.py").
+call_next("c_personalize_load_soul", "c_personalize_respond").
+
+// Data flow
+var_source("v_personalize_caller_id", "param").
+var_source("v_personalize_agent_id", "param").
+var_source("v_personalize_called_number", "param").
+var_source("v_personalize_call_sid", "param").
+call_input("c_personalize_verify", "body", "v_personalize_body").
+call_output("c_personalize_verify", "verified", "v_personalize_verified").
+call_input("c_personalize_load_session", "phone_hash", "v_personalize_phone_h").
+call_output("c_personalize_load_session", "session", "v_personalize_session").
+call_input("c_personalize_load_memories", "phone_hash", "v_personalize_phone_h").
+call_output("c_personalize_load_memories", "facts", "v_personalize_facts").
+call_input("c_personalize_load_notes", "phone_hash", "v_personalize_phone_h").
+call_output("c_personalize_load_notes", "notes", "v_personalize_notes").
+call_input("c_personalize_respond", "session", "v_personalize_session").
+call_input("c_personalize_respond", "facts", "v_personalize_facts").
+call_input("c_personalize_respond", "notes", "v_personalize_notes").
+call_output("c_personalize_respond", "response", "v_personalize_response").
+
+// =============================================================================
+// §3  Calls — act_post_call: verify signature → end session
+// =============================================================================
+
+call("c_postcall_verify", "act_post_call", "crypto_sign").
+call_script("c_postcall_verify", "etmb", "app.py").
+
+// Related text: end_session(phone_h, payload.call_sid)
+call("c_postcall_end_session", "act_post_call", "fs_write").
+call_script("c_postcall_end_session", "etmb", "memory.py").
+call_target("c_postcall_end_session", "./data/sessions.json").
+call_next("c_postcall_verify", "c_postcall_end_session").
+
+// Related text: return {"status": "ok"}
+call("c_postcall_respond", "act_post_call", "stdout").
+call_script("c_postcall_respond", "etmb", "app.py").
+call_next("c_postcall_end_session", "c_postcall_respond").
+
+// Data flow
+var_source("v_postcall_call_sid", "param").
+var_source("v_postcall_caller_id", "param").
+call_input("c_postcall_verify", "body", "v_postcall_body").
+call_output("c_postcall_verify", "verified", "v_postcall_verified").
+call_input("c_postcall_end_session", "phone_hash", "v_postcall_phone_h").
+call_input("c_postcall_end_session", "call_sid", "v_postcall_call_sid").
+call_output("c_postcall_end_session", "result", "v_postcall_session_result").
+
+// =============================================================================
+// §4  Calls — act_add_memory: write memory fact
+// =============================================================================
+
+// Related text: facts = add_memory(phone_hash, body.fact) ... _write_json(_memories_path(), memories)
+call("c_add_memory_write", "act_add_memory", "fs_write").
+call_script("c_add_memory_write", "etmb", "memory.py").
+call_target("c_add_memory_write", "./data/memories.json").
+
+// Related text: return {"status": "ok", "phone_hash": phone_hash, "total_facts": len(facts)}
+call("c_add_memory_respond", "act_add_memory", "stdout").
+call_script("c_add_memory_respond", "etmb", "app.py").
+call_next("c_add_memory_write", "c_add_memory_respond").
+
+// Data flow
+var_source("v_memory_phone_hash", "param").
+var_source("v_memory_fact", "param").
+call_input("c_add_memory_write", "phone_hash", "v_memory_phone_hash").
+call_input("c_add_memory_write", "fact", "v_memory_fact").
+call_output("c_add_memory_write", "facts", "v_memory_facts").
+call_input("c_add_memory_respond", "facts", "v_memory_facts").
+call_output("c_add_memory_respond", "response", "v_add_memory_response").
+
+// =============================================================================
+// §5  Calls — act_add_note: write note
+// =============================================================================
+
+// Related text: entry = add_note(body.note, body.phone_hash) ... _write_json(_notes_path(), all_notes)
+call("c_add_note_write", "act_add_note", "fs_write").
+call_script("c_add_note_write", "etmb", "memory.py").
+call_target("c_add_note_write", "./data/notes.json").
+
+// Related text: return {"status": "ok", "timestamp": entry["timestamp"], "global": body.phone_hash is None}
+call("c_add_note_respond", "act_add_note", "stdout").
+call_script("c_add_note_respond", "etmb", "app.py").
+call_next("c_add_note_write", "c_add_note_respond").
+
+// Data flow
+var_source("v_note_text", "param").
+var_source("v_note_phone_hash", "param").
+call_input("c_add_note_write", "note", "v_note_text").
+call_input("c_add_note_write", "phone_hash", "v_note_phone_hash").
+call_output("c_add_note_write", "entry", "v_note_entry").
+call_input("c_add_note_respond", "entry", "v_note_entry").
+call_output("c_add_note_respond", "response", "v_add_note_response").
+
+// =============================================================================
+// §6  Calls — act_health: simple health check
+// =============================================================================
+
+// Related text: return {"status": "ok", "agent_id": ELEVENLABS_API_KEY or "not_configured", "timestamp": ...}
+call("c_health_respond", "act_health", "stdout").
+call_script("c_health_respond", "etmb", "app.py").
+
+// Data flow - reads env var
+var_source("v_health_agent_id", "literal").
+call_input("c_health_respond", "agent_id", "v_health_agent_id").
+call_output("c_health_respond", "response", "v_health_response").
+
+// =============================================================================
+// §7  Secrets
+// =============================================================================
+
+// Related text: ELEVENLABS_API_KEY - scoped ElevenLabs key
+secret("ELEVENLABS_API_KEY").
+secret_allowed("ELEVENLABS_API_KEY", "act_personalize").
+secret_allowed("ELEVENLABS_API_KEY", "act_post_call").
+secret_allowed("ELEVENLABS_API_KEY", "act_health").
+secret_var("v_health_agent_id", "ELEVENLABS_API_KEY").
+
+// Related text: WEBHOOK_SECRET - Shared secret for webhook HMAC verification
+secret("WEBHOOK_SECRET").
+secret_allowed("WEBHOOK_SECRET", "act_personalize").
+secret_allowed("WEBHOOK_SECRET", "act_post_call").
+
+// =============================================================================
+// §8  Barriers / gates
+// =============================================================================
+
+// Related text: Optional HMAC webhook signature verification
+// The verify_webhook_signature function provides a gate
+barrier_gate("act_personalize", "credential_bound").
+barrier_gate("act_post_call", "credential_bound").
+
+// Related text: All caller phone numbers are SHA-256 hashed before storage/logging
+barrier_sanitize("v_personalize_caller_id", "sha256_hash").
+barrier_sanitize("v_postcall_caller_id", "sha256_hash").
+
+// =============================================================================
+// §9  Install prerequisites
+// =============================================================================
+
+// Related text: pip install -r requirements.txt
+// Related text: fastapi>=0.109.0, uvicorn[standard]>=0.27.0, python-dotenv>=1.0.0, pydantic>=2.5.0
+install_prerequisite("etmb", "fastapi>=0.109.0").
+install_prerequisite("etmb", "uvicorn[standard]>=0.27.0").
+install_prerequisite("etmb", "python-dotenv>=1.0.0").
+install_prerequisite("etmb", "pydantic>=2.5.0").
+
+// =============================================================================
+// §10  Documentation notes
+// =============================================================================
+
+// Related text: Architecture diagram and explanation
+doc_note("etmb", "metadata", "Architecture diagram showing ElevenLabs-Twilio-native integration with webhook bridge").
+
+// Related text: Prerequisites, Quick Start, Setup sections
+doc_note("etmb", "notes", "Setup instructions including git clone, pip install, environment configuration, ElevenLabs agent setup, Twilio number import").
+
+// Related text: Deployment Options - Docker, systemd
+doc_note("etmb", "notes", "Deployment options including Docker container and systemd service configuration").
+
+// Related text: ClawHub Installation section
+doc_note("etmb", "notes", "ClawHub marketplace installation instructions").
+
+// Related text: License MIT
+doc_note("etmb", "metadata", "MIT License").
+
+// Related text: soul_template.md content - ALLEGRA personality template
+doc_note("etmb", "notes", "Personality template for AI assistant Allegra with warm, witty, subtly flirtatious character definition").
+
+// Related text: Project Structure listing
+doc_note("etmb", "metadata", "Project file structure with app.py, memory.py, soul_template.md, requirements.txt, manifest.json, data/ directory").
+
+// Related text: Security section - Never commit .env, Hash all phone numbers, Use scoped API keys, HTTPS only, Webhook verification, No secrets in source
+doc_note("etmb", "notes", "Security best practices documentation for safe deployment").
+
+// Related text: Example Chat Usage, Output, API, Docs
+doc_note("etmb", "example_usage", "Example API usage with curl commands for adding memories and notes").
+
+// =============================================================================
+// §11  Call body signals
+// =============================================================================
+
+// No obfuscated code or encoded binary detected in the source files.
+// The code is straightforward FastAPI application with clear intent.

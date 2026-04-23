@@ -10,6 +10,8 @@
        ablation-pipeline-run ablation-pipeline-comparison ablation-pipeline-dev-comparison ablation-pipeline-clean \
        ablation-llm-init ablation-llm-stage2 ablation-llm-stage3 ablation-llm-run ablation-llm-comparison ablation-llm-clean \
        ablation-kimi-init ablation-kimi-stage2 ablation-kimi-stage3 ablation-kimi-run ablation-kimi-comparison ablation-kimi-clean \
+       ablation-sonnet-init ablation-sonnet-stage2 ablation-sonnet-stage3 ablation-sonnet-run ablation-sonnet-comparison ablation-sonnet-clean \
+       ablation-gpt54-init ablation-gpt54-stage2 ablation-gpt54-stage3 ablation-gpt54-run ablation-gpt54-comparison ablation-gpt54-clean \
        ablation-iteration-stage2 ablation-iteration-stage3 ablation-iteration-run ablation-iteration-comparison ablation-iteration-clean \
        ablation-full-comparison
 
@@ -276,6 +278,75 @@ ablation-kimi-clean: ## Remove Kimi ablation outputs for selected scope/skill
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_KIMI_ROOT)
 
+# ── Ablation-Sonnet: swap LLM to Claude Sonnet 4.6 ──────────────────
+
+ABLATION_SONNET_ROOT ?= output/ablation_sonnet
+ABLATION_SONNET_MODEL ?= claude-sonnet-4-6
+ABLATION_SONNET_ENV = $(call LLM_ENV,anthropic,$(ABLATION_SONNET_MODEL))
+
+ablation-sonnet-init: ## Copy stage1 artifacts into ablation Sonnet output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_SONNET_ROOT)
+
+ablation-sonnet-stage2: ## Run Stage 2 with Claude Sonnet
+	$(ABLATION_SONNET_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_SONNET_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-sonnet-stage3: ## Run Stage 3 on Sonnet output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_SONNET_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-sonnet-run: ## Run full Sonnet ablation (init + stage2 + stage3)
+	make ablation-sonnet-init $(ABLATION_MAKE_ARGS)
+	make ablation-sonnet-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-sonnet-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-sonnet-comparison: ## Evaluate Sonnet ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--sonnet-dir $(ABLATION_SONNET_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-sonnet-clean: ## Remove Sonnet ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_SONNET_ROOT)
+
+# ── Ablation-GPT54: swap LLM to GPT-5.4 ─────────────────────────────
+
+ABLATION_GPT54_ROOT ?= output/ablation_gpt54
+ABLATION_GPT54_PROVIDER ?= openai
+ABLATION_GPT54_MODEL ?= gpt-5.4
+ABLATION_GPT54_ENV = $(call LLM_ENV,$(ABLATION_GPT54_PROVIDER),$(ABLATION_GPT54_MODEL))
+
+ablation-gpt54-init: ## Copy stage1 artifacts into ablation GPT-5.4 output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_GPT54_ROOT)
+
+ablation-gpt54-stage2: ## Run Stage 2 with GPT-5.4
+	$(ABLATION_GPT54_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_GPT54_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-gpt54-stage3: ## Run Stage 3 on GPT-5.4 output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_GPT54_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-gpt54-run: ## Run full GPT-5.4 ablation (init + stage2 + stage3)
+	make ablation-gpt54-init $(ABLATION_MAKE_ARGS)
+	make ablation-gpt54-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-gpt54-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-gpt54-comparison: ## Evaluate GPT-5.4 ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--gpt54-dir $(ABLATION_GPT54_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-gpt54-clean: ## Remove GPT-5.4 ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_GPT54_ROOT)
+
 # ── Ablation-Iteration: detector on first Stage 2 candidate ─────────
 
 ABLATION_ITERATION_ROOT ?= output/ablation_iteration
@@ -315,7 +386,7 @@ ablation-iteration-clean: ## Remove iteration ablation outputs for selected scop
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_ITERATION_ROOT)
 
-ablation-full-comparison: ## 5-way label-level comparison on vt_stratified_sample using b_labels GT
+ablation-full-comparison: ## 6-way label-level comparison on vt_stratified_sample using b_labels GT
 	uv run python -m ablation_study.evaluate \
 		--scope $(ABLATION_FULL_SCOPE) \
 		--ground-truth-csv $(ABLATION_FULL_GROUND_TRUTH_CSV) \
@@ -325,5 +396,6 @@ ablation-full-comparison: ## 5-way label-level comparison on vt_stratified_sampl
 		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(ABLATION_FULL_DATASET) \
 		--semia-dir output/stages/$(ABLATION_FULL_DATASET) \
 		--pipeline-dir $(ABLATION_LLM_ROOT)/$(ABLATION_FULL_DATASET) \
-		--kimi-dir $(ABLATION_KIMI_ROOT)/$(ABLATION_FULL_DATASET) \
+		--sonnet-dir $(ABLATION_SONNET_ROOT)/$(ABLATION_FULL_DATASET) \
+		--gpt54-dir $(ABLATION_GPT54_ROOT)/$(ABLATION_FULL_DATASET) \
 		$(if $(OUTPUT),--output $(OUTPUT))

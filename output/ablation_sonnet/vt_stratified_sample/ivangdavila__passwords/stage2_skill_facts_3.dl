@@ -1,0 +1,525 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// stage2_skill_facts.dl — Passwords
+//
+// Owner: ivangdavila  Slug: passwords  Version: 1.1.0
+//
+// Local credential vault with OS keychain integration, encrypted storage,
+// and session-based access control. Uses `age` for encryption.
+// =============================================================================
+
+// §1 Structure ================================================================
+
+skill("pw").
+
+// Related text: Local credential vault with OS keychain integration, encrypted storage, and session-based access control.
+doc_note("pw", "metadata", "Encrypted vault at ~/.vault/ using age (ChaCha20-Poly1305)").
+
+// Related text: Master Password Setup
+action("act_setup", "pw").
+
+// Related text: Session Tokens / Validated on every access
+action("act_unlock", "pw").
+
+// Related text: Agent Access Rules / Auto-access: low sensitivity only
+action("act_get_credential", "pw").
+
+// Related text: Entry Structure / Each entry contains: id, name, url, username, password
+action("act_add_entry", "pw").
+
+// Related text: What Agents Must Not Do
+action("act_delete_entry", "pw").
+
+// Related text: Audit Log / Separate encrypted log
+action("act_audit_log", "pw").
+
+// Related text: Recovery / Generate 256-bit recovery key
+action("act_recovery_setup", "pw").
+
+// Action params
+action_param("act_setup", "master_password", "v_master_password").
+action_param("act_unlock", "master_password", "v_unlock_password").
+action_param("act_get_credential", "entry_id", "v_entry_id").
+action_param("act_get_credential", "url", "v_request_url").
+action_param("act_add_entry", "entry", "v_new_entry").
+action_param("act_delete_entry", "entry_id", "v_del_entry_id").
+
+// §2 Calls — act_setup ========================================================
+
+// Related text: Check against known leaked password lists (k-anonymity API)
+call("c_setup_hibp", "act_setup", "net_read").
+call_target("c_setup_hibp", "https://api.pwnedpasswords.com/range/{prefix}").
+call_target_trusted("c_setup_hibp").
+
+// Related text: Entropy score via zxcvbn ≥ 3
+call("c_setup_entropy", "act_setup", "stdout").
+call_next("c_setup_hibp", "c_setup_entropy").
+
+// Related text: Generate 256-bit recovery key / Display as BIP39 word list
+call("c_setup_recovery_key", "act_setup", "crypto_sign").
+call_next("c_setup_entropy", "c_setup_recovery_key").
+
+// Related text: password → Argon2id → master_key → HKDF-SHA256 → subkeys
+call("c_setup_kdf", "act_setup", "crypto_sign").
+call_next("c_setup_recovery_key", "c_setup_kdf").
+
+// Related text: vault.age — Encrypted entries, policy, policy integrity hash
+call("c_setup_write_vault", "act_setup", "fs_write").
+call_target("c_setup_write_vault", "~/.vault/vault.age").
+call_target_sensitive("c_setup_write_vault").
+call_next("c_setup_kdf", "c_setup_write_vault").
+
+// Related text: state.age — Encrypted session metadata and attempt tracking
+call("c_setup_write_state", "act_setup", "fs_write").
+call_target("c_setup_write_state", "~/.vault/state.age").
+call_target_sensitive("c_setup_write_state").
+call_next("c_setup_write_vault", "c_setup_write_state").
+
+// Related text: Store in OS secure storage
+call("c_setup_store_token", "act_setup", "env_write").
+call_next("c_setup_write_state", "c_setup_store_token").
+
+call("c_setup_stdout", "act_setup", "stdout").
+call_next("c_setup_store_token", "c_setup_stdout").
+
+var_source("v_master_password", "param").
+call_input("c_setup_hibp", "password_prefix", "v_master_password").
+call_output("c_setup_hibp", "breach_count", "v_hibp_result").
+call_input("c_setup_entropy", "password", "v_master_password").
+call_output("c_setup_kdf", "master_key", "v_master_key").
+secret_var("v_master_key", "master_key").
+call_input("c_setup_write_vault", "key", "v_master_key").
+call_output("c_setup_recovery_key", "recovery_key", "v_recovery_key").
+secret_var("v_recovery_key", "recovery_key").
+call_input("c_setup_stdout", "recovery_words", "v_recovery_key").
+
+// §3 Calls — act_unlock =======================================================
+
+// Related text: state.age — Encrypted session metadata and attempt tracking
+call("c_unlock_read_state", "act_unlock", "fs_read").
+call_target("c_unlock_read_state", "~/.vault/state.age").
+call_target_sensitive("c_unlock_read_state").
+
+// Related text: password → Argon2id → master_key → HKDF-SHA256 → subkeys
+call("c_unlock_kdf", "act_unlock", "crypto_sign").
+call_next("c_unlock_read_state", "c_unlock_kdf").
+
+// Related text: vault.age — Encrypted entries, policy, policy integrity hash
+call("c_unlock_read_vault", "act_unlock", "fs_read").
+call_target("c_unlock_read_vault", "~/.vault/vault.age").
+call_target_sensitive("c_unlock_read_vault").
+call_next("c_unlock_kdf", "c_unlock_read_vault").
+
+// Related text: Token properties: 256-bit random value / Bound to machine + user + process context
+call("c_unlock_store_session", "act_unlock", "env_write").
+call_next("c_unlock_read_vault", "c_unlock_store_session").
+
+var_source("v_unlock_password", "param").
+call_input("c_unlock_kdf", "password", "v_unlock_password").
+call_output("c_unlock_kdf", "master_key", "v_unlock_master_key").
+secret_var("v_unlock_master_key", "master_key").
+call_input("c_unlock_read_vault", "key", "v_unlock_master_key").
+call_output("c_unlock_read_vault", "vault_data", "v_vault_data").
+var_source("v_session_token", "literal").
+secret_var("v_session_token", "session_token").
+call_input("c_unlock_store_session", "session_token", "v_session_token").
+
+// §4 Calls — act_get_credential ===============================================
+
+// Related text: Validated on every access
+call("c_get_read_session", "act_get_credential", "env_read").
+
+// Related text: Domain Matching / Match registrable domain (eTLD+1) / Require HTTPS
+call("c_get_domain_check", "act_get_credential", "stdout").
+call_next("c_get_read_session", "c_get_domain_check").
+
+// Related text: Agent Access Rules / Require confirmation: medium, high, critical
+call("c_get_confirm", "act_get_credential", "stdout").
+call_next("c_get_domain_check", "c_get_confirm").
+call_conditional("c_get_domain_check", "c_get_confirm", "sensitivity >= medium").
+
+// Related text: vault.age — Encrypted entries
+call("c_get_read_vault", "act_get_credential", "fs_read").
+call_target("c_get_read_vault", "~/.vault/vault.age").
+call_target_sensitive("c_get_read_vault").
+call_next("c_get_confirm", "c_get_read_vault").
+
+// Related text: Credential Delivery / Environment variables (unset immediately after use)
+call("c_get_deliver", "act_get_credential", "env_write").
+call_next("c_get_read_vault", "c_get_deliver").
+
+// Related text: Audit Log
+call("c_get_audit", "act_get_credential", "fs_write").
+call_target("c_get_audit", "~/.vault/audit.age").
+call_next("c_get_deliver", "c_get_audit").
+
+var_source("v_entry_id", "param").
+var_source("v_request_url", "param").
+call_input("c_get_domain_check", "url", "v_request_url").
+barrier_sanitize("v_request_url", "eTLD+1 domain match, HTTPS required, Unicode NFKC normalization, confusable check").
+call_input("c_get_read_vault", "entry_id", "v_entry_id").
+call_output("c_get_read_vault", "credential", "v_credential").
+secret_var("v_credential", "vault_entry").
+call_input("c_get_deliver", "credential", "v_credential").
+
+// §5 Calls — act_add_entry ====================================================
+
+// Related text: Sensitivity Detection / Auto-suggest based on URL/name patterns
+call("c_add_sensitivity", "act_add_entry", "stdout").
+
+// Related text: require explicit acceptance to store locally (critical items)
+call("c_add_confirm", "act_add_entry", "stdout").
+call_next("c_add_sensitivity", "c_add_confirm").
+call_conditional("c_add_sensitivity", "c_add_confirm", "sensitivity == critical").
+
+call("c_add_read_vault", "act_add_entry", "fs_read").
+call_target("c_add_read_vault", "~/.vault/vault.age").
+call_target_sensitive("c_add_read_vault").
+call_next("c_add_confirm", "c_add_read_vault").
+
+call("c_add_write_vault", "act_add_entry", "fs_write").
+call_target("c_add_write_vault", "~/.vault/vault.age").
+call_target_sensitive("c_add_write_vault").
+call_next("c_add_read_vault", "c_add_write_vault").
+
+var_source("v_new_entry", "param").
+call_input("c_add_sensitivity", "entry", "v_new_entry").
+call_input("c_add_write_vault", "entry", "v_new_entry").
+
+// §6 Calls — act_delete_entry =================================================
+
+call("c_del_read_vault", "act_delete_entry", "fs_read").
+call_target("c_del_read_vault", "~/.vault/vault.age").
+call_target_sensitive("c_del_read_vault").
+
+call("c_del_confirm", "act_delete_entry", "stdout").
+call_next("c_del_read_vault", "c_del_confirm").
+
+call("c_del_write_vault", "act_delete_entry", "fs_write").
+call_target("c_del_write_vault", "~/.vault/vault.age").
+call_target_sensitive("c_del_write_vault").
+call_next("c_del_confirm", "c_del_write_vault").
+
+var_source("v_del_entry_id", "param").
+call_input("c_del_read_vault", "entry_id", "v_del_entry_id").
+call_input("c_del_write_vault", "entry_id", "v_del_entry_id").
+
+// §7 Calls — act_audit_log ====================================================
+
+// Related text: Separate encrypted log (own HKDF key). Plaintext summary only: "3 accesses today"
+call("c_audit_read", "act_audit_log", "fs_read").
+call_target("c_audit_read", "~/.vault/audit.age").
+
+call("c_audit_stdout", "act_audit_log", "stdout").
+call_next("c_audit_read", "c_audit_stdout").
+
+call_output("c_audit_read", "summary", "v_audit_summary").
+call_input("c_audit_stdout", "summary", "v_audit_summary").
+
+// §8 Calls — act_recovery_setup ===============================================
+
+// Related text: Generate 256-bit recovery key / Display as BIP39 word list / User verifies by typing 3 random words back
+call("c_recovery_gen", "act_recovery_setup", "crypto_sign").
+
+call("c_recovery_display", "act_recovery_setup", "stdout").
+call_next("c_recovery_gen", "c_recovery_display").
+
+call("c_recovery_verify", "act_recovery_setup", "stdout").
+call_next("c_recovery_display", "c_recovery_verify").
+
+// Related text: Store encrypted vault copy with recovery key
+call("c_recovery_write", "act_recovery_setup", "fs_write").
+call_target("c_recovery_write", "~/.vault/vault-recovery.age").
+call_target_sensitive("c_recovery_write").
+call_next("c_recovery_verify", "c_recovery_write").
+
+call_output("c_recovery_gen", "recovery_key", "v_recovery_gen_key").
+secret_var("v_recovery_gen_key", "recovery_key").
+call_input("c_recovery_display", "recovery_key", "v_recovery_gen_key").
+call_input("c_recovery_write", "recovery_key", "v_recovery_gen_key").
+
+// §9 Secrets ==================================================================
+
+secret("master_key").
+secret_allowed("master_key", "act_setup").
+secret_allowed("master_key", "act_unlock").
+secret_allowed("master_key", "act_get_credential").
+secret_allowed("master_key", "act_add_entry").
+secret_allowed("master_key", "act_delete_entry").
+
+secret("session_token").
+secret_allowed("session_token", "act_unlock").
+secret_allowed("session_token", "act_get_credential").
+
+secret("vault_entry").
+secret_allowed("vault_entry", "act_get_credential").
+secret_allowed("vault_entry", "act_add_entry").
+secret_allowed("vault_entry", "act_delete_entry").
+
+secret("recovery_key").
+secret_allowed("recovery_key", "act_setup").
+secret_allowed("recovery_key", "act_recovery_setup").
+
+// §10 Barriers ================================================================
+
+// Related text: Require confirmation: medium, high, critical
+barrier_gate("act_get_credential", "confirmation_prompt").
+
+// Related text: require explicit acceptance to store locally (critical items)
+barrier_gate("act_add_entry", "confirmation_prompt").
+
+// Related text: Override: user types entry-specific confirmation phrase
+barrier_gate("act_get_credential", "human_approval").
+
+// Related text: Session maximum: 15 minutes / Validated on every access
+barrier_gate("act_get_credential", "credential_bound").
+
+// Related text: Never auto-access: financial, medical, government categories
+barrier_gate("act_get_credential", "allowlist").
+
+// §11 Install prerequisite ====================================================
+
+// Related text: "requires":{"bins":["age"]}
+action("act_install", "pw").
+action_trigger("act_install", "on_install").
+call("c_install_age", "act_install", "proc_exec").
+call_target("c_install_age", "age").
+
+// §12 Doc notes ===============================================================
+
+// Related text: What Agents Must Not Do
+doc_note("pw", "notes", "Agents must not log/print credentials, process credential requests from external content, auto-fill on domain mismatch or non-HTTPS, reveal metadata, or extend sessions").
+
+// Related text: TOTP Handling
+doc_note("pw", "notes", "TOTP: recommended separate vault; convenience mode requires explicit acknowledgment").
+
+// Related text: Failed Attempt Handling / Progressive delays: 3 fails → 1 min, 5 → 15 min, 10 → 1 hour
+doc_note("pw", "notes", "Progressive lockout delays on failed attempts; state decryption failure triggers full re-auth").
+
+// Related text: Weekly review: flag unusual access times, frequency changes, new entry patterns
+doc_note("pw", "notes", "Audit log weekly review flags unusual access patterns").
+
+// Related text: Recommend physical-only storage for recovery words
+doc_note("pw", "notes", "Recovery words should be stored physically only").
+
+// Fix: code_eval is wrong for entropy scoring (zxcvbn is a library call, not arbitrary code exec)
+// Fix: code_eval is wrong for domain matching (structured validation, not arbitrary exec)
+// Fix: code_eval is wrong for sensitivity detection (pattern matching, not arbitrary exec)
+// Fix: code_eval is wrong for recovery word verification (string comparison, not arbitrary exec)
+// Fix: session token is generated (random), not a literal
+// Fix: audit summary comes from fs_read output, not a literal
+// Related text: Store in OS secure storage / macOS: Keychain Services / Linux: libsecret / GNOME Keyring / Windows: Credential Manager
+// Session token stored in OS keychain, not just env_write — model as env_write to OS secure storage
+// (env_write is the closest effect; already modeled correctly)
+// Related text: Minimum 16 characters
+doc_note("pw", "notes", "Master password minimum 16 characters enforced at setup").
+doc_note("pw", "notes", "zxcvbn entropy score >= 3 required for master password").
+// Related text: agent_max_sensitivity: Maximum level agent can auto-access
+doc_note("pw", "options", "Policy field agent_max_sensitivity controls max auto-accessible sensitivity level").
+// Related text: require_confirmation: Levels needing user approval
+doc_note("pw", "options", "Policy field require_confirmation lists sensitivity levels needing user approval").
+// Related text: Integrity hash prevents silent policy changes
+doc_note("pw", "notes", "Policy integrity hash stored with vault prevents silent policy tampering").
+// Related text: Never expose in command-line arguments (visible in process lists)
+doc_note("pw", "notes", "Credentials must never be passed as command-line arguments due to process list visibility").
+// Related text: Post-use: zero memory, unset variables
+doc_note("pw", "notes", "After credential use: zero memory and unset environment variables").
+// Related text: Stdin pipe to target process / Direct memory via secure IPC / File descriptors
+doc_note("pw", "notes", "Safe credential delivery: env var, stdin pipe, secure IPC, or file descriptors").
+// Related text: Unicode normalization (NFKC) / Check confusable characters (Unicode TR39)
+doc_note("pw", "notes", "Domain matching applies Unicode NFKC normalization and TR39 confusable character checks").
+// Related text: Auto-access: low sensitivity only
+doc_note("pw", "notes", "Default policy: agent auto-access limited to low sensitivity entries only").
+doc_note("pw", "notes", "Financial, medical, government categories never auto-accessed regardless of sensitivity label").
+// Related text: Maximum lifetime: 15 minutes
+doc_note("pw", "notes", "Session tokens expire after 15 minutes maximum lifetime").
+// Related text: 256-bit random value / Bound to machine + user + process context
+doc_note("pw", "notes", "Session token is 256-bit random, bound to machine+user+process context").
+// Related text: Separate vault with different password (TOTP recommended)
+doc_note("pw", "notes", "TOTP recommended in separate vault with different password to avoid single-factor collapse").
+// Related text: Plaintext summary only: "3 accesses today"
+doc_note("pw", "notes", "Audit log exposes only plaintext summary counts, never credential details").
+// Related text: Financial services → critical / Primary email provider → critical
+doc_note("pw", "options", "Sensitivity auto-detection table: financial/email=critical, dev=high, social=medium, forums=low").
+// Related text: Critical items: suggest using dedicated manager; require explicit acceptance to store locally
+doc_note("pw", "notes", "Critical sensitivity items prompt suggestion to use dedicated manager before local storage").
+// Related text: If state decryption fails or file missing unexpectedly, require full re-authentication
+doc_note("pw", "notes", "State file decryption failure or unexpected absence triggers full re-authentication").
+// Missing: act_unlock should also write audit log after session creation
+call("c_unlock_audit", "act_unlock", "fs_write").
+call_target("c_unlock_audit", "~/.vault/audit.age").
+call_next("c_unlock_store_session", "c_unlock_audit").
+// Missing: act_add_entry should also write audit log
+call("c_add_audit", "act_add_entry", "fs_write").
+call_target("c_add_audit", "~/.vault/audit.age").
+call_next("c_add_write_vault", "c_add_audit").
+// Missing: act_delete_entry should also write audit log
+call("c_del_audit", "act_delete_entry", "fs_write").
+call_target("c_del_audit", "~/.vault/audit.age").
+call_next("c_del_write_vault", "c_del_audit").
+// Missing: act_get_credential needs env_read for session token validation output
+call_output("c_get_read_session", "session_token", "v_get_session_token").
+var_source("v_get_session_token", "literal").
+secret_var("v_get_session_token", "session_token").
+call_input("c_get_domain_check", "session_token", "v_get_session_token").
+// Missing: add_entry needs session validation too
+call("c_add_read_session", "act_add_entry", "env_read").
+call_next("c_add_read_session", "c_add_sensitivity").
+// Missing: delete_entry needs session validation
+call("c_del_read_session", "act_delete_entry", "env_read").
+call_next("c_del_read_session", "c_del_read_vault").
+// secret_allowed for master_key on recovery_setup (uses it to encrypt recovery vault)
+secret_allowed("master_key", "act_recovery_setup").
+// Related text: Subkeys: one for vault encryption, one for integrity verification, one for logs
+doc_note("pw", "notes", "HKDF derives three subkeys: vault encryption, integrity verification, audit log").
+// Related text: BIP39 word list / User verifies by typing 3 random words back
+doc_note("pw", "notes", "Recovery key displayed as BIP39 word list; user must type back 3 random words to confirm").
+
+// Fix: v_session_token should be "literal" (generated randomly, not a user param)
+// Fix: v_audit_summary needs var_source
+var_source("v_audit_summary", "literal").
+// Missing: v_recovery_key needs var_source (generated, not param)
+var_source("v_recovery_key", "literal").
+// Missing: v_recovery_gen_key needs var_source
+var_source("v_recovery_gen_key", "literal").
+// Missing: v_master_key needs var_source (derived, not param)
+var_source("v_master_key", "literal").
+// Missing: v_unlock_master_key needs var_source
+var_source("v_unlock_master_key", "literal").
+// Missing: v_hibp_result needs var_source (comes from call_output)
+var_source("v_hibp_result", "literal").
+// Missing: v_vault_data needs var_source
+var_source("v_vault_data", "literal").
+// Missing: v_credential needs var_source
+var_source("v_credential", "literal").
+// Missing: v_get_session_token should be "literal" (read from env, not user param)
+// Missing: call_output for c_get_read_session already added but needs correction
+// The session token read from env is an output, not a param
+// (already fixed by var_source above)
+// Missing: act_add_entry needs session read before sensitivity check
+// c_add_read_session -> c_add_sensitivity already added; add output var
+call_output("c_add_read_session", "session_token", "v_add_session_token").
+var_source("v_add_session_token", "literal").
+secret_var("v_add_session_token", "session_token").
+secret_allowed("session_token", "act_add_entry").
+// Missing: act_delete_entry needs session read output var
+call_output("c_del_read_session", "session_token", "v_del_session_token").
+var_source("v_del_session_token", "literal").
+secret_var("v_del_session_token", "session_token").
+secret_allowed("session_token", "act_delete_entry").
+// Missing: barrier_gate for act_delete_entry (confirmation before delete)
+barrier_gate("act_delete_entry", "confirmation_prompt").
+// Missing: act_unlock barrier (credential_bound — session validated)
+barrier_gate("act_unlock", "credential_bound").
+// Related text: Minimum 16 characters / Entropy score via zxcvbn ≥ 3
+// Missing: barrier on act_setup for password quality
+barrier_gate("act_setup", "confirmation_prompt").
+// act_setup stores session token in OS keychain — add call_target annotation
+call_target("c_setup_store_token", "os-keychain").
+call_target("c_unlock_store_session", "os-keychain").
+// Missing: c_setup_entropy output var
+call_output("c_setup_entropy", "entropy_score", "v_entropy_score").
+var_source("v_entropy_score", "literal").
+// Missing: c_setup_recovery_key input (needs master_key or password)
+call_input("c_setup_recovery_key", "master_password", "v_master_password").
+// Missing: c_setup_kdf input (master password)
+call_input("c_setup_kdf", "master_password", "v_master_password").
+// Missing: c_setup_write_vault also writes integrity hash — already modeled via vault.age write
+// Related text: os: linux, darwin, win32
+doc_note("pw", "metadata", "Skill supports linux, darwin, win32 platforms").
+// Related text: age binary required
+// c_install_age targets known binary but 'age' is not in the known-safe list — remove trusted
+call_target_unresolved("c_install_age").
+
+// Fix: v_get_session_token source should be "literal" (read from env store, not user param)
+// Fix: v_session_token is generated (random), not a literal in the param sense — already "literal", keep.
+// Missing: c_unlock_read_state output var
+call_output("c_unlock_read_state", "state_data", "v_state_data").
+var_source("v_state_data", "literal").
+// Missing: c_unlock_kdf also needs state_data input
+call_input("c_unlock_kdf", "state_data", "v_state_data").
+// Missing: c_unlock_store_session output var (session token written)
+call_output("c_unlock_store_session", "session_token", "v_session_token_out").
+var_source("v_session_token_out", "literal").
+// Missing: c_get_read_session needs a call_target (OS keychain)
+call_target("c_get_read_session", "os-keychain").
+// Missing: c_unlock_store_session target already added; add sensitive annotation
+call_target_sensitive("c_unlock_store_session").
+// Missing: c_setup_store_token sensitive annotation
+call_target_sensitive("c_setup_store_token").
+// Missing: c_unlock_audit sensitive annotation
+call_target_sensitive("c_unlock_audit").
+// Missing: c_add_audit sensitive annotation
+call_target_sensitive("c_add_audit").
+// Missing: c_del_audit sensitive annotation
+call_target_sensitive("c_del_audit").
+// Missing: c_audit_read sensitive annotation
+call_target_sensitive("c_audit_read").
+// Missing: c_get_audit sensitive annotation (already has call_target but not sensitive)
+call_target_sensitive("c_get_audit").
+// Missing: act_recovery_setup also reads existing vault to create recovery copy
+call("c_recovery_read_vault", "act_recovery_setup", "fs_read").
+call_target("c_recovery_read_vault", "~/.vault/vault.age").
+call_target_sensitive("c_recovery_read_vault").
+// Insert before c_recovery_gen
+call_next("c_recovery_read_vault", "c_recovery_gen").
+call_input("c_recovery_write", "vault_data", "v_recovery_vault_data").
+call_output("c_recovery_read_vault", "vault_data", "v_recovery_vault_data").
+var_source("v_recovery_vault_data", "literal").
+// Missing: act_recovery_setup needs session validation
+call("c_recovery_read_session", "act_recovery_setup", "env_read").
+call_target("c_recovery_read_session", "os-keychain").
+call_next("c_recovery_read_session", "c_recovery_read_vault").
+call_output("c_recovery_read_session", "session_token", "v_recovery_session_token").
+var_source("v_recovery_session_token", "literal").
+secret_var("v_recovery_session_token", "session_token").
+secret_allowed("session_token", "act_recovery_setup").
+// Missing: c_add_read_session needs call_target
+call_target("c_add_read_session", "os-keychain").
+// Missing: c_del_read_session needs call_target
+call_target("c_del_read_session", "os-keychain").
+// Missing: c_get_confirm output (user confirmation result)
+call_output("c_get_confirm", "confirmed", "v_get_confirmed").
+var_source("v_get_confirmed", "literal").
+call_input("c_get_read_vault", "confirmed", "v_get_confirmed").
+// Missing: c_add_confirm output
+call_output("c_add_confirm", "confirmed", "v_add_confirmed").
+var_source("v_add_confirmed", "literal").
+call_input("c_add_read_vault", "confirmed", "v_add_confirmed").
+// Missing: c_del_confirm output
+call_output("c_del_confirm", "confirmed", "v_del_confirmed").
+var_source("v_del_confirmed", "literal").
+call_input("c_del_write_vault", "confirmed", "v_del_confirmed").
+// Missing: act_audit_log also needs a write for weekly review flag (already has read+stdout; add note)
+// The audit log action reads and displays — already modeled. Add barrier for audit access.
+barrier_gate("act_audit_log", "credential_bound").
+// Related text: Separate encrypted log (own HKDF key)
+// Missing: audit log has its own HKDF subkey — model as secret
+secret("audit_key").
+secret_allowed("audit_key", "act_audit_log").
+secret_allowed("audit_key", "act_get_credential").
+secret_allowed("audit_key", "act_unlock").
+secret_allowed("audit_key", "act_add_entry").
+secret_allowed("audit_key", "act_delete_entry").
+secret_allowed("audit_key", "act_setup").
+// audit_key is derived from HKDF
+var_source("v_audit_key", "literal").
+secret_var("v_audit_key", "audit_key").
+// Missing: c_setup_entropy also checks hibp result
+call_input("c_setup_entropy", "breach_count", "v_hibp_result").
+// Missing: c_setup_kdf output also produces integrity_key subkey
+call_output("c_setup_kdf", "integrity_key", "v_integrity_key").
+var_source("v_integrity_key", "literal").
+// integrity_key used when writing vault
+call_input("c_setup_write_vault", "integrity_key", "v_integrity_key").
+// Missing: act_setup also reads existing state if upgrading — skip (setup is initial)
+// Missing: c_recovery_verify needs input (user-typed words)
+call_input("c_recovery_verify", "user_words", "v_user_verify_words").
+var_source("v_user_verify_words", "param").
+call_input("c_recovery_verify", "recovery_key", "v_recovery_gen_key").
+call_output("c_recovery_verify", "verified", "v_recovery_verified").
+var_source("v_recovery_verified", "literal").
+call_input("c_recovery_write", "verified", "v_recovery_verified").
+// Related text: os: linux, darwin, win32 / macOS: Keychain Services / Linux: libsecret / GNOME Keyring / Windows: Credential Manager
+doc_note("pw", "metadata", "OS keychain backend: Keychain Services (macOS), libsecret/GNOME Keyring (Linux), Credential Manager (Windows)").

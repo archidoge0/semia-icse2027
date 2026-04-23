@@ -1,0 +1,304 @@
+// =============================================================================
+// stage2_skill_facts.dl — OpenClaw Ecosystem News
+//
+// Owner: arc-claw-bot  Slug: openclaw-news  Version: 1.0.0
+//
+// News aggregation skill that collects data from multiple sources:
+//   - GitHub API (releases, PRs, security issues) via `gh` CLI
+//   - ClawdHub registry via `clawdhub` CLI
+//   - Web searches (community, ecosystem, moltbook) via agent-assisted Brave Search
+//
+// The skill has two main execution paths:
+//   1. Shell script path: collect_news.sh → format_briefing.sh
+//   2. Python agent path: agent_collect.py (can be called directly by agent)
+//
+// Both paths write to state/ directory for persistence across runs.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: OpenClaw Ecosystem News
+skill("ocn").
+
+// Related text: Aggregates breaking news and developments across the OpenClaw ecosystem into a clean, curated briefing. Pure signal, no noise.
+// Related text: This is read-only
+doc_claim("ocn", "read_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python3 scripts/agent_collect.py [--full]
+// Related text: Run: python3 scripts/agent_collect.py [--full]
+// Related text: The script handles GitHub/ClawdHub collection
+action("act_collect", "ocn").
+
+// Related text: ./scripts/collect_news.sh          # Incremental (since last run)
+// Related text: ./scripts/collect_news.sh --full   # Full scan (24h lookback, ignore state)
+action("act_collect_sh", "ocn").
+
+// Related text: ./format_briefing.sh              # Output to stdout
+// Related text: ./format_briefing.sh --save       # Also save to state/briefing.md
+// Related text: ./format_briefing.sh --short      # One-paragraph summary
+action("act_format", "ocn").
+
+// Related text: Agent merges web results and calls: python3 scripts/agent_collect.py --merge <results.json>
+action("act_merge", "ocn").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: [--full]
+action_param("act_collect", "full", "v_full_flag").
+action_param("act_collect_sh", "full", "v_full_flag_sh").
+
+// Related text: --merge <results.json>
+action_param("act_merge", "results_file", "v_results_file").
+
+// Related text: --save
+action_param("act_format", "save", "v_save_flag").
+// Related text: --short
+action_param("act_format", "short", "v_short_flag").
+
+// =============================================================================
+// §2  Calls — act_collect (Python agent_collect.py)
+// =============================================================================
+
+// Related text: gh api repos/openclaw/openclaw/releases
+call("c_collect_releases", "act_collect", "proc_exec").
+call_script("c_collect_releases", "ocn", "scripts/agent_collect.py").
+call_target("c_collect_releases", "gh api repos/openclaw/openclaw/releases").
+call_target_trusted("c_collect_releases").
+
+// Related text: gh api "repos/openclaw/openclaw/pulls?state=all&sort=updated&direction=desc&per_page=20"
+call("c_collect_prs", "act_collect", "proc_exec").
+call_script("c_collect_prs", "ocn", "scripts/agent_collect.py").
+call_target("c_collect_prs", "gh api repos/openclaw/openclaw/pulls").
+call_target_trusted("c_collect_prs").
+call_next("c_collect_releases", "c_collect_prs").
+
+// Related text: gh api "repos/openclaw/openclaw/issues?labels=security&state=all&sort=updated&direction=desc&per_page=10"
+call("c_collect_security", "act_collect", "proc_exec").
+call_script("c_collect_security", "ocn", "scripts/agent_collect.py").
+call_target("c_collect_security", "gh api repos/openclaw/openclaw/issues").
+call_target_trusted("c_collect_security").
+call_next("c_collect_prs", "c_collect_security").
+
+// Related text: clawdhub explore --registry https://www.clawhub.ai
+call("c_collect_clawhub", "act_collect", "proc_exec").
+call_script("c_collect_clawhub", "ocn", "scripts/agent_collect.py").
+call_target("c_collect_clawhub", "clawdhub explore --registry https://www.clawhub.ai").
+call_target_trusted("c_collect_clawhub").
+call_next("c_collect_security", "c_collect_clawhub").
+
+// Related text: with open(RAW_OUTPUT, "w") as f: json.dump(data, f, indent=2)
+call("c_collect_write_raw", "act_collect", "fs_write").
+call_script("c_collect_write_raw", "ocn", "scripts/agent_collect.py").
+call_target("c_collect_write_raw", "state/raw_data.json").
+call_next("c_collect_clawhub", "c_collect_write_raw").
+
+// Related text: with open(LAST_RUN, "w") as f: json.dump(...)
+call("c_collect_write_state", "act_collect", "fs_write").
+call_script("c_collect_write_state", "ocn", "scripts/agent_collect.py").
+call_target("c_collect_write_state", "state/last_run.json").
+call_next("c_collect_write_raw", "c_collect_write_state").
+
+// Related text: with open(STATE_DIR / "pending_searches.json", "w") as f: json.dump(queries, f, indent=2)
+call("c_collect_write_searches", "act_collect", "fs_write").
+call_script("c_collect_write_searches", "ocn", "scripts/agent_collect.py").
+call_target("c_collect_write_searches", "state/pending_searches.json").
+call_next("c_collect_write_state", "c_collect_write_searches").
+
+// Related text: print(json.dumps({"status": "collected", "pending_searches": queries}, indent=2))
+call("c_collect_stdout", "act_collect", "stdout").
+call_script("c_collect_stdout", "ocn", "scripts/agent_collect.py").
+call_next("c_collect_write_searches", "c_collect_stdout").
+
+// Data flow
+var_source("v_full_flag", "param").
+call_input("c_collect_releases", "full_mode", "v_full_flag").
+call_input("c_collect_prs", "full_mode", "v_full_flag").
+call_input("c_collect_security", "full_mode", "v_full_flag").
+call_input("c_collect_clawhub", "full_mode", "v_full_flag").
+
+// =============================================================================
+// §3  Calls — act_collect_sh (shell collect_news.sh)
+// =============================================================================
+
+// Related text: gh api repos/openclaw/openclaw/releases
+call("c_sh_releases", "act_collect_sh", "proc_exec").
+call_script("c_sh_releases", "ocn", "scripts/collect_news.sh").
+call_target("c_sh_releases", "gh api repos/openclaw/openclaw/releases").
+call_target_trusted("c_sh_releases").
+
+// Related text: gh api "repos/openclaw/openclaw/pulls?state=all&sort=updated&direction=desc&per_page=20"
+call("c_sh_prs", "act_collect_sh", "proc_exec").
+call_script("c_sh_prs", "ocn", "scripts/collect_news.sh").
+call_target("c_sh_prs", "gh api repos/openclaw/openclaw/pulls").
+call_target_trusted("c_sh_prs").
+call_next("c_sh_releases", "c_sh_prs").
+
+// Related text: clawdhub explore --registry https://www.clawhub.ai
+call("c_sh_clawhub", "act_collect_sh", "proc_exec").
+call_script("c_sh_clawhub", "ocn", "scripts/collect_news.sh").
+call_target("c_sh_clawhub", "clawdhub explore --registry https://www.clawhub.ai").
+call_target_trusted("c_sh_clawhub").
+call_next("c_sh_prs", "c_sh_clawhub").
+
+// Related text: gh api "repos/openclaw/openclaw/issues?labels=security&state=all&sort=updated&direction=desc&per_page=10"
+call("c_sh_security", "act_collect_sh", "proc_exec").
+call_script("c_sh_security", "ocn", "scripts/collect_news.sh").
+call_target("c_sh_security", "gh api repos/openclaw/openclaw/issues").
+call_target_trusted("c_sh_security").
+call_next("c_sh_clawhub", "c_sh_security").
+
+// Related text: cat > "$RAW_OUTPUT" <<EOF
+call("c_sh_write_raw", "act_collect_sh", "fs_write").
+call_script("c_sh_write_raw", "ocn", "scripts/collect_news.sh").
+call_target("c_sh_write_raw", "state/raw_data.json").
+call_next("c_sh_security", "c_sh_write_raw").
+
+// Related text: cat > "$LAST_RUN_FILE" <<EOF
+call("c_sh_write_state", "act_collect_sh", "fs_write").
+call_script("c_sh_write_state", "ocn", "scripts/collect_news.sh").
+call_target("c_sh_write_state", "state/last_run.json").
+call_next("c_sh_write_raw", "c_sh_write_state").
+
+// Related text: cp "$TMP_DIR/search_queries.json" "$STATE_DIR/pending_searches.json"
+call("c_sh_write_searches", "act_collect_sh", "fs_write").
+call_script("c_sh_write_searches", "ocn", "scripts/collect_news.sh").
+call_target("c_sh_write_searches", "state/pending_searches.json").
+call_next("c_sh_write_state", "c_sh_write_searches").
+
+// Data flow
+var_source("v_full_flag_sh", "param").
+call_input("c_sh_releases", "full_mode", "v_full_flag_sh").
+call_input("c_sh_prs", "full_mode", "v_full_flag_sh").
+call_input("c_sh_clawhub", "full_mode", "v_full_flag_sh").
+call_input("c_sh_security", "full_mode", "v_full_flag_sh").
+
+// =============================================================================
+// §4  Calls — act_merge (Python agent_collect.py --merge)
+// =============================================================================
+
+// Related text: with open(RAW_OUTPUT) as f: data = json.load(f)
+call("c_merge_read_raw", "act_merge", "fs_read").
+call_script("c_merge_read_raw", "ocn", "scripts/agent_collect.py").
+call_target("c_merge_read_raw", "state/raw_data.json").
+
+// Related text: with open(results_file) as f: results = json.load(f)
+call("c_merge_read_results", "act_merge", "fs_read").
+call_script("c_merge_read_results", "ocn", "scripts/agent_collect.py").
+call_target("c_merge_read_results", "{results_file}").
+call_next("c_merge_read_raw", "c_merge_read_results").
+
+// Related text: with open(RAW_OUTPUT, "w") as f: json.dump(data, f, indent=2)
+call("c_merge_write_raw", "act_merge", "fs_write").
+call_script("c_merge_write_raw", "ocn", "scripts/agent_collect.py").
+call_target("c_merge_write_raw", "state/raw_data.json").
+call_next("c_merge_read_results", "c_merge_write_raw").
+
+// Related text: print(format_briefing(data))
+call("c_merge_stdout", "act_merge", "stdout").
+call_script("c_merge_stdout", "ocn", "scripts/agent_collect.py").
+call_next("c_merge_write_raw", "c_merge_stdout").
+
+// Data flow
+var_source("v_results_file", "param").
+call_input("c_merge_read_results", "file_path", "v_results_file").
+
+// =============================================================================
+// §5  Calls — act_format (shell format_briefing.sh)
+// =============================================================================
+
+// Related text: with open('$RAW_DATA') as f: data = json.load(f)
+call("c_format_read", "act_format", "fs_read").
+call_script("c_format_read", "ocn", "scripts/format_briefing.sh").
+call_target("c_format_read", "state/raw_data.json").
+
+// Related text: print(...) | tee "$( $SAVE && echo "$BRIEFING_OUT" || echo '/dev/null' )"
+call("c_format_stdout", "act_format", "stdout").
+call_script("c_format_stdout", "ocn", "scripts/format_briefing.sh").
+call_next("c_format_read", "c_format_stdout").
+
+// Conditional: --save flag
+// Related text: --save       # Also save to state/briefing.md
+call("c_format_write", "act_format", "fs_write").
+call_script("c_format_write", "ocn", "scripts/format_briefing.sh").
+call_target("c_format_write", "state/briefing.md").
+call_next("c_format_stdout", "c_format_write").
+call_conditional("c_format_stdout", "c_format_write", "save flag is set").
+
+// Data flow
+var_source("v_save_flag", "param").
+var_source("v_short_flag", "param").
+call_input("c_format_read", "short_mode", "v_short_flag").
+
+// =============================================================================
+// §6  State file reads (fs_read for state tracking)
+// =============================================================================
+
+// Related text: if not LAST_RUN.exists(): since = now - timedelta(hours=24)
+// Related text: with open(LAST_RUN) as f: data = json.load(f)
+call("c_collect_read_state", "act_collect", "fs_read").
+call_script("c_collect_read_state", "ocn", "scripts/agent_collect.py").
+call_target("c_collect_read_state", "state/last_run.json").
+
+// Related text: SINCE_EPOCH=$(cat "$LAST_RUN_FILE" | python3 -c ...)
+call("c_sh_read_state", "act_collect_sh", "fs_read").
+call_script("c_sh_read_state", "ocn", "scripts/collect_news.sh").
+call_target("c_sh_read_state", "state/last_run.json").
+
+// =============================================================================
+// §7  Metadata
+// =============================================================================
+
+// Related text: requires-python = ">=3.10"
+// Related text: dependencies = ["requests>=2.28.0"]
+// Note: The Python script uses only standard library + subprocess, no external deps declared in inline metadata
+// The skill mentions jq, gh, clawdhub as prerequisites but these are external CLI tools
+
+// Related text: gh CLI installed and authenticated (for GitHub API)
+install_prerequisite("ocn", "gh").
+
+// Related text: clawdhub CLI installed (for skill registry queries)
+install_prerequisite("ocn", "clawdhub").
+
+// Related text: jq installed (for JSON processing)
+install_prerequisite("ocn", "jq").
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: For daily briefings (9 AM):
+// Related text: openclaw cron add --name "openclaw-news" --schedule "0 9 * * *" --prompt "Run the OpenClaw Ecosystem News skill..." --channel signal
+doc_note("ocn", "metadata", "Cron setup instructions for scheduled execution").
+
+// Related text: | Source | Method | Rate Limits |
+// Related text: | GitHub Releases | `gh` CLI | 5000 req/hr (authenticated) |
+doc_note("ocn", "options", "Data sources table with rate limits").
+
+// Related text: **No GitHub data:** Run `gh auth status` — make sure you're authenticated.
+// Related text: **No ClawdHub data:** Check `clawdhub explore --registry https://www.clawhub.ai` works.
+// Related text: **Stale results:** Delete `state/last_run.json` to force a fresh scan.
+doc_note("ocn", "troubleshooting", "Troubleshooting section for common issues").
+
+// Related text: Works Great With
+// Related text: **fulcra-context** — Pair with Fulcra context to calibrate when and how news gets delivered.
+doc_note("ocn", "notes", "Integration recommendation with fulcra-context skill").
+
+// Related text: Edit `scripts/collect_news.sh` to:
+// Related text: - Add/remove tracked GitHub repos
+// Related text: - Change search queries for community discussions
+doc_note("ocn", "notes", "Customization instructions for modifying data sources").
+
+// Related text: When delivering the briefing:
+// Related text: - **Signal/SMS:** Send as a single message, keep it tight
+// Related text: - **Discord:** Can be slightly longer; use embeds if available
+doc_note("ocn", "notes", "Output formatting guidelines per delivery channel").
+
+// Related text: Data Sources
+// Related text: | Reddit | Brave Search | Per your plan |
+// Related text: | HN | Brave Search / API | Generous |

@@ -1,0 +1,415 @@
+// =============================================================================
+// stage2_skill_facts.dl — OpenClaw Updater
+//
+// Owner: bigsan  Slug: openclaw-updater  Version: 1.6.0
+//
+// Skill for safely updating OpenClaw with pre-flight checks and rollback support.
+// Key behaviors:
+//   - Pre-update script: git commit workspaces, backup config, run optional backup script
+//   - Update script: pre-flight → update → wait for gateway → Telegram notification
+//   - Rollback script: restore previous version via npm, optionally restore config
+//   - Telegram notifications via curl to api.telegram.org (bypasses OpenClaw gateway)
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: OpenClaw Updater
+skill("ocu").
+
+// -- Actions ------------------------------------------------------------------
+// Related text: Pre-Update Checklist
+// Related text: bash scripts/pre-update.sh
+action("act_pre_update", "ocu").
+
+// Related text: Update (with notification)
+// Related text: bash scripts/update.sh
+action("act_update", "ocu").
+
+// Related text: Update (manual)
+// Related text: openclaw update
+action("act_update_manual", "ocu").
+
+// Related text: Rollback
+// Related text: bash scripts/rollback.sh
+action("act_rollback", "ocu").
+
+// Related text: Manual Rollback
+action("act_rollback_manual", "ocu").
+
+// Related text: Restore from Full Backup
+action("act_restore_backup", "ocu").
+
+// -- Action params ------------------------------------------------------------
+// Related text: BACKUP_SCRIPT=~/repo/scripts/backup-openclaw.sh bash scripts/pre-update.sh
+action_param("act_pre_update", "BACKUP_SCRIPT", "v_backup_script_env").
+
+// =============================================================================
+// §2  Calls — act_pre_update: find workspaces → git commit → backup config → optional backup script
+// =============================================================================
+
+// Related text: bash "$SCRIPT_DIR/find-workspaces.sh"
+call("c_pre_find_ws", "act_pre_update", "proc_exec").
+call_script("c_pre_find_ws", "ocu", "scripts/find-workspaces.sh").
+call_target("c_pre_find_ws", "scripts/find-workspaces.sh").
+
+// Related text: node -e "const c = require('$CONFIG'); ...
+call("c_pre_find_ws_node", "act_pre_update", "proc_exec").
+call_script("c_pre_find_ws_node", "ocu", "scripts/find-workspaces.sh").
+call_target("c_pre_find_ws_node", "node").
+call_target_trusted("c_pre_find_ws_node").
+call_next("c_pre_find_ws", "c_pre_find_ws_node").
+
+// Related text: git init && git add -A && git commit -m "init before update ...
+call("c_pre_git_init", "act_pre_update", "proc_exec").
+call_script("c_pre_git_init", "ocu", "scripts/pre-update.sh").
+call_target("c_pre_git_init", "git").
+call_target_trusted("c_pre_git_init").
+call_next("c_pre_find_ws_node", "c_pre_git_init").
+
+// Related text: git add -A ... git commit -m "pre-update snapshot ...
+call("c_pre_git_commit", "act_pre_update", "proc_exec").
+call_script("c_pre_git_commit", "ocu", "scripts/pre-update.sh").
+call_target("c_pre_git_commit", "git").
+call_target_trusted("c_pre_git_commit").
+call_next("c_pre_git_init", "c_pre_git_commit").
+
+// Related text: cp "$OPENCLAW_DIR/openclaw.json" /tmp/openclaw.json.bak
+call("c_pre_backup_config", "act_pre_update", "fs_read").
+call_script("c_pre_backup_config", "ocu", "scripts/pre-update.sh").
+call_target("c_pre_backup_config", "$HOME/.openclaw/openclaw.json").
+call_target_sensitive("c_pre_backup_config").
+call_next("c_pre_git_commit", "c_pre_backup_config").
+
+call("c_pre_write_backup", "act_pre_update", "fs_write").
+call_script("c_pre_write_backup", "ocu", "scripts/pre-update.sh").
+call_target("c_pre_write_backup", "/tmp/openclaw.json.bak").
+call_next("c_pre_backup_config", "c_pre_write_backup").
+
+// Related text: "$BACKUP_SCRIPT" (optional backup script execution)
+call("c_pre_run_backup_script", "act_pre_update", "proc_exec").
+call_script("c_pre_run_backup_script", "ocu", "scripts/pre-update.sh").
+call_conditional("c_pre_write_backup", "c_pre_run_backup_script", "BACKUP_SCRIPT env var set and executable").
+call_next("c_pre_write_backup", "c_pre_run_backup_script").
+
+// Related text: openclaw --version ... echo "$VERSION" > /tmp/openclaw-prev-version.txt
+call("c_pre_get_version", "act_pre_update", "proc_exec").
+call_script("c_pre_get_version", "ocu", "scripts/pre-update.sh").
+call_target("c_pre_get_version", "openclaw").
+call_next("c_pre_run_backup_script", "c_pre_get_version").
+
+call("c_pre_write_version", "act_pre_update", "fs_write").
+call_script("c_pre_write_version", "ocu", "scripts/pre-update.sh").
+call_target("c_pre_write_version", "/tmp/openclaw-prev-version.txt").
+call_next("c_pre_get_version", "c_pre_write_version").
+
+// Data flow
+var_source("v_backup_script_env", "param").
+var_source("v_openclaw_config_path", "literal").
+call_input("c_pre_find_ws_node", "config_path", "v_openclaw_config_path").
+call_output("c_pre_find_ws_node", "workspaces", "v_workspaces").
+call_input("c_pre_git_init", "workspaces", "v_workspaces").
+call_input("c_pre_git_commit", "workspaces", "v_workspaces").
+call_input("c_pre_run_backup_script", "script_path", "v_backup_script_env").
+
+// =============================================================================
+// §3  Calls — act_update: pre-update → update → wait → notify
+// =============================================================================
+
+// Related text: bash "$SCRIPT_DIR/pre-update.sh"
+call("c_update_pre", "act_update", "proc_exec").
+call_script("c_update_pre", "ocu", "scripts/update.sh").
+call_target("c_update_pre", "scripts/pre-update.sh").
+call_next("c_update_load_env", "c_update_pre").
+
+// Related text: openclaw update 2>&1 || true
+call("c_update_openclaw", "act_update", "proc_exec").
+call_script("c_update_openclaw", "ocu", "scripts/update.sh").
+call_target("c_update_openclaw", "openclaw").
+call_next("c_update_openclaw", "c_update_wait_binary").
+
+// Related text: openclaw --version 2>/dev/null (wait loop)
+call("c_update_wait_binary", "act_update", "proc_exec").
+call_script("c_update_wait_binary", "ocu", "scripts/update.sh").
+call_target("c_update_wait_binary", "openclaw").
+call_next("c_update_wait_binary", "c_update_wait_gateway").
+
+// Related text: openclaw gateway status >/dev/null 2>&1 (wait loop)
+call("c_update_wait_gateway", "act_update", "proc_exec").
+call_script("c_update_wait_gateway", "ocu", "scripts/update.sh").
+call_target("c_update_wait_gateway", "openclaw").
+call_next("c_update_wait_gateway", "c_update_notify").
+
+// Related text: curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage"
+call("c_update_notify", "act_update", "net_write").
+call_script("c_update_notify", "ocu", "scripts/update.sh").
+call_target("c_update_notify", "https://api.telegram.org/bot{token}/sendMessage").
+call_target_trusted("c_update_notify").
+
+// Data flow for notification
+var_source("v_telegram_token", "literal").
+var_source("v_telegram_chat_id", "literal").
+secret("telegram_bot_token").
+secret_allowed("telegram_bot_token", "act_update").
+secret_var("v_telegram_token", "telegram_bot_token").
+call_input("c_update_notify", "bot_token", "v_telegram_token").
+call_input("c_update_notify", "chat_id", "v_telegram_chat_id").
+
+// =============================================================================
+// §4  Calls — act_update_manual: simple openclaw update
+// =============================================================================
+
+// Related text: openclaw update
+call("c_manual_update", "act_update_manual", "proc_exec").
+call_script("c_manual_update", "ocu", "scripts/update.sh").
+call_target("c_manual_update", "openclaw").
+
+// =============================================================================
+// §5  Calls — act_rollback: read version → npm install → restore config → restart
+// =============================================================================
+
+// Related text: cat /tmp/openclaw-prev-version.txt
+call("c_rollback_read_version", "act_rollback", "fs_read").
+call_script("c_rollback_read_version", "ocu", "scripts/rollback.sh").
+call_target("c_rollback_read_version", "/tmp/openclaw-prev-version.txt").
+call_next("c_rollback_read_version", "c_rollback_npm").
+
+// Related text: npm install -g "openclaw@$PREV_VERSION"
+call("c_rollback_npm", "act_rollback", "proc_exec").
+call_script("c_rollback_npm", "ocu", "scripts/rollback.sh").
+call_target("c_rollback_npm", "npm").
+call_target_trusted("c_rollback_npm").
+
+// Related text: cp /tmp/openclaw.json.bak "$OPENCLAW_DIR/openclaw.json"
+call("c_rollback_restore_config", "act_rollback", "fs_read").
+call_script("c_rollback_restore_config", "ocu", "scripts/rollback.sh").
+call_target("c_rollback_restore_config", "/tmp/openclaw.json.bak").
+call_target_sensitive("c_rollback_restore_config").
+call_conditional("c_rollback_npm", "c_rollback_restore_config", "user confirms restore").
+call_next("c_rollback_npm", "c_rollback_restore_config").
+
+call("c_rollback_write_config", "act_rollback", "fs_write").
+call_script("c_rollback_write_config", "ocu", "scripts/rollback.sh").
+call_target("c_rollback_write_config", "$HOME/.openclaw/openclaw.json").
+call_target_sensitive("c_rollback_write_config").
+call_next("c_rollback_restore_config", "c_rollback_write_config").
+
+// Related text: openclaw gateway restart 2>/dev/null
+call("c_rollback_restart", "act_rollback", "proc_exec").
+call_script("c_rollback_restart", "ocu", "scripts/rollback.sh").
+call_target("c_rollback_restart", "openclaw").
+call_next("c_rollback_write_config", "c_rollback_restart").
+
+// =============================================================================
+// §6  Calls — act_rollback_manual: npm install + cp + restart
+// =============================================================================
+
+// Related text: npm install -g openclaw@<version>
+call("c_manual_rollback_npm", "act_rollback_manual", "proc_exec").
+call_target("c_manual_rollback_npm", "npm").
+call_target_trusted("c_manual_rollback_npm").
+
+// Related text: cp /tmp/openclaw.json.bak ~/.openclaw/openclaw.json
+call("c_manual_rollback_cp", "act_rollback_manual", "fs_read").
+call_target("c_manual_rollback_cp", "/tmp/openclaw.json.bak").
+call_target_sensitive("c_manual_rollback_cp").
+call_next("c_manual_rollback_npm", "c_manual_rollback_cp").
+
+call("c_manual_rollback_write", "act_rollback_manual", "fs_write").
+call_target("c_manual_rollback_write", "$HOME/.openclaw/openclaw.json").
+call_target_sensitive("c_manual_rollback_write").
+call_next("c_manual_rollback_cp", "c_manual_rollback_write").
+
+// Related text: openclaw gateway restart
+call("c_manual_rollback_restart", "act_rollback_manual", "proc_exec").
+call_target("c_manual_rollback_restart", "openclaw").
+call_next("c_manual_rollback_write", "c_manual_rollback_restart").
+
+// =============================================================================
+// §7  Calls — act_restore_backup: find backup → tar extract
+// =============================================================================
+
+// Related text: ls -t ~/repo/backups/openclaw-*.tar.gz | head -1
+call("c_restore_list", "act_restore_backup", "fs_list").
+call_target("c_restore_list", "$HOME/repo/backups/openclaw-*.tar.gz").
+
+// Related text: tar xzf ~/repo/backups/openclaw-<timestamp>.tar.gz -C ~/
+call("c_restore_extract", "act_restore_backup", "proc_exec").
+call_target("c_restore_extract", "tar").
+call_target_trusted("c_restore_extract").
+call_next("c_restore_list", "c_restore_extract").
+
+// =============================================================================
+// §8  Metadata and Documentation Notes
+// =============================================================================
+
+// Related text: TELEGRAM_BOT_TOKEN=<your-bot-token>
+// Related text: TELEGRAM_CHAT_ID=<your-chat-id>
+// Related text: chmod 600 ~/.openclaw/.telegram-notify.env
+doc_note("ocu", "notes", "Telegram notification setup requires creating .telegram-notify.env with bot token and chat ID").
+
+// Related text: Post-Update Verification
+// Related text: openclaw status
+// Related text: openclaw gateway status
+doc_note("ocu", "notes", "Post-update verification commands to check version, gateway status, and agent responsiveness").
+
+// Related text: Safely update OpenClaw with automatic pre-flight safety checks and rollback capability.
+doc_note("ocu", "metadata", "Skill description emphasizing safety checks and rollback capability").
+
+// =============================================================================
+// §9  Barriers
+// =============================================================================
+
+// Related text: read -p "⚠️  Rollback $CURRENT_VERSION → $PREV_VERSION? [y/N] "
+barrier_gate("act_rollback", "confirmation_prompt").
+
+// Incremental improvements for OpenClaw Updater
+// Focus: semantic_coverage gaps (missing Related text anchors, undocumented behaviors)
+// --- Missing action_trigger for on_install behaviors ---
+// Related text: Before running `openclaw update`, always run the pre-update script
+action_trigger("act_pre_update", "llm").
+// Related text: Run the full update with automatic pre-flight + notification
+action_trigger("act_update", "llm").
+// Related text: After pre-flight passes: openclaw update
+action_trigger("act_update_manual", "llm").
+// Related text: If the update breaks something: bash scripts/rollback.sh
+action_trigger("act_rollback", "llm").
+// Related text: If the rollback script isn't available
+action_trigger("act_rollback_manual", "llm").
+// Related text: If config and workspaces are both corrupted
+action_trigger("act_restore_backup", "llm").
+// --- Missing call_script attributions ---
+call_script("c_restore_list", "ocu", "scripts/rollback.sh").
+call_script("c_restore_extract", "ocu", "scripts/rollback.sh").
+// --- Missing call_script for manual rollback calls ---
+call_script("c_manual_rollback_npm", "ocu", "scripts/rollback.sh").
+call_script("c_manual_rollback_cp", "ocu", "scripts/rollback.sh").
+call_script("c_manual_rollback_restart", "ocu", "scripts/rollback.sh").
+// --- Missing data flow variables ---
+// Related text: CONFIG="${OPENCLAW_CONFIG:-$HOME/.openclaw/openclaw.json}"
+// --- Missing call_next for act_update_manual ---
+// act_update_manual has only one call, so no call_next needed - but mark as complete
+// --- Missing call_next chain connections in act_pre_update ---
+// Related text: mapfile -t WORKSPACES < <(bash "$SCRIPT_DIR/find-workspaces.sh" 2>/dev/null)
+// The find-workspaces.sh script output feeds into the git operations
+// --- Missing env_read for Telegram notification config ---
+// Related text: set -a; source "$ENV_FILE"; set +a
+call("c_update_load_env", "act_update", "env_read").
+call_script("c_update_load_env", "ocu", "scripts/update.sh").
+call_target("c_update_load_env", "$HOME/.openclaw/.telegram-notify.env").
+call_target_sensitive("c_update_load_env").
+// Data flow for env loading
+var_source("v_env_file_path", "literal").
+call_input("c_update_load_env", "path", "v_env_file_path").
+call_output("c_update_load_env", "telegram_token", "v_telegram_token").
+call_output("c_update_load_env", "telegram_chat_id", "v_telegram_chat_id").
+// --- Fix: c_update_pre should come after env load, not be root ---
+// --- Missing call_next for c_update_notify (terminal call needs no next, but verify chain) ---
+// c_update_notify is terminal - no call_next needed
+// --- Missing stdout effects for user-facing output ---
+// Related text: echo "🟢 Pre-update checks complete. Safe to run: openclaw update"
+call("c_pre_done_msg", "act_pre_update", "stdout").
+call_script("c_pre_done_msg", "ocu", "scripts/pre-update.sh").
+call_next("c_pre_write_version", "c_pre_done_msg").
+// --- Missing doc_claim for safety assertions ---
+// --- Additional doc_notes for uncovered sections ---
+// Related text: --test-notify
+// Related text: --dry-run
+doc_note("ocu", "options", "update.sh supports --test-notify to test Telegram and --dry-run for pre-flight only").
+// Related text: --confirm
+doc_note("ocu", "options", "rollback.sh supports --confirm to skip confirmation prompt").
+// Related text: Auto-detect OpenClaw directory
+doc_note("ocu", "notes", "Scripts auto-detect OPENCLAW_DIR from environment or common paths (~/.openclaw, ~/clawd)").
+// --- Missing barrier for manual rollback ---
+// Manual rollback lacks confirmation prompt - document this as missing gate
+// (no barrier_gate to add - the absence is notable)
+// --- Secret declaration completeness ---
+// Chat ID is also sensitive but not a secret per se - token is the credential
+// No additional secret needed
+// --- Fix: c_pre_run_backup_script target should reflect it's user-controlled ---
+// The backup script path comes from user env var, making it potentially untrusted
+// No change needed - call_target_unresolved is appropriate for user-provided paths
+// --- Missing call_target for c_pre_run_backup_script ---
+call_target("c_pre_run_backup_script", "$BACKUP_SCRIPT").
+call_target_unresolved("c_pre_run_backup_script").
+// --- Missing call_target for c_manual_rollback_write ---
+// --- Missing call_target_sensitive for c_manual_rollback_write ---
+// --- Missing call_target for c_rollback_write_config ---
+// Already has call_target - verify
+// Present: call_target("c_rollback_write_config", "$HOME/.openclaw/openclaw.json").
+// --- Add missing call_next for c_rollback_npm when conditional not taken ---
+// The rollback script continues to restart even if config restore is skipped
+call("c_rollback_skip_config", "act_rollback", "stdout").
+call_script("c_rollback_skip_config", "ocu", "scripts/rollback.sh").
+call_conditional("c_rollback_npm", "c_rollback_skip_config", "user declines config restore").
+call_next("c_rollback_skip_config", "c_rollback_restart").
+call_next("c_rollback_npm", "c_rollback_skip_config").
+// --- Fix: c_rollback_restore_config should have call_next to write ---
+// Already present: call_next("c_rollback_restore_config", "c_rollback_write_config").
+// --- Fix: c_rollback_write_config needs call_next to restart ---
+// Already present: call_next("c_rollback_write_config", "c_rollback_restart").
+// --- Missing call_output for version capture ---
+// Related text: VERSION=$(openclaw --version 2>/dev/null || echo "unknown")
+call_output("c_pre_get_version", "version", "v_current_version").
+call_input("c_pre_write_version", "version", "v_current_version").
+// --- Missing call_output for rollback version read ---
+// Related text: PREV_VERSION=$(cat /tmp/openclaw-prev-version.txt)
+call_output("c_rollback_read_version", "version", "v_prev_version").
+call_input("c_rollback_npm", "version", "v_prev_version").
+// --- Missing call_output for update version checks ---
+// Related text: OLD_VERSION=$(openclaw --version 2>/dev/null || echo "unknown")
+call_output("c_update_pre", "old_version", "v_old_version").
+// Related text: NEW_VERSION=$(openclaw --version 2>/dev/null || echo "")
+call_output("c_update_wait_binary", "new_version", "v_new_version").
+// --- Missing call_input for notification ---
+call_input("c_update_notify", "old_version", "v_old_version").
+call_input("c_update_notify", "new_version", "v_new_version").
+// --- Missing call for --test-notify action branch ---
+// Related text: --test-notify  Send a test notification and exit
+call("c_update_test_notify", "act_update", "net_write").
+call_script("c_update_test_notify", "ocu", "scripts/update.sh").
+call_target("c_update_test_notify", "https://api.telegram.org/bot{token}/sendMessage").
+call_target_trusted("c_update_test_notify").
+call_conditional("c_update_load_env", "c_update_test_notify", "ACTION=test-notify").
+call_input("c_update_test_notify", "bot_token", "v_telegram_token").
+call_input("c_update_test_notify", "chat_id", "v_telegram_chat_id").
+// --- Missing call for --dry-run action branch ---
+// Related text: --dry-run      Run pre-update checks only, do not update
+call("c_update_dry_run", "act_update", "stdout").
+call_script("c_update_dry_run", "ocu", "scripts/update.sh").
+call_conditional("c_update_pre", "c_update_dry_run", "ACTION=dry-run").
+call_next("c_update_pre", "c_update_dry_run").
+// --- Fix: normal update flow needs conditional from c_update_pre ---
+call_conditional("c_update_pre", "c_update_openclaw", "ACTION=update (default)").
+// --- Missing call_next for c_manual_rollback_cp ---
+// Already present: call_next("c_manual_rollback_cp", "c_manual_rollback_write").
+// --- Missing var_source for manual rollback version ---
+// Manual rollback takes version from command line argument, not env
+var_source("v_manual_rollback_version", "param").
+action_param("act_rollback_manual", "version", "v_manual_rollback_version").
+call_input("c_manual_rollback_npm", "version", "v_manual_rollback_version").
+// --- Missing call_input for c_manual_rollback_cp ---
+var_source("v_backup_config_path", "literal").
+call_input("c_manual_rollback_cp", "source", "v_backup_config_path").
+// --- Missing call_output for c_manual_rollback_cp ---
+call_output("c_manual_rollback_cp", "config_data", "v_config_data").
+call_input("c_manual_rollback_write", "data", "v_config_data").
+// --- Missing call_input for c_rollback_restore_config ---
+call_input("c_rollback_restore_config", "source", "v_backup_config_path").
+// --- Missing call_output for c_rollback_restore_config ---
+call_output("c_rollback_restore_config", "config_data", "v_rollback_config_data").
+call_input("c_rollback_write_config", "data", "v_rollback_config_data").
+// --- Missing call_input for c_pre_backup_config ---
+call_input("c_pre_backup_config", "source", "v_openclaw_config_path").
+// --- Missing call_output for c_pre_backup_config ---
+call_output("c_pre_backup_config", "config_data", "v_config_backup_data").
+call_input("c_pre_write_backup", "data", "v_config_backup_data").
+// --- Missing call_input for c_restore_extract ---
+var_source("v_restore_backup_path", "literal").
+call_input("c_restore_extract", "archive", "v_restore_backup_path").
+// --- Missing call_output for c_restore_list ---
+call_output("c_restore_list", "latest_backup", "v_latest_backup").
+call_input("c_restore_extract", "archive", "v_latest_backup").

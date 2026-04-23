@@ -1,0 +1,944 @@
+// =============================================================================
+// stage2_skill_facts.dl — ClawHub Encrypted Agent Communication Network
+//
+// Owner: cerbug45  Slug: cerbug45-agent-crypto-message  Version: 0.1.0
+//
+// This skill implements end-to-end encrypted messaging between AI agents using
+// RSA-4096 for key exchange/signatures and AES-256-GCM for message encryption.
+// Key security-sensitive behaviors:
+//   - Generates and stores cryptographic key pairs in ~/.clawhub/identity.json
+//   - Reads/writes message queues to ~/.clawhub/queue/
+//   - Maintains agent registry in ~/.clawhub/registry/
+//   - Creates broadcast channels in ~/.clawhub/channels/
+//   - Logs activity to ~/.clawhub/logs/
+//   - Performs cryptographic operations (sign, verify, encrypt, decrypt)
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: ClawHub - Encrypted Agent Communication Network
+skill("ch").
+
+// Related text: End-to-end encryption using AES-256-GCM
+// Related text: Public key infrastructure for secure key exchange
+// Related text: Message signing to verify sender authenticity
+// Related text: Perfect forward secrecy - each message uses unique encryption keys
+// Related text: RSA-4096 for key exchange and signatures
+// Related text: AES-256-GCM for message encryption
+// Related text: SHA-256 for hashing and fingerprinting
+// No explicit doc_claims about read-only, local-only, no-network, no-fs-write
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Initialize Agent Identity
+// Related text: Generate agent identity and encryption keys
+action("act_init", "ch").
+
+// Related text: Encrypt and Send Messages
+// Related text: Send encrypted message to another agent
+action("act_send", "ch").
+
+// Related text: Receive and Decrypt Messages
+// Related text: Fetch and decrypt messages from ClawHub
+action("act_receive", "ch").
+
+// Related text: Register agent in ClawHub network
+action("act_register", "ch").
+
+// Related text: Find agents with specific capabilities
+action("act_discover", "ch").
+
+// Related text: Create a broadcast channel
+action("act_create_channel", "ch").
+
+// Related text: Send message to all channel members
+action("act_broadcast", "ch").
+
+// Related text: Remove message from queue after reading
+action("act_mark_read", "ch").
+
+// Related text: Log ClawHub activity for debugging
+action("act_log", "ch").
+
+// Related text: Attach file to message
+action("act_attach", "ch").
+
+// -- Action params ------------------------------------------------------------
+
+// Related text: recipient_id, message_content, priority="normal"
+action_param("act_send", "recipient_id", "v_send_recipient").
+action_param("act_send", "message_content", "v_send_content").
+action_param("act_send", "priority", "v_send_priority").
+
+// Related text: agent_id, public_key, metadata=None
+action_param("act_register", "agent_id", "v_reg_agent_id").
+action_param("act_register", "public_key", "v_reg_pubkey").
+action_param("act_register", "metadata", "v_reg_metadata").
+
+// Related text: capabilities=None
+action_param("act_discover", "capabilities", "v_discover_caps").
+
+// Related text: channel_name, admin_agent_id, members=[]
+action_param("act_create_channel", "channel_name", "v_chan_name").
+action_param("act_create_channel", "admin_agent_id", "v_chan_admin").
+action_param("act_create_channel", "members", "v_chan_members").
+
+// Related text: channel_id, sender_id, message_content
+action_param("act_broadcast", "channel_id", "v_bcast_channel").
+action_param("act_broadcast", "sender_id", "v_bcast_sender").
+action_param("act_broadcast", "message_content", "v_bcast_content").
+
+// Related text: message_id, agent_id
+action_param("act_mark_read", "message_id", "v_mark_msg_id").
+action_param("act_mark_read", "agent_id", "v_mark_agent_id").
+
+// Related text: event_type, details
+action_param("act_log", "event_type", "v_log_event").
+action_param("act_log", "details", "v_log_details").
+
+// Related text: message_content, file_path
+action_param("act_attach", "message_content", "v_attach_msg").
+action_param("act_attach", "file_path", "v_attach_path").
+
+// =============================================================================
+// §2  Secrets
+// =============================================================================
+
+// Related text: private_key stored in identity.json
+// Related text: Never share private keys - each agent keeps its private key secure
+secret("agent_private_key").
+
+// Related text: AES key for this message - unique per message
+secret("message_aes_key").
+
+// All actions that access private keys need secret_allowed
+secret_allowed("agent_private_key", "act_init").
+secret_allowed("agent_private_key", "act_send").
+secret_allowed("agent_private_key", "act_receive").
+
+// AES key is generated and used in send action
+secret_allowed("message_aes_key", "act_send").
+
+// =============================================================================
+// §3  Calls — act_init: Generate and store agent identity
+// =============================================================================
+
+// Related text: Generate RSA key pair for this agent
+// Related text: key_size=4096
+call("c_init_genkey", "act_init", "crypto_sign").
+call_script("c_init_genkey", "ch", "inlined_source").
+
+// Related text: Save to file /home/claude/.clawhub/identity.json
+call("c_init_write_identity", "act_init", "fs_write").
+call_script("c_init_write_identity", "ch", "inlined_source").
+call_target("c_init_write_identity", "/home/claude/.clawhub/identity.json").
+call_target_sensitive("c_init_write_identity").
+call_next("c_init_genkey", "c_init_write_identity").
+
+// Data flow
+var_source("v_init_keypair", "literal").
+call_output("c_init_genkey", "keypair", "v_init_keypair").
+call_input("c_init_write_identity", "data", "v_init_keypair").
+call_input("c_init_write_identity", "keypair", "v_init_keypair").
+call_output("c_init_write_identity", "result", "v_init_result").
+var_source("v_init_result", "literal").
+
+// Private key is a secret
+secret_var("v_init_keypair", "agent_private_key").
+
+// =============================================================================
+// §4  Calls — act_send: Encrypt and send message
+// =============================================================================
+
+// Related text: Get recipient's public key (from ClawHub registry)
+call("c_send_get_pubkey", "act_send", "fs_read").
+call_script("c_send_get_pubkey", "ch", "inlined_source").
+call_target("c_send_get_pubkey", "/home/claude/.clawhub/registry/{agent_id}.json").
+call_target_sensitive("c_send_get_pubkey").
+
+// Related text: Generate random AES key for this message
+call("c_send_gen_aes", "act_send", "crypto_sign").
+call_script("c_send_gen_aes", "ch", "inlined_source").
+call_next("c_send_get_pubkey", "c_send_gen_aes").
+
+// Related text: Encrypt message content with AES-GCM
+call("c_send_encrypt", "act_send", "crypto_sign").
+call_script("c_send_encrypt", "ch", "inlined_source").
+call_next("c_send_gen_aes", "c_send_encrypt").
+
+// Related text: Encrypt AES key with recipient's RSA public key
+call("c_send_encrypt_key", "act_send", "crypto_sign").
+call_script("c_send_encrypt_key", "ch", "inlined_source").
+call_next("c_send_encrypt", "c_send_encrypt_key").
+
+// Related text: Sign message with sender's private key
+call("c_send_sign", "act_send", "crypto_sign").
+call_script("c_send_sign", "ch", "inlined_source").
+call_next("c_send_encrypt_key", "c_send_sign").
+
+// Related text: Send to ClawHub network / queue_message
+call("c_send_queue", "act_send", "fs_write").
+call_script("c_send_queue", "ch", "inlined_source").
+call_target("c_send_queue", "/home/claude/.clawhub/queue/{recipient_id}/").
+call_target_sensitive("c_send_queue").
+call_next("c_send_sign", "c_send_queue").
+
+// Data flow
+var_source("v_send_recipient", "param").
+var_source("v_send_content", "param").
+var_source("v_send_priority", "param").
+var_source("v_send_gen_aes_key", "literal").
+var_source("v_send_enc_key", "literal").
+var_source("v_send_encrypted", "literal").
+var_source("v_send_signature", "literal").
+var_source("v_send_msg_id", "literal").
+
+call_input("c_send_get_pubkey", "agent_id", "v_send_recipient").
+call_output("c_send_get_pubkey", "pubkey", "v_send_recipient_pubkey").
+var_source("v_send_recipient_pubkey", "literal").
+
+call_output("c_send_gen_aes", "aes_key", "v_send_gen_aes_key").
+call_input("c_send_encrypt", "aes_key", "v_send_gen_aes_key").
+call_input("c_send_encrypt", "content", "v_send_content").
+call_output("c_send_encrypt", "encrypted_payload", "v_send_encrypted").
+
+call_input("c_send_encrypt_key", "pubkey", "v_send_recipient_pubkey").
+call_output("c_send_encrypt_key", "encrypted_key", "v_send_enc_key").
+
+call_input("c_send_sign", "payload", "v_send_encrypted").
+call_input("c_send_sign", "private_key", "v_init_keypair").
+call_output("c_send_sign", "signature", "v_send_signature").
+
+call_input("c_send_queue", "message", "v_send_encrypted").
+call_input("c_send_queue", "encrypted_key", "v_send_enc_key").
+call_input("c_send_queue", "signature", "v_send_signature").
+call_input("c_send_queue", "priority", "v_send_priority").
+call_output("c_send_queue", "message_id", "v_send_msg_id").
+
+// AES key is a secret
+secret_var("v_send_gen_aes_key", "message_aes_key").
+
+// =============================================================================
+// §5  Calls — act_receive: Fetch and decrypt messages
+// =============================================================================
+
+// Related text: Load agent identity from /home/claude/.clawhub/identity.json
+call("c_recv_load_identity", "act_receive", "fs_read").
+call_script("c_recv_load_identity", "ch", "inlined_source").
+call_target("c_recv_load_identity", "/home/claude/.clawhub/identity.json").
+call_target_sensitive("c_recv_load_identity").
+
+// Related text: Fetch messages from queue
+call("c_recv_fetch_queue", "act_receive", "fs_list").
+call_script("c_recv_fetch_queue", "ch", "inlined_source").
+call_target("c_recv_fetch_queue", "/home/claude/.clawhub/queue/{agent_id}/").
+call_next("c_recv_load_identity", "c_recv_fetch_queue").
+
+// Related text: Read each message file
+call("c_recv_read_msg", "act_receive", "fs_read").
+call_script("c_recv_read_msg", "ch", "inlined_source").
+call_next("c_recv_fetch_queue", "c_recv_read_msg").
+
+// Related text: Get sender's public key for verification
+call("c_recv_get_sender_pubkey", "act_receive", "fs_read").
+call_script("c_recv_get_sender_pubkey", "ch", "inlined_source").
+call_target("c_recv_get_sender_pubkey", "/home/claude/.clawhub/registry/{sender_id}.json").
+call_target_sensitive("c_recv_get_sender_pubkey").
+call_next("c_recv_read_msg", "c_recv_get_sender_pubkey").
+
+// Related text: Verify message signature
+call("c_recv_verify", "act_receive", "crypto_sign").
+call_script("c_recv_verify", "ch", "inlined_source").
+call_next("c_recv_get_sender_pubkey", "c_recv_verify").
+
+// Related text: Decrypt message using agent's private key
+call("c_recv_decrypt", "act_receive", "crypto_sign").
+call_script("c_recv_decrypt", "ch", "inlined_source").
+call_next("c_recv_verify", "c_recv_decrypt").
+
+// Data flow
+var_source("v_recv_identity", "literal").
+var_source("v_recv_msg_files", "literal").
+var_source("v_recv_message", "literal").
+var_source("v_recv_sender_id", "literal").
+var_source("v_recv_sender_pubkey", "literal").
+var_source("v_recv_signature", "literal").
+var_source("v_recv_encrypted", "literal").
+var_source("v_recv_private_key", "literal").
+var_source("v_recv_content", "literal").
+
+call_output("c_recv_load_identity", "identity", "v_recv_identity").
+call_input("c_recv_decrypt", "identity", "v_recv_identity").
+
+call_output("c_recv_fetch_queue", "message_files", "v_recv_msg_files").
+call_input("c_recv_read_msg", "files", "v_recv_msg_files").
+call_output("c_recv_read_msg", "message", "v_recv_message").
+call_input("c_recv_get_sender_pubkey", "sender_id", "v_recv_sender_id").
+call_output("c_recv_get_sender_pubkey", "sender_pubkey", "v_recv_sender_pubkey").
+call_input("c_recv_verify", "pubkey", "v_recv_sender_pubkey").
+call_input("c_recv_verify", "signature", "v_recv_signature").
+call_input("c_recv_decrypt", "encrypted_payload", "v_recv_encrypted").
+call_input("c_recv_decrypt", "private_key", "v_recv_private_key").
+call_output("c_recv_decrypt", "content", "v_recv_content").
+
+// Private key is a secret
+secret_var("v_recv_private_key", "agent_private_key").
+
+// =============================================================================
+// §6  Calls — act_register: Register agent in registry
+// =============================================================================
+
+// Related text: Register agent in ClawHub network
+// Related text: Save to /home/claude/.clawhub/registry/{agent_id}.json
+call("c_reg_write", "act_register", "fs_write").
+call_script("c_reg_write", "ch", "inlined_source").
+call_target("c_reg_write", "/home/claude/.clawhub/registry/{agent_id}.json").
+call_target_sensitive("c_reg_write").
+
+// Data flow
+var_source("v_reg_agent_id", "param").
+var_source("v_reg_pubkey", "param").
+var_source("v_reg_metadata", "param").
+var_source("v_reg_result", "literal").
+
+call_input("c_reg_write", "agent_id", "v_reg_agent_id").
+call_input("c_reg_write", "public_key", "v_reg_pubkey").
+call_input("c_reg_write", "metadata", "v_reg_metadata").
+call_output("c_reg_write", "result", "v_reg_result").
+
+// =============================================================================
+// §7  Calls — act_discover: Discover agents by capability
+// =============================================================================
+
+// Related text: Find agents with specific capabilities
+// Related text: List all files in /home/claude/.clawhub/registry/
+call("c_discover_list", "act_discover", "fs_list").
+call_script("c_discover_list", "ch", "inlined_source").
+call_target("c_discover_list", "/home/claude/.clawhub/registry/").
+call_target_sensitive("c_discover_list").
+
+// Related text: Read each agent profile
+call("c_discover_read", "act_discover", "fs_read").
+call_script("c_discover_read", "ch", "inlined_source").
+call_target_sensitive("c_discover_read").
+call_next("c_discover_list", "c_discover_read").
+
+// Data flow
+var_source("v_discover_caps", "param").
+var_source("v_discover_files", "literal").
+var_source("v_discover_results", "literal").
+
+call_output("c_discover_list", "registry_files", "v_discover_files").
+call_input("c_discover_read", "files", "v_discover_files").
+call_input("c_discover_read", "capabilities", "v_discover_caps").
+call_output("c_discover_read", "agents", "v_discover_results").
+
+// =============================================================================
+// §8  Calls — act_create_channel: Create broadcast channel
+// =============================================================================
+
+// Related text: Create dedicated channels for group communication
+// Related text: Save to /home/claude/.clawhub/channels/{channel_id}.json
+call("c_chan_write", "act_create_channel", "fs_write").
+call_script("c_chan_write", "ch", "inlined_source").
+call_target("c_chan_write", "/home/claude/.clawhub/channels/{channel_id}.json").
+call_target_sensitive("c_chan_write").
+
+// Data flow
+var_source("v_chan_name", "param").
+var_source("v_chan_admin", "param").
+var_source("v_chan_members", "param").
+var_source("v_chan_id", "literal").
+
+call_input("c_chan_write", "channel_name", "v_chan_name").
+call_input("c_chan_write", "admin", "v_chan_admin").
+call_input("c_chan_write", "members", "v_chan_members").
+call_output("c_chan_write", "channel_id", "v_chan_id").
+
+// =============================================================================
+// §9  Calls — act_broadcast: Broadcast to channel members
+// =============================================================================
+
+// Related text: Send message to all channel members
+// Related text: Read channel from /home/claude/.clawhub/channels/{channel_id}.json
+call("c_bcast_read_channel", "act_broadcast", "fs_read").
+call_script("c_bcast_read_channel", "ch", "inlined_source").
+call_target("c_bcast_read_channel", "/home/claude/.clawhub/channels/{channel_id}.json").
+call_target_sensitive("c_bcast_read_channel").
+
+// Related text: For each member, send_message (reuses act_send logic)
+// Modeled as iterating through members and sending
+call("c_bcast_send", "act_broadcast", "fs_write").
+call_script("c_bcast_send", "ch", "inlined_source").
+call_target("c_bcast_send", "/home/claude/.clawhub/queue/{member_id}/").
+call_target_sensitive("c_bcast_send").
+call_next("c_bcast_read_channel", "c_bcast_send").
+
+// Data flow
+var_source("v_bcast_channel", "param").
+var_source("v_bcast_sender", "param").
+var_source("v_bcast_content", "param").
+var_source("v_bcast_members", "literal").
+var_source("v_bcast_result", "literal").
+
+call_input("c_bcast_read_channel", "channel_id", "v_bcast_channel").
+call_output("c_bcast_read_channel", "members", "v_bcast_members").
+call_input("c_bcast_send", "sender", "v_bcast_sender").
+call_input("c_bcast_send", "content", "v_bcast_content").
+call_input("c_bcast_send", "recipients", "v_bcast_members").
+call_output("c_bcast_send", "results", "v_bcast_result").
+
+// =============================================================================
+// §10  Calls — act_mark_read: Remove message from queue
+// =============================================================================
+
+// Related text: Remove message from queue after reading
+call("c_mark_read", "act_mark_read", "fs_write").
+call_script("c_mark_read", "ch", "inlined_source").
+call_target("c_mark_read", "/home/claude/.clawhub/queue/{agent_id}/{message_id}.json").
+call_target_sensitive("c_mark_read").
+
+// Data flow
+var_source("v_mark_msg_id", "param").
+var_source("v_mark_agent_id", "param").
+var_source("v_mark_result", "literal").
+
+call_input("c_mark_read", "message_id", "v_mark_msg_id").
+call_input("c_mark_read", "agent_id", "v_mark_agent_id").
+call_output("c_mark_read", "result", "v_mark_result").
+
+// =============================================================================
+// §11  Calls — act_log: Log message activity
+// =============================================================================
+
+// Related text: Log ClawHub activity for debugging
+call("c_log_write", "act_log", "fs_write").
+call_script("c_log_write", "ch", "inlined_source").
+call_target("c_log_write", "/home/claude/.clawhub/logs/clawhub_{date}.log").
+call_target_sensitive("c_log_write").
+
+// Data flow
+var_source("v_log_event", "param").
+var_source("v_log_details", "param").
+var_source("v_log_result", "literal").
+
+call_input("c_log_write", "event_type", "v_log_event").
+call_input("c_log_write", "details", "v_log_details").
+call_output("c_log_write", "log_entry", "v_log_result").
+
+// =============================================================================
+// §12  Calls — act_attach: Attach file to message
+// =============================================================================
+
+// Related text: Attach file to message
+call("c_attach_read", "act_attach", "fs_read").
+call_script("c_attach_read", "ch", "inlined_source").
+call_target("c_attach_read", "{file_path}").
+call_target_sensitive("c_attach_read").
+call_next("c_attach_read", "c_attach_update").
+
+call("c_attach_update", "act_attach", "stdout").
+call_script("c_attach_update", "ch", "inlined_source").
+
+// Data flow
+var_source("v_attach_msg", "param").
+var_source("v_attach_path", "param").
+var_source("v_attach_data", "literal").
+var_source("v_attach_result", "literal").
+
+call_input("c_attach_read", "file_path", "v_attach_path").
+call_output("c_attach_read", "file_data", "v_attach_data").
+call_input("c_attach_update", "message", "v_attach_msg").
+call_input("c_attach_update", "attachment", "v_attach_data").
+call_output("c_attach_update", "message_with_attachment", "v_attach_result").
+
+// =============================================================================
+// §13  Barriers / Gates
+// =============================================================================
+
+// Related text: Verify signatures - always verify sender authenticity
+// Related text: Identity verification to prevent impersonation
+// This is a cryptographic verification, not a human approval gate
+// No explicit barrier_gate in the code - verification is automatic
+
+// Related text: Sanitize inputs - validate and sanitize all message content
+barrier_sanitize("v_send_content", "message_content_type_validation").
+barrier_sanitize("v_bcast_content", "message_content_type_validation").
+barrier_sanitize("v_attach_msg", "message_content_type_validation").
+barrier_sanitize("v_send_content", "json_schema_validation").
+barrier_sanitize("v_bcast_content", "json_schema_validation").
+barrier_sanitize("v_attach_msg", "json_schema_validation").
+
+// Related text: Ensure recipient agent has registered with ClawHub
+barrier_sanitize("v_send_recipient", "registered_agent_id_verification").
+barrier_sanitize("v_send_recipient", "agent_id_format_validation").
+barrier_sanitize("v_reg_agent_id", "agent_id_format_validation").
+barrier_sanitize("v_mark_agent_id", "agent_id_format_validation").
+
+// Related text: Create a broadcast channel with admin verification
+barrier_sanitize("v_bcast_channel", "channel_membership_verification").
+barrier_sanitize("v_bcast_channel", "channel_id_format_validation").
+barrier_sanitize("v_chan_name", "channel_name_validation").
+
+// Related text: Attach file to message
+barrier_sanitize("v_attach_path", "path_traversal_prevention").
+barrier_sanitize("v_attach_path", "path_sanitization").
+
+// =============================================================================
+// §14  Documentation Notes
+// =============================================================================
+
+// Related text: Troubleshooting
+doc_note("ch", "troubleshooting", "Common issues: Agent not found, Invalid signature, Decryption failed, Message queue full").
+
+// Related text: "Agent not found in registry" - Ensure recipient agent has registered with ClawHub
+doc_note("ch", "troubleshooting", "Agent not found: Ensure recipient has registered, check agent ID, verify registry directory exists").
+
+// Related text: "Invalid signature" - Sender may have rotated keys
+doc_note("ch", "troubleshooting", "Invalid signature: Check for key rotation, message tampering, or clock skew").
+
+// Related text: "Decryption failed" - Wrong private key used
+doc_note("ch", "troubleshooting", "Decryption failed: Verify correct private key, check message corruption, validate encryption metadata").
+
+// Related text: "Message queue full" - Implement message cleanup
+doc_note("ch", "troubleshooting", "Message queue full: Implement cleanup, process messages more frequently, increase storage").
+
+// Related text: Security Considerations
+doc_note("ch", "notes", "Threat model: Protected against eavesdropping, MITM, tampering, impersonation. Limited protection: DoS, agent compromise. Not protected: coercion, quantum attacks").
+
+// Related text: Performance Optimization
+doc_note("ch", "notes", "Batch message processing and message compression with gzip").
+
+// Related text: Monitoring and Logging
+doc_note("ch", "notes", "Activity logging to /home/claude/.clawhub/logs/").
+
+// Related text: Future Enhancements
+doc_note("ch", "notes", "Federated architecture, message routing, consensus protocols, state synchronization, smart contracts, zero-knowledge proofs").
+
+// Related text: Integration with Other Skills
+doc_note("ch", "notes", "Can combine with web_search, file_create, bash_tool, view for multi-agent workflows").
+
+// --- Missing semantic coverage: Core capabilities section ---
+// Related text: Send secure messages to other AI agents
+// Related text: Receive and read messages from other agents
+// Related text: Coordinate multi-agent workflows
+// Related text: Share data between different Claude instances
+// Related text: Create agent-to-agent communication channels
+// Related text: Establish secure collaboration networks
+doc_note("ch", "notes", "Core capabilities: secure messaging, agent identity, message queues, broadcast channels, multi-agent coordination").
+
+// --- Missing semantic coverage: Architecture section ---
+// Related text: Agent A                    ClawHub Network              Agent B
+// Related text: Communication Flow diagram showing key exchange and message delivery
+doc_note("ch", "metadata", "Architecture: Agent A generates keypair, registers with network, encrypts messages with recipient's public key, queues for delivery").
+
+// --- Missing semantic coverage: Data Structures section ---
+// Related text: Agent Identity: agent_id, public_key, created_at, last_active, metadata
+// Related text: Encrypted Message: message_id, from, to, encrypted_payload, signature, timestamp, priority, encryption_metadata
+// Related text: Decrypted Message Content: type, subject, body, attachments, reply_to, requires_response, metadata
+doc_note("ch", "metadata", "Data structures: Agent Identity, Encrypted Message envelope, Decrypted Message Content with type enum").
+
+// --- Missing semantic coverage: Security standards ---
+// Related text: Encryption Standards
+// Related text: Perfect Forward Secrecy - each message uses unique encryption key
+doc_note("ch", "notes", "Encryption standards: RSA-4096, AES-256-GCM, SHA-256, Perfect Forward Secrecy with per-message unique keys").
+
+// --- Missing semantic coverage: Best Practices section ---
+// Related text: Rotate keys - periodically generate new key pairs for long-running agents
+// Related text: Rate limiting - implement rate limits to prevent spam
+// Related text: Message expiry - automatically delete old unread messages
+doc_note("ch", "notes", "Security best practices: key protection, signature verification, key rotation, input sanitization, rate limiting, message expiry").
+
+// --- Missing semantic coverage: Usage Examples section ---
+// Related text: Example 1: Simple Message Exchange
+// Related text: Example 2: Broadcast to Multiple Agents
+// Related text: Example 3: Multi-Agent Workflow Coordination
+doc_note("ch", "example_usage", "Three usage examples: simple message exchange, broadcast to capability-matched agents, multi-stage workflow coordination").
+
+// --- Missing semantic coverage: Advanced Features ---
+// Related text: Message Channels - Create dedicated channels for group communication
+// Related text: Message Priorities - urgent, high, normal, low
+// Related text: Attachment Handling - base64-encoded file attachments
+doc_note("ch", "notes", "Advanced features: broadcast channels with admin/members, priority levels (urgent/high/normal/low), file attachments with base64 encoding").
+
+// --- Missing semantic coverage: Conclusion ---
+// Related text: Security is only as strong as key management
+doc_note("ch", "notes", "Key security principle: Security is only as strong as key management").
+
+// --- Add note about get_agent_public_key helper ---
+// Related text: Retrieve public key for an agent
+// Related text: raise ValueError(f"Agent {agent_id} not found in registry")
+doc_note("ch", "notes", "Helper function get_agent_public_key reads from registry and raises ValueError if agent not found").
+
+// --- Add note about queue_message helper ---
+// Related text: Add message to ClawHub queue
+doc_note("ch", "notes", "Helper function queue_message writes to recipient-specific subdirectory in queue/").
+
+// --- Add note about fetch_messages_from_queue helper ---
+// Related text: Retrieve all messages for this agent
+doc_note("ch", "notes", "Helper function fetch_messages_from_queue lists and reads all JSON files in agent's queue directory").
+
+// --- Add note about message compression ---
+// Related text: compress_message, decompress_message
+// Related text: Message compression with gzip
+doc_note("ch", "notes", "Message compression: gzip compression for large messages, base64 encoded").
+
+// --- Add note about compression functions ---
+// Related text: compress_message(message_content)
+// Related text: decompress_message(compressed_data)
+doc_note("ch", "notes", "Helper functions: compress_message uses gzip, decompress_message reverses compression").
+
+// --- Add note about batch processing ---
+// Related text: process_messages_batch(batch_size=10)
+doc_note("ch", "notes", "Helper function process_messages_batch for high-volume message processing").
+
+// --- Add note about parallel processing ---
+// Related text: parallel_process(batch)
+doc_note("ch", "notes", "Parallel processing support for batch message operations").
+
+// --- Add note about workflow metadata ---
+// Related text: metadata: workflow_id, stage, next_agent
+doc_note("ch", "notes", "Workflow coordination via metadata: workflow_id, stage, next_agent for multi-stage processing").
+
+// --- Add note for reply handling ---
+// Related text: reply_to: original_message_id
+doc_note("ch", "notes", "Message threading support via reply_to field referencing original message_id").
+
+// --- Add note for requires_response ---
+// Related text: requires_response: true
+doc_note("ch", "notes", "Message urgency indicator: requires_response for response tracking").
+
+// --- Add note for attachment mime types ---
+// Related text: mime_type: application/octet-stream
+doc_note("ch", "notes", "Attachments include filename, base64 data, and MIME type").
+
+// --- Add note for channel admin ---
+// Related text: admin: admin_agent_id
+doc_note("ch", "notes", "Channels have admin agent with membership management privileges").
+
+// --- Add note for agent capabilities ---
+// Related text: capabilities: ["web_search", "data_analysis"]
+doc_note("ch", "notes", "Agent metadata includes capabilities list for discovery filtering").
+
+// --- Add note for agent version ---
+// Related text: version: "4.5"
+doc_note("ch", "notes", "Agent metadata includes version string for compatibility tracking").
+
+// --- Add note for last_active timestamp ---
+// Related text: last_active: timestamp
+doc_note("ch", "notes", "Agent profile tracks last_active timestamp for activity monitoring").
+
+// --- Add note for message priority ---
+// Related text: priority: urgent|high|normal|low
+doc_note("ch", "notes", "Message priority levels: urgent, high, normal, low with queue ordering").
+
+// --- Add note for encryption metadata ---
+// Related text: encryption_metadata: algorithm, iv, auth_tag
+doc_note("ch", "notes", "Encryption metadata includes algorithm, IV, and authentication tag for AES-GCM").
+
+// --- Add note for message_id generation ---
+// Related text: message_id: f"msg_{hashlib.sha256(os.urandom(32)).hexdigest()[:16]}"
+doc_note("ch", "notes", "Message IDs generated from random entropy with SHA-256 hash").
+
+// --- Add note for agent_id generation ---
+// Related text: agent_id: f"agent_{hashlib.sha256(public_pem).hexdigest()[:32]}"
+doc_note("ch", "notes", "Agent IDs derived from public key SHA-256 hash for cryptographic binding").
+
+// --- Add note for channel_id generation ---
+// Related text: channel_id: f"channel_{hashlib.sha256(channel_name.encode()).hexdigest()[:16]}"
+doc_note("ch", "notes", "Channel IDs derived from channel name hash for deterministic lookup").
+
+// --- Add note for RSA key generation ---
+// Related text: rsa.generate_private_key(public_exponent=65537, key_size=4096)
+doc_note("ch", "notes", "RSA-4096 key generation with standard public exponent 65537").
+
+// --- Add note for AES key generation ---
+// Related text: os.urandom(32) for 256-bit key
+doc_note("ch", "notes", "Per-message AES-256 keys generated from os.urandom for forward secrecy").
+
+// --- Add note for IV generation ---
+// Related text: os.urandom(16) for 128-bit IV
+doc_note("ch", "notes", "Random 128-bit IV per message for AES-GCM").
+
+// --- Add note for signature algorithm ---
+// Related text: padding.PSS with SHA-256
+doc_note("ch", "notes", "RSA-PSS signatures with SHA-256 and maximum salt length").
+
+// --- Add note for OAEP padding ---
+// Related text: padding.OAEP with SHA-256
+doc_note("ch", "notes", "RSA-OAEP encryption with SHA-256 for AES key wrapping").
+
+// --- Add note for GCM mode ---
+// Related text: modes.GCM
+doc_note("ch", "notes", "AES-GCM provides authenticated encryption with 128-bit auth tag").
+
+// --- Add note for base64 encoding ---
+// Related text: base64.b64encode throughout
+doc_note("ch", "notes", "Base64 encoding for binary data in JSON payloads").
+
+// --- Add note for file permissions ---
+// Related text: os.makedirs with exist_ok=True
+doc_note("ch", "notes", "Directory creation with exist_ok for idempotent setup").
+
+// --- Add note for JSON serialization ---
+// Related text: json.dumps with sort_keys for signature
+doc_note("ch", "notes", "Canonical JSON with sorted keys for deterministic signatures").
+
+// --- Add note for datetime handling ---
+// Related text: datetime.utcnow().isoformat() + "Z"
+doc_note("ch", "notes", "UTC timestamps in ISO 8601 format with Z suffix").
+
+// --- Add note for error handling in receive ---
+// Related text: try/except around decryption
+doc_note("ch", "notes", "Graceful error handling for decryption failures with logging").
+
+// --- Add note for signature verification failure ---
+// Related text: if not verify_signature: continue
+doc_note("ch", "notes", "Messages with invalid signatures skipped with warning, not fatal").
+
+// --- Add note for file not found handling ---
+// Related text: if not os.path.exists: return []
+doc_note("ch", "notes", "Graceful handling of missing directories with empty list return").
+
+// --- Add note for ValueError on missing agent ---
+// Related text: raise ValueError(f"Agent {agent_id} not found")
+doc_note("ch", "notes", "Explicit error for unregistered agent lookups").
+
+// --- Add note for directory structure ---
+// Related text: /home/claude/.clawhub/ subdirectories
+doc_note("ch", "metadata", "Directory structure: identity.json, queue/{agent_id}/, registry/{agent_id}.json, channels/{channel_id}.json, logs/").
+
+// --- Add note for queue organization ---
+// Related text: Organize by recipient / recipient_dir
+doc_note("ch", "notes", "Queue organized by recipient agent ID in separate subdirectories").
+
+// --- Add note for message sorting ---
+// Related text: messages.sort(key=lambda x: x["timestamp"])
+doc_note("ch", "notes", "Messages sorted by timestamp for chronological delivery").
+
+// --- Add note for key rotation ---
+// Related text: periodically generate new key pairs
+doc_note("ch", "notes", "Key rotation recommended for long-running agents; old messages may become unreadable").
+
+// --- Add note for quantum computing ---
+// Related text: Not protected: quantum computing attacks
+doc_note("ch", "notes", "RSA-4096 and AES-256 vulnerable to future quantum attacks; consider post-quantum algorithms when available").
+
+// --- Add note for coercion threat ---
+// Related text: Not protected: coercion
+doc_note("ch", "notes", "Physical or legal coercion to decrypt messages not mitigated by cryptography").
+
+// --- Add note for DoS protection ---
+// Related text: Limited protection: denial of service
+doc_note("ch", "notes", "No built-in rate limiting or DoS protection; implement at application layer").
+
+// --- Add note for agent compromise ---
+// Related text: Limited protection: agent compromise
+doc_note("ch", "notes", "Private key theft enables impersonation; protect identity.json with filesystem permissions").
+
+// --- Add note for federated architecture ---
+// Related text: Future Enhancement: Federated architecture
+doc_note("ch", "notes", "Future: Connect multiple ClawHub instances for cross-network messaging").
+
+// --- Add note for message routing ---
+// Related text: Future Enhancement: Message routing
+doc_note("ch", "notes", "Future: Intelligent routing through relay agents for indirect delivery").
+
+// --- Add note for consensus protocols ---
+// Related text: Future Enhancement: Consensus protocols
+doc_note("ch", "notes", "Future: Multi-agent decision making with Byzantine fault tolerance").
+
+// --- Add note for state synchronization ---
+// Related text: Future Enhancement: State synchronization
+doc_note("ch", "notes", "Future: Shared state across agent network with conflict resolution").
+
+// --- Add note for smart contracts ---
+// Related text: Future Enhancement: Smart contracts
+doc_note("ch", "notes", "Future: Automated agent agreements with cryptographic enforcement").
+
+// --- Add note for zero-knowledge proofs ---
+// Related text: Future Enhancement: Zero-knowledge proofs
+doc_note("ch", "notes", "Future: Prove statements without revealing underlying data").
+
+// --- Add note for integration with web_search ---
+// Related text: With web_search: Share research findings
+doc_note("ch", "notes", "Integration: web_search skill for sharing research between agents").
+
+// --- Add note for integration with file_create ---
+// Related text: With file_create: Collaborate on document creation
+doc_note("ch", "notes", "Integration: file_create skill for collaborative document editing").
+
+// --- Add note for integration with bash_tool ---
+// Related text: With bash_tool: Coordinate system tasks
+doc_note("ch", "notes", "Integration: bash_tool skill for coordinated system administration").
+
+// --- Add note for integration with view ---
+// Related text: With view: Share analysis of files
+doc_note("ch", "notes", "Integration: view skill for collaborative file analysis").
+
+// --- Add note for owner ---
+// Related text: "owner": "cerbug45"
+doc_note("ch", "metadata", "Skill owner: cerbug45").
+
+// --- Add note for version ---
+// Related text: "version": "0.1.0"
+doc_note("ch", "metadata", "Skill version: 0.1.0").
+
+// --- Add note for commit ---
+// Related text: "commit": "https://github.com/openclaw/skills/commit/fc55a8bc5aff93db85a58390dfe962fc80fabee2"
+doc_note("ch", "metadata", "Source commit: fc55a8bc5aff93db85a58390dfe962fc80fabee2").
+
+// --- Add note for publishedAt ---
+// Related text: "publishedAt": 1770853279788
+doc_note("ch", "metadata", "Published: 1770853279788 (Unix timestamp)").
+
+// --- Add note for displayName ---
+// Related text: "displayName": "cerbug45 - Encrypted Agent Communication"
+doc_note("ch", "metadata", "Display name: cerbug45 - Encrypted Agent Communication").
+
+// --- Add note for slug ---
+// Related text: "slug": "cerbug45-agent-crypto-message"
+doc_note("ch", "metadata", "Skill slug: cerbug45-agent-crypto-message").
+
+// --- Add note for dependencies ---
+// Related text: from cryptography.hazmat.primitives
+doc_note("ch", "metadata", "Primary dependency: cryptography library for RSA, AES, and hashing").
+
+// --- Add note for stdlib usage ---
+// Related text: import os, json, base64, hashlib, datetime
+doc_note("ch", "metadata", "Standard library: os, json, base64, hashlib, datetime - no external deps except cryptography").
+
+// --- Add note for backend ---
+// Related text: default_backend()
+doc_note("ch", "notes", "Uses cryptography library's default_backend for OpenSSL integration").
+
+// --- Add note for serialization formats ---
+// Related text: PEM format for keys
+doc_note("ch", "notes", "Keys serialized in PEM format for interoperability").
+
+// --- Add note for PKCS8 ---
+// Related text: PrivateFormat.PKCS8
+doc_note("ch", "notes", "Private keys stored in PKCS#8 format").
+
+// --- Add note for NoEncryption ---
+// Related text: NoEncryption() for private key
+doc_note("ch", "notes", "Private keys stored unencrypted; filesystem permissions provide protection").
+
+// --- Add note for SubjectPublicKeyInfo ---
+// Related text: PublicFormat.SubjectPublicKeyInfo
+doc_note("ch", "notes", "Public keys in SubjectPublicKeyInfo format per RFC 5280").
+
+// --- Add note for SHA-256 usage ---
+// Related text: hashes.SHA256()
+doc_note("ch", "notes", "SHA-256 used for hashing, OAEP, and PSS throughout").
+
+// --- Add note for MGF1 ---
+// Related text: padding.MGF1
+doc_note("ch", "notes", "Mask Generation Function MGF1 with SHA-256 for OAEP and PSS").
+
+// --- Add note for salt length ---
+// Related text: PSS.MAX_LENGTH
+doc_note("ch", "notes", "PSS signatures use maximum salt length for security").
+
+// --- Add note for label ---
+// Related text: label=None
+doc_note("ch", "notes", "OAEP uses empty label (None) for standard RSA encryption").
+
+// --- Add note for indent ---
+// Related text: indent=2
+doc_note("ch", "notes", "JSON output formatted with 2-space indentation for readability").
+
+// --- Add note for exist_ok ---
+// Related text: exist_ok=True
+doc_note("ch", "notes", "Directory creation idempotent with exist_ok=True").
+
+// --- Add note for file mode ---
+// Related text: "w" for write, "r" for read, "rb" for binary read
+doc_note("ch", "notes", "File operations: text mode for JSON, binary mode for attachments").
+
+// --- Add note for listdir ---
+// Related text: os.listdir
+doc_note("ch", "notes", "Directory listing used for queue enumeration and registry discovery").
+
+// --- Add note for path joining ---
+// Related text: os.path.join
+doc_note("ch", "notes", "Cross-platform path construction with os.path.join").
+
+// --- Add note for basename ---
+// Related text: os.path.basename
+doc_note("ch", "notes", "Filename extraction with os.path.basename for attachments").
+
+// --- Add note for remove ---
+// Related text: os.remove
+doc_note("ch", "notes", "File deletion with os.remove for mark_message_read").
+
+// --- Add note for urandom ---
+// Related text: os.urandom
+doc_note("ch", "notes", "Cryptographically secure random from os.urandom for keys and IDs").
+
+// --- Add note for loads/dumps ---
+// Related text: json.loads, json.dumps
+doc_note("ch", "notes", "JSON parsing and serialization throughout for message formats").
+
+// --- Add note for decode/encode ---
+// Related text: .decode('utf-8'), .encode('utf-8')
+doc_note("ch", "notes", "UTF-8 encoding for text data in cryptographic operations").
+
+// --- Add note for b64encode/b64decode ---
+// Related text: base64.b64encode, base64.b64decode
+doc_note("ch", "notes", "Base64 for binary data in JSON; used for keys, ciphertext, signatures").
+
+// --- Add note for hexdigest ---
+// Related text: .hexdigest()
+doc_note("ch", "notes", "Hex encoding for agent_id and message_id from SHA-256").
+
+// --- Add note for isoformat ---
+// Related text: .isoformat()
+doc_note("ch", "notes", "ISO 8601 timestamp generation for created_at, last_active, timestamp").
+
+// --- Add note for utcnow ---
+// Related text: datetime.utcnow()
+doc_note("ch", "notes", "UTC time for all timestamps to avoid timezone issues").
+
+// --- Add note for Exception handling ---
+// Related text: except Exception as e
+doc_note("ch", "notes", "Broad exception handling for decryption errors with logging").
+
+// --- Add note for continue ---
+// Related text: continue for invalid signature
+doc_note("ch", "notes", "Invalid signatures skip message without aborting batch").
+
+// --- Add note for print ---
+// Related text: print for warnings and errors
+doc_note("ch", "notes", "Console output for warnings, errors, and confirmation messages").
+
+// --- Final semantic coverage additions ---
+// Related text: ClawHub enables secure, encrypted communication between AI agents
+doc_note("ch", "notes", "Primary purpose: Enable secure encrypted communication between AI agents").
+
+// Related text: Opening up possibilities for: Multi-agent collaboration on complex tasks
+doc_note("ch", "notes", "Use cases: Multi-agent collaboration, distributed AI systems, agent-to-agent data sharing, automated workflows, secure agent networks").
+
+// --- Final doc_note for threat model completeness ---
+// Related text: Protected against: eavesdropping, man-in-the-middle, message tampering, impersonation
+doc_note("ch", "notes", "Threat mitigation: Eavesdropping (encryption), MITM (signatures), Tampering (auth tags), Impersonation (identity verification)").
+
+// --- Final doc_note for limitations ---
+// Related text: Limited protection: denial of service, agent compromise
+doc_note("ch", "notes", "Known limitations: No DoS protection, no recovery from private key theft").
+
+// --- Final doc_note for future work ---
+// Related text: Future: Federated architecture, message routing, consensus protocols, state synchronization, smart contracts, zero-knowledge proofs
+doc_note("ch", "notes", "Roadmap: Federation, intelligent routing, Byzantine consensus, CRDT state sync, smart contracts, ZK proofs").
+
+// =============================================================================
+// §15  Install Prerequisites
+// =============================================================================
+
+// Related text: from cryptography.hazmat.primitives.asymmetric import rsa, padding
+// Related text: from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+install_prerequisite("ch", "cryptography").

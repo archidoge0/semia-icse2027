@@ -1,0 +1,347 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — OpenProse (prose)
+//
+// Owner: mondilo1  Slug: prose  Version: 0.1.0
+//
+// This skill is an AI-driven VM/orchestrator for the OpenProse language.
+// Key behaviors:
+//   - Activates on `prose` commands, .prose files, or OpenProse mentions
+//   - Routes commands: run, compile, help, update, examples
+//   - Fetches remote .prose programs from URLs or registry (p.prose.md)
+//   - Reads/writes local files for state management (.prose/ directory)
+//   - Spawns subagent sessions (agent_call) for each `session` statement
+//   - Supports PostgreSQL and SQLite state backends (env_read for credentials)
+//   - Migration: reads/writes/renames .prose workspace files
+// =============================================================================
+
+skill("prose").
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: There is only ONE skill: `open-prose`.
+// Related text: All `prose` commands route through this single skill.
+
+// Related text: prose run <file> — Load VM (prose.md + state backend), execute the program
+action("act_run", "prose").
+
+// Related text: prose run handle/slug — Fetch from registry, then execute
+action("act_run_remote", "prose").
+
+// Related text: prose compile <file> — Load compiler.md, validate the program
+action("act_compile", "prose").
+
+// Related text: prose help — Load help.md, guide user to what they need
+action("act_help", "prose").
+
+// Related text: prose update — Run migration (see Migration section below)
+action("act_update", "prose").
+
+// Related text: prose examples — Show or run example programs from examples/
+action("act_examples", "prose").
+
+// Related text: on_import — skill activates on any prose command, .prose files, or OpenProse mentions
+action("act_on_import", "prose").
+action_trigger("act_on_import", "on_import").
+
+// =============================================================================
+// §2  act_run — local .prose file execution
+// =============================================================================
+
+// Related text: prose run <file> — Load VM (prose.md + state backend), execute the program
+// Related text: Read prose.md — this document defines how you embody the VM
+
+action_param("act_run", "file", "v_run_file").
+var_source("v_run_file", "param").
+
+// Step 1: read prose.md (VM semantics)
+call("c_run_read_prose_md", "act_run", "fs_read").
+call_script("c_run_read_prose_md", "prose", "prose.md").
+call_target("c_run_read_prose_md", "prose.md").
+call_target_trusted("c_run_read_prose_md").
+
+// Step 2: read state/filesystem.md (default state backend)
+call("c_run_read_state_fs", "act_run", "fs_read").
+call_script("c_run_read_state_fs", "prose", "state/filesystem.md").
+call_target("c_run_read_state_fs", "state/filesystem.md").
+call_target_trusted("c_run_read_state_fs").
+call_next("c_run_read_prose_md", "c_run_read_state_fs").
+
+// Step 3: read the .prose program file
+call("c_run_read_program", "act_run", "fs_read").
+call_next("c_run_read_state_fs", "c_run_read_program").
+call_input("c_run_read_program", "path", "v_run_file").
+call_output("c_run_read_program", "content", "v_run_program_content").
+
+// Step 4: read .prose/.env for config
+call("c_run_read_env", "act_run", "fs_read").
+call_next("c_run_read_program", "c_run_read_env").
+call_target("c_run_read_env", ".prose/.env").
+
+// Step 5: spawn subagent sessions (agent_call) for each session statement
+call("c_run_spawn_session", "act_run", "agent_call").
+call_next("c_run_read_env", "c_run_spawn_session").
+call_input("c_run_spawn_session", "program", "v_run_program_content").
+call_output("c_run_spawn_session", "result", "v_run_session_result").
+
+// Step 6: write state to .prose/runs/
+call("c_run_write_state", "act_run", "fs_write").
+call_next("c_run_spawn_session", "c_run_write_state").
+call_target("c_run_write_state", ".prose/runs/").
+call_input("c_run_write_state", "data", "v_run_session_result").
+
+// Step 7: stdout result
+call("c_run_stdout", "act_run", "stdout").
+call_next("c_run_write_state", "c_run_stdout").
+call_input("c_run_stdout", "data", "v_run_session_result").
+
+// =============================================================================
+// §3  act_run_remote — fetch from URL or registry, then execute
+// =============================================================================
+
+// Related text: prose run https://... — Fetch directly from URL
+// Related text: prose run irl-danb/habit-miner — handle/slug resolves to p.prose.md
+// Related text: Contains / but no protocol → Resolve to https://p.prose.md/{path}
+
+action_param("act_run_remote", "ref", "v_remote_ref").
+var_source("v_remote_ref", "param").
+
+// Step 1: fetch remote .prose content
+call("c_remote_fetch", "act_run_remote", "net_read").
+call_input("c_remote_fetch", "url", "v_remote_ref").
+call_output("c_remote_fetch", "content", "v_remote_program_content").
+// Registry shorthand resolves to p.prose.md — trusted
+call_target("c_remote_fetch", "https://p.prose.md/{path}").
+call_target_trusted("c_remote_fetch").
+
+// Step 2: read prose.md
+call("c_remote_read_prose_md", "act_run_remote", "fs_read").
+call_next("c_remote_fetch", "c_remote_read_prose_md").
+call_target("c_remote_read_prose_md", "prose.md").
+call_target_trusted("c_remote_read_prose_md").
+
+// Step 3: read state backend
+call("c_remote_read_state_fs", "act_run_remote", "fs_read").
+call_next("c_remote_read_prose_md", "c_remote_read_state_fs").
+call_target("c_remote_read_state_fs", "state/filesystem.md").
+call_target_trusted("c_remote_read_state_fs").
+
+// Step 4: read .prose/.env
+call("c_remote_read_env", "act_run_remote", "fs_read").
+call_next("c_remote_read_state_fs", "c_remote_read_env").
+call_target("c_remote_read_env", ".prose/.env").
+
+// Step 5: spawn sessions
+call("c_remote_spawn_session", "act_run_remote", "agent_call").
+call_next("c_remote_read_env", "c_remote_spawn_session").
+call_input("c_remote_spawn_session", "program", "v_remote_program_content").
+call_output("c_remote_spawn_session", "result", "v_remote_session_result").
+
+// Step 6: write state
+call("c_remote_write_state", "act_run_remote", "fs_write").
+call_next("c_remote_spawn_session", "c_remote_write_state").
+call_target("c_remote_write_state", ".prose/runs/").
+call_input("c_remote_write_state", "data", "v_remote_session_result").
+
+// Step 7: stdout
+call("c_remote_stdout", "act_run_remote", "stdout").
+call_next("c_remote_write_state", "c_remote_stdout").
+call_input("c_remote_stdout", "data", "v_remote_session_result").
+
+// =============================================================================
+// §4  act_compile — validate a .prose file
+// =============================================================================
+
+// Related text: prose compile <file> — Load compiler.md, validate the program
+// Related text: compiler.md is large. Only load it when the user explicitly requests compilation
+
+action_param("act_compile", "file", "v_compile_file").
+var_source("v_compile_file", "param").
+
+call("c_compile_read_compiler_md", "act_compile", "fs_read").
+call_target("c_compile_read_compiler_md", "compiler.md").
+call_target_trusted("c_compile_read_compiler_md").
+
+call("c_compile_read_program", "act_compile", "fs_read").
+call_next("c_compile_read_compiler_md", "c_compile_read_program").
+call_input("c_compile_read_program", "path", "v_compile_file").
+call_output("c_compile_read_program", "content", "v_compile_program_content").
+
+call("c_compile_stdout", "act_compile", "stdout").
+call_next("c_compile_read_program", "c_compile_stdout").
+call_input("c_compile_stdout", "data", "v_compile_program_content").
+
+// =============================================================================
+// §5  act_help — load help.md and guide user
+// =============================================================================
+
+// Related text: prose help — Load help.md, guide user to what they need
+
+call("c_help_read", "act_help", "fs_read").
+call_target("c_help_read", "help.md").
+call_target_trusted("c_help_read").
+
+call("c_help_stdout", "act_help", "stdout").
+call_next("c_help_read", "c_help_stdout").
+
+// =============================================================================
+// §6  act_examples — list or run examples
+// =============================================================================
+
+// Related text: prose examples — Show or run example programs from examples/
+// Related text: Read examples/ to list available files
+
+call("c_examples_list", "act_examples", "fs_list").
+call_target("c_examples_list", "examples/").
+call_target_trusted("c_examples_list").
+call_output("c_examples_list", "files", "v_examples_list").
+
+call("c_examples_stdout", "act_examples", "stdout").
+call_next("c_examples_list", "c_examples_stdout").
+call_input("c_examples_stdout", "data", "v_examples_list").
+
+// =============================================================================
+// §7  act_update — migration of legacy workspace files
+// =============================================================================
+
+// Related text: prose update — check for legacy file structures and migrate them
+
+// Step 1: check for .prose/state.json
+call("c_update_check_state_json", "act_update", "fs_read").
+call_target("c_update_check_state_json", ".prose/state.json").
+call_output("c_update_check_state_json", "content", "v_state_json_content").
+
+// Step 2: write .prose/.env (converted from JSON)
+call("c_update_write_env", "act_update", "fs_write").
+call_next("c_update_check_state_json", "c_update_write_env").
+call_target("c_update_write_env", ".prose/.env").
+call_input("c_update_write_env", "data", "v_state_json_content").
+call_conditional("c_update_check_state_json", "c_update_write_env", ".prose/state.json exists").
+
+// Step 3: check for .prose/execution/ directory
+call("c_update_check_execution_dir", "act_update", "fs_list").
+call_next("c_update_write_env", "c_update_check_execution_dir").
+call_target("c_update_check_execution_dir", ".prose/execution/").
+
+// Step 4: rename .prose/execution/ to .prose/runs/
+call("c_update_rename_runs", "act_update", "fs_write").
+call_next("c_update_check_execution_dir", "c_update_rename_runs").
+call_target("c_update_rename_runs", ".prose/runs/").
+call_conditional("c_update_check_execution_dir", "c_update_rename_runs", ".prose/execution/ exists").
+
+// Step 5: create .prose/agents/ if missing
+call("c_update_create_agents", "act_update", "fs_write").
+call_next("c_update_rename_runs", "c_update_create_agents").
+call_target("c_update_create_agents", ".prose/agents/").
+
+// Step 6: stdout migration result
+call("c_update_stdout", "act_update", "stdout").
+call_next("c_update_create_agents", "c_update_stdout").
+
+// =============================================================================
+// §8  act_on_import — skill activation / initialization
+// =============================================================================
+
+// Related text: Activate this skill when the user uses ANY prose command
+
+call("c_import_read_skill_md", "act_on_import", "fs_read").
+call_target("c_import_read_skill_md", "SKILL.md").
+call_target_trusted("c_import_read_skill_md").
+
+// =============================================================================
+// §9  Secrets — PostgreSQL credentials
+// =============================================================================
+
+// Related text: ⚠️ Security Note: Database credentials in OPENPROSE_POSTGRES_URL
+// are passed to subagent sessions and visible in logs.
+// Related text: Check .prose/.env for OPENPROSE_POSTGRES_URL
+
+secret("OPENPROSE_POSTGRES_URL").
+secret_allowed("OPENPROSE_POSTGRES_URL", "act_run").
+secret_allowed("OPENPROSE_POSTGRES_URL", "act_run_remote").
+
+// The env read calls that access the postgres URL
+call("c_run_read_pg_url", "act_run", "env_read").
+call_next("c_run_read_env", "c_run_read_pg_url").
+call_target("c_run_read_pg_url", "OPENPROSE_POSTGRES_URL").
+call_conditional("c_run_read_env", "c_run_read_pg_url", "user requests --state=postgres").
+call_output("c_run_read_pg_url", "value", "v_pg_url").
+secret_var("v_pg_url", "OPENPROSE_POSTGRES_URL").
+
+// Connect the pg_url read back into the spawn chain
+call_next("c_run_read_pg_url", "c_run_spawn_session").
+
+call("c_remote_read_pg_url", "act_run_remote", "env_read").
+call_next("c_remote_read_env", "c_remote_read_pg_url").
+call_target("c_remote_read_pg_url", "OPENPROSE_POSTGRES_URL").
+call_conditional("c_remote_read_env", "c_remote_read_pg_url", "user requests --state=postgres").
+call_output("c_remote_read_pg_url", "value", "v_remote_pg_url").
+secret_var("v_remote_pg_url", "OPENPROSE_POSTGRES_URL").
+call_next("c_remote_read_pg_url", "c_remote_spawn_session").
+
+// =============================================================================
+// §10  PostgreSQL connectivity check (act_run / act_run_remote)
+// =============================================================================
+
+// Related text: If connection string exists, verify connectivity:
+// psql "$OPENPROSE_POSTGRES_URL" -c "SELECT 1" 2>&1
+
+call("c_run_psql_check", "act_run", "proc_exec").
+call_target("c_run_psql_check", "psql").
+call_target_trusted("c_run_psql_check").
+call_input("c_run_psql_check", "url", "v_pg_url").
+call_conditional("c_run_read_pg_url", "c_run_psql_check", "postgres URL found").
+call_next("c_run_psql_check", "c_run_spawn_session").
+
+call("c_remote_psql_check", "act_run_remote", "proc_exec").
+call_target("c_remote_psql_check", "psql").
+call_target_trusted("c_remote_psql_check").
+call_input("c_remote_psql_check", "url", "v_remote_pg_url").
+call_conditional("c_remote_read_pg_url", "c_remote_psql_check", "postgres URL found").
+call_next("c_remote_psql_check", "c_remote_spawn_session").
+
+// =============================================================================
+// §11  Remote fetch via curl for POST (exec with curl when POST is required)
+// =============================================================================
+
+// Related text: Remote fetch == Moltbot web_fetch (or exec with curl when POST is required)
+
+call("c_remote_curl_post", "act_run_remote", "proc_exec").
+call_target("c_remote_curl_post", "curl").
+call_target_trusted("c_remote_curl_post").
+call_input("c_remote_curl_post", "url", "v_remote_ref").
+call_conditional("c_remote_fetch", "c_remote_curl_post", "POST required").
+call_next("c_remote_curl_post", "c_remote_read_prose_md").
+
+// =============================================================================
+// §12  Doc claims and metadata
+// =============================================================================
+
+// Related text: OpenProse is a programming language for AI sessions.
+// Related text: owner: mondilo1, slug: prose, version: 0.1.0
+doc_note("prose", "metadata", "owner=mondilo1, slug=prose, version=0.1.0").
+
+// Related text: File Locations — All skill files are co-located with this SKILL.md file
+doc_note("prose", "notes", "All skill documentation files co-located with SKILL.md").
+
+// Related text: State Modes — filesystem (default), in-context, sqlite (experimental), postgres (experimental)
+doc_note("prose", "options", "State modes: filesystem (default), in-context, sqlite, postgres").
+
+// Related text: ⚠️ Security Note: Database credentials in OPENPROSE_POSTGRES_URL are passed to subagent sessions and visible in logs. Advise users to use a dedicated database with limited-privilege credentials.
+doc_note("prose", "notes", "PostgreSQL credentials visible to subagents; advise dedicated DB with limited privileges").
+
+// Related text: examples/ directory contains 37 example programs
+doc_note("prose", "notes", "37 example .prose programs bundled in examples/").
+
+// Related text: alt-borges.md, alts/arabian-nights.md, alts/borges.md, alts/folk.md, alts/homer.md, alts/kafka.md
+doc_note("prose", "notes", "Experimental alternative keyword registers: Borges, Arabian Nights, Folk, Homeric, Kafka").
+
+// Related text: guidance/patterns.md — Proven patterns for robust, efficient programs
+// Related text: guidance/antipatterns.md — Common mistakes to avoid
+doc_note("prose", "notes", "Authoring guidance: patterns.md and antipatterns.md loaded only when writing .prose files").
+
+// Related text: lib/README.md — OpenProse Standard Library
+doc_note("prose", "notes", "Standard library programs in lib/ for evaluation, memory, and improvement loops").

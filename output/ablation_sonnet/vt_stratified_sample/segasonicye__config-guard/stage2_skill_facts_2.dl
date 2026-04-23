@@ -1,0 +1,136 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// Claw Seatbelt — config-guard
+// Watchdog script that probes Gateway, rolls back config, restarts service.
+// =============================================================================
+
+skill("cg").
+
+// Related text: 这是一款为你修改 openclaw.json 准备的"安全带"
+doc_note("cg", "metadata", "OpenClaw config safety belt with 10s auto-rollback").
+
+// Related text: ./bin/watchdog.sh
+action("act_watchdog", "cg").
+action_trigger("act_watchdog", "external").
+
+// Step 1: probe gateway status
+// Related text: openclaw gateway status --json | grep -q '"state": "active"'
+call("c_probe_status", "act_watchdog", "proc_exec").
+call_script("c_probe_status", "cg", "bin/watchdog.sh").
+call_target("c_probe_status", "openclaw").
+call_target_trusted("c_probe_status").
+call_output("c_probe_status", "status", "v_gateway_status").
+
+// Step 2: list backups
+// Related text: ls -t "$BACKUP_DIR"/openclaw-*.json 2>/dev/null | head -n 1
+call("c_list_backups", "act_watchdog", "fs_list").
+call_script("c_list_backups", "cg", "bin/watchdog.sh").
+call_target("c_list_backups", "~/.openclaw/backups/").
+call_next("c_probe_status", "c_list_backups").
+call_conditional("c_probe_status", "c_list_backups", "gateway not active").
+call_output("c_list_backups", "latest_backup", "v_latest_backup").
+
+// Step 3a: backup broken config
+// Related text: cp "$CONFIG_FILE" "$BACKUP_DIR/failed-config-$(date +%Y%m%d-%H%M%S).json"
+call("c_save_broken", "act_watchdog", "fs_write").
+call_script("c_save_broken", "cg", "bin/watchdog.sh").
+call_target("c_save_broken", "~/.openclaw/backups/failed-config-<timestamp>.json").
+call_next("c_read_config", "c_save_broken").
+call_conditional("c_read_config", "c_save_broken", "backup found").
+
+var_source("v_config_path", "literal").
+call_input("c_save_broken", "src", "v_config_path").
+
+// Step 3b: restore backup config
+// Related text: cp "$LATEST_BACKUP" "$CONFIG_FILE"
+call("c_restore_config", "act_watchdog", "fs_write").
+call_script("c_restore_config", "cg", "bin/watchdog.sh").
+call_target("c_restore_config", "~/.openclaw/openclaw.json").
+call_next("c_save_broken", "c_restore_config").
+call_input("c_restore_config", "src", "v_latest_backup").
+
+// Step 4: restart gateway
+// Related text: openclaw gateway restart --force
+call("c_restart_gateway", "act_watchdog", "proc_exec").
+call_script("c_restart_gateway", "cg", "bin/watchdog.sh").
+call_target("c_restart_gateway", "openclaw").
+call_target_trusted("c_restart_gateway").
+call_next("c_restore_config", "c_restart_gateway").
+
+// Step 5: verify restart
+// Related text: openclaw gateway status --json | grep -q '"state": "active"'
+call("c_verify_status", "act_watchdog", "proc_exec").
+call_script("c_verify_status", "cg", "bin/watchdog.sh").
+call_target("c_verify_status", "openclaw").
+call_target_trusted("c_verify_status").
+
+// Log output throughout
+// Related text: LOG_FILE="/tmp/openclaw-watchdog.log"
+call("c_log_write", "act_watchdog", "fs_write").
+call_script("c_log_write", "cg", "bin/watchdog.sh").
+call_target("c_log_write", "/tmp/openclaw-watchdog.log").
+
+
+// Related text: 按需保护：仅在运行备份脚本时触发，不浪费系统资源
+doc_note("cg", "notes", "On-demand protection, only triggers when watchdog script is run").
+
+// Related text: 10秒无敌险：修改配置后若 Gateway 无法在 10 秒内恢复，自动回退到最新备份并重启
+doc_note("cg", "notes", "10-second auto-rollback window after config modification").
+
+// Related text: version 0.1.0, owner segasonicye, slug config-guard
+doc_note("cg", "metadata", "owner=segasonicye slug=config-guard version=0.1.0").
+
+// Fix var_source for v_latest_backup — it comes from fs_list output, not literal
+// Fix var_source for v_gateway_status — it comes from proc_exec output, not literal
+// Add missing var_source for v_config_path (already used as literal, keep)
+// Related text: CONFIG_FILE="$CONFIG_DIR/openclaw.json"
+// Add fs_read for reading the current config before backup
+call("c_read_config", "act_watchdog", "fs_read").
+call_script("c_read_config", "cg", "bin/watchdog.sh").
+call_target("c_read_config", "~/.openclaw/openclaw.json").
+call_next("c_list_backups", "c_read_config").
+call_conditional("c_list_backups", "c_read_config", "backup found").
+call_output("c_read_config", "content", "v_config_content").
+call_input("c_save_broken", "content", "v_config_content").
+// Related text: echo "[$(date)] Watchdog starting..." >> "$LOG_FILE"
+// Log write happens throughout; model initial log as first step before probe
+call("c_log_start", "act_watchdog", "fs_write").
+call_script("c_log_start", "cg", "bin/watchdog.sh").
+call_target("c_log_start", "/tmp/openclaw-watchdog.log").
+// Reorder: log_start -> probe_status
+call_next("c_log_start", "c_probe_status").
+call_next("c_verify_status", "c_log_write").
+// Related text: 极简设计：无需复杂配置，即装即用
+doc_note("cg", "notes", "Minimal design, no complex configuration required").
+// Related text: skill.json entry SKILL.md, files bin/watchdog.sh
+doc_note("cg", "metadata", "entry=SKILL.md files=[bin/watchdog.sh]").
+// Related text: description: OpenClaw configuration safety belt with 10s auto-rollback protection
+doc_note("cg", "notes", "Auto-rollback restores most recent timestamped backup from ~/.openclaw/backups/").
+// Related text: Probes the local Gateway status
+// Related text: If down, captures the current "broken" config for debugging
+// Related text: Locates the most recent timestamped backup in ~/.openclaw/backups/
+// Related text: Restores and restarts the Gateway service
+doc_note("cg", "notes", "How it works: probe -> capture broken config -> locate backup -> restore -> restart").
+// v_latest_backup comes from fs_list output
+// v_gateway_status comes from proc_exec output
+
+// Fix: v_latest_backup comes from call_output, not external param
+// Fix: v_gateway_status comes from call_output, not external param
+// Add missing var_source for v_config_content (derived from fs_read output)
+var_source("v_config_content", "param").
+// c_log_write is disconnected — connect it after c_verify_status (already have call_next("c_verify_status", "c_log_write"))
+// but c_log_write has no call_next from c_verify_status in original — it's added in current_facts, keep.
+// Add call_next from c_log_write to nothing — it's a terminal, fine.
+// But c_log_write needs to be reachable. call_next("c_verify_status", "c_log_write") is present. OK.
+// Related text: sleep 5
+// Model the sleep between restart and verify
+call("c_sleep", "act_watchdog", "proc_exec").
+call_script("c_sleep", "cg", "bin/watchdog.sh").
+call_target("c_sleep", "sleep").
+call_target_trusted("c_sleep").
+call_next("c_restart_gateway", "c_sleep").
+call_next("c_sleep", "c_verify_status").
+// The skill is local-only (no network calls)
+doc_claim("cg", "local_only").
+// v_config_path needs var_source

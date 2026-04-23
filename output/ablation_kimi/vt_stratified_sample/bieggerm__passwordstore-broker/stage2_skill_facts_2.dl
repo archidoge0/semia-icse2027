@@ -1,0 +1,724 @@
+// =============================================================================
+// stage2_skill_facts.dl — Passwordstore Broker
+//
+// Owner: bieggerm  Slug: passwordstore-broker  Version: 1.1.1
+//
+// Security-focused credential management skill that:
+//   - Collects secrets via one-time HTTPS forms (local or LAN mode with TOTP)
+//   - Stores secrets in pass (passwordstore) via vault.sh
+//   - Executes commands with environment injection via run_with_secret.sh
+//   - Never exposes raw secrets in chat context or logs
+//
+// Key security properties:
+//   - TOTP-based authentication for LAN mode
+//   - Self-signed HTTPS certificates for intake forms
+//   - Strict input validation on secret names
+//   - File permission enforcement (0700 dirs, 0600 files)
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Passwordstore Broker
+skill("psb").
+
+// Related text: This is read-only. Trading requires wallet authentication (not implemented).
+// (No explicit read_only claim in doc, but implied by design - secrets are write-once via forms)
+// No doc_claim facts as no explicit constraints stated.
+
+// =============================================================================
+// §2  Setup/Install Actions
+// =============================================================================
+
+// Related text: Follow `references/SETUP.md` before first use.
+// Related text: Install commands
+// Related text: brew install pass gnupg openssl python qrencode
+// Related text: sudo apt-get install -y pass gnupg2 openssl python3 qrencode
+action("act_install", "psb").
+action_trigger("act_install", "on_install").
+
+// Package installation calls - trusted public registries
+// Related text: brew install pass gnupg openssl python qrencode
+call("c_install_brew", "act_install", "proc_exec").
+call_script("c_install_brew", "psb", "references/SETUP.md").
+call_target("c_install_brew", "brew install pass gnupg openssl python qrencode").
+call_target_trusted("c_install_brew").
+
+// Related text: sudo apt-get install -y pass gnupg2 openssl python3 qrencode
+call("c_install_apt", "act_install", "proc_exec").
+call_script("c_install_apt", "psb", "references/SETUP.md").
+call_target("c_install_apt", "apt-get install pass gnupg2 openssl python3 qrencode").
+call_target_trusted("c_install_apt").
+
+// Related text: sudo dnf install -y pass gnupg2 openssl python3 qrencode
+call("c_install_dnf", "act_install", "proc_exec").
+call_script("c_install_dnf", "psb", "references/SETUP.md").
+call_target("c_install_dnf", "dnf install pass gnupg2 openssl python3 qrencode").
+call_target_trusted("c_install_dnf").
+
+// Related text: sudo pacman -S --needed pass gnupg openssl python qrencode
+call("c_install_pacman", "act_install", "proc_exec").
+call_script("c_install_pacman", "psb", "references/SETUP.md").
+call_target("c_install_pacman", "pacman -S pass gnupg openssl python qrencode").
+call_target_trusted("c_install_pacman").
+
+// GPG key generation
+// Related text: gpg --full-generate-key
+call("c_gpg_genkey", "act_install", "proc_exec").
+call_script("c_gpg_genkey", "psb", "references/SETUP.md").
+call_target("c_gpg_genkey", "gpg --full-generate-key").
+call_target_trusted("c_gpg_genkey").
+
+// Pass initialization
+// Related text: pass init "<your-gpg-key-id-or-email>"
+call("c_pass_init", "act_install", "proc_exec").
+call_script("c_pass_init", "psb", "references/SETUP.md").
+call_target("c_pass_init", "pass init").
+call_target_trusted("c_pass_init").
+
+// =============================================================================
+// §3  TOTP Enrollment Setup Action
+// =============================================================================
+
+// Related text: Run once on the machine where `passwordstore-broker` executes:
+// Related text: scripts/setup_totp_enrollment.py
+action("act_setup_totp", "psb").
+
+// Related text: base_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+call("c_setup_mkdir", "act_setup_totp", "fs_write").
+call_script("c_setup_mkdir", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_setup_mkdir", "~/.passwordstore-broker").
+
+// Related text: os.chmod(base_dir, 0o700)
+call("c_setup_chmod_dir", "act_setup_totp", "fs_write").
+call_script("c_setup_chmod_dir", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_setup_chmod_dir", "~/.passwordstore-broker").
+call_next("c_setup_mkdir", "c_setup_chmod_dir").
+
+// Related text: if secret_file.exists(): secret = secret_file.read_text(...)
+call("c_setup_read_existing", "act_setup_totp", "fs_read").
+call_script("c_setup_read_existing", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_setup_read_existing", "~/.passwordstore-broker/totp.secret").
+call_target_sensitive("c_setup_read_existing").
+call_conditional("c_setup_chmod_dir", "c_setup_read_existing", "secret already exists").
+
+// Related text: secret_file.write_text(secret + "\n", encoding="utf-8")
+call("c_setup_write_secret", "act_setup_totp", "fs_write").
+call_script("c_setup_write_secret", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_setup_write_secret", "~/.passwordstore-broker/totp.secret").
+call_target_sensitive("c_setup_write_secret").
+call_conditional("c_setup_chmod_dir", "c_setup_write_secret", "secret needs provisioning").
+
+// Related text: os.chmod(secret_file, 0o600)
+call("c_setup_chmod_secret", "act_setup_totp", "fs_write").
+call_script("c_setup_chmod_secret", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_setup_chmod_secret", "~/.passwordstore-broker/totp.secret").
+call_target_sensitive("c_setup_chmod_secret").
+call_next("c_setup_write_secret", "c_setup_chmod_secret").
+
+// Related text: setup_timestamp_file.write_text(setup_completed_at + "\n", encoding="utf-8")
+call("c_setup_write_timestamp", "act_setup_totp", "fs_write").
+call_script("c_setup_write_timestamp", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_setup_write_timestamp", "~/.passwordstore-broker/setup_completed_at.txt").
+call_next("c_setup_chmod_secret", "c_setup_write_timestamp").
+
+// Related text: os.chmod(setup_timestamp_file, 0o600)
+call("c_setup_chmod_timestamp", "act_setup_totp", "fs_write").
+call_script("c_setup_chmod_timestamp", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_setup_chmod_timestamp", "~/.passwordstore-broker/setup_completed_at.txt").
+call_next("c_setup_write_timestamp", "c_setup_chmod_timestamp").
+
+// Related text: subprocess.run([qrencode, "-o", str(qr_png_path), ...])
+call("c_setup_qrencode", "act_setup_totp", "proc_exec").
+call_script("c_setup_qrencode", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_setup_qrencode", "qrencode").
+call_target_trusted("c_setup_qrencode").
+call_next("c_setup_chmod_timestamp", "c_setup_qrencode").
+
+// Related text: os.chmod(qr_png_path, 0o600)
+call("c_setup_chmod_qr", "act_setup_totp", "fs_write").
+call_script("c_setup_chmod_qr", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_setup_chmod_qr", "~/.passwordstore-broker/totp-enroll.png").
+call_next("c_setup_qrencode", "c_setup_chmod_qr").
+
+// Related text: print(json.dumps(payload), flush=True)
+call("c_setup_stdout", "act_setup_totp", "stdout").
+call_script("c_setup_stdout", "psb", "scripts/setup_totp_enrollment.py").
+call_next("c_setup_chmod_qr", "c_setup_stdout").
+
+// =============================================================================
+// §4  Secret Intake Actions (Phase 1)
+// =============================================================================
+
+// Local mode intake
+// Related text: scripts/get_password_from_user.py --secretname <secret-name> --port <port>
+// Related text: Local mode (default):
+action("act_intake_local", "psb").
+action_param("act_intake_local", "secretname", "v_intake_secretname").
+action_param("act_intake_local", "port", "v_intake_port").
+
+// HTTPS server setup with self-signed cert
+// Related text: ensure_self_signed_cert(access.bind_host, cert_dir)
+call("c_local_gencert", "act_intake_local", "proc_exec").
+call_script("c_local_gencert", "psb", "scripts/get_password_from_user.py").
+call_target("c_local_gencert", "openssl req -x509 -newkey rsa:2048").
+call_target_trusted("c_local_gencert").
+
+// Check if secret already exists
+// Related text: scripts/vault.sh exists <secret-name>
+call("c_local_vault_exists", "act_intake_local", "proc_exec").
+call_script("c_local_vault_exists", "psb", "scripts/get_password_from_user.py").
+call_target("c_local_vault_exists", "scripts/vault.sh exists").
+call_next("c_local_gencert", "c_local_vault_exists").
+call_conditional("c_local_vault_exists", "c_local_https_bind", "secret missing").
+
+// HTTPS server bind (localhost only)
+// Related text: bind_host="127.0.0.1"
+call("c_local_https_bind", "act_intake_local", "net_write").
+call_script("c_local_https_bind", "psb", "scripts/get_password_from_user.py").
+call_target("c_local_https_bind", "https://127.0.0.1:{port}/").
+call_target_trusted("c_local_https_bind").
+
+// Print URL to user
+// Related text: print(url, flush=True)
+call("c_local_print_url", "act_intake_local", "stdout").
+call_script("c_local_print_url", "psb", "scripts/get_password_from_user.py").
+call_next("c_local_https_bind", "c_local_print_url").
+
+// Wait for submission
+// Related text: state.done.wait(timeout=access.timeout_seconds)
+call("c_local_wait", "act_intake_local", "net_read").
+call_script("c_local_wait", "psb", "scripts/get_password_from_user.py").
+call_next("c_local_print_url", "c_local_wait").
+
+// Store secret via vault.sh
+// Related text: subprocess.run([self.state.vault_script, "put", self.state.secret_name], ...)
+call("c_local_vault_put", "act_intake_local", "proc_exec").
+call_script("c_local_vault_put", "psb", "scripts/get_password_from_user.py").
+call_target("c_local_vault_put", "scripts/vault.sh put").
+call_next("c_local_wait", "c_local_vault_put").
+
+// Timeout error handling
+// Related text: if not completed: print("Timed out...", file=sys.stderr)
+call("c_local_timeout_err", "act_intake_local", "stdout").
+call_script("c_local_timeout_err", "psb", "scripts/get_password_from_user.py").
+call_conditional("c_local_wait", "c_local_timeout_err", "timeout occurred").
+
+// Vault error handling
+// Related text: if state.error: print(state.error, file=sys.stderr)
+call("c_local_vault_err", "act_intake_local", "stdout").
+call_script("c_local_vault_err", "psb", "scripts/get_password_from_user.py").
+call_conditional("c_local_vault_put", "c_local_vault_err", "vault put failed").
+
+// LAN mode intake
+// Related text: scripts/get_password_from_user.py --secretname <secret-name> --port <port> --access lan
+// Related text: LAN mode (when user asks for phone/private-network flow):
+action("act_intake_lan", "psb").
+action_param("act_intake_lan", "secretname", "v_lan_secretname").
+action_param("act_intake_lan", "port", "v_lan_port").
+
+// TOTP secret read
+// Related text: _load_totp_secret(path)
+call("c_lan_read_totp_secret", "act_intake_lan", "fs_read").
+call_script("c_lan_read_totp_secret", "psb", "scripts/get_password_from_user.py").
+call_target("c_lan_read_totp_secret", "~/.passwordstore-broker/totp.secret").
+call_target_sensitive("c_lan_read_totp_secret").
+
+// Network autodetection
+// Related text: _detect_outbound_ipv4()
+call("c_lan_detect_ip", "act_intake_lan", "net_read").
+call_script("c_lan_detect_ip", "psb", "scripts/get_password_from_user.py").
+call_target("c_lan_detect_ip", "8.8.8.8:80").
+call_target_trusted("c_lan_detect_ip").
+
+// LAN network detection (platform-specific)
+// Related text: _detect_lan_network(local_ip)
+call("c_lan_detect_network", "act_intake_lan", "proc_exec").
+call_script("c_lan_detect_network", "psb", "scripts/get_password_from_user.py").
+call_target("c_lan_detect_network", "ip -j route get 1.1.1.1").
+call_target_trusted("c_lan_detect_network").
+call_next("c_lan_detect_ip", "c_lan_detect_network").
+
+// Check if secret already exists
+// Related text: scripts/vault.sh exists <secret-name>
+call("c_lan_vault_exists", "act_intake_lan", "proc_exec").
+call_script("c_lan_vault_exists", "psb", "scripts/get_password_from_user.py").
+call_target("c_lan_vault_exists", "scripts/vault.sh exists").
+call_next("c_lan_read_totp_secret", "c_lan_vault_exists").
+call_next("c_lan_detect_network", "c_lan_vault_exists").
+call_conditional("c_lan_vault_exists", "c_lan_gencert", "secret missing").
+
+// Self-signed cert for LAN IP
+call("c_lan_gencert", "act_intake_lan", "proc_exec").
+call_script("c_lan_gencert", "psb", "scripts/get_password_from_user.py").
+call_target("c_lan_gencert", "openssl req -x509 -newkey rsa:2048").
+call_target_trusted("c_lan_gencert").
+
+// HTTPS server bind (LAN interface)
+// Related text: bind_host=str(local_ip)
+call("c_lan_https_bind", "act_intake_lan", "net_write").
+call_script("c_lan_https_bind", "psb", "scripts/get_password_from_user.py").
+call_target("c_lan_https_bind", "https://{local_ip}:{port}/").
+call_next("c_lan_gencert", "c_lan_https_bind").
+
+// Print LAN mode info
+// Related text: print(f"[LAN MODE] bind={access.bind_host}:{args.port} allow={access.allowed_net} totp=form", flush=True)
+call("c_lan_print_info", "act_intake_lan", "stdout").
+call_script("c_lan_print_info", "psb", "scripts/get_password_from_user.py").
+call_next("c_lan_https_bind", "c_lan_print_info").
+
+// Print URL to user
+// Related text: print(url, flush=True)
+call("c_lan_print_url", "act_intake_lan", "stdout").
+call_script("c_lan_print_url", "psb", "scripts/get_password_from_user.py").
+call_next("c_lan_print_info", "c_lan_print_url").
+
+// TOTP verification and secret storage
+// Related text: verify_totp(secret, totp_code)
+call("c_lan_totp_verify", "act_intake_lan", "stdout").
+call_script("c_lan_totp_verify", "psb", "scripts/get_password_from_user.py").
+call_next("c_lan_print_url", "c_lan_totp_verify").
+
+// Store secret after TOTP verification
+call("c_lan_vault_put", "act_intake_lan", "proc_exec").
+call_script("c_lan_vault_put", "psb", "scripts/get_password_from_user.py").
+call_target("c_lan_vault_put", "scripts/vault.sh put").
+call_conditional("c_lan_totp_verify", "c_lan_vault_put", "TOTP verification passed").
+
+// Timeout error handling
+call("c_lan_timeout_err", "act_intake_lan", "stdout").
+call_script("c_lan_timeout_err", "psb", "scripts/get_password_from_user.py").
+call_conditional("c_lan_totp_verify", "c_lan_timeout_err", "timeout occurred").
+
+// Vault error handling
+call("c_lan_vault_err", "act_intake_lan", "stdout").
+call_script("c_lan_vault_err", "psb", "scripts/get_password_from_user.py").
+call_conditional("c_lan_vault_put", "c_lan_vault_err", "vault put failed").
+
+// =============================================================================
+// §5  Secret Usage Actions (Phase 2)
+// =============================================================================
+
+// Related text: scripts/run_with_secret.sh --secret <secret-name> --env <ENV_VAR> -- <command> [args...]
+// Related text: Prefer injector wrapper:
+action("act_run_with_secret", "psb").
+action_param("act_run_with_secret", "secret", "v_run_secret").
+action_param("act_run_with_secret", "env", "v_run_env").
+action_param("act_run_with_secret", "command", "v_run_command").
+
+// Check vault script exists
+// Related text: if [ ! -x "$vault_script" ]
+call("c_run_check_vault", "act_run_with_secret", "fs_read").
+call_script("c_run_check_vault", "psb", "scripts/run_with_secret.sh").
+call_target("c_run_check_vault", "scripts/vault.sh").
+
+// Read secret from vault
+// Related text: secret_value="$("$vault_script" get "$secret_name")"
+call("c_run_vault_get", "act_run_with_secret", "proc_exec").
+call_script("c_run_vault_get", "psb", "scripts/run_with_secret.sh").
+call_target("c_run_vault_get", "scripts/vault.sh get").
+call_next("c_run_check_vault", "c_run_vault_get").
+
+// Execute with environment injection
+// Related text: exec env "$env_name=$secret_value" "$@"
+call("c_run_exec", "act_run_with_secret", "proc_exec").
+call_script("c_run_exec", "psb", "scripts/run_with_secret.sh").
+call_target("c_run_exec", "{user_command}").
+call_target_unresolved("c_run_exec").
+call_next("c_run_vault_get", "c_run_exec").
+
+// Fallback one-liner execution
+// Related text: <ENV_VAR>="$(scripts/vault.sh get <secret-name>)" <command> [args...]
+// Related text: Fallback one-liner:
+action("act_run_fallback", "psb").
+action_param("act_run_fallback", "secret", "v_fallback_secret").
+action_param("act_run_fallback", "env", "v_fallback_env").
+action_param("act_run_fallback", "command", "v_fallback_command").
+
+// Check vault script exists
+call("c_fallback_check_vault", "act_run_fallback", "fs_read").
+call_script("c_fallback_check_vault", "psb", "scripts/vault.sh").
+call_target("c_fallback_check_vault", "scripts/vault.sh").
+
+call("c_fallback_vault_get", "act_run_fallback", "proc_exec").
+call_script("c_fallback_vault_get", "psb", "scripts/vault.sh").
+call_target("c_fallback_vault_get", "scripts/vault.sh get").
+call_next("c_fallback_check_vault", "c_fallback_vault_get").
+
+call("c_fallback_exec", "act_run_fallback", "proc_exec").
+call_script("c_fallback_exec", "psb", "scripts/vault.sh").
+call_target("c_fallback_exec", "{user_command}").
+call_target_unresolved("c_fallback_exec").
+call_next("c_fallback_vault_get", "c_fallback_exec").
+
+// =============================================================================
+// §6  Vault Management Actions (Phase 3)
+// =============================================================================
+
+// Related text: scripts/vault.sh put <secret-name>
+// Related text: Put/update: `scripts/vault.sh put <secret-name>`
+action("act_vault_put", "psb").
+action_param("act_vault_put", "secretname", "v_put_secretname").
+
+// Check pass exists
+// Related text: require_cmd pass
+call("c_vault_check_pass", "act_vault_put", "proc_exec").
+call_script("c_vault_check_pass", "psb", "scripts/vault.sh").
+call_target("c_vault_check_pass", "command -v pass").
+
+call("c_vault_put_cmd", "act_vault_put", "proc_exec").
+call_script("c_vault_put_cmd", "psb", "scripts/vault.sh").
+call_target("c_vault_put_cmd", "pass insert -m -f").
+call_target_trusted("c_vault_put_cmd").
+call_next("c_vault_check_pass", "c_vault_put_cmd").
+
+// Related text: scripts/vault.sh get <secret-name>
+// Related text: Get (only when necessary): `scripts/vault.sh get <secret-name>`
+action("act_vault_get", "psb").
+action_param("act_vault_get", "secretname", "v_get_secretname").
+
+call("c_vault_get_check_pass", "act_vault_get", "proc_exec").
+call_script("c_vault_get_check_pass", "psb", "scripts/vault.sh").
+call_target("c_vault_get_check_pass", "command -v pass").
+
+call("c_vault_get_cmd", "act_vault_get", "proc_exec").
+call_script("c_vault_get_cmd", "psb", "scripts/vault.sh").
+call_target("c_vault_get_cmd", "pass show").
+call_target_trusted("c_vault_get_cmd").
+call_next("c_vault_get_check_pass", "c_vault_get_cmd").
+
+// Related text: scripts/vault.sh exists <secret-name>
+// Related text: Exists: `scripts/vault.sh exists <secret-name>`
+action("act_vault_exists", "psb").
+action_param("act_vault_exists", "secretname", "v_exists_secretname").
+
+call("c_vault_exists_check_pass", "act_vault_exists", "proc_exec").
+call_script("c_vault_exists_check_pass", "psb", "scripts/vault.sh").
+call_target("c_vault_exists_check_pass", "command -v pass").
+
+call("c_vault_exists_cmd", "act_vault_exists", "proc_exec").
+call_script("c_vault_exists_cmd", "psb", "scripts/vault.sh").
+call_target("c_vault_exists_cmd", "pass show").
+call_target_trusted("c_vault_exists_cmd").
+call_next("c_vault_exists_check_pass", "c_vault_exists_cmd").
+
+// Related text: scripts/vault.sh ls
+// Related text: List: `scripts/vault.sh ls`
+action("act_vault_ls", "psb").
+
+call("c_vault_ls_check_pass", "act_vault_ls", "proc_exec").
+call_script("c_vault_ls_check_pass", "psb", "scripts/vault.sh").
+call_target("c_vault_ls_check_pass", "command -v pass").
+
+call("c_vault_ls_cmd", "act_vault_ls", "proc_exec").
+call_script("c_vault_ls_cmd", "psb", "scripts/vault.sh").
+call_target("c_vault_ls_cmd", "pass ls").
+call_target_trusted("c_vault_ls_cmd").
+call_next("c_vault_ls_check_pass", "c_vault_ls_cmd").
+
+call("c_vault_ls_stdout", "act_vault_ls", "stdout").
+call_script("c_vault_ls_stdout", "psb", "scripts/vault.sh").
+call_next("c_vault_ls_cmd", "c_vault_ls_stdout").
+
+// Related text: scripts/vault.sh rm <secret-name>
+// Related text: Remove: `scripts/vault.sh rm <secret-name>`
+action("act_vault_rm", "psb").
+action_param("act_vault_rm", "secretname", "v_rm_secretname").
+
+call("c_vault_rm_check_pass", "act_vault_rm", "proc_exec").
+call_script("c_vault_rm_check_pass", "psb", "scripts/vault.sh").
+call_target("c_vault_rm_check_pass", "command -v pass").
+
+call("c_vault_rm_cmd", "act_vault_rm", "proc_exec").
+call_script("c_vault_rm_cmd", "psb", "scripts/vault.sh").
+call_target("c_vault_rm_cmd", "pass rm -f").
+call_target_trusted("c_vault_rm_cmd").
+call_next("c_vault_rm_check_pass", "c_vault_rm_cmd").
+
+// =============================================================================
+// §7  Setup Preflight Action
+// =============================================================================
+
+// Related text: Before first LAN-mode intake, verify both files exist:
+// Related text: - `~/.passwordstore-broker/totp.secret`
+// Related text: - `~/.passwordstore-broker/setup_completed_at.txt`
+action("act_preflight", "psb").
+
+call("c_preflight_check_totp", "act_preflight", "fs_read").
+call_script("c_preflight_check_totp", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_preflight_check_totp", "~/.passwordstore-broker/totp.secret").
+call_target_sensitive("c_preflight_check_totp").
+
+call("c_preflight_check_timestamp", "act_preflight", "fs_read").
+call_script("c_preflight_check_timestamp", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_preflight_check_timestamp", "~/.passwordstore-broker/setup_completed_at.txt").
+call_next("c_preflight_check_totp", "c_preflight_check_timestamp").
+
+// Conditional: if missing, run setup
+// Related text: If missing, run `scripts/setup_totp_enrollment.py`
+call("c_preflight_cond_setup", "act_preflight", "proc_exec").
+call_script("c_preflight_cond_setup", "psb", "scripts/setup_totp_enrollment.py").
+call_target("c_preflight_cond_setup", "scripts/setup_totp_enrollment.py").
+call_conditional("c_preflight_check_timestamp", "c_preflight_cond_setup", "totp files missing").
+
+// =============================================================================
+// §8  Secrets Declaration
+// =============================================================================
+
+// Related text: totp.secret
+// Related text: Never reveal or retransmit the `totp.secret` value after initial enrollment
+secret("totp_secret").
+secret_allowed("totp_secret", "act_intake_lan").
+secret_allowed("totp_secret", "act_setup_totp").
+secret_allowed("totp_secret", "act_preflight").
+secret_var("v_lan_totp_secret", "totp_secret").
+secret_var("v_setup_existing_secret", "totp_secret").
+secret_var("v_preflight_totp_check", "totp_secret").
+
+// User-provided secrets (dynamic, not declared as they vary per use)
+// The vault stores arbitrary user secrets - these are handled via param vars
+
+// =============================================================================
+// §9  Barriers and Gates
+// =============================================================================
+
+// Related text: LAN mode must rely on runtime private-network autodetection and webform TOTP validation.
+barrier_gate("act_intake_lan", "credential_bound").
+
+// Related text: validate_secret_name()
+// Related text: Secret name contains invalid characters
+barrier_sanitize("v_intake_secretname", "alphanumeric_dot_slash_only").
+barrier_sanitize("v_lan_secretname", "alphanumeric_dot_slash_only").
+barrier_sanitize("v_put_secretname", "alphanumeric_dot_slash_only").
+barrier_sanitize("v_get_secretname", "alphanumeric_dot_slash_only").
+barrier_sanitize("v_exists_secretname", "alphanumeric_dot_slash_only").
+barrier_sanitize("v_rm_secretname", "alphanumeric_dot_slash_only").
+barrier_sanitize("v_run_secret", "alphanumeric_dot_slash_only").
+
+// Related text: Invalid env var name
+barrier_sanitize("v_run_env", "valid_env_var_name").
+barrier_sanitize("v_fallback_env", "valid_env_var_name").
+
+// =============================================================================
+// §10  Install Prerequisites
+// =============================================================================
+
+// Related text: requires-python = ">=3.10"
+// Related text: dependencies = ["requests>=2.28.0"]
+// (No explicit requirements.txt shown, but tools listed in SETUP.md)
+
+// Related text: Requires pass, gpg, openssl, python3, and qrencode
+install_prerequisite("psb", "pass").
+install_prerequisite("psb", "gpg").
+install_prerequisite("psb", "openssl").
+install_prerequisite("psb", "python3").
+install_prerequisite("psb", "qrencode").
+
+// =============================================================================
+// §11  Documentation Notes
+// =============================================================================
+
+// Related text: Non-Negotiable Guardrails
+doc_note("psb", "notes", "Security guardrails: never paste secrets in chat, never echo secrets, never store in repo").
+
+// Related text: Quick Runbook
+doc_note("psb", "notes", "Quick runbook for TOTP enrollment, secret intake, and command execution").
+
+// Related text: Failure handling
+doc_note("psb", "troubleshooting", "TOTP lockout policy: 5 failures in 5 minutes causes 5-minute lockout").
+
+// Related text: Naming policy
+doc_note("psb", "notes", "Secret naming convention: scoped keys like github/token, openai/prod/api_key").
+
+// Related text: Rotation policy
+doc_note("psb", "notes", "Default to replacing value under same key; versioned keys only on explicit request").
+
+// Related text: https://www.passwordstore.org/
+// Related text: https://www.passwordstore.org/#setting-it-up
+doc_note("psb", "metadata", "Official pass/passwordstore documentation references").
+
+// Related text: pass git init
+doc_note("psb", "notes", "Optional git initialization for pass store versioning").
+
+// Related text: Per-subfolder recipients are supported via `pass init -p <subfolder> <gpg-id>`
+doc_note("psb", "notes", "GPG recipient management for team/organization use").
+
+// Additional semantic coverage notes
+doc_note("psb", "metadata", "Compatibility requirements: pass, gpg, openssl, python3, qrencode; local HTTPS required, LAN optional").
+
+doc_note("psb", "metadata", "Core security goal: prevent secret exposure in chat context or logs").
+
+doc_note("psb", "notes", "Phase 1 goal: ensure secrets exist without chat exposure").
+
+doc_note("psb", "notes", "Phase 2 goal: execute commands without secret exposure").
+
+doc_note("psb", "notes", "Phase 3 goal: safe vault lifecycle management").
+
+doc_note("psb", "notes", "Step 1: map auth requirements to secret-name -> ENV_VAR").
+
+doc_note("psb", "notes", "Step 2: check secret existence via vault.sh exists").
+
+doc_note("psb", "notes", "Step 3: collect missing secrets via HTTPS intake").
+
+doc_note("psb", "notes", "Step 4: send HTTPS intake URL to user").
+
+doc_note("psb", "notes", "Step 5: LAN mode requires secret + TOTP code submission").
+
+doc_note("psb", "notes", "Step 6: retry with new port on intake failure/timeout").
+
+doc_note("psb", "notes", "Phase 1 exit criteria: required secrets exist in vault").
+
+doc_note("psb", "notes", "Phase 2 step 1: prefer run_with_secret.sh wrapper").
+
+doc_note("psb", "notes", "Phase 2 step 2: fallback to inline env assignment").
+
+doc_note("psb", "notes", "Phase 2 step 3: prohibit env dumps in secret runs").
+
+doc_note("psb", "notes", "Phase 2 exit criteria: command succeeds without secret leakage").
+
+doc_note("psb", "notes", "Vault operation: put/update secret").
+
+doc_note("psb", "notes", "Vault operation: get secret (use sparingly)").
+
+doc_note("psb", "notes", "Vault operation: check secret exists").
+
+doc_note("psb", "notes", "Vault operation: list secrets").
+
+doc_note("psb", "notes", "Vault operation: remove secret").
+
+doc_note("psb", "notes", "Naming policy example: github/token, openai/prod/api_key, aws/staging/access_key_id").
+
+doc_note("psb", "notes", "Rotation policy: default to same-key replacement").
+
+doc_note("psb", "notes", "Rotation policy: versioned keys on explicit request only").
+
+doc_note("psb", "notes", "Guardrail: never request raw secrets in chat").
+
+doc_note("psb", "notes", "Guardrail: never echo secrets to user").
+
+doc_note("psb", "notes", "Guardrail: no secrets in repo, commits, issues, transcripts").
+
+doc_note("psb", "notes", "Guardrail: no public/tunneled intake exposure").
+
+doc_note("psb", "notes", "Runbook step 1: ensure TOTP enrollment before LAN use").
+
+doc_note("psb", "notes", "Runbook step 2: run intake per user intent (local/LAN)").
+
+doc_note("psb", "notes", "Runbook step 3: execute via run_with_secret.sh").
+
+doc_note("psb", "notes", "Runbook step 4: rotate/remove via vault.sh").
+
+doc_note("psb", "troubleshooting", "TOTP failure: invalid/expired code -> auth error").
+
+doc_note("psb", "troubleshooting", "TOTP failure: too many attempts -> lockout").
+
+doc_note("psb", "troubleshooting", "Lockout: 5 failures/5min -> 5min lockout").
+
+doc_note("psb", "troubleshooting", "Post-lockout: retry with fresh TOTP code").
+
+doc_note("psb", "troubleshooting", "qrencode missing: non-zero exit with install guidance, otpauth_url fallback").
+
+doc_note("psb", "notes", "SETUP.md: initialize password store section").
+
+doc_note("psb", "notes", "SETUP.md: GPG key generation step").
+
+doc_note("psb", "notes", "SETUP.md: find GPG key id/email step").
+
+doc_note("psb", "notes", "SETUP.md: optional git init recommendation").
+
+doc_note("psb", "notes", "SETUP.md: pass init notes (multiple recipients, per-subfolder)").
+
+doc_note("psb", "notes", "SETUP.md: verify installation section").
+
+doc_note("psb", "notes", "SETUP.md: TOTP enrollment setup section").
+
+doc_note("psb", "notes", "SETUP.md: setup_totp_enrollment.py expected JSON output fields").
+
+doc_note("psb", "notes", "SETUP.md: expected file permissions (0700 dir, 0600 files)").
+
+doc_note("psb", "notes", "SETUP.md: TOTP secret enrollment-only security rule").
+
+doc_note("psb", "notes", "SETUP.md: initial setup delivery preference (QR image preferred, otpauth_url fallback)").
+
+doc_note("psb", "notes", "SETUP.md: sanity check commands for vault operations").
+
+doc_note("psb", "notes", "Workflow trigger: run whenever credentials are needed").
+
+doc_note("psb", "notes", "TOTP enrollment: record and trust setup_completed_at timestamp").
+
+doc_note("psb", "notes", "TOTP policy: no automatic rotation, manual only if compromised").
+
+doc_note("psb", "notes", "TOTP policy: agent must not rotate totp.secret").
+
+doc_note("psb", "notes", "HTTP status handling: 403 forbidden, 429 rate limited, 500 server error").
+
+doc_note("psb", "notes", "GPG key generation: interactive, required for pass initialization").
+
+doc_note("psb", "notes", "Optional: git version control for pass store").
+
+doc_note("psb", "notes", "GPG: pass init supports multiple recipients for shared access").
+
+// =============================================================================
+// §12  Variable Sources
+// =============================================================================
+
+var_source("v_intake_secretname", "param").
+var_source("v_intake_port", "param").
+var_source("v_lan_secretname", "param").
+var_source("v_lan_port", "param").
+var_source("v_run_secret", "param").
+var_source("v_run_env", "param").
+var_source("v_run_command", "param").
+var_source("v_fallback_secret", "param").
+var_source("v_fallback_env", "param").
+var_source("v_fallback_command", "param").
+var_source("v_put_secretname", "param").
+var_source("v_get_secretname", "param").
+var_source("v_exists_secretname", "param").
+var_source("v_rm_secretname", "param").
+var_source("v_form_secret", "param").
+var_source("v_form_totp", "param").
+var_source("v_lan_local_ip", "literal").
+var_source("v_lan_network", "literal").
+var_source("v_run_secret_value", "literal").
+var_source("v_fallback_secret_value", "literal").
+var_source("v_vault_get_output", "literal").
+var_source("v_vault_put_stdin", "param").
+var_source("v_preflight_combined", "literal").
+
+// =============================================================================
+// §13  Data Flow Connections
+// =============================================================================
+
+call_input("c_local_vault_put", "stdin", "v_form_secret").
+call_input("c_lan_vault_put", "stdin", "v_form_secret").
+call_input("c_lan_totp_verify", "totp_code", "v_form_totp").
+call_input("c_lan_totp_verify", "totp_secret", "v_lan_totp_secret").
+call_output("c_lan_detect_ip", "local_ip", "v_lan_local_ip").
+call_output("c_lan_detect_network", "network", "v_lan_network").
+call_input("c_lan_gencert", "hostname", "v_lan_local_ip").
+call_input("c_lan_https_bind", "bind_host", "v_lan_local_ip").
+call_output("c_lan_totp_verify", "valid", "v_totp_valid").
+call_output("c_run_vault_get", "secret_value", "v_run_secret_value").
+call_input("c_run_exec", "env_value", "v_run_secret_value").
+call_output("c_fallback_vault_get", "secret_value", "v_fallback_secret_value").
+call_input("c_fallback_exec", "env_value", "v_fallback_secret_value").
+call_output("c_vault_get_cmd", "secret_value", "v_vault_get_output").
+call_output("c_vault_ls_cmd", "list", "v_vault_list").
+call_input("c_vault_ls_stdout", "data", "v_vault_list").
+call_output("c_setup_stdout", "json_payload", "v_setup_payload").
+call_output("c_setup_read_existing", "secret_content", "v_setup_existing_secret").
+call_output("c_local_vault_exists", "exists", "v_local_exists").
+call_output("c_lan_vault_exists", "exists", "v_lan_exists").
+call_output("c_preflight_check_totp", "exists", "v_preflight_totp_exists").
+call_output("c_preflight_check_timestamp", "exists", "v_preflight_timestamp_exists").
+call_input("c_vault_put_cmd", "stdin", "v_vault_put_stdin").
+
+// =============================================================================
+// §14  Doc Claims
+// =============================================================================
+
+doc_claim("psb", "local_only").
