@@ -55,10 +55,19 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("--dst-root output/ablation_iteration", output)
         self.assertNotIn("semia-audit run --stage 2", output)
 
-    def test_ablation_llm_comparison_uses_llm_stage3_output(self) -> None:
-        output = _make_dry_run("ablation-llm-comparison", "SCOPE=scope/dev_dataset.scope")
-        self.assertIn("--pipeline-dir output/ablation_llm/dev_dataset", output)
+    def test_ablation_gpt53_comparison_uses_gpt53_stage3_output(self) -> None:
+        output = _make_dry_run("ablation-gpt53-comparison", "SCOPE=scope/dev_dataset.scope")
+        self.assertIn("--gpt53-dir output/ablation_gpt53/dev_dataset", output)
         self.assertIn("--semia-dir output/stages/dev_dataset", output)
+
+    def test_ablation_pipeline_dev_comparison_ignores_legacy_llm_dir_override(self) -> None:
+        output = _make_dry_run(
+            "ablation-pipeline-dev-comparison",
+            "SCOPE=scope/dev_dataset.scope",
+            "LLM_DIR=output/legacy_llm",
+        )
+        self.assertNotIn("--gpt53-dir output/legacy_llm", output)
+        self.assertNotIn("output/legacy_llm", output)
 
     def test_ablation_gpt54_stage2_defaults_to_responses_api(self) -> None:
         output = _make_dry_run("ablation-gpt54-stage2", "SKILL=alice/demo")
@@ -88,10 +97,10 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("--ground-truth-csv resources/sample_data/vt_stratified_sample_comparison.csv", output)
         self.assertIn("--ground-truth-column b_labels", output)
         self.assertIn("--metric-level label", output)
-        self.assertIn("--ablation-dir output/ablation_pipeline/vt_stratified_sample", output)
+        self.assertIn("--pipeline-dir output/ablation_pipeline/vt_stratified_sample", output)
         self.assertIn("--iteration-dir output/ablation_iteration/vt_stratified_sample", output)
         self.assertIn("--semia-dir output/stages/vt_stratified_sample", output)
-        self.assertIn("--pipeline-dir output/ablation_llm/vt_stratified_sample", output)
+        self.assertIn("--gpt53-dir output/ablation_gpt53/vt_stratified_sample", output)
         self.assertNotIn("--vt-csv", output)
         self.assertNotIn("--matrix-output", output)
 

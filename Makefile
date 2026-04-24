@@ -8,7 +8,7 @@
        agg-benchmark-root \
        init-vt-stratified-comparison agg-dev-mini-comparison agg-dev-comparison \
        ablation-pipeline-run ablation-pipeline-comparison ablation-pipeline-dev-comparison ablation-pipeline-clean \
-       ablation-llm-init ablation-llm-stage2 ablation-llm-stage3 ablation-llm-run ablation-llm-comparison ablation-llm-clean \
+       ablation-gpt53-init ablation-gpt53-stage2 ablation-gpt53-stage3 ablation-gpt53-run ablation-gpt53-comparison ablation-gpt53-clean \
        ablation-kimi-init ablation-kimi-stage2 ablation-kimi-stage3 ablation-kimi-run ablation-kimi-comparison ablation-kimi-clean \
        ablation-sonnet-init ablation-sonnet-stage2 ablation-sonnet-stage3 ablation-sonnet-run ablation-sonnet-comparison ablation-sonnet-clean \
        ablation-gpt54-init ablation-gpt54-stage2 ablation-gpt54-stage3 ablation-gpt54-run ablation-gpt54-comparison ablation-gpt54-clean \
@@ -185,7 +185,7 @@ ablation-pipeline-run: ## Direct LLM judgment on skills (bypass pipeline)
 ablation-pipeline-comparison: ## Evaluate direct LLM judgment against ground truth
 	uv run python -m ablation_study.evaluate \
 		$(ABLATION_SCOPE_ARGS) \
-		--ablation-dir $(ABLATION_PIPELINE_DIR) \
+		--pipeline-dir $(ABLATION_PIPELINE_DIR) \
 		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
 		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
 		$(if $(OUTPUT),--output $(OUTPUT))
@@ -193,9 +193,9 @@ ablation-pipeline-comparison: ## Evaluate direct LLM judgment against ground tru
 ablation-pipeline-dev-comparison: ## Compare direct LLM judgment vs Semia on dev_dataset
 	uv run python -m ablation_study.evaluate \
 		$(ABLATION_SCOPE_ARGS) \
-		--ablation-dir $(ABLATION_PIPELINE_DIR) \
+		--pipeline-dir $(ABLATION_PIPELINE_DIR) \
 		--semia-dir $(STAGES_DIR) \
-		$(if $(LLM_DIR),--pipeline-dir $(LLM_DIR)) \
+		$(if $(GPT53_DIR),--gpt53-dir $(GPT53_DIR)) \
 		$(if $(OUTPUT),--output $(OUTPUT))
 
 ablation-pipeline-clean: ## Remove pipeline ablation outputs for selected scope/skill
@@ -204,40 +204,40 @@ ablation-pipeline-clean: ## Remove pipeline ablation outputs for selected scope/
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_PIPELINE_OUTPUT)
 
-# ── Ablation-LLM: swap LLM in pipeline (default: GPT-5.3 Codex) ─────
+# ── Ablation-GPT53: swap LLM in pipeline to GPT-5.3 Codex ───────────
 
-ABLATION_LLM_ROOT ?= output/ablation_llm
-ABLATION_LLM_PROVIDER ?= openai-responses
-ABLATION_LLM_MODEL ?= gpt-5.3-codex
-ABLATION_LLM_ENV = $(call LLM_ENV,$(ABLATION_LLM_PROVIDER),$(ABLATION_LLM_MODEL))
+ABLATION_GPT53_ROOT ?= output/ablation_gpt53
+ABLATION_GPT53_PROVIDER ?= openai-responses
+ABLATION_GPT53_MODEL ?= gpt-5.3-codex
+ABLATION_GPT53_ENV = $(call LLM_ENV,$(ABLATION_GPT53_PROVIDER),$(ABLATION_GPT53_MODEL))
 
-ablation-llm-init: ## Copy stage1 artifacts into ablation LLM output
-	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_LLM_ROOT)
+ablation-gpt53-init: ## Copy stage1 artifacts into GPT-5.3 ablation output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_GPT53_ROOT)
 
-ablation-llm-stage2: ## Run Stage 2 with alternative LLM
-	$(ABLATION_LLM_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_LLM_ROOT) $(AUDIT_RUN_ARGS)
+ablation-gpt53-stage2: ## Run Stage 2 with GPT-5.3 Codex
+	$(ABLATION_GPT53_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_GPT53_ROOT) $(AUDIT_RUN_ARGS)
 
-ablation-llm-stage3: ## Run Stage 3 on alternative LLM output
-	uv run semia-audit run --stage 3 --output-root $(ABLATION_LLM_ROOT) $(AUDIT_RUN_ARGS)
+ablation-gpt53-stage3: ## Run Stage 3 on GPT-5.3 ablation output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_GPT53_ROOT) $(AUDIT_RUN_ARGS)
 
-ablation-llm-run: ## Run full LLM ablation (init + stage2 + stage3)
-	make ablation-llm-init $(ABLATION_MAKE_ARGS)
-	make ablation-llm-stage2 $(ABLATION_MAKE_ARGS)
-	make ablation-llm-stage3 $(ABLATION_MAKE_ARGS)
+ablation-gpt53-run: ## Run full GPT-5.3 ablation (init + stage2 + stage3)
+	make ablation-gpt53-init $(ABLATION_MAKE_ARGS)
+	make ablation-gpt53-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-gpt53-stage3 $(ABLATION_MAKE_ARGS)
 
-ablation-llm-comparison: ## Evaluate LLM ablation against ground truth / Semia
+ablation-gpt53-comparison: ## Evaluate GPT-5.3 ablation against ground truth / Semia
 	uv run python -m ablation_study.evaluate \
 		$(ABLATION_SCOPE_ARGS) \
-		--pipeline-dir $(ABLATION_LLM_ROOT)/$(notdir $(STAGES_DIR)) \
+		--gpt53-dir $(ABLATION_GPT53_ROOT)/$(notdir $(STAGES_DIR)) \
 		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
 		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
 		$(if $(OUTPUT),--output $(OUTPUT))
 
-ablation-llm-clean: ## Remove LLM ablation outputs for selected scope/skill
+ablation-gpt53-clean: ## Remove GPT-5.3 ablation outputs for selected scope/skill
 	$(ABLATION_SCOPE_GUARD)
 	uv run semia-audit clean --stage all \
 		$(ABLATION_CLEAN_ARGS) \
-		--output-root $(ABLATION_LLM_ROOT)
+		--output-root $(ABLATION_GPT53_ROOT)
 
 # ── Ablation-Kimi: swap LLM to Kimi K2 ───────────────────────────────
 #
@@ -392,10 +392,10 @@ ablation-full-comparison: ## 6-way label-level comparison on vt_stratified_sampl
 		--ground-truth-csv $(ABLATION_FULL_GROUND_TRUTH_CSV) \
 		--ground-truth-column $(ABLATION_FULL_GROUND_TRUTH_COLUMN) \
 		--metric-level label \
-		--ablation-dir $(ABLATION_PIPELINE_OUTPUT)/$(ABLATION_FULL_DATASET) \
+		--pipeline-dir $(ABLATION_PIPELINE_OUTPUT)/$(ABLATION_FULL_DATASET) \
 		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(ABLATION_FULL_DATASET) \
 		--semia-dir output/stages/$(ABLATION_FULL_DATASET) \
-		--pipeline-dir $(ABLATION_LLM_ROOT)/$(ABLATION_FULL_DATASET) \
+		--gpt53-dir $(ABLATION_GPT53_ROOT)/$(ABLATION_FULL_DATASET) \
 		--sonnet-dir $(ABLATION_SONNET_ROOT)/$(ABLATION_FULL_DATASET) \
 		--gpt54-dir $(ABLATION_GPT54_ROOT)/$(ABLATION_FULL_DATASET) \
 		$(if $(OUTPUT),--output $(OUTPUT))

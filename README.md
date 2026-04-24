@@ -80,7 +80,7 @@ Provider/model selection lives in `Makefile`, not `.env`. The main knobs are:
 
 - `AUDIT_LLM_PROVIDER` / `AUDIT_LLM_MODEL`
 - `ABLATION_PIPELINE_PROVIDER` / `ABLATION_PIPELINE_MODEL`
-- `ABLATION_LLM_PROVIDER` / `ABLATION_LLM_MODEL`
+- `ABLATION_GPT53_PROVIDER` / `ABLATION_GPT53_MODEL`
 
 Override them per run, for example:
 
@@ -246,8 +246,8 @@ Provider/model defaults from `Makefile`:
 | `ABLATION_PIPELINE_PROVIDER`       | Provider for `make ablation-pipeline-run` |
 | `ABLATION_PIPELINE_MODEL`          | Model for `make ablation-pipeline-run`   |
 | `ABLATION_PIPELINE_MAX_WORKERS`    | Max workers for `make ablation-pipeline-run` |
-| `ABLATION_LLM_PROVIDER`            | Provider for `make ablation-llm-stage2`  |
-| `ABLATION_LLM_MODEL`               | Model for `make ablation-llm-stage2`     |
+| `ABLATION_GPT53_PROVIDER`          | Provider for `make ablation-gpt53-stage2` |
+| `ABLATION_GPT53_MODEL`             | Model for `make ablation-gpt53-stage2`    |
 
 For exact defaults, use `.env.example`, `Makefile`, and the Stage 2 source in
 `src/semia_audit/stage2_facts/__init__.py`.

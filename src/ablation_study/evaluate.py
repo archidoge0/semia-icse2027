@@ -4,7 +4,7 @@
 Usage:
     python -m ablation_study.evaluate \
         --scope /path/to/scope/dev_dataset.scope \
-        --ablation-dir /path/to/ablation_pipeline \
+        --pipeline-dir /path/to/ablation_pipeline \
         --output /path/to/output/ablation_comparison.csv
 """
 
@@ -121,20 +121,20 @@ def _has_detection(labels: Set[str], compare_labels: frozenset[str]) -> bool:
     return bool(labels & compare_labels)
 
 
-def load_ablation_labels(
-    ablation_dir: Path,
+def load_pipeline_labels(
+    pipeline_dir: Path,
     compare_labels: frozenset[str],
 ) -> Dict[str, Set[str]]:
-    """Load ablation study labels from output directory.
+    """Load pipeline ablation labels from output directory.
 
-    Expects structure: ablation_dir/<skill_folder>/ablation_judgment.json
+    Expects structure: pipeline_dir/<skill_folder>/ablation_judgment.json
     """
     result: Dict[str, Set[str]] = {}
-    if not ablation_dir.exists():
-        print(f"Warning: {ablation_dir} not found")
+    if not pipeline_dir.exists():
+        print(f"Warning: {pipeline_dir} not found")
         return result
 
-    for skill_dir in sorted(ablation_dir.iterdir()):
+    for skill_dir in sorted(pipeline_dir.iterdir()):
         if not skill_dir.is_dir():
             continue
 
@@ -309,10 +309,10 @@ def build_matrix(
     gt_label_map: Dict[str, Set[str]],
     vt_positive_ids: Set[str],
     vt_scanned_ids: Set[str],
-    llm: Dict[str, Set[str]],
+    pipeline: Dict[str, Set[str]],
     iteration: Dict[str, Set[str]],
     semia: Dict[str, Set[str]],
-    pipeline: Dict[str, Set[str]],
+    gpt53: Dict[str, Set[str]],
     kimi: Dict[str, Set[str]],
     sonnet: Dict[str, Set[str]],
     gpt54: Dict[str, Set[str]],
@@ -322,10 +322,10 @@ def build_matrix(
     rows: List[Dict[str, str]] = []
     for sid in skill_ids:
         gt_labels = gt_label_map.get(sid, set()) & compare_labels
-        llm_labels = llm.get(sid, set()) & compare_labels
+        pipeline_labels = pipeline.get(sid, set()) & compare_labels
         iteration_labels = iteration.get(sid, set()) & compare_labels
         semia_labels = semia.get(sid, set()) & compare_labels
-        pipeline_labels = pipeline.get(sid, set()) & compare_labels
+        gpt53_labels = gpt53.get(sid, set()) & compare_labels
         kimi_labels = kimi.get(sid, set()) & compare_labels
         sonnet_labels = sonnet.get(sid, set()) & compare_labels
         gpt54_labels = gpt54.get(sid, set()) & compare_labels
@@ -337,14 +337,14 @@ def build_matrix(
             "gt_labels": _labels_str(gt_labels),
             "vt_scanned": "1" if in_vt else "0",
             "vt": "1" if sid in vt_positive_ids else ("0" if in_vt else ""),
-            "pipeline": "1" if llm_labels else "0",
-            "pipeline_labels": _labels_str(llm_labels),
+            "pipeline": "1" if pipeline_labels else "0",
+            "pipeline_labels": _labels_str(pipeline_labels),
             "iteration": "1" if iteration_labels else "0",
             "iteration_labels": _labels_str(iteration_labels),
             "semia": "1" if semia_labels else "0",
             "semia_labels": _labels_str(semia_labels),
-            "llm": "1" if pipeline_labels else "0",
-            "llm_labels": _labels_str(pipeline_labels),
+            "gpt53": "1" if gpt53_labels else "0",
+            "gpt53_labels": _labels_str(gpt53_labels),
             "kimi": "1" if kimi_labels else "0",
             "kimi_labels": _labels_str(kimi_labels),
             "sonnet": "1" if sonnet_labels else "0",
@@ -431,16 +431,16 @@ def main():
         help="Single skill id (e.g., owner/slug)"
     )
     parser.add_argument(
-        "--ablation-dir", type=Path, default=None,
-        help="Path to direct LLM ablation output directory"
+        "--pipeline-dir", type=Path, default=None,
+        help="Path to pipeline ablation output directory"
     )
     parser.add_argument(
         "--semia-dir", type=Path, default=None,
         help="Path to Semia stage3 output directory (optional, for comparison)"
     )
     parser.add_argument(
-        "--pipeline-dir", type=Path, default=None,
-        help="Path to alternative pipeline stage3 output directory (e.g., GPT-5.3 pipeline ablation)"
+        "--gpt53-dir", type=Path, default=None,
+        help="Path to GPT-5.3 pipeline ablation stage3 output directory"
     )
     parser.add_argument(
         "--iteration-dir", type=Path, default=None,
@@ -528,17 +528,17 @@ def main():
     metrics_list = []
     vt_positive_ids: Set[str] = set()
     vt_scanned_ids: Set[str] = set()
-    ablation: Dict[str, Set[str]] = {}
+    pipeline: Dict[str, Set[str]] = {}
     iteration: Dict[str, Set[str]] = {}
     semia: Dict[str, Set[str]] = {}
-    pipeline: Dict[str, Set[str]] = {}
+    gpt53: Dict[str, Set[str]] = {}
     kimi: Dict[str, Set[str]] = {}
     sonnet: Dict[str, Set[str]] = {}
     gpt54: Dict[str, Set[str]] = {}
 
-    if not any([args.ablation_dir, args.iteration_dir, args.pipeline_dir, args.semia_dir, args.kimi_dir, args.sonnet_dir, args.gpt54_dir, args.vt_csv]):
+    if not any([args.pipeline_dir, args.iteration_dir, args.gpt53_dir, args.semia_dir, args.kimi_dir, args.sonnet_dir, args.gpt54_dir, args.vt_csv]):
         parser.error(
-            "at least one of --ablation-dir, --iteration-dir, --pipeline-dir, --kimi-dir, --sonnet-dir, --gpt54-dir, --semia-dir, or --vt-csv is required"
+            "at least one of --pipeline-dir, --iteration-dir, --gpt53-dir, --kimi-dir, --sonnet-dir, --gpt54-dir, --semia-dir, or --vt-csv is required"
         )
 
     if args.vt_csv:
@@ -557,16 +557,17 @@ def main():
         vt_metrics = compute_positive_metrics(vt_skill_ids, gt_positive_ids, vt_positive_ids, "vt")
         metrics_list.append(vt_metrics)
 
-    if args.ablation_dir:
-        ablation = load_ablation_labels(args.ablation_dir, compare_labels)
-        ablation = {k: v for k, v in ablation.items() if k in set(skill_ids)}
-        abl_pos = sum(1 for sid in skill_ids if _has_detection(ablation.get(sid, set()), compare_labels))
+    if args.pipeline_dir:
+        pipeline_dir = REPO_ROOT / args.pipeline_dir if not args.pipeline_dir.is_absolute() else args.pipeline_dir
+        pipeline = load_pipeline_labels(pipeline_dir, compare_labels)
+        pipeline = {k: v for k, v in pipeline.items() if k in set(skill_ids)}
+        abl_pos = sum(1 for sid in skill_ids if _has_detection(pipeline.get(sid, set()), compare_labels))
         print(f"Pipeline ablation: {abl_pos} positive predictions")
 
         if args.metric_level == "label":
-            abl_metrics = compute_label_metrics(skill_ids, gt_label_map, ablation, "pipeline", compare_labels)
+            abl_metrics = compute_label_metrics(skill_ids, gt_label_map, pipeline, "pipeline", compare_labels)
         else:
-            abl_metrics = compute_metrics(skill_ids, gt_positive_ids, ablation, "pipeline", compare_labels)
+            abl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "pipeline", compare_labels)
         metrics_list.append(abl_metrics)
 
     if args.iteration_dir:
@@ -596,18 +597,18 @@ def main():
             sm_metrics = compute_metrics(skill_ids, gt_positive_ids, semia, "semia", compare_labels)
         metrics_list.append(sm_metrics)
 
-    # Pipeline ablation metrics (if provided)
-    if args.pipeline_dir:
-        pipeline_dir = REPO_ROOT / args.pipeline_dir if not args.pipeline_dir.is_absolute() else args.pipeline_dir
-        pipeline = load_stage3_labels(pipeline_dir, compare_labels)
-        pipeline = {k: v for k, v in pipeline.items() if k in set(skill_ids)}
-        pl_pos = sum(1 for sid in skill_ids if _has_detection(pipeline.get(sid, set()), compare_labels))
-        print(f"LLM ablation: {pl_pos} positive predictions")
+    # GPT-5.3 ablation metrics (if provided)
+    if args.gpt53_dir:
+        gpt53_dir = REPO_ROOT / args.gpt53_dir if not args.gpt53_dir.is_absolute() else args.gpt53_dir
+        gpt53 = load_stage3_labels(gpt53_dir, compare_labels)
+        gpt53 = {k: v for k, v in gpt53.items() if k in set(skill_ids)}
+        pl_pos = sum(1 for sid in skill_ids if _has_detection(gpt53.get(sid, set()), compare_labels))
+        print(f"GPT-5.3 ablation: {pl_pos} positive predictions")
 
         if args.metric_level == "label":
-            pl_metrics = compute_label_metrics(skill_ids, gt_label_map, pipeline, "llm", compare_labels)
+            pl_metrics = compute_label_metrics(skill_ids, gt_label_map, gpt53, "gpt53", compare_labels)
         else:
-            pl_metrics = compute_metrics(skill_ids, gt_positive_ids, pipeline, "llm", compare_labels)
+            pl_metrics = compute_metrics(skill_ids, gt_positive_ids, gpt53, "gpt53", compare_labels)
         metrics_list.append(pl_metrics)
 
     # Kimi ablation metrics (if provided)
@@ -680,10 +681,10 @@ def main():
             gt_label_map,
             vt_positive_ids,
             vt_scanned_ids,
-            ablation,
+            pipeline,
             iteration,
             semia,
-            pipeline,
+            gpt53,
             kimi,
             sonnet,
             gpt54,
@@ -695,14 +696,14 @@ def main():
             "gt_labels",
             "vt_scanned",
             "vt",
-            "llm",
-            "llm_labels",
+            "pipeline",
+            "pipeline_labels",
             "iteration",
             "iteration_labels",
             "semia",
             "semia_labels",
-            "pipeline",
-            "pipeline_labels",
+            "gpt53",
+            "gpt53_labels",
             "kimi",
             "kimi_labels",
             "sonnet",

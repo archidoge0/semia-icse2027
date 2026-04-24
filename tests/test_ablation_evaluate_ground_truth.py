@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import csv
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -99,8 +101,11 @@ class AblationEvaluateGroundTruthTests(unittest.TestCase):
             {"alice/demo": {"ungated_irreversible_operation"}},
             {"alice/demo"},
             {"alice/demo", "bob/demo"},
-            {"alice/demo": {"ungated_irreversible_operation"}},
+            {},
             {"bob/demo": {"unsanitized_context_ingestion"}},
+            {},
+            {"alice/demo": {"ungated_irreversible_operation"}},
+            {},
             {},
             {},
             frozenset({"ungated_irreversible_operation", "unsanitized_context_ingestion"}),
@@ -114,14 +119,20 @@ class AblationEvaluateGroundTruthTests(unittest.TestCase):
                 "gt_labels": "ungated_irreversible_operation",
                 "vt_scanned": "1",
                 "vt": "1",
-                "llm": "1",
-                "llm_labels": "ungated_irreversible_operation",
+                "gpt53": "1",
+                "gpt53_labels": "ungated_irreversible_operation",
                 "iteration": "0",
                 "iteration_labels": "",
                 "semia": "0",
                 "semia_labels": "",
                 "pipeline": "0",
                 "pipeline_labels": "",
+                "kimi": "0",
+                "kimi_labels": "",
+                "sonnet": "0",
+                "sonnet_labels": "",
+                "gpt54": "0",
+                "gpt54_labels": "",
             },
         )
         self.assertEqual(rows[1]["vt"], "0")
@@ -138,15 +149,38 @@ class AblationEvaluateGroundTruthTests(unittest.TestCase):
                 "alice/demo": {"ungated_irreversible_operation"},
                 "bob/demo": {"ungated_irreversible_operation"},
             },
-            "llm",
+            "gpt53",
             frozenset({"ungated_irreversible_operation", "unsanitized_context_ingestion"}),
         )
 
+        self.assertEqual(metrics["system"], "gpt53")
         self.assertEqual(metrics["gt_positives"], "2")
         self.assertEqual(metrics["pred_positives"], "2")
         self.assertEqual(metrics["tp"], "1")
         self.assertEqual(metrics["fn"], "1")
         self.assertEqual(metrics["fp"], "1")
+
+    def test_main_rejects_legacy_ablation_dir_flag(self) -> None:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC_ROOT)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "ablation_study.evaluate",
+                "--skill",
+                "alice/demo",
+                "--ablation-dir",
+                "tmp/legacy",
+            ],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unrecognized arguments: --ablation-dir", result.stderr)
 
 
 if __name__ == "__main__":

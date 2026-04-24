@@ -233,8 +233,8 @@ Provider/model selection lives in `Makefile`:
 | `ABLATION_PIPELINE_PROVIDER` | `anthropic` | Provider for `make ablation-pipeline-run` |
 | `ABLATION_PIPELINE_MODEL` | `claude-opus-4-6` | Model for `make ablation-pipeline-run` |
 | `ABLATION_PIPELINE_MAX_WORKERS` | `10` | Max parallel workers for `make ablation-pipeline-run` |
-| `ABLATION_LLM_PROVIDER` | `openai-responses` | Provider for `make ablation-llm-stage2` |
-| `ABLATION_LLM_MODEL` | `gpt-5.3-codex` | Model for `make ablation-llm-stage2` |
+| `ABLATION_GPT53_PROVIDER` | `openai-responses` | Provider for `make ablation-gpt53-stage2` |
+| `ABLATION_GPT53_MODEL` | `gpt-5.3-codex` | Model for `make ablation-gpt53-stage2` |
 | `ABLATION_GPT54_PROVIDER` | `openai-responses` | Provider for `make ablation-gpt54-stage2` |
 | `ABLATION_GPT54_MODEL` | `gpt-5.4` | Model for `make ablation-gpt54-stage2` |
 
