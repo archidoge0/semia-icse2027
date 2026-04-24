@@ -88,6 +88,10 @@ Override them per run, for example:
 make audit-all SKILL=4ormund/clawnads AUDIT_LLM_PROVIDER=openai-responses AUDIT_LLM_MODEL=gpt-5.3-codex
 ```
 
+For GPT-5 family models on OpenAI-compatible gateways, prefer
+`openai-responses` over `openai`. In this repo, `make ablation-gpt54-run`
+defaults to `openai-responses` for that reason.
+
 `.env.example` is the source of truth for credentials/endpoints. `Makefile` is
 the source of truth for provider/model defaults.
 

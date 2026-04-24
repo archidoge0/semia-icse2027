@@ -60,6 +60,11 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("--pipeline-dir output/ablation_llm/dev_dataset", output)
         self.assertIn("--semia-dir output/stages/dev_dataset", output)
 
+    def test_ablation_gpt54_stage2_defaults_to_responses_api(self) -> None:
+        output = _make_dry_run("ablation-gpt54-stage2", "SKILL=alice/demo")
+        self.assertIn("SEMIA_AUDIT_LLM_PROVIDER=openai-responses", output)
+        self.assertIn("SEMIA_AUDIT_OPENAI_MODEL=gpt-5.4", output)
+
     def test_fetch_clawhub_scan_results_defaults_to_resume_all_skills_scope(self) -> None:
         output = _make_dry_run("fetch-clawhub-scan-results")
         self.assertIn("scripts/resources/fetch_clawhub_scan_results.py", output)

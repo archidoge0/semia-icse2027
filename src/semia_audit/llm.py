@@ -3,7 +3,8 @@
 Supports four providers:
   - "anthropic": Anthropic Messages API (optionally with extended thinking)
   - "openai": OpenAI Chat Completions endpoint (custom proxy, OpenRouter, etc.)
-  - "openai-responses": OpenAI Responses API (for codex models like gpt-5.3-codex)
+  - "openai-responses": OpenAI Responses API (preferred for GPT-5 family on
+    official OpenAI and many compatible gateways)
   - "kimi": Moonshot Kimi API (OpenAI-compatible, uses separate credentials)
 
 Provider selection:
@@ -224,7 +225,14 @@ def _chat_openai(
 
     content = "".join(chunks)
     if not content:
-        raise RuntimeError("LLM returned empty content")
+        hint = ""
+        if model.startswith("gpt-5"):
+            hint = (
+                " GPT-5 models often work better via the Responses API on "
+                "OpenAI-compatible gateways; try "
+                "SEMIA_AUDIT_LLM_PROVIDER=openai-responses."
+            )
+        raise RuntimeError(f"LLM returned empty content from OpenAI chat completions.{hint}")
 
     if verbose:
         usage_str = ""

@@ -315,7 +315,7 @@ ablation-sonnet-clean: ## Remove Sonnet ablation outputs for selected scope/skil
 # ── Ablation-GPT54: swap LLM to GPT-5.4 ─────────────────────────────
 
 ABLATION_GPT54_ROOT ?= output/ablation_gpt54
-ABLATION_GPT54_PROVIDER ?= openai
+ABLATION_GPT54_PROVIDER ?= openai-responses
 ABLATION_GPT54_MODEL ?= gpt-5.4
 ABLATION_GPT54_ENV = $(call LLM_ENV,$(ABLATION_GPT54_PROVIDER),$(ABLATION_GPT54_MODEL))
 
