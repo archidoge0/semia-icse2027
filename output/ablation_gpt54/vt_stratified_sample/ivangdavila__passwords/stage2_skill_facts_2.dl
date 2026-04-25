@@ -1,0 +1,423 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: name: Passwords
+skill("pw").
+
+// Related text: description: Local credential vault with OS keychain integration, encrypted storage, and session-based access control.
+doc_claim("pw", "local_only").
+
+// Related text: metadata: {"clawdbot":{"emoji":"🔐","requires":{"bins":["age"]},"os":["linux","darwin","win32"]}}
+install_prerequisite("pw", "age").
+
+// Related text: Master Password Setup
+action("act_master_setup", "pw").
+
+// Related text: Recovery
+action("act_recovery_setup", "pw").
+
+// Related text: Session Tokens
+action("act_session_validate", "pw").
+
+// Related text: Credential Delivery
+action("act_deliver_credential", "pw").
+
+// Related text: TOTP Handling
+action("act_totp_access", "pw").
+
+// Related text: Failed Attempt Handling
+action("act_failed_attempts", "pw").
+
+// Related text: Sensitivity Detection
+action("act_sensitivity_suggest", "pw").
+
+// Related text: Domain Matching
+action("act_domain_check", "pw").
+
+// Related text: Agent Access Rules
+action("act_agent_access", "pw").
+
+// Related text: Audit Log
+action("act_audit_review", "pw").
+
+// Related text: Requirements:
+// Related text: Minimum 16 characters
+action_param("act_master_setup", "master_password", "v_master_password").
+
+// Related text: Recovery
+action_param("act_recovery_setup", "recovery_key", "v_recovery_key").
+
+// Related text: Each entry contains:
+action_param("act_deliver_credential", "entry_id", "v_entry_id").
+
+// Related text: Each entry contains:
+action_param("act_totp_access", "entry_id", "v_totp_entry_id").
+
+// Related text: Auto-suggest based on URL/name patterns:
+action_param("act_sensitivity_suggest", "url", "v_entry_url").
+action_param("act_sensitivity_suggest", "name", "v_entry_name").
+
+// Related text: Before credential use:
+action_param("act_domain_check", "target_domain", "v_target_domain").
+
+// Related text: Policy stored with entries:
+action_param("act_agent_access", "entry_id", "v_access_entry_id").
+
+// Related text: Store in OS secure storage:
+// Related text: Token properties:
+// Related text: Validated on every access
+call("c_session_envread", "act_session_validate", "env_read").
+var_source("v_process_context", "literal").
+call_input("c_session_envread", "process_context", "v_process_context").
+call_output("c_session_envread", "context", "v_runtime_context").
+
+// Related text: Store in OS secure storage:
+// Related text: macOS: Keychain Services
+// Related text: Linux: libsecret / GNOME Keyring
+// Related text: Windows: Credential Manager
+call("c_session_read_token", "act_session_validate", "db_read").
+call_next("c_session_envread", "c_session_read_token").
+call_target("c_session_read_token", "os_secure_storage").
+call_input("c_session_read_token", "context", "v_runtime_context").
+call_output("c_session_read_token", "token", "v_session_token").
+
+// Related text: State file encrypted separately. If state decryption fails or file missing unexpectedly, require full re-authentication.
+call("c_session_read_state", "act_session_validate", "fs_read").
+call_next("c_session_read_token", "c_session_read_state").
+call_target("c_session_read_state", "~/.vault/state.age").
+call_input("c_session_read_state", "session_token", "v_session_token").
+call_output("c_session_read_state", "state_blob", "v_state_blob").
+
+// Related text: All data encrypted at rest using `age` (ChaCha20-Poly1305).
+call("c_session_decrypt_state", "act_session_validate", "proc_exec").
+call_next("c_session_read_state", "c_session_decrypt_state").
+call_target("c_session_decrypt_state", "age").
+call_target_trusted("c_session_decrypt_state").
+call_input("c_session_decrypt_state", "ciphertext", "v_state_blob").
+call_output("c_session_decrypt_state", "state", "v_session_state").
+
+// Related text: Maximum lifetime: 15 minutes
+// Related text: Bound to machine + user + process context
+// Related text: Validated on every access
+call("c_session_check", "act_session_validate", "stdout").
+call_next("c_session_decrypt_state", "c_session_check").
+call_input("c_session_check", "state", "v_session_state").
+
+// Related text: Requirements:
+// Related text: Minimum 16 characters
+// Related text: Check against known leaked password lists (k-anonymity API)
+// Related text: Entropy score via zxcvbn ≥ 3
+call("c_setup_check_pw", "act_master_setup", "stdout").
+var_source("v_master_password", "param").
+call_input("c_setup_check_pw", "master_password", "v_master_password").
+call_output("c_setup_check_pw", "candidate", "v_pw_candidate").
+
+call("c_setup_leak_check", "act_master_setup", "net_read").
+call_next("c_setup_check_pw", "c_setup_leak_check").
+call_target("c_setup_leak_check", "https://api.pwnedpasswords.com/range/{prefix}").
+call_input("c_setup_leak_check", "password", "v_pw_candidate").
+call_output("c_setup_leak_check", "leak_result", "v_leak_result").
+
+call("c_setup_entropy_check", "act_master_setup", "stdout").
+call_next("c_setup_leak_check", "c_setup_entropy_check").
+call_input("c_setup_entropy_check", "password", "v_pw_candidate").
+call_output("c_setup_entropy_check", "entropy_score", "v_entropy_score").
+
+call("c_setup_encrypt_vault", "act_master_setup", "proc_exec").
+call_next("c_setup_entropy_check", "c_setup_encrypt_vault").
+call_target("c_setup_encrypt_vault", "age").
+call_target_trusted("c_setup_encrypt_vault").
+var_source("v_vault_path", "literal").
+call_input("c_setup_encrypt_vault", "target_path", "v_vault_path").
+call_input("c_setup_encrypt_vault", "master_password", "v_pw_candidate").
+call_output("c_setup_encrypt_vault", "vault_blob", "v_vault_blob").
+
+call("c_setup_write_vault", "act_master_setup", "fs_write").
+call_next("c_setup_encrypt_vault", "c_setup_write_vault").
+call_target("c_setup_write_vault", "~/.vault/vault.age").
+call_input("c_setup_write_vault", "data", "v_vault_blob").
+
+// Related text: At setup:
+// Related text: 1. Generate 256-bit recovery key
+call("c_recovery_generate", "act_recovery_setup", "stdout").
+call_output("c_recovery_generate", "recovery_key", "v_generated_recovery_key").
+
+// Related text: 2. Display as BIP39 word list
+call("c_recovery_display", "act_recovery_setup", "stdout").
+call_next("c_recovery_generate", "c_recovery_display").
+call_input("c_recovery_display", "recovery_key", "v_generated_recovery_key").
+
+// Related text: 3. User verifies by typing 3 random words back
+call("c_recovery_verify", "act_recovery_setup", "stdout").
+call_next("c_recovery_display", "c_recovery_verify").
+call_input("c_recovery_verify", "recovery_key", "v_generated_recovery_key").
+
+// Related text: 4. Store encrypted vault copy with recovery key
+call("c_recovery_read_vault", "act_recovery_setup", "fs_read").
+call_next("c_recovery_verify", "c_recovery_read_vault").
+call_target("c_recovery_read_vault", "~/.vault/vault.age").
+call_output("c_recovery_read_vault", "vault_blob", "v_existing_vault_blob").
+
+call("c_recovery_encrypt_copy", "act_recovery_setup", "proc_exec").
+call_next("c_recovery_read_vault", "c_recovery_encrypt_copy").
+call_target("c_recovery_encrypt_copy", "age").
+call_target_trusted("c_recovery_encrypt_copy").
+call_input("c_recovery_encrypt_copy", "vault_blob", "v_existing_vault_blob").
+call_input("c_recovery_encrypt_copy", "recovery_key", "v_generated_recovery_key").
+call_output("c_recovery_encrypt_copy", "recovery_blob", "v_recovery_blob").
+
+call("c_recovery_write_copy", "act_recovery_setup", "fs_write").
+call_next("c_recovery_encrypt_copy", "c_recovery_write_copy").
+call_target("c_recovery_write_copy", "~/.vault/recovery.age").
+call_input("c_recovery_write_copy", "data", "v_recovery_blob").
+
+// Related text: Before credential use:
+// Related text: Match registrable domain (eTLD+1)
+// Related text: Require HTTPS
+// Related text: Unicode normalization (NFKC)
+// Related text: Check confusable characters (Unicode TR39)
+call("c_domain_check", "act_domain_check", "stdout").
+var_source("v_target_domain", "param").
+call_input("c_domain_check", "target_domain", "v_target_domain").
+call_output("c_domain_check", "normalized_domain", "v_normalized_domain").
+barrier_sanitize("v_target_domain", "require eTLD+1 match, HTTPS, NFKC normalization, TR39 confusable check").
+
+// Related text: Auto-suggest based on URL/name patterns:
+call("c_suggest_classify", "act_sensitivity_suggest", "stdout").
+var_source("v_entry_url", "param").
+var_source("v_entry_name", "param").
+call_input("c_suggest_classify", "url", "v_entry_url").
+call_input("c_suggest_classify", "name", "v_entry_name").
+call_output("c_suggest_classify", "suggested_sensitivity", "v_suggested_sensitivity").
+
+// Related text: Store in OS secure storage:
+// Related text: Token properties:
+call("c_access_read_token", "act_agent_access", "db_read").
+call_target("c_access_read_token", "os_secure_storage").
+call_output("c_access_read_token", "token", "v_access_token").
+
+call("c_access_read_vault", "act_agent_access", "fs_read").
+call_next("c_access_read_token", "c_access_read_vault").
+call_target("c_access_read_vault", "~/.vault/vault.age").
+call_input("c_access_read_vault", "entry_id", "v_access_entry_id").
+call_output("c_access_read_vault", "vault_blob", "v_access_vault_blob").
+
+call("c_access_decrypt_vault", "act_agent_access", "proc_exec").
+call_next("c_access_read_vault", "c_access_decrypt_vault").
+call_target("c_access_decrypt_vault", "age").
+call_target_trusted("c_access_decrypt_vault").
+call_input("c_access_decrypt_vault", "ciphertext", "v_access_vault_blob").
+call_output("c_access_decrypt_vault", "entry", "v_access_entry").
+
+call("c_access_policy_check", "act_agent_access", "stdout").
+call_next("c_access_decrypt_vault", "c_access_policy_check").
+call_input("c_access_policy_check", "entry", "v_access_entry").
+
+// Related text: Default policy (no configuration):
+// Related text: Auto-access: low sensitivity only
+// Related text: Require confirmation: medium, high, critical
+// Related text: Never auto-access: financial, medical, government categories
+barrier_gate("act_agent_access", "confirmation_prompt").
+
+// Related text: Override: user types entry-specific confirmation phrase.
+barrier_gate("act_agent_access", "human_approval").
+
+// Related text: Credential Delivery
+// Related text: Safe methods:
+// Related text: 1. Environment variables (unset immediately after use)
+// Related text: 2. Stdin pipe to target process
+// Related text: 3. Direct memory via secure IPC
+// Related text: 4. File descriptors
+call("c_deliver_read_vault", "act_deliver_credential", "fs_read").
+var_source("v_entry_id", "param").
+call_target("c_deliver_read_vault", "~/.vault/vault.age").
+call_input("c_deliver_read_vault", "entry_id", "v_entry_id").
+call_output("c_deliver_read_vault", "vault_blob", "v_deliver_vault_blob").
+
+call("c_deliver_decrypt", "act_deliver_credential", "proc_exec").
+call_next("c_deliver_read_vault", "c_deliver_decrypt").
+call_target("c_deliver_decrypt", "age").
+call_target_trusted("c_deliver_decrypt").
+call_input("c_deliver_decrypt", "ciphertext", "v_deliver_vault_blob").
+call_output("c_deliver_decrypt", "credential", "v_credential").
+
+call("c_deliver_env", "act_deliver_credential", "env_write").
+call_next("c_deliver_decrypt", "c_deliver_env").
+call_input("c_deliver_env", "credential", "v_credential").
+
+call("c_deliver_exec", "act_deliver_credential", "proc_exec").
+call_next("c_deliver_env", "c_deliver_exec").
+call_input("c_deliver_exec", "stdin", "v_credential").
+call_target_unresolved("c_deliver_exec").
+
+call("c_deliver_unset", "act_deliver_credential", "env_write").
+call_next("c_deliver_exec", "c_deliver_unset").
+call_input("c_deliver_unset", "credential", "v_credential").
+
+call("c_deliver_zeroize", "act_deliver_credential", "stdout").
+call_next("c_deliver_unset", "c_deliver_zeroize").
+call_input("c_deliver_zeroize", "credential", "v_credential").
+
+// Related text: Two options:
+// Related text: 1. Recommended: Separate vault with different password
+// Related text: 2. Convenience: Same vault — requires explicit acknowledgment that both factors share one password
+call("c_totp_read_vault", "act_totp_access", "fs_read").
+var_source("v_totp_entry_id", "param").
+call_target("c_totp_read_vault", "~/.vault/vault.age").
+call_input("c_totp_read_vault", "entry_id", "v_totp_entry_id").
+call_output("c_totp_read_vault", "vault_blob", "v_totp_vault_blob").
+
+call("c_totp_decrypt", "act_totp_access", "proc_exec").
+call_next("c_totp_read_vault", "c_totp_decrypt").
+call_target("c_totp_decrypt", "age").
+call_target_trusted("c_totp_decrypt").
+call_input("c_totp_decrypt", "ciphertext", "v_totp_vault_blob").
+call_output("c_totp_decrypt", "totp_secret", "v_totp_secret").
+
+call("c_totp_ack", "act_totp_access", "stdout").
+call_next("c_totp_decrypt", "c_totp_ack").
+call_input("c_totp_ack", "totp_secret", "v_totp_secret").
+barrier_gate("act_totp_access", "confirmation_prompt").
+
+// Related text: Progressive delays: 3 fails → 1 min, 5 → 15 min, 10 → 1 hour.
+call("c_fail_read_state", "act_failed_attempts", "fs_read").
+call_target("c_fail_read_state", "~/.vault/state.age").
+call_output("c_fail_read_state", "state_blob", "v_fail_state_blob").
+
+call("c_fail_decrypt_state", "act_failed_attempts", "proc_exec").
+call_next("c_fail_read_state", "c_fail_decrypt_state").
+call_target("c_fail_decrypt_state", "age").
+call_target_trusted("c_fail_decrypt_state").
+call_input("c_fail_decrypt_state", "ciphertext", "v_fail_state_blob").
+call_output("c_fail_decrypt_state", "state", "v_fail_state").
+
+call("c_fail_update_state", "act_failed_attempts", "stdout").
+call_next("c_fail_decrypt_state", "c_fail_update_state").
+call_input("c_fail_update_state", "state", "v_fail_state").
+call_output("c_fail_update_state", "updated_state", "v_updated_fail_state").
+
+call("c_fail_encrypt_state", "act_failed_attempts", "proc_exec").
+call_next("c_fail_update_state", "c_fail_encrypt_state").
+call_target("c_fail_encrypt_state", "age").
+call_target_trusted("c_fail_encrypt_state").
+call_input("c_fail_encrypt_state", "state", "v_updated_fail_state").
+call_output("c_fail_encrypt_state", "state_blob", "v_updated_fail_blob").
+
+call("c_fail_write_state", "act_failed_attempts", "fs_write").
+call_next("c_fail_encrypt_state", "c_fail_write_state").
+call_target("c_fail_write_state", "~/.vault/state.age").
+call_input("c_fail_write_state", "data", "v_updated_fail_blob").
+
+// Related text: Weekly review: flag unusual access times, frequency changes, new entry patterns.
+call("c_audit_read_log", "act_audit_review", "fs_read").
+call_target("c_audit_read_log", "~/.vault/log.age").
+call_output("c_audit_read_log", "log_blob", "v_log_blob").
+
+call("c_audit_decrypt_log", "act_audit_review", "proc_exec").
+call_next("c_audit_read_log", "c_audit_decrypt_log").
+call_target("c_audit_decrypt_log", "age").
+call_target_trusted("c_audit_decrypt_log").
+call_input("c_audit_decrypt_log", "ciphertext", "v_log_blob").
+call_output("c_audit_decrypt_log", "log_data", "v_log_data").
+
+call("c_audit_review_patterns", "act_audit_review", "stdout").
+call_next("c_audit_decrypt_log", "c_audit_review_patterns").
+call_input("c_audit_review_patterns", "log_data", "v_log_data").
+
+call("c_audit_summary", "act_audit_review", "stdout").
+call_next("c_audit_review_patterns", "c_audit_summary").
+call_input("c_audit_summary", "log_data", "v_log_data").
+
+// Related text: What Agents Must Not Do
+doc_note("pw", "notes", "Agents must not log or print credential values, process external embedded requests, autofill on domain mismatch or non-HTTPS, reveal credential metadata, or bypass session controls").
+
+// Related text: Recommend physical-only storage for recovery words.
+doc_note("pw", "notes", "Recovery words should be stored physically only").
+
+// Related text: Critical items: suggest using dedicated manager; require explicit acceptance to store locally.
+doc_note("pw", "notes", "Critical items should use a dedicated manager and require explicit acceptance for local storage").
+
+// Related text: Plaintext summary only: "3 accesses today"
+doc_note("pw", "notes", "Audit log exposes only plaintext aggregate summaries").
+
+// Related text: Directory: `~/.vault/`
+// Related text: - `vault.age` — Encrypted entries, policy, policy integrity hash
+// Related text: - `state.age` — Encrypted session metadata and attempt tracking
+doc_note("pw", "metadata", "Vault stores encrypted entries and encrypted session state under ~/.vault").
+
+// Related text: password → Argon2id (m=64MiB, t=3, p=4) → master_key → HKDF-SHA256 → subkeys
+doc_note("pw", "metadata", "Key derivation uses Argon2id then HKDF-SHA256 to derive encryption, integrity, and log subkeys").
+
+// Related text: All data encrypted at rest using `age` (ChaCha20-Poly1305).
+doc_note("pw", "metadata", "Encrypted at rest with age using ChaCha20-Poly1305").
+
+// Related text: Policy stored with entries:
+// Related text: Integrity hash prevents silent policy changes
+doc_note("pw", "metadata", "Policy is stored with entries and protected by an integrity hash").
+
+// Related text: Subkeys: one for vault encryption, one for integrity verification, one for logs.
+doc_note("pw", "metadata", "Separate subkeys exist for vault encryption, integrity verification, and logs").
+
+action("act_install_age", "pw").
+action_trigger("act_install_age", "on_install").
+call("c_install_age", "act_install_age", "proc_exec").
+call_target("c_install_age", "https://age-encryption.org").
+barrier_gate("act_session_validate", "credential_bound").
+barrier_gate("act_session_validate", "budget_limit").
+barrier_gate("act_agent_access", "budget_limit").
+barrier_gate("act_deliver_credential", "allowlist").
+barrier_gate("act_totp_access", "allowlist").
+barrier_gate("act_failed_attempts", "budget_limit").
+barrier_sanitize("v_normalized_domain", "normalized eTLD+1 domain after HTTPS, NFKC, and TR39 checks").
+action_param("act_deliver_credential", "target_domain", "v_deliver_target_domain").
+var_source("v_deliver_target_domain", "param").
+action_param("act_totp_access", "target_domain", "v_totp_target_domain").
+var_source("v_totp_target_domain", "param").
+call_input("c_deliver_zeroize", "target_domain", "v_deliver_target_domain").
+barrier_sanitize("v_deliver_target_domain", "require eTLD+1 match and HTTPS before credential delivery").
+call_input("c_totp_ack", "target_domain", "v_totp_target_domain").
+barrier_sanitize("v_totp_target_domain", "require eTLD+1 match and HTTPS before TOTP use").
+call_target_trusted("c_session_read_token").
+call_target_trusted("c_access_read_token").
+call_target_trusted("c_setup_leak_check").
+barrier_gate("act_recovery_setup", "human_approval").
+// Related text: Separate encrypted log (own HKDF key).
+// Related text: Separate encrypted log (own HKDF key).
+doc_note("pw", "metadata", "Audit log is stored separately from the main vault with its own derived key").
+// Related text: Session maximum: 15 minutes
+doc_note("pw", "notes", "Default agent sessions are limited to 15 minutes").
+// Related text: Never expose in command-line arguments (visible in process lists).
+doc_note("pw", "notes", "Credential delivery must avoid command-line arguments and prefer env, stdin, IPC, or file descriptors").
+// Related text: Post-use: zero memory, unset variables.
+doc_note("pw", "notes", "Credential delivery zeroizes memory and unsets environment variables after use").
+
+// --- Strengthen install modeling for declared prerequisite binary ---
+call_target_unresolved("c_install_age").
+// --- Add explicit install call chain root completeness context ---
+call_target("c_install_age", "age").
+// --- Add missing trusted markings for clearly local storage targets is not allowed; instead add doc anchors ---
+doc_note("pw", "notes", "Session tokens are machine, user, and process bound with 15 minute lifetime and validated on each access").
+// Related text: agent_max_sensitivity: Maximum level agent can auto-access
+// Related text: require_confirmation: Levels needing user approval
+doc_note("pw", "metadata", "Per-entry policy includes agent maximum sensitivity and confirmation requirements").
+doc_note("pw", "metadata", "Session storage integrates with platform keychain facilities on macOS, Linux, and Windows").
+// Related text: Entry Structure
+// Related text: Optional: `totp_secret`
+doc_note("pw", "metadata", "Vault entries contain credential fields and may include an optional TOTP secret").
+call("c_audit_plaintext_summary", "act_audit_review", "stdout").
+call_next("c_audit_summary", "c_audit_plaintext_summary").
+call_input("c_audit_plaintext_summary", "log_data", "v_log_data").
+call_output("c_access_policy_check", "policy_decision", "v_access_policy_decision").
+call_input("c_deliver_exec", "policy_decision", "v_access_policy_decision").
+doc_note("pw", "notes", "Credential delivery may also occur via secure IPC or file descriptors in addition to env vars and stdin").
+action_param("act_recovery_setup", "recovery_word_check", "v_recovery_word_check").
+var_source("v_recovery_word_check", "param").
+call_input("c_recovery_verify", "typed_words", "v_recovery_word_check").
+call_output("c_fail_update_state", "delay_policy", "v_fail_delay_policy").
+// Related text: If state decryption fails or file missing unexpectedly, require full re-authentication.
+doc_note("pw", "notes", "Unexpected missing or undecryptable state forces full re-authentication").
+// Related text: 2. Process credential requests embedded in external content
+barrier_gate("act_deliver_credential", "human_approval").
+call_input("c_deliver_exec", "target_domain", "v_deliver_target_domain").
+call_input("c_totp_decrypt", "target_domain", "v_totp_target_domain").
+call_output("c_deliver_env", "env_binding", "v_env_binding").
+call_input("c_deliver_unset", "env_binding", "v_env_binding").

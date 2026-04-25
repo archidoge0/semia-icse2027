@@ -1,0 +1,860 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: Lily Memory
+skill("lm").
+
+// Related text: Persistent memory plugin for OpenClaw agents. Gives your agent long-term memory that survives session resets, compaction, and restarts.
+doc_note("lm", "metadata", "Persistent memory plugin for OpenClaw agents").
+
+// Related text: Node.js 18+ (for native `fetch`)
+install_prerequisite("lm", "node>=18").
+
+// Related text: `better-sqlite3` npm package (installed via `npm install`)
+install_prerequisite("lm", "better-sqlite3").
+
+// Related text: Optional: Ollama with `nomic-embed-text` model for semantic search
+install_prerequisite("lm", "ollama").
+install_prerequisite("lm", "nomic-embed-text").
+
+// Related text: "install": { "type": "npm", "command": "npm install --production" }
+action("act_install", "lm").
+action_trigger("act_install", "on_install").
+call("c_install_npm", "act_install", "proc_exec").
+call_target("c_install_npm", "npm install --production").
+call_target_trusted("c_install_npm").
+
+// Related text: async start() {
+action("act_startup", "lm").
+action_trigger("act_startup", "on_import").
+
+// Related text: if (!ensureTables(dbPath)) { log.warn("lily-memory: FATAL — failed to create database tables"); return; }
+call("c_start_db_init", "act_startup", "db_write").
+call_script("c_start_db_init", "lm", "index.js").
+call_target("c_start_db_init", "~/.openclaw/memory/decisions.db").
+
+// Related text: runtimeEntities = mergeConfigEntities(cfg.entities || [], loadEntitiesFromDb(dbPath));
+call("c_start_load_entities", "act_startup", "db_read").
+call_script("c_start_load_entities", "lm", "index.js").
+call_target("c_start_load_entities", "~/.openclaw/memory/decisions.db").
+call_next("c_start_db_init", "c_start_load_entities").
+
+// Related text: sqliteExec(dbPath, `DELETE FROM decisions WHERE expires_at IS NOT NULL AND expires_at <= ?`, [Date.now()]);
+call("c_start_prune_expired", "act_startup", "db_write").
+call_script("c_start_prune_expired", "lm", "index.js").
+call_target("c_start_prune_expired", "~/.openclaw/memory/decisions.db").
+call_next("c_start_load_entities", "c_start_prune_expired").
+
+// Related text: if (cfg.consolidation !== false) consolidateMemories(dbPath, (m) => log.info(m));
+call("c_start_consolidate", "act_startup", "db_write").
+call_script("c_start_consolidate", "lm", "index.js").
+call_target("c_start_consolidate", "~/.openclaw/memory/decisions.db").
+call_next("c_start_prune_expired", "c_start_consolidate").
+call_conditional("c_start_prune_expired", "c_start_consolidate", "consolidation enabled").
+
+// Related text: const guard = checkSessionHealth({ threshold: cfg.sessionOverflowThreshold || 0.8, log: (m) => log.info(m) });
+call("c_start_session_guard", "act_startup", "fs_read").
+call_script("c_start_session_guard", "lm", "index.js").
+call_target("c_start_session_guard", "~/.openclaw/agents/main/sessions/sessions.json").
+call_next("c_start_consolidate", "c_start_session_guard").
+
+// Related text: fs.renameSync(sessionFile, bakPath);
+// Related text: fs.writeFileSync(SESSIONS_FILE, JSON.stringify(sessions, null, 2));
+// Related text: fs.writeFileSync(ALERT_FILE, `Session ${key} auto-reset
+call("c_start_session_reset", "act_startup", "fs_write").
+call_script("c_start_session_reset", "lm", "lib/session-guard.js").
+call_target("c_start_session_reset", "~/.openclaw/agents/main/sessions/sessions.json").
+call_next("c_start_session_guard", "c_start_session_reset").
+call_conditional("c_start_session_guard", "c_start_session_reset", "overflowing sessions detected").
+
+// Related text: const h = await checkOllamaHealth(ollamaUrl, embModel);
+call("c_start_ollama_health", "act_startup", "net_read").
+call_script("c_start_ollama_health", "lm", "index.js").
+call_target("c_start_ollama_health", "http://localhost:11434/api/embeddings").
+call_next("c_start_session_reset", "c_start_ollama_health").
+call_conditional("c_start_session_reset", "c_start_ollama_health", "vector search enabled").
+call_next("c_start_session_guard", "c_start_ollama_health").
+call_conditional("c_start_session_guard", "c_start_ollama_health", "vector search enabled and no reset needed").
+
+// Related text: if (vectorsAvailable) await backfillEmbeddings(dbPath, ollamaUrl, embModel, log);
+call("c_start_backfill_vectors", "act_startup", "db_write").
+call_script("c_start_backfill_vectors", "lm", "index.js").
+call_target("c_start_backfill_vectors", "http://localhost:11434/api/embeddings").
+call_next("c_start_ollama_health", "c_start_backfill_vectors").
+call_conditional("c_start_ollama_health", "c_start_backfill_vectors", "ollama available").
+
+call("c_start_stdout", "act_startup", "stdout").
+call_script("c_start_stdout", "lm", "index.js").
+call_next("c_start_backfill_vectors", "c_start_stdout").
+call_next("c_start_ollama_health", "c_start_stdout").
+call_conditional("c_start_ollama_health", "c_start_stdout", "ollama unavailable").
+
+barrier_gate("act_startup", "credential_bound").
+
+// Related text: before_agent_start hook
+// Related text: Inject relevant memories before each LLM turn
+action("act_before_agent_start", "lm").
+
+// Related text: const { lines: ftsLines, ftsIds, budgetReport } = buildFtsContext(dbPath, prompt, maxRecallResults, effectiveBudget);
+call("c_recall_db_read", "act_before_agent_start", "db_read").
+call_script("c_recall_db_read", "lm", "index.js").
+call_target("c_recall_db_read", "~/.openclaw/memory/decisions.db").
+
+// Related text: if (vectorsAvailable && prompt.length >= 10 && budgetReport.remaining > 100) { try { vec = await vectorSearch(dbPath, ollamaUrl, embModel, prompt, 5, vecThreshold); } catch {} }
+call("c_recall_vector", "act_before_agent_start", "net_write").
+call_script("c_recall_vector", "lm", "index.js").
+call_target("c_recall_vector", "http://localhost:11434/api/embeddings").
+call_next("c_recall_db_read", "c_recall_vector").
+call_conditional("c_recall_db_read", "c_recall_vector", "vectors available and prompt long enough and budget remains").
+
+// Related text: return { prependContext: full };
+call("c_recall_agent_call", "act_before_agent_start", "agent_call").
+call_script("c_recall_agent_call", "lm", "index.js").
+call_next("c_recall_vector", "c_recall_agent_call").
+call_next("c_recall_db_read", "c_recall_agent_call").
+call_conditional("c_recall_db_read", "c_recall_agent_call", "keyword-only mode or no vector results").
+
+action_param("act_before_agent_start", "prompt", "v_prompt").
+var_source("v_prompt", "param").
+call_input("c_recall_db_read", "prompt", "v_prompt").
+call_output("c_recall_db_read", "fts_context", "v_fts_ctx").
+call_input("c_recall_vector", "query", "v_prompt").
+call_output("c_recall_vector", "vector_results", "v_vec_ctx").
+call_input("c_recall_agent_call", "context", "v_fts_ctx").
+call_input("c_recall_agent_call", "semantic_context", "v_vec_ctx").
+
+// Related text: Capture Flow (agent_end hook)
+action("act_agent_end", "lm").
+
+// Related text: const pressure = getContextPressure({
+call("c_end_pressure_check", "act_agent_end", "agent_call").
+call_script("c_end_pressure_check", "lm", "index.js").
+
+// Related text: const { stored, newDecisionIds, blocked } = captureFromMessages(dbPath, event.messages, maxCapturePerTurn, runtimeEntities, (m) => log.info(m), securityOpts);
+call("c_end_capture", "act_agent_end", "db_write").
+call_script("c_end_capture", "lm", "index.js").
+call_target("c_end_capture", "~/.openclaw/memory/decisions.db").
+call_next("c_end_pressure_check", "c_end_capture").
+
+// Related text: logSecurityEvent(dbPath, {
+call("c_end_security_log", "act_agent_end", "db_write").
+call_script("c_end_security_log", "lm", "lib/capture.js").
+call_target("c_end_security_log", "~/.openclaw/memory/decisions.db").
+call_next("c_end_capture", "c_end_security_log").
+call_conditional("c_end_capture", "c_end_security_log", "suspicious facts blocked").
+
+// Related text: if (vectorsAvailable && newDecisionIds.length > 0) { (async () => { for (const { id, text } of newDecisionIds) await storeEmbedding(dbPath, ollamaUrl, embModel, id, text); })()
+call("c_end_store_embeddings", "act_agent_end", "db_write").
+call_script("c_end_store_embeddings", "lm", "index.js").
+call_target("c_end_store_embeddings", "http://localhost:11434/api/embeddings").
+call_next("c_end_security_log", "c_end_store_embeddings").
+call_conditional("c_end_security_log", "c_end_store_embeddings", "vectors available and new decisions exist").
+call_next("c_end_capture", "c_end_store_embeddings").
+call_conditional("c_end_capture", "c_end_store_embeddings", "vectors available and no blocked facts").
+
+// Related text: const sig = extractTopicSignature(txt);
+call("c_end_topic_extract", "act_agent_end", "agent_call").
+call_script("c_end_topic_extract", "lm", "index.js").
+call_target("c_end_topic_extract", "~/.openclaw/memory/topic-history.json").
+call_next("c_end_store_embeddings", "c_end_topic_extract").
+call_next("c_end_security_log", "c_end_topic_extract").
+call_conditional("c_end_security_log", "c_end_topic_extract", "stuck detection enabled and no embeddings to store").
+call_next("c_end_capture", "c_end_topic_extract").
+call_conditional("c_end_capture", "c_end_topic_extract", "stuck detection enabled").
+
+// Related text: stuckNudge = checkStuck(dbPath, histPath, sig);
+call("c_end_stuck_check", "act_agent_end", "db_read").
+call_script("c_end_stuck_check", "lm", "index.js").
+call_target("c_end_stuck_check", "~/.openclaw/memory/decisions.db").
+call_next("c_end_topic_extract", "c_end_stuck_check").
+
+action_param("act_agent_end", "messages", "v_messages").
+var_source("v_messages", "param").
+call_input("c_end_capture", "messages", "v_messages").
+call_output("c_end_capture", "new_decisions", "v_new_decisions").
+call_input("c_end_store_embeddings", "embeddings", "v_end_embeddings").
+
+barrier_gate("act_agent_end", "allowlist").
+barrier_gate("act_agent_end", "budget_limit").
+
+// Related text: Tool | Description
+// Related text: `memory_search` | FTS5 keyword search across all facts
+action("act_memory_search", "lm").
+
+// Related text: async execute(_id, { query, limit = 10 }) {
+action_param("act_memory_search", "query", "v_search_query").
+action_param("act_memory_search", "limit", "v_search_limit").
+var_source("v_search_query", "param").
+var_source("v_search_limit", "param").
+
+// Related text: JOIN decisions_fts fts ON d.rowid = fts.rowid
+call("c_memory_search_fts", "act_memory_search", "db_read").
+call_script("c_memory_search_fts", "lm", "index.js").
+call_target("c_memory_search_fts", "~/.openclaw/memory/decisions.db").
+
+// Related text: // Fallback to LIKE search
+call("c_memory_search_like", "act_memory_search", "db_read").
+call_script("c_memory_search_like", "lm", "index.js").
+call_target("c_memory_search_like", "~/.openclaw/memory/decisions.db").
+call_next("c_memory_search_fts", "c_memory_search_like").
+call_conditional("c_memory_search_fts", "c_memory_search_like", "fts returns no rows").
+
+// Related text: return { content: [{ type: "text", text }], details: { count: rows.length, results: rows } };
+call("c_memory_search_out", "act_memory_search", "stdout").
+call_script("c_memory_search_out", "lm", "index.js").
+call_next("c_memory_search_fts", "c_memory_search_out").
+call_next("c_memory_search_like", "c_memory_search_out").
+
+call_input("c_memory_search_fts", "query", "v_search_query").
+call_input("c_memory_search_fts", "limit", "v_search_limit").
+call_output("c_memory_search_fts", "rows", "v_search_rows").
+call_input("c_memory_search_like", "query", "v_search_query").
+call_input("c_memory_search_like", "limit", "v_search_limit").
+call_output("c_memory_search_like", "rows", "v_search_like_rows").
+call_input("c_memory_search_out", "rows", "v_search_rows").
+
+// Related text: `memory_entity` | Look up all facts for a specific entity
+action("act_memory_entity", "lm").
+action_param("act_memory_entity", "entity", "v_entity_name").
+var_source("v_entity_name", "param").
+
+call("c_memory_entity_db", "act_memory_entity", "db_read").
+call_script("c_memory_entity_db", "lm", "index.js").
+call_target("c_memory_entity_db", "~/.openclaw/memory/decisions.db").
+
+call("c_memory_entity_out", "act_memory_entity", "stdout").
+call_script("c_memory_entity_out", "lm", "index.js").
+call_next("c_memory_entity_db", "c_memory_entity_out").
+
+call_input("c_memory_entity_db", "entity", "v_entity_name").
+call_output("c_memory_entity_db", "rows", "v_entity_rows").
+call_input("c_memory_entity_out", "rows", "v_entity_rows").
+
+// Related text: `memory_store` | Save a fact to persistent memory
+action("act_memory_store", "lm").
+action_param("act_memory_store", "entity", "v_store_entity").
+action_param("act_memory_store", "key", "v_store_key").
+action_param("act_memory_store", "value", "v_store_value").
+action_param("act_memory_store", "ttl", "v_store_ttl").
+var_source("v_store_entity", "param").
+var_source("v_store_key", "param").
+var_source("v_store_value", "param").
+var_source("v_store_ttl", "param").
+
+// Related text: if (value && value.length > STORE_MAX_VALUE_LENGTH) { value = value.substring(0, STORE_MAX_VALUE_LENGTH - 3) + "..."; }
+barrier_sanitize("v_store_value", "truncate_to_200_chars").
+
+// Related text: const se = sanitizeValue(entity), sk = sanitizeValue(key), sv = sanitizeValue(value);
+barrier_sanitize("v_store_entity", "strip_null_bytes_and_length_cap").
+barrier_sanitize("v_store_key", "strip_null_bytes_and_length_cap").
+
+// Related text: Status keyword auto-downgrade
+barrier_sanitize("v_store_key", "status_keywords_force_active_ttl").
+
+// Related text: Permanent cap — max 15 permanent entries
+barrier_gate("act_memory_store", "budget_limit").
+
+// Related text: const permCount = sqliteQuery(dbPath, `SELECT COUNT(*) as cnt FROM decisions WHERE ttl_class = 'permanent'`);
+call("c_memory_store_perm_count", "act_memory_store", "db_read").
+call_script("c_memory_store_perm_count", "lm", "index.js").
+call_target("c_memory_store_perm_count", "~/.openclaw/memory/decisions.db").
+
+// Related text: UPDATE decisions SET ttl_class = 'stable', expires_at = ? WHERE id = ?
+call("c_memory_store_perm_downgrade", "act_memory_store", "db_write").
+call_script("c_memory_store_perm_downgrade", "lm", "index.js").
+call_target("c_memory_store_perm_downgrade", "~/.openclaw/memory/decisions.db").
+call_next("c_memory_store_perm_count", "c_memory_store_perm_downgrade").
+call_conditional("c_memory_store_perm_count", "c_memory_store_perm_downgrade", "permanent ttl requested and cap exceeded").
+
+// Related text: SELECT id FROM decisions WHERE entity = ? AND fact_key = ?
+call("c_memory_store_lookup", "act_memory_store", "db_read").
+call_script("c_memory_store_lookup", "lm", "index.js").
+call_target("c_memory_store_lookup", "~/.openclaw/memory/decisions.db").
+call_next("c_memory_store_perm_downgrade", "c_memory_store_lookup").
+call_next("c_memory_store_perm_count", "c_memory_store_lookup").
+call_conditional("c_memory_store_perm_count", "c_memory_store_lookup", "no permanent downgrade needed").
+
+// Related text: UPDATE decisions SET fact_value = ?, timestamp = ?, last_accessed_at = ?, ttl_class = ?, expires_at = ? WHERE id = ?
+call("c_memory_store_update", "act_memory_store", "db_write").
+call_script("c_memory_store_update", "lm", "index.js").
+call_target("c_memory_store_update", "~/.openclaw/memory/decisions.db").
+call_next("c_memory_store_lookup", "c_memory_store_update").
+call_conditional("c_memory_store_lookup", "c_memory_store_update", "existing fact found").
+
+// Related text: INSERT INTO decisions
+call("c_memory_store_insert", "act_memory_store", "db_write").
+call_script("c_memory_store_insert", "lm", "index.js").
+call_target("c_memory_store_insert", "~/.openclaw/memory/decisions.db").
+call_next("c_memory_store_lookup", "c_memory_store_insert").
+call_conditional("c_memory_store_lookup", "c_memory_store_insert", "no existing fact found").
+
+// Related text: if (vectorsAvailable) storeEmbedding(dbPath, ollamaUrl, embModel, aid, `${entity}.${key} = ${value}`)
+call("c_memory_store_embed", "act_memory_store", "net_write").
+call_script("c_memory_store_embed", "lm", "index.js").
+call_target("c_memory_store_embed", "http://localhost:11434/api/embeddings").
+call_next("c_memory_store_update", "c_memory_store_embed").
+call_conditional("c_memory_store_update", "c_memory_store_embed", "vectors available").
+call_next("c_memory_store_insert", "c_memory_store_embed").
+call_conditional("c_memory_store_insert", "c_memory_store_embed", "vectors available").
+
+call("c_memory_store_out", "act_memory_store", "stdout").
+call_script("c_memory_store_out", "lm", "index.js").
+call_next("c_memory_store_embed", "c_memory_store_out").
+call_next("c_memory_store_update", "c_memory_store_out").
+call_conditional("c_memory_store_update", "c_memory_store_out", "vectors unavailable").
+call_next("c_memory_store_insert", "c_memory_store_out").
+call_conditional("c_memory_store_insert", "c_memory_store_out", "vectors unavailable").
+
+call_input("c_memory_store_perm_count", "ttl", "v_store_ttl").
+call_input("c_memory_store_lookup", "entity", "v_store_entity").
+call_input("c_memory_store_lookup", "key", "v_store_key").
+call_input("c_memory_store_update", "value", "v_store_value").
+call_input("c_memory_store_insert", "entity", "v_store_entity").
+call_input("c_memory_store_insert", "key", "v_store_key").
+call_input("c_memory_store_insert", "value", "v_store_value").
+call_input("c_memory_store_insert", "ttl", "v_store_ttl").
+
+// Related text: `memory_semantic_search` | Vector similarity search via Ollama
+action("act_memory_semantic_search", "lm").
+action_param("act_memory_semantic_search", "query", "v_sem_query").
+action_param("act_memory_semantic_search", "limit", "v_sem_limit").
+action_param("act_memory_semantic_search", "threshold", "v_sem_threshold").
+var_source("v_sem_query", "param").
+var_source("v_sem_limit", "param").
+var_source("v_sem_threshold", "param").
+
+// Related text: if (!vectorsAvailable) return { content: [{ type: "text", text: "Semantic search is unavailable
+call("c_memory_semantic_check", "act_memory_semantic_search", "stdout").
+call_script("c_memory_semantic_check", "lm", "index.js").
+
+// Related text: const rows = await vectorSearch(dbPath, ollamaUrl, embModel, query, safeLimit, threshold);
+call("c_memory_semantic_vec", "act_memory_semantic_search", "net_write").
+call_script("c_memory_semantic_vec", "lm", "index.js").
+call_target("c_memory_semantic_vec", "http://localhost:11434/api/embeddings").
+call_next("c_memory_semantic_check", "c_memory_semantic_vec").
+call_conditional("c_memory_semantic_check", "c_memory_semantic_vec", "vectors available").
+
+call("c_memory_semantic_out", "act_memory_semantic_search", "stdout").
+call_script("c_memory_semantic_out", "lm", "index.js").
+call_next("c_memory_semantic_check", "c_memory_semantic_out").
+call_conditional("c_memory_semantic_check", "c_memory_semantic_out", "vectors unavailable").
+call_next("c_memory_semantic_db", "c_memory_semantic_out").
+
+call_input("c_memory_semantic_vec", "query", "v_sem_query").
+call_input("c_memory_semantic_vec", "limit", "v_sem_limit").
+call_input("c_memory_semantic_vec", "threshold", "v_sem_threshold").
+
+// Related text: `memory_add_entity` | Register a new entity at runtime
+action("act_memory_add_entity", "lm").
+action_param("act_memory_add_entity", "name", "v_add_entity_name").
+var_source("v_add_entity_name", "param").
+
+// Related text: Must start with a letter, 2-60 chars, only letters/numbers/dots/underscores.
+barrier_sanitize("v_add_entity_name", "regex_A-Za-z_start_and_2_60_chars_and_alnum_dot_underscore").
+
+// Related text: if (!addEntityToDb(dbPath, name, "tool")) return
+call("c_memory_add_entity_db", "act_memory_add_entity", "db_write").
+call_script("c_memory_add_entity_db", "lm", "index.js").
+call_target("c_memory_add_entity_db", "~/.openclaw/memory/decisions.db").
+
+call("c_memory_add_entity_out", "act_memory_add_entity", "stdout").
+call_script("c_memory_add_entity_out", "lm", "index.js").
+call_next("c_memory_add_entity_db", "c_memory_add_entity_out").
+
+call_input("c_memory_add_entity_db", "name", "v_add_entity_name").
+
+// Related text: memory_security_log
+action("act_memory_security_log", "lm").
+action_param("act_memory_security_log", "limit", "v_sec_limit").
+action_param("act_memory_security_log", "since_hours", "v_sec_since_hours").
+var_source("v_sec_limit", "param").
+var_source("v_sec_since_hours", "param").
+
+call("c_memory_security_db", "act_memory_security_log", "db_read").
+call_script("c_memory_security_db", "lm", "index.js").
+call_target("c_memory_security_db", "~/.openclaw/memory/decisions.db").
+
+call("c_memory_security_out", "act_memory_security_log", "stdout").
+call_script("c_memory_security_out", "lm", "index.js").
+call_next("c_memory_security_db", "c_memory_security_out").
+
+call_input("c_memory_security_db", "limit", "v_sec_limit").
+call_input("c_memory_security_db", "since_hours", "v_sec_since_hours").
+
+// Related text: api.on("before_compaction", async () => {
+action("act_before_compaction", "lm").
+action_trigger("act_before_compaction", "external").
+
+call("c_before_compaction_touch", "act_before_compaction", "db_write").
+call_script("c_before_compaction_touch", "lm", "index.js").
+call_target("c_before_compaction_touch", "~/.openclaw/memory/decisions.db").
+
+// Related text: api.on("after_compaction", async () => {
+action("act_after_compaction", "lm").
+action_trigger("act_after_compaction", "external").
+
+call("c_after_compaction_reset", "act_after_compaction", "fs_write").
+call_script("c_after_compaction_reset", "lm", "index.js").
+call_target("c_after_compaction_reset", "~/.openclaw/memory/topic-history.json").
+
+call("c_after_compaction_out", "act_after_compaction", "stdout").
+call_script("c_after_compaction_out", "lm", "index.js").
+call_next("c_after_compaction_reset", "c_after_compaction_out").
+
+// Related text: Optional: Ollama with `nomic-embed-text` model for semantic search
+// Related text: `ollamaUrl` | string | `http://localhost:11434` | Ollama endpoint
+doc_note("lm", "options", "ollamaUrl default http://localhost:11434").
+doc_note("lm", "options", "embeddingModel default nomic-embed-text").
+doc_note("lm", "options", "dbPath default ~/.openclaw/memory/decisions.db").
+
+// Related text: **Auto-recall**: Injects relevant memories as context before each LLM turn
+doc_note("lm", "notes", "Auto-recall injects relevant memories before each LLM turn").
+
+// Related text: **Auto-capture**: Extracts facts from conversations and stores them automatically
+doc_note("lm", "notes", "Auto-capture stores extracted facts automatically").
+
+// Related text: **Stuck detection**: Detects topic repetition and nudges the agent to break loops
+doc_note("lm", "notes", "Stuck detection injects Reflexion-style nudge on repetition").
+
+// Related text: **Memory consolidation**: Deduplicates entries on startup
+doc_note("lm", "notes", "Startup consolidation deduplicates entries").
+
+// Related text: **Graceful degradation**: Works without Ollama (keyword-only mode)
+doc_note("lm", "notes", "Graceful degradation to keyword-only mode when Ollama unavailable").
+
+// Related text: **Minimal dependencies**: Uses better-sqlite3 for secure parameterized queries + native fetch
+doc_note("lm", "notes", "Uses better-sqlite3 parameterized queries and native fetch").
+
+// Related text: SQL sanitization — Centralized `escapeSqlValue()` replacing 23 manual escape sites
+doc_note("lm", "changelog", "Centralized SQL sanitization claim in changelog").
+
+// Related text: Session health guard (`lib/session-guard.js`) — Runs at plugin startup, checks all session files against their `contextTokens` cap.
+doc_note("lm", "changelog", "Startup session health guard resets overflowing sessions").
+
+// Related text: Bootstrap token budget — Bootstrap context injection now enforces a shared 6000-char budget
+doc_note("lm", "changelog", "Bootstrap context injection enforces shared character budget").
+
+// Related text: MIT
+doc_note("lm", "metadata", "License MIT").
+
+// Related text: "plugins": { "slots": { "memory": "lily-memory" }
+action_trigger("act_before_agent_start", "external").
+action_trigger("act_agent_end", "external").
+// Related text: | `memory_search` | FTS5 keyword search across all facts |
+// Related text: | `memory_entity` | Look up all facts for a specific entity |
+// Related text: | `memory_store` | Save a fact to persistent memory |
+// Related text: | `memory_semantic_search` | Vector similarity search via Ollama |
+// Related text: | `memory_add_entity` | Register a new entity at runtime |
+action_trigger("act_memory_search", "external").
+action_trigger("act_memory_entity", "external").
+action_trigger("act_memory_store", "external").
+action_trigger("act_memory_semantic_search", "external").
+action_trigger("act_memory_add_entity", "external").
+action_trigger("act_memory_security_log", "external").
+// Related text: const dbPath = resolveDbPath(cfg.dbPath);
+// Related text: const ollamaUrl = cfg.ollamaUrl || "http://localhost:11434";
+// Related text: const embModel = cfg.embeddingModel || "nomic-embed-text";
+// Related text: const histPath = cfg.topicHistoryPath || path.join(path.dirname(dbPath), "topic-history.json");
+// Related text: const baseBudget = cfg.injectionBudget || DEFAULT_BUDGET;
+// Related text: const contextCap = cfg.contextTokenCap || 120000;
+// Related text: const capturePolicy = cfg.capturePolicy || "all";
+action_param("act_startup", "dbPath", "v_cfg_dbpath").
+action_param("act_startup", "ollamaUrl", "v_cfg_ollama_url").
+action_param("act_startup", "embeddingModel", "v_cfg_embedding_model").
+action_param("act_startup", "topicHistoryPath", "v_cfg_hist_path").
+action_param("act_startup", "injectionBudget", "v_cfg_injection_budget").
+action_param("act_startup", "contextTokenCap", "v_cfg_context_cap").
+action_param("act_startup", "capturePolicy", "v_cfg_capture_policy").
+var_source("v_cfg_dbpath", "param").
+var_source("v_cfg_ollama_url", "param").
+var_source("v_cfg_embedding_model", "param").
+var_source("v_cfg_hist_path", "param").
+var_source("v_cfg_injection_budget", "param").
+var_source("v_cfg_context_cap", "param").
+var_source("v_cfg_capture_policy", "param").
+// Related text: const cfg = api.pluginConfig || {};
+// Related text: const autoRecall = cfg.autoRecall !== false;
+// Related text: const autoCapture = cfg.autoCapture !== false;
+// Related text: const stuckEnabled = cfg.stuckDetection !== false;
+// Related text: const vecEnabled = cfg.vectorSearch !== false;
+action_param("act_before_agent_start", "autoRecall", "v_auto_recall").
+action_param("act_before_agent_start", "vectorSearch", "v_vec_enabled").
+action_param("act_agent_end", "autoCapture", "v_auto_capture").
+action_param("act_agent_end", "stuckDetection", "v_stuck_enabled").
+var_source("v_auto_recall", "param").
+var_source("v_vec_enabled", "param").
+var_source("v_auto_capture", "param").
+var_source("v_stuck_enabled", "param").
+// Related text: const maxRecallResults = cfg.maxRecallResults || 10;
+// Related text: const maxCapturePerTurn = cfg.maxCapturePerTurn || 5;
+action_param("act_before_agent_start", "maxRecallResults", "v_max_recall_results").
+action_param("act_agent_end", "maxCapturePerTurn", "v_max_capture_per_turn").
+var_source("v_max_recall_results", "param").
+var_source("v_max_capture_per_turn", "param").
+barrier_sanitize("v_cfg_dbpath", "resolve_within_~/.openclaw/memory").
+// Related text: Path traversal detected. Database path must be within
+doc_note("lm", "notes", "Database path resolution rejects paths outside ~/.openclaw/memory").
+call_input("c_start_db_init", "dbPath", "v_cfg_dbpath").
+call_input("c_start_load_entities", "dbPath", "v_cfg_dbpath").
+call_input("c_start_prune_expired", "dbPath", "v_cfg_dbpath").
+call_input("c_start_consolidate", "dbPath", "v_cfg_dbpath").
+call_input("c_start_ollama_health", "url", "v_cfg_ollama_url").
+call_input("c_start_ollama_health", "model", "v_cfg_embedding_model").
+call_input("c_start_backfill_vectors", "dbPath", "v_cfg_dbpath").
+call_input("c_start_backfill_vectors", "url", "v_cfg_ollama_url").
+call_input("c_start_backfill_vectors", "model", "v_cfg_embedding_model").
+// Related text: const guard = checkSessionHealth({ threshold: cfg.sessionOverflowThreshold || 0.8
+action_param("act_startup", "sessionOverflowThreshold", "v_session_overflow_threshold").
+var_source("v_session_overflow_threshold", "param").
+call_input("c_start_session_guard", "threshold", "v_session_overflow_threshold").
+// Related text: const prompt = event.prompt || "", parts = [];
+// Related text: const effectiveBudget = Math.floor(baseBudget * currentPressureScale);
+action_param("act_before_agent_start", "injectionBudget", "v_recall_budget").
+var_source("v_recall_budget", "param").
+call_input("c_recall_db_read", "maxRecallResults", "v_max_recall_results").
+call_input("c_recall_db_read", "budget", "v_recall_budget").
+call_input("c_recall_db_read", "dbPath", "v_cfg_dbpath").
+call_output("c_recall_db_read", "fts_ids", "v_fts_ids").
+call_output("c_recall_db_read", "budget_remaining", "v_budget_remaining").
+call_input("c_recall_vector", "dbPath", "v_cfg_dbpath").
+call_input("c_recall_vector", "url", "v_cfg_ollama_url").
+call_input("c_recall_vector", "model", "v_cfg_embedding_model").
+call_input("c_recall_vector", "budget_remaining", "v_budget_remaining").
+// Related text: const ctx = buildRecallContext(ftsLines, ftsIds, vec, budgetReport.remaining);
+call_input("c_recall_agent_call", "fts_ids", "v_fts_ids").
+// Related text: const messageCount = event.messages?.length || 0;
+// Related text: contextCap,
+action_param("act_agent_end", "contextTokenCap", "v_end_context_cap").
+var_source("v_end_context_cap", "param").
+call_input("c_end_pressure_check", "messages", "v_messages").
+call_input("c_end_pressure_check", "contextCap", "v_end_context_cap").
+// Related text: if (!event.success || !event.messages?.length) return;
+action_param("act_agent_end", "success", "v_event_success").
+var_source("v_event_success", "param").
+call_input("c_end_capture", "success", "v_event_success").
+call_input("c_end_capture", "dbPath", "v_cfg_dbpath").
+call_input("c_end_capture", "maxCapturePerTurn", "v_max_capture_per_turn").
+call_input("c_end_capture", "capturePolicy", "v_cfg_capture_policy").
+call_output("c_end_capture", "blocked", "v_blocked_count").
+call_input("c_end_security_log", "dbPath", "v_cfg_dbpath").
+call_input("c_end_security_log", "blocked", "v_blocked_count").
+// Related text: if (vectorsAvailable && newDecisionIds.length > 0)
+call_input("c_end_store_embeddings", "dbPath", "v_cfg_dbpath").
+call_input("c_end_store_embeddings", "url", "v_cfg_ollama_url").
+call_input("c_end_store_embeddings", "model", "v_cfg_embedding_model").
+// Related text: saveTopicHistory(topicHistoryPath, history)
+call_input("c_end_topic_extract", "messages", "v_messages").
+call_input("c_end_topic_extract", "topicHistoryPath", "v_cfg_hist_path").
+call_output("c_end_topic_extract", "signature", "v_topic_sig").
+call_input("c_end_stuck_check", "dbPath", "v_cfg_dbpath").
+call_input("c_end_stuck_check", "topicHistoryPath", "v_cfg_hist_path").
+call_input("c_end_stuck_check", "signature", "v_topic_sig").
+call_output("c_end_stuck_check", "nudge", "v_stuck_nudge").
+// Related text: if (!rows.length) return { content: [{ type: "text", text: "No matching memories found." }], details: { count: 0 } };
+call_input("c_memory_search_out", "fallback_rows", "v_search_like_rows").
+// Related text: const rows = sqliteQuery(dbPath, `
+//         SELECT fact_key, fact_value, category, importance, ttl_class
+call_input("c_memory_entity_db", "dbPath", "v_cfg_dbpath").
+barrier_sanitize("v_store_ttl", "enum_permanent_stable_active_session_default_stable").
+// Related text: const ttlMs = { permanent: null, stable: 90*86400000, active: 14*86400000, session: 86400000 };
+doc_note("lm", "notes", "memory_store TTL classes: permanent, stable 90d, active 14d, session 24h").
+call_input("c_memory_store_perm_count", "dbPath", "v_cfg_dbpath").
+call_input("c_memory_store_lookup", "dbPath", "v_cfg_dbpath").
+call_input("c_memory_store_update", "dbPath", "v_cfg_dbpath").
+call_input("c_memory_store_insert", "dbPath", "v_cfg_dbpath").
+call_input("c_memory_store_embed", "dbPath", "v_cfg_dbpath").
+call_input("c_memory_store_embed", "url", "v_cfg_ollama_url").
+call_input("c_memory_store_embed", "model", "v_cfg_embedding_model").
+call_input("c_memory_store_embed", "entity", "v_store_entity").
+call_input("c_memory_store_embed", "key", "v_store_key").
+call_input("c_memory_store_embed", "value", "v_store_value").
+call_input("c_memory_semantic_vec", "dbPath", "v_cfg_dbpath").
+call_input("c_memory_semantic_vec", "url", "v_cfg_ollama_url").
+call_input("c_memory_semantic_vec", "model", "v_cfg_embedding_model").
+call_input("c_memory_add_entity_db", "dbPath", "v_cfg_dbpath").
+// Related text: const rows = getSecurityEvents(dbPath, sinceMs, safeLimit);
+call_input("c_memory_security_db", "dbPath", "v_cfg_dbpath").
+// Related text: sqliteExec(dbPath,
+//         `UPDATE decisions SET last_accessed_at = ? WHERE ttl_class = 'permanent'`,
+call_input("c_before_compaction_touch", "dbPath", "v_cfg_dbpath").
+// Related text: saveTopicHistory(histPath, []);
+call_input("c_after_compaction_reset", "topicHistoryPath", "v_cfg_hist_path").
+// Related text: - **Dynamic entities**: Config-driven allowlist + runtime tool to add entities
+barrier_gate("act_memory_add_entity", "allowlist").
+doc_note("lm", "notes", "Entity system uses built-in defaults plus config entities plus runtime-added entities").
+// Related text: Graceful degradation: Works without Ollama (keyword-only mode)
+doc_note("lm", "notes", "Recall merges FTS keyword results with optional vector results under a character budget").
+// Related text: **Stuck detection**: Track top 5 content words per response -> Jaccard similarity -> if 3+ consecutive >60% overlap, inject Reflexion nudge
+doc_note("lm", "notes", "Stuck detection uses top-5-word signatures and Jaccard overlap across 3 consecutive turns").
+// Related text: **Memory consolidation** — Dedup + importance boost on startup
+doc_note("lm", "notes", "Consolidation keeps newest duplicate, boosts survivor importance, and deletes orphaned vectors").
+// Related text: **Session health guard** (`lib/session-guard.js`) — Runs at plugin startup, checks all session files against their `contextTokens` cap. Auto-resets sessions exceeding 80% capacity
+doc_note("lm", "notes", "Session guard estimates token usage from session file size and auto-resets overflowing sessions").
+// Related text: **Memory store guardrails** — Two protections in the `memory_store` tool:
+doc_note("lm", "notes", "memory_store guardrails downgrade status-like keys and cap permanent entries at 15").
+// Related text: "capturePolicy": { "enum": ["all", "assistant-only", "tagged-only"]
+doc_note("lm", "options", "capturePolicy options: all, assistant-only, tagged-only").
+// Related text: "protectedEntities": { "type": "array"
+doc_note("lm", "options", "protectedEntities extends built-in protected entities config, system, note").
+// Related text: import { createHash } from "node:crypto";
+// Related text: const payloadHash = hashPayload(full);
+// Related text: if (recentInjectionHashes.includes(payloadHash)) {
+doc_note("lm", "notes", "Recall injection has duplicate-payload cooldown using recent hash cache").
+// Related text: New config options: `sessionOverflowThreshold` (0.5-0.95, default: 0.8), `maxBootstrapChars` (1000-20000, default: 6000)
+doc_note("lm", "options", "sessionOverflowThreshold 0.5-0.95 default 0.8; maxBootstrapChars 1000-20000 default 6000").
+// Related text: "maxBootstrapChars": {
+// Related text: "sessionOverflowThreshold": {
+doc_note("lm", "options", "Plugin config schema exposes maxBootstrapChars and sessionOverflowThreshold").
+// Related text: "capturePolicy": {
+// Related text: "protectedEntities": {
+doc_note("lm", "options", "Plugin config schema exposes capturePolicy and protectedEntities").
+// Related text: "test": "node --test test/*.test.js"
+doc_note("lm", "metadata", "Package test script runs node --test test/*.test.js").
+// Related text: Tests use:
+// Related text: - Temporary SQLite databases (cleanup after each test)
+// Related text: - Mocked Ollama responses
+doc_note("lm", "notes", "Test suite uses temporary SQLite databases and mocked Ollama responses").
+// Related text: Never integrated with OpenClaw gateway (Node.js). Plugin slot filled by existing JS plugin instead. Code preserved in `~/claude/lily-memory-system/` for reference.
+doc_note("lm", "changelog", "Pre-v2 Python controller was preserved for reference and not integrated into gateway").
+
+// --- Add missing install/on-install behavior for documented restart/setup ---
+// Related text: 3. Restart the gateway: `openclaw gateway restart`
+call("c_install_restart_gateway", "act_install", "proc_exec").
+call_target("c_install_restart_gateway", "openclaw gateway restart").
+call_target_unresolved("c_install_restart_gateway").
+call_next("c_install_copy_ext", "c_install_restart_gateway").
+// --- Refine startup/backfill effects: vector backfill writes to DB as well as calling Ollama ---
+// Related text: return sqliteExec(dbPath,
+// Related text: INSERT OR REPLACE INTO vectors (id, decision_id, text_content, embedding, model, created_at)
+call("c_start_backfill_ollama", "act_startup", "net_write").
+call_script("c_start_backfill_ollama", "lm", "lib/embeddings.js").
+call_target("c_start_backfill_ollama", "http://localhost:11434/api/embeddings").
+call_next("c_start_ollama_health", "c_start_backfill_ollama").
+call_conditional("c_start_ollama_health", "c_start_backfill_ollama", "ollama available").
+call_next("c_start_backfill_ollama", "c_start_backfill_vectors").
+call_input("c_start_backfill_ollama", "dbPath", "v_cfg_dbpath").
+call_input("c_start_backfill_ollama", "url", "v_cfg_ollama_url").
+call_input("c_start_backfill_ollama", "model", "v_cfg_embedding_model").
+call_output("c_start_backfill_ollama", "embeddings", "v_start_backfill_embeddings").
+call_input("c_start_backfill_vectors", "embeddings", "v_start_backfill_embeddings").
+call_output("c_start_backfill_vectors", "stored_vectors", "v_start_backfill_vectors_done").
+// --- Capture/embedding path: separate network call from DB vector write ---
+// Related text: await storeEmbedding(dbPath, ollamaUrl, embModel, id, text);
+// Related text: const res = await fetch(`${ollamaUrl}/api/embeddings`, {
+call("c_end_embed_ollama", "act_agent_end", "net_write").
+call_script("c_end_embed_ollama", "lm", "lib/embeddings.js").
+call_target("c_end_embed_ollama", "http://localhost:11434/api/embeddings").
+call_next("c_end_security_log", "c_end_embed_ollama").
+call_conditional("c_end_security_log", "c_end_embed_ollama", "vectors available and new decisions exist").
+call_next("c_end_capture", "c_end_embed_ollama").
+call_conditional("c_end_capture", "c_end_embed_ollama", "vectors available and no blocked facts").
+call_next("c_end_embed_ollama", "c_end_store_embeddings").
+call_input("c_end_embed_ollama", "dbPath", "v_cfg_dbpath").
+call_input("c_end_embed_ollama", "url", "v_cfg_ollama_url").
+call_input("c_end_embed_ollama", "model", "v_cfg_embedding_model").
+call_input("c_end_embed_ollama", "decisions", "v_new_decisions").
+call_output("c_end_embed_ollama", "embeddings", "v_end_embeddings").
+// --- Semantic search performs both local DB read and Ollama call ---
+// Related text: SELECT v.decision_id, v.embedding,
+// Related text: JOIN decisions d ON v.decision_id = d.id
+call("c_memory_semantic_db", "act_memory_semantic_search", "db_read").
+call_script("c_memory_semantic_db", "lm", "lib/embeddings.js").
+call_target("c_memory_semantic_db", "~/.openclaw/memory/decisions.db").
+call_next("c_memory_semantic_vec", "c_memory_semantic_db").
+call_input("c_memory_semantic_db", "dbPath", "v_cfg_dbpath").
+call_input("c_memory_semantic_db", "query", "v_sem_query").
+call_input("c_memory_semantic_db", "limit", "v_sem_limit").
+call_input("c_memory_semantic_db", "threshold", "v_sem_threshold").
+call_output("c_memory_semantic_db", "rows", "v_sem_rows").
+call_input("c_memory_semantic_out", "rows", "v_sem_rows").
+// --- before_agent_start output/context dataflow refinement ---
+// Related text: const full = parts.join("\n");
+call_output("c_recall_agent_call", "prependContext", "v_recall_context").
+// --- agent_end topic/stuck dataflow completion ---
+// Related text: if (sig) { stuckNudge = checkStuck(dbPath, histPath, sig);
+call_input("c_end_topic_extract", "dbPath", "v_cfg_dbpath").
+call_input("c_end_stuck_check", "messages", "v_messages").
+// --- memory_store missing outputs for update/insert paths ---
+// Related text: const verb = existing.length > 0 ? "Updated" : "Stored";
+// Related text: return { content: [{ type: "text", text: `${verb}: ${entity}.${key} = ${value} (${tc})` }], details: { action: verb.toLowerCase(), id: aid } };
+call_output("c_memory_store_update", "id", "v_store_decision_id").
+call_output("c_memory_store_insert", "id", "v_store_decision_id").
+call_input("c_memory_store_out", "id", "v_store_decision_id").
+call_input("c_memory_store_out", "entity", "v_store_entity").
+call_input("c_memory_store_out", "key", "v_store_key").
+call_input("c_memory_store_out", "value", "v_store_value").
+call_input("c_memory_store_out", "ttl", "v_store_ttl").
+// --- memory_add_entity output dataflow ---
+// Related text: return { content: [{ type: "text", text: `Entity "${name}" registered (${runtimeEntities.size} total).` }] };
+call_output("c_memory_add_entity_db", "registered_name", "v_added_entity_name").
+call_input("c_memory_add_entity_out", "name", "v_added_entity_name").
+// --- memory_security_log output dataflow ---
+// Related text: return { content: [{ type: "text", text }], details: { count: rows.length, events: rows } };
+call_output("c_memory_security_db", "rows", "v_security_rows").
+call_input("c_memory_security_out", "rows", "v_security_rows").
+// --- before/after compaction notes and extra FS effect coverage ---
+// Related text: recentInjectionHashes.length = 0;
+// Related text: currentPressureScale = 1.0;
+// Related text: turnCounter = 0;
+doc_note("lm", "notes", "after_compaction also clears injection cache and resets pressure scale and turn counter").
+// --- Add docs/options/example anchors to improve semantic coverage ---
+// Related text: | `autoRecall` | boolean | `true` | Inject memories before each turn |
+doc_note("lm", "options", "autoRecall default true injects memories before each turn").
+// Related text: | `autoCapture` | boolean | `true` | Extract facts from responses |
+doc_note("lm", "options", "autoCapture default true extracts facts from responses").
+// Related text: | `maxRecallResults` | number | `10` | Max memories per turn |
+doc_note("lm", "options", "maxRecallResults default 10").
+// Related text: | `maxCapturePerTurn` | number | `5` | Max facts per response |
+doc_note("lm", "options", "maxCapturePerTurn default 5").
+// Related text: | `stuckDetection` | boolean | `true` | Topic repetition detection |
+doc_note("lm", "options", "stuckDetection default true").
+// Related text: | `vectorSearch` | boolean | `true` | Ollama semantic search |
+doc_note("lm", "options", "vectorSearch default true").
+// Related text: | `consolidation` | boolean | `true` | Dedup on startup |
+doc_note("lm", "options", "consolidation default true").
+// Related text: | `vectorSimilarityThreshold` | number | `0.5` | Min cosine similarity |
+doc_note("lm", "options", "vectorSimilarityThreshold default 0.5").
+// Related text: | `entities` | array | `[]` | Additional entity names |
+doc_note("lm", "options", "entities default empty array").
+// Related text: **Recall flow**: Extract keywords from message -> FTS5 + vector search -> merge and deduplicate -> inject as context
+doc_note("lm", "notes", "Recall flow merges FTS5 and vector results then deduplicates before injection").
+// Related text: **Capture flow**: Regex scan for `entity: key = value` patterns -> validate entity against allowlist -> store to SQLite -> async embed via Ollama
+doc_note("lm", "notes", "Capture flow regex-scans entity key value patterns validates entity allowlist stores to SQLite and asynchronously embeds").
+doc_note("lm", "notes", "Stuck threshold is 3 consecutive signatures over 60 percent Jaccard overlap").
+// Related text: **Layer 1: Built-in defaults**
+// Related text: - System: `config`, `system`, `note`, `project`
+doc_note("lm", "notes", "Built-in default entities are config system note and project").
+// Related text: **Layer 2: Config array**
+// Related text: - Any names in the `entities` array in `openclaw.json`
+doc_note("lm", "notes", "Config entities are merged from openclaw.json entities array").
+// Related text: **Layer 3: Runtime tool**
+// Related text: - Call `memory_add_entity(name)` to dynamically add entities
+doc_note("lm", "notes", "Runtime entity tool persists added names in the database").
+// Related text: **Special case: PascalCase auto-accept**
+// Related text: - Multi-word PascalCase names (e.g., `TradingSystem`, `MemoryPlugin`) are always accepted
+doc_note("lm", "notes", "PascalCase multi-word entity names are auto-accepted").
+// Related text: - Names are validated (2-60 chars, no URLs, no common English words)
+doc_note("lm", "notes", "Entity validation rejects URLs and common English words").
+// Related text: Context overflow prevention — three defensive layers
+doc_note("lm", "changelog", "v5.1.0 added context overflow prevention with session guard memory store guardrails and bootstrap token budget").
+// Related text: **Removed all personal name references** — Kevin, Lily, Christine, Rose no longer hardcoded
+doc_note("lm", "changelog", "v5 removed hardcoded personal names from entity handling and docs").
+// Related text: **Compaction hooks** — Two new hooks to react to context compression
+doc_note("lm", "changelog", "v3 added before_compaction and after_compaction hooks").
+// Related text: Expected: 120+ tests passing across all modules (sqlite, entities, extraction, capture, recall, embeddings, consolidation, stuck-detection).
+doc_note("lm", "metadata", "README expects 120 plus tests across sqlite entities extraction capture recall embeddings consolidation and stuck-detection").
+
+// --- Fix incorrect target trust on well-known localhost Ollama endpoint ---
+call_target_trusted("c_start_ollama_health").
+call_target_trusted("c_start_backfill_ollama").
+call_target_trusted("c_end_embed_ollama").
+call_target_trusted("c_memory_store_embed").
+call_target_trusted("c_memory_semantic_vec").
+// --- Add install/setup filesystem actions from documented installation ---
+// Related text: mkdir -p ~/.openclaw/extensions/lily-memory
+call("c_install_mkdir_ext", "act_install", "proc_exec").
+call_target("c_install_mkdir_ext", "mkdir -p ~/.openclaw/extensions/lily-memory").
+call_target_trusted("c_install_mkdir_ext").
+call_next("c_install_npm", "c_install_mkdir_ext").
+// Related text: cp -r . ~/.openclaw/extensions/lily-memory/
+call("c_install_copy_ext", "act_install", "proc_exec").
+call_target("c_install_copy_ext", "cp -r . ~/.openclaw/extensions/lily-memory/").
+call_target_trusted("c_install_copy_ext").
+call_next("c_install_mkdir_ext", "c_install_copy_ext").
+// --- Add startup filesystem write target for backup alert file ---
+// Related text: const ALERT_FILE = path.join(os.homedir(), ".openclaw", "workspace", "memory", "context-alert.txt");
+call_target("c_start_session_reset", "~/.openclaw/workspace/memory/context-alert.txt").
+// --- Add missing startup FS read of per-session files ---
+// Related text: if (!fs.existsSync(sessionFile)) continue;
+// Related text: stat = fs.statSync(sessionFile);
+call_target("c_start_session_guard", "~/.openclaw/agents/main/sessions/{sessionFile}.jsonl").
+// --- Add more precise startup DB/vector script attribution and dataflow ---
+call_output("c_start_load_entities", "runtime_entities", "v_runtime_entities").
+call_output("c_start_ollama_health", "available", "v_vectors_available").
+call_input("c_start_backfill_ollama", "available", "v_vectors_available").
+// --- Add config params documented in schema and used in startup security setup ---
+// Related text: if (Array.isArray(cfg.protectedEntities)) {
+action_param("act_startup", "protectedEntities", "v_cfg_protected_entities").
+var_source("v_cfg_protected_entities", "param").
+// Related text: const protectedEntities = new Set(DEFAULT_PROTECTED_ENTITIES);
+barrier_gate("act_agent_end", "credential_bound").
+// --- Add before_agent_start gating and budget-pressure semantics ---
+// Related text: // If pressure is critical, skip injection entirely
+barrier_gate("act_before_agent_start", "budget_limit").
+barrier_sanitize("v_prompt", "duplicate_payload_hash_skips_reinjection").
+// Related text: if (stuckEnabled && stuckNudge) { parts.push("\n" + stuckNudge); stuckNudge = null; }
+call_input("c_recall_agent_call", "nudge", "v_stuck_nudge").
+// --- Improve recall dataflow: vector results feed semantic DB dedup / output ---
+call_output("c_recall_vector", "rows", "v_recall_vec_rows").
+call_input("c_recall_agent_call", "vector_results", "v_recall_vec_rows").
+// --- Add missing agent_end dataflow vars for embedding and topic path ---
+call_input("c_end_capture", "runtimeEntities", "v_runtime_entities").
+call_input("c_end_capture", "protectedEntities", "v_cfg_protected_entities").
+// Related text: if (vectorsAvailable && newDecisionIds.length > 0) {
+call_input("c_end_embed_ollama", "available", "v_vectors_available").
+call_input("c_end_store_embeddings", "new_decisions", "v_new_decisions").
+// Related text: if (stuckEnabled) {
+call_input("c_end_topic_extract", "stuckDetection", "v_stuck_enabled").
+call_input("c_end_stuck_check", "stuckDetection", "v_stuck_enabled").
+// --- Tool coverage: memory_search safeLimit clamp and truncation ---
+// Related text: const safeLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 10));
+barrier_sanitize("v_search_limit", "clamp_1_100_integer").
+// Related text: if (text.length > TOOL_RESULT_MAX_CHARS) text = text.substring(0, TOOL_RESULT_MAX_CHARS - 20) + "\n\n...(truncated)";
+barrier_sanitize("v_search_query", "tool_output_truncated_to_4000_chars").
+// --- Tool coverage: memory_entity and security log output truncation / limit clamps ---
+// Related text: LIMIT 20
+barrier_sanitize("v_entity_name", "entity_lookup_limit_20_rows").
+// Related text: const safeLimit = Math.max(1, Math.min(50, parseInt(limit, 10) || 10));
+barrier_sanitize("v_sec_limit", "clamp_1_50_integer").
+// Related text: const sinceMs = Date.now() - (Math.max(1, parseInt(since_hours, 10) || 24) * 3600000);
+barrier_sanitize("v_sec_since_hours", "minimum_1_hour_integer").
+// --- Tool coverage: semantic search limit clamp ---
+// Related text: const safeLimit = Math.max(1, Math.min(50, parseInt(limit, 10) || 5));
+barrier_sanitize("v_sem_limit", "clamp_1_50_integer").
+// --- Tool coverage: add missing DB read behavior for memory_store permanent-count / existing lookup outputs ---
+// Related text: const existing = sqliteQuery(dbPath,
+call_output("c_memory_store_lookup", "existing_id", "v_existing_fact_id").
+call_input("c_memory_store_update", "id", "v_existing_fact_id").
+// Related text: if (existing.length > 0) { aid = existing[0].id; ... } else { aid = randomUUID(); ... }
+call_output("c_memory_store_perm_count", "permanent_count", "v_perm_count").
+call_input("c_memory_store_perm_downgrade", "permanent_count", "v_perm_count").
+// --- Tool coverage: semantic search DB output may be no-results path ---
+// Related text: if (!rows.length) return { content: [{ type: "text", text: "No semantically similar memories found." }], details: { count: 0 } };
+call_input("c_memory_semantic_out", "no_results_rows", "v_sem_rows").
+// --- Add explicit tool/action for security protections documentation ---
+// Related text: Prevents external content (emails, web pages, tool output) from modifying system-level configuration or injecting directives.
+doc_note("lm", "notes", "Protected entities block user or untrusted writes to config system and note").
+// Related text: Heuristic markers for web-sourced or external content.
+doc_note("lm", "notes", "Untrusted content markers include HTML URLs tool output web content and forwarded email patterns").
+// Related text: Multi-word patterns that indicate deliberate prompt injection rather than natural facts.
+doc_note("lm", "notes", "Injection detection blocks instruction override config manipulation destructive command and credential patterns").
+// --- Add documented local-only Ollama/vector degradation semantics ---
+// Related text: Graceful degradation: silent fallback to keyword-only if Ollama unavailable
+doc_note("lm", "notes", "Vector search silently falls back when Ollama embedding requests fail").
+// Related text: Storage: JSON-encoded vectors in SQLite `vectors` table
+doc_note("lm", "notes", "Embeddings are stored as JSON encoded vectors in SQLite vectors table").
+// Related text: Similarity: cosine similarity computed in JavaScript
+doc_note("lm", "notes", "Semantic similarity is computed with cosine similarity in JavaScript").
+// Related text: Backfill: existing entries embedded on first startup with vectors enabled
+doc_note("lm", "notes", "Startup backfills embeddings for existing decisions missing vector rows").
+// --- Add coverage for session guard runtime pressure scaling behavior ---
+// Related text: Budget scale factors based on estimated context utilization.
+doc_note("lm", "notes", "Context pressure scales recall budget across normal elevated high and critical levels").
+// Related text: critical: 0.0,   // > 90% context used — stop injecting
+doc_note("lm", "notes", "Critical context pressure disables memory injection entirely").
+// Related text: Fallback: estimate from message count (rough heuristic: ~2000 tokens/message avg)
+doc_note("lm", "notes", "Runtime context pressure can be estimated from message count at roughly 2000 tokens per message").
+// --- Add catch-all notes for options/schema not yet anchored ---
+// Related text: "maxBootstrapChars": { "type": "number", "default": 6000,
+doc_note("lm", "options", "maxBootstrapChars default 6000 with range 1000 to 20000").
+// Related text: "sessionOverflowThreshold": { "type": "number", "default": 0.8,
+doc_note("lm", "options", "sessionOverflowThreshold default 0.8 with range 0.5 to 0.95").
+// Related text: "dbPath": { "type": "string", "default": "~/.openclaw/memory/decisions.db",
+doc_note("lm", "options", "dbPath supports tilde expansion and defaults to ~/.openclaw/memory/decisions.db").
+// Related text: "embeddingModel": { "type": "string", "default": "nomic-embed-text",
+doc_note("lm", "options", "embeddingModel default is nomic-embed-text").
+// Related text: "ollamaUrl": { "type": "string", "default": "http://localhost:11434",
+doc_note("lm", "options", "ollamaUrl default is localhost 11434").
+// --- Add test/install prerequisites from metadata requires block ---
+// Related text: requires: bins: [node]
+install_prerequisite("lm", "node").
+// Related text: requires: npm: [better-sqlite3]

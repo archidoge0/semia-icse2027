@@ -1,0 +1,484 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: # Calendar Hold Sync
+skill("chs").
+
+// Related text: Implement hold mirroring from source Google calendars into target calendars to prevent double-booking.
+doc_note("chs", "notes", "Mirrors source Google calendar events into private busy holds in target calendars").
+
+// Related text: ## Dependency
+doc_note("chs", "metadata", "Depends on gog CLI in PATH with user OAuth preconfigured for mapped accounts").
+
+// Related text: Require `gog` CLI in `PATH`.
+install_prerequisite("chs", "gog").
+
+// Related text: 1. Run `gog auth credentials /path/to/client_secret.json`.
+// Related text: 2. Run `gog auth add you@gmail.com --services calendar`.
+// Related text: 3. Verify with `gog auth list`.
+action("act_install_gog_auth", "chs").
+action_trigger("act_install_gog_auth", "on_install").
+
+call("c_install_auth_credentials", "act_install_gog_auth", "proc_exec").
+call_target("c_install_auth_credentials", "gog auth credentials /path/to/client_secret.json").
+call_target_trusted("c_install_auth_credentials").
+
+call("c_install_auth_add", "act_install_gog_auth", "proc_exec").
+call_target("c_install_auth_add", "gog auth add you@gmail.com --services calendar").
+call_target_trusted("c_install_auth_add").
+call_next("c_install_auth_credentials", "c_install_auth_add").
+
+call("c_install_auth_list", "act_install_gog_auth", "proc_exec").
+call_target("c_install_auth_list", "gog auth list").
+call_target_trusted("c_install_auth_list").
+call_next("c_install_auth_add", "c_install_auth_list").
+
+// Related text: Use a user-provided JSON config file with this shape:
+action("act_validate_config", "chs").
+action_param("act_validate_config", "config_path", "v_config_path").
+
+call("c_validate_read_config", "act_validate_config", "fs_read").
+call_target("c_validate_read_config", "user config JSON").
+call_input("c_validate_read_config", "path", "v_config_path").
+call_output("c_validate_read_config", "content", "v_config_data").
+
+var_source("v_config_path", "param").
+
+// Related text: - `hold-sync reconcile --mapping <name>|--all [--dry-run]`
+action("act_reconcile", "chs").
+action_param("act_reconcile", "config_path", "v_reconcile_config_path").
+action_param("act_reconcile", "mapping", "v_reconcile_mapping").
+action_param("act_reconcile", "dry_run", "v_reconcile_dry_run").
+
+barrier_gate("act_reconcile", "budget_limit").
+
+// Related text: Read source events in the active window.
+call("c_reconcile_read_config", "act_reconcile", "fs_read").
+call_target("c_reconcile_read_config", "user config JSON").
+call_input("c_reconcile_read_config", "path", "v_reconcile_config_path").
+call_output("c_reconcile_read_config", "content", "v_reconcile_config_data").
+
+// Related text: Require `gog` CLI in `PATH`.
+call("c_reconcile_list_source", "act_reconcile", "proc_exec").
+call_target("c_reconcile_list_source", "gog list events").
+call_target_trusted("c_reconcile_list_source").
+call_next("c_reconcile_read_config", "c_reconcile_list_source").
+
+// Related text: Detect existing managed holds by `SYNCV1:` prefix.
+call("c_reconcile_list_target", "act_reconcile", "proc_exec").
+call_target("c_reconcile_list_target", "gog list events target calendar").
+call_target_trusted("c_reconcile_list_target").
+call_next("c_reconcile_list_source", "c_reconcile_list_target").
+
+// Related text: Store source linkage in hold `description` as:
+// Related text: - `SYNCV1:<base64url(JSON)>`
+call("c_reconcile_build_holds", "act_reconcile", "stdout").
+call_next("c_reconcile_list_target", "c_reconcile_build_holds").
+
+// Related text: Reconcile idempotently:
+// Related text: - Create missing holds.
+call("c_reconcile_create_hold", "act_reconcile", "proc_exec").
+call_target("c_reconcile_create_hold", "gog create event target calendar").
+call_target_trusted("c_reconcile_create_hold").
+call_next("c_reconcile_build_holds", "c_reconcile_create_hold").
+call_conditional("c_reconcile_build_holds", "c_reconcile_create_hold", "missing hold and not dryRun and within maxChangesPerRun and no overlapping unmanaged target event when overlapPolicy=skip").
+
+// Related text: - Update drifted holds.
+call("c_reconcile_update_hold", "act_reconcile", "proc_exec").
+call_target("c_reconcile_update_hold", "gog update event target calendar").
+call_target_trusted("c_reconcile_update_hold").
+call_next("c_reconcile_create_hold", "c_reconcile_update_hold").
+call_conditional("c_reconcile_create_hold", "c_reconcile_update_hold", "drifted managed hold and not dryRun and within maxChangesPerRun").
+
+// Related text: - Delete stale holds.
+call("c_reconcile_delete_hold", "act_reconcile", "proc_exec").
+call_target("c_reconcile_delete_hold", "gog delete event target calendar").
+call_target_trusted("c_reconcile_delete_hold").
+call_next("c_reconcile_update_hold", "c_reconcile_delete_hold").
+call_conditional("c_reconcile_update_hold", "c_reconcile_delete_hold", "stale managed hold and not dryRun and within maxChangesPerRun").
+
+var_source("v_reconcile_config_path", "param").
+var_source("v_reconcile_mapping", "param").
+var_source("v_reconcile_dry_run", "param").
+call_input("c_reconcile_list_source", "config", "v_reconcile_config_data").
+call_input("c_reconcile_list_source", "mapping", "v_reconcile_mapping").
+call_output("c_reconcile_list_source", "events", "v_source_events").
+call_input("c_reconcile_list_target", "config", "v_reconcile_config_data").
+call_input("c_reconcile_list_target", "mapping", "v_reconcile_mapping").
+call_output("c_reconcile_list_target", "events", "v_target_events").
+call_input("c_reconcile_build_holds", "source_events", "v_source_events").
+call_input("c_reconcile_build_holds", "target_events", "v_target_events").
+call_output("c_reconcile_build_holds", "desired_holds", "v_desired_holds").
+call_input("c_reconcile_create_hold", "holds", "v_desired_holds").
+call_input("c_reconcile_create_hold", "dry_run", "v_reconcile_dry_run").
+call_output("c_reconcile_create_hold", "created", "v_created_holds").
+call_input("c_reconcile_update_hold", "holds", "v_desired_holds").
+call_input("c_reconcile_update_hold", "dry_run", "v_reconcile_dry_run").
+call_output("c_reconcile_update_hold", "updated", "v_updated_holds").
+call_input("c_reconcile_delete_hold", "target_events", "v_target_events").
+call_input("c_reconcile_delete_hold", "dry_run", "v_reconcile_dry_run").
+call_output("c_reconcile_delete_hold", "deleted", "v_deleted_holds").
+
+// Related text: When custom commands are enabled:
+// Related text: - Only `gog` command templates are accepted.
+// Related text: - Templates are rendered by replacing placeholders like `{account}` and `{calendarId}`.
+// Related text: - Rendered commands are executed as argv tokens (no shell interpolation).
+// Related text: - Keep `gog.allowCustomCommands=false` unless you fully trust and audit the config file.
+barrier_gate("act_reconcile", "allowlist").
+
+// Related text: - `hold-sync backfill --mapping <name>|--all [--dry-run]`
+action("act_backfill", "chs").
+action_param("act_backfill", "config_path", "v_backfill_config_path").
+action_param("act_backfill", "mapping", "v_backfill_mapping").
+action_param("act_backfill", "dry_run", "v_backfill_dry_run").
+
+barrier_gate("act_backfill", "budget_limit").
+
+call("c_backfill_read_config", "act_backfill", "fs_read").
+call_target("c_backfill_read_config", "user config JSON").
+call_input("c_backfill_read_config", "path", "v_backfill_config_path").
+call_output("c_backfill_read_config", "content", "v_backfill_config_data").
+
+// Related text: Backfill mode upgrades legacy hold events (matching expected hold signature but lacking `SYNCV1`) by attaching encoded metadata when a unique source match exists.
+call("c_backfill_list_source", "act_backfill", "proc_exec").
+call_target("c_backfill_list_source", "gog list events source calendar").
+call_target_trusted("c_backfill_list_source").
+call_next("c_backfill_read_config", "c_backfill_list_source").
+
+call("c_backfill_list_target", "act_backfill", "proc_exec").
+call_target("c_backfill_list_target", "gog list events target calendar").
+call_target_trusted("c_backfill_list_target").
+call_next("c_backfill_list_source", "c_backfill_list_target").
+
+call("c_backfill_update_hold", "act_backfill", "proc_exec").
+call_target("c_backfill_update_hold", "gog update event target calendar").
+call_target_trusted("c_backfill_update_hold").
+call_next("c_backfill_list_target", "c_backfill_update_hold").
+call_conditional("c_backfill_list_target", "c_backfill_update_hold", "legacy hold matches expected signature, lacks SYNCV1 metadata, unique source match exists, not dryRun, and within maxChangesPerRun").
+
+var_source("v_backfill_config_path", "param").
+var_source("v_backfill_mapping", "param").
+var_source("v_backfill_dry_run", "param").
+call_input("c_backfill_list_source", "config", "v_backfill_config_data").
+call_input("c_backfill_list_source", "mapping", "v_backfill_mapping").
+call_output("c_backfill_list_source", "events", "v_backfill_source_events").
+call_input("c_backfill_list_target", "config", "v_backfill_config_data").
+call_input("c_backfill_list_target", "mapping", "v_backfill_mapping").
+call_output("c_backfill_list_target", "events", "v_backfill_target_events").
+call_input("c_backfill_update_hold", "source_events", "v_backfill_source_events").
+call_input("c_backfill_update_hold", "target_events", "v_backfill_target_events").
+call_input("c_backfill_update_hold", "dry_run", "v_backfill_dry_run").
+call_output("c_backfill_update_hold", "updated", "v_backfill_updates").
+
+barrier_gate("act_backfill", "allowlist").
+
+// Related text: - `hold-sync status --mapping <name>|--all`
+action("act_status", "chs").
+action_param("act_status", "config_path", "v_status_config_path").
+action_param("act_status", "mapping", "v_status_mapping").
+
+call("c_status_read_config", "act_status", "fs_read").
+call_target("c_status_read_config", "user config JSON").
+call_input("c_status_read_config", "path", "v_status_config_path").
+call_output("c_status_read_config", "content", "v_status_config_data").
+
+call("c_status_list_source", "act_status", "proc_exec").
+call_target("c_status_list_source", "gog list events source calendar").
+call_target_trusted("c_status_list_source").
+call_next("c_status_read_config", "c_status_list_source").
+
+call("c_status_list_target", "act_status", "proc_exec").
+call_target("c_status_list_target", "gog list events target calendar").
+call_target_trusted("c_status_list_target").
+call_next("c_status_list_source", "c_status_list_target").
+
+call("c_status_print", "act_status", "stdout").
+call_next("c_status_list_target", "c_status_print").
+
+var_source("v_status_config_path", "param").
+var_source("v_status_mapping", "param").
+call_input("c_status_list_source", "config", "v_status_config_data").
+call_input("c_status_list_source", "mapping", "v_status_mapping").
+call_output("c_status_list_source", "events", "v_status_source_events").
+call_input("c_status_list_target", "config", "v_status_config_data").
+call_input("c_status_list_target", "mapping", "v_status_mapping").
+call_output("c_status_list_target", "events", "v_status_target_events").
+call_input("c_status_print", "source_events", "v_status_source_events").
+call_input("c_status_print", "target_events", "v_status_target_events").
+
+// Related text: - `hold-sync install-cron --mapping <name>|--all`
+action("act_install_cron", "chs").
+action_param("act_install_cron", "config_path", "v_cron_config_path").
+action_param("act_install_cron", "mapping", "v_cron_mapping").
+
+call("c_cron_read_config", "act_install_cron", "fs_read").
+call_target("c_cron_read_config", "user config JSON").
+call_input("c_cron_read_config", "path", "v_cron_config_path").
+call_output("c_cron_read_config", "content", "v_cron_config_data").
+
+// Related text: - `scheduling.reconcileCron`
+// Related text: - `scheduling.daytimeCron` (optional)
+call("c_cron_write_schedule", "act_install_cron", "fs_write").
+call_target("c_cron_write_schedule", "cron configuration").
+call_next("c_cron_read_config", "c_cron_write_schedule").
+
+var_source("v_cron_config_path", "param").
+var_source("v_cron_mapping", "param").
+call_input("c_cron_write_schedule", "config", "v_cron_config_data").
+call_input("c_cron_write_schedule", "mapping", "v_cron_mapping").
+
+// Related text: - `hold-sync watch --mapping <name>|--all [--dry-run] [--interval-seconds <n>]`
+action("act_watch", "chs").
+action_param("act_watch", "config_path", "v_watch_config_path").
+action_param("act_watch", "mapping", "v_watch_mapping").
+action_param("act_watch", "dry_run", "v_watch_dry_run").
+action_param("act_watch", "interval_seconds", "v_watch_interval").
+
+barrier_gate("act_watch", "budget_limit").
+barrier_gate("act_watch", "allowlist").
+
+// Related text: - Use polling-based watch mode (`hold-sync watch`) for fast updates.
+// Related text: - Expect update latency approximately equal to `watchIntervalSeconds`.
+call("c_watch_read_config", "act_watch", "fs_read").
+call_target("c_watch_read_config", "user config JSON").
+call_input("c_watch_read_config", "path", "v_watch_config_path").
+call_output("c_watch_read_config", "content", "v_watch_config_data").
+
+call("c_watch_poll_source", "act_watch", "proc_exec").
+call_target("c_watch_poll_source", "gog list events source calendar").
+call_target_trusted("c_watch_poll_source").
+call_next("c_watch_read_config", "c_watch_poll_source").
+
+call("c_watch_poll_target", "act_watch", "proc_exec").
+call_target("c_watch_poll_target", "gog list events target calendar").
+call_target_trusted("c_watch_poll_target").
+call_next("c_watch_poll_source", "c_watch_poll_target").
+
+// Related text: It checks configured source calendars on each interval and reconciles holds on detected change.
+call("c_watch_reconcile", "act_watch", "proc_exec").
+call_target("c_watch_reconcile", "hold-sync reconcile").
+call_next("c_watch_poll_target", "c_watch_reconcile").
+call_conditional("c_watch_poll_target", "c_watch_reconcile", "poll detects change or scheduled fallback reconcile interval elapses").
+
+var_source("v_watch_config_path", "param").
+var_source("v_watch_mapping", "param").
+var_source("v_watch_dry_run", "param").
+var_source("v_watch_interval", "param").
+call_input("c_watch_poll_source", "config", "v_watch_config_data").
+call_input("c_watch_poll_source", "mapping", "v_watch_mapping").
+call_input("c_watch_poll_source", "interval_seconds", "v_watch_interval").
+call_output("c_watch_poll_source", "events", "v_watch_source_events").
+call_input("c_watch_poll_target", "config", "v_watch_config_data").
+call_input("c_watch_poll_target", "mapping", "v_watch_mapping").
+call_output("c_watch_poll_target", "events", "v_watch_target_events").
+call_input("c_watch_reconcile", "mapping", "v_watch_mapping").
+call_input("c_watch_reconcile", "dry_run", "v_watch_dry_run").
+
+// Related text: - `safety.excludeIfSummaryMatches[]`
+// Related text: - `safety.excludeIfDescriptionPrefix[]`
+barrier_sanitize("v_reconcile_config_data", "exclude events whose summary or description matches configured exclusion filters").
+barrier_sanitize("v_backfill_config_data", "custom command templates disabled unless gog.allowCustomCommands=true and only gog argv templates accepted").
+
+// Related text: Security default:
+// Related text: - custom command templates (`gog.*Cmd`) are disabled unless `gog.allowCustomCommands=true`.
+doc_note("chs", "notes", "Custom command overrides are disabled by default and only gog argv templates are accepted when enabled").
+
+// Related text: Store source linkage in hold `description` as:
+// Related text: - `SYNCV1:<base64url(JSON)>`
+doc_note("chs", "notes", "Managed hold metadata is stored in description using SYNCV1 base64url JSON encoding").
+
+// Related text: - Do not assume webhook/push subscriptions are present; current fast sync path is polling.
+doc_note("chs", "notes", "Watch mode uses polling rather than webhook push subscriptions").
+
+// Related text: ## Required Tests
+// Related text: - metadata encode/decode round-trip
+// Related text: - overlap detection correctness
+// Related text: - idempotent reconcile upsert/delete behavior
+doc_note("chs", "notes", "Required tests cover metadata round-trip, overlap detection, and idempotent reconcile behavior").
+
+// Related text: ## Supports
+// Related text: - OpenClaw
+// Related text: - Claude Code
+// Related text: - Gemini
+// Related text: - Codex
+doc_note("chs", "metadata", "Provider variants support OpenClaw Claude Code Gemini and Codex").
+
+// Related text: Generated outputs:
+doc_note("chs", "metadata", "Build generates provider-specific SKILL.md variants from shared source").
+
+// Related text: No account emails or calendar IDs are hardcoded in code.
+doc_note("chs", "notes", "Configuration contract requires user-supplied accounts and calendar IDs rather than hardcoded identifiers").
+
+// --- Fix trusted proc_exec targets for known-safe binary `gog` ---
+// --- Improve action coverage for validate-config command ---
+// Related text: - `hold-sync validate-config`
+// Related text: metadata.format (`SYNCV1`)
+// Related text: metadata.encoding (`base64url(json)`)
+// Related text: gog.allowCustomCommands (must be `true` to enable any `gog.*Cmd` override)
+call("c_validate_check_schema", "act_validate_config", "stdout").
+call_next("c_validate_read_config", "c_validate_check_schema").
+call_input("c_validate_check_schema", "config", "v_config_data").
+call_output("c_validate_check_schema", "validated_config", "v_validated_config").
+barrier_sanitize("v_config_data", "validate required config structure defaults and gog custom-command safety constraints").
+call("c_validate_verify_gog_auth", "act_validate_config", "proc_exec").
+call_target("c_validate_verify_gog_auth", "gog auth list").
+call_target_trusted("c_validate_verify_gog_auth").
+call_next("c_validate_check_schema", "c_validate_verify_gog_auth").
+call_input("c_validate_verify_gog_auth", "config", "v_validated_config").
+call_output("c_validate_verify_gog_auth", "accounts", "v_gog_accounts").
+// Related text: Prefer `--json` output in scripts.
+call("c_validate_print", "act_validate_config", "stdout").
+call_next("c_validate_verify_gog_auth", "c_validate_print").
+call_input("c_validate_print", "config", "v_validated_config").
+call_input("c_validate_print", "accounts", "v_gog_accounts").
+// --- Add missing barriers/sanitizers grounded in docs ---
+// Related text: 5. If overlap policy is `skip`, do not create a hold when a non-managed target event overlaps.
+barrier_sanitize("v_target_events", "exclude overlapping non-managed target events when overlapPolicy=skip").
+// Related text: 6. Enforce `maxChangesPerRun`.
+// Related text: - `safety.maxChangesPerRun`
+barrier_sanitize("v_desired_holds", "cap creates and updates to safety.maxChangesPerRun per reconcile run").
+// Related text: 7. Respect `dryRun`.
+// --- Enrich watch action semantics and dataflow ---
+// Related text: `hold-sync watch` also supports runtime override with `--interval-seconds <n>`.
+barrier_sanitize("v_watch_interval", "runtime interval override must be a configured polling cadence value").
+// Related text: scheduling.watchIntervalSeconds controls watch poll frequency.
+call_input("c_watch_reconcile", "config", "v_watch_config_data").
+call_input("c_watch_reconcile", "interval_seconds", "v_watch_interval").
+call_output("c_watch_reconcile", "result", "v_watch_reconcile_result").
+// --- Add status output coverage ---
+// Related text: `hold-sync status --mapping <name>|--all`
+call_output("c_status_print", "report", "v_status_report").
+// --- Add install-cron semantic coverage ---
+// Related text: Keep periodic scheduled reconcile as fallback even when watch mode is enabled.
+call_output("c_cron_write_schedule", "schedule", "v_cron_schedule").
+call_input("c_cron_write_schedule", "reconcile_config", "v_cron_config_data").
+// --- Add documentation anchors for uncovered sections ---
+// Related text: hold.visibility (`private`)
+// Related text: hold.transparency (`busy`)
+// Related text: hold.notifications (`none`)
+// Related text: hold.reminders (`none`)
+doc_note("chs", "notes", "Desired hold events are private busy events with notifications and reminders disabled").
+doc_note("chs", "notes", "Backfill upgrades legacy unmanaged-looking holds by attaching SYNCV1 metadata when a unique source match exists").
+// Related text: Official `gog` references:
+// Related text: - Homepage: https://gogcli.sh/
+// Related text: - Source: https://github.com/steipete/gogcli
+doc_note("chs", "metadata", "Uses gog CLI with upstream homepage gogcli.sh and source github.com/steipete/gogcli").
+// Related text: Manual Smoke Test
+doc_note("chs", "example_usage", "Manual smoke test covers validate reconcile apply watch and source create update delete verification").
+// Related text: Build Provider Variants
+doc_note("chs", "metadata", "Build step moon run skill-build:build-skill produces provider-specific variants").
+// Related text: Use this variant for Claude-style workflows.
+// Related text: Use concise execution-first instructions.
+// Related text: Use this variant for Gemini-style workflows.
+// Related text: Use this variant when publishing to ClawHub/OpenClaw.
+doc_note("chs", "metadata", "Provider variant docs adjust instruction style while preserving the same command surface and semantics").
+
+// --- Fix over-modeled dry-run as confirmation gate; docs describe a safety flag, not a user prompt gate ---
+// --- Improve validate-config coverage with explicit command outcome ---
+call_output("c_validate_print", "report", "v_validate_report").
+// --- Reconcile: capture managed-hold detection and metadata encoding details ---
+// Related text: 3. Detect existing managed holds by `SYNCV1:` prefix.
+call_input("c_reconcile_list_target", "managed_prefix", "v_sync_prefix").
+var_source("v_sync_prefix", "literal").
+// Related text: JSON fields:
+// Related text: - `srcAccount`
+// Related text: - `srcCalendar`
+// Related text: - `eventId`
+// Related text: - `start`
+// Related text: - `end`
+// Related text: - `title`
+call_input("c_reconcile_build_holds", "metadata_prefix", "v_sync_prefix").
+call_output("c_reconcile_build_holds", "managed_holds", "v_managed_holds").
+call_input("c_reconcile_create_hold", "target_events", "v_target_events").
+call_input("c_reconcile_create_hold", "prior_changes", "v_prior_change_count").
+call_input("c_reconcile_update_hold", "prior_changes", "v_prior_change_count").
+call_input("c_reconcile_delete_hold", "prior_changes", "v_prior_change_count").
+var_source("v_prior_change_count", "literal").
+// --- Backfill: encode/decode linkage details and unique-match semantics ---
+call_input("c_backfill_update_hold", "metadata_prefix", "v_sync_prefix").
+call_output("c_backfill_update_hold", "managed_holds", "v_backfill_managed_holds").
+// --- Status: make explicit that it reports reconcile/drift state rather than only printing raw events ---
+// Related text: Safety controls: `dryRun`, `maxChangesPerRun`, excludes, overlap policy
+call_input("c_status_print", "config", "v_status_config_data").
+// --- install-cron: model actual process execution of cron installer command in addition to file/config generation ---
+call("c_cron_install", "act_install_cron", "proc_exec").
+call_target("c_cron_install", "hold-sync install-cron").
+call_target_unresolved("c_cron_install").
+call_next("c_cron_write_schedule", "c_cron_install").
+call_input("c_cron_install", "config", "v_cron_config_data").
+call_input("c_cron_install", "mapping", "v_cron_mapping").
+call_input("c_cron_install", "schedule", "v_cron_schedule").
+// --- watch: capture fallback scheduled reconcile and operator-run notes ---
+call_input("c_watch_read_config", "default_interval_seconds", "v_watch_default_interval").
+var_source("v_watch_default_interval", "literal").
+// --- Additional doc anchors for uncovered sections ---
+doc_note("chs", "notes", "Watch mode supports runtime interval override in addition to config-defined polling cadence").
+// Related text: Treat this as self-hosted/operator-run automation.
+doc_note("chs", "notes", "Skill is intended for self-hosted operator-run automation via command output and logs").
+// Related text: Do not hardcode account emails, calendar IDs, or event IDs in code.
+doc_note("chs", "notes", "Implementation should avoid hardcoded account emails calendar IDs and event IDs").
+// Related text: Start from:
+// Related text: - `skills/calendar-hold-sync/config/sample.config.json`
+doc_note("chs", "example_usage", "Sample config file path is skills/calendar-hold-sync/config/sample.config.json").
+// Related text: Optional quality-of-life:
+// Related text: - Set `GOG_ACCOUNT=you@gmail.com` to avoid repeating `--account`.
+doc_note("chs", "notes", "Optional environment usage suggests GOG_ACCOUNT to avoid repeating account selection").
+// Related text: - Prefer `--json` output in scripts.
+doc_note("chs", "notes", "Scripts should prefer gog --json output when available").
+// Related text: Attribution: `gog` setup flow adapted from:
+// Related text: - https://clawhub.ai/steipete/gog
+doc_note("chs", "metadata", "Setup flow attribution includes clawhub.ai steipete gog skill").
+// Related text: Generic calendar hold sync skill for preventing double-booking by mirroring source Google Calendar events into private Busy holds in target calendars.
+doc_note("chs", "notes", "README reiterates generic Google Calendar hold mirroring for double-booking prevention").
+// Related text: Supports
+doc_note("chs", "metadata", "README support matrix lists OpenClaw Claude Code Gemini and Codex").
+// Related text: `hold-sync watch` is polling-based sync.
+doc_note("chs", "notes", "Watch loop polls configured source calendars each interval and triggers reconcile on detected changes").
+// Related text: No Google push/webhook subscription is built into this skill currently; watch mode is polling.
+doc_note("chs", "notes", "Current implementation does not use Google push or webhook subscriptions").
+// Related text: Recommended safety net is periodic reconcile via `install-cron` even when using watch mode.
+doc_note("chs", "notes", "Periodic reconcile installed by cron is recommended as a safety net alongside watch mode").
+
+// --- Improve semantic coverage for install/setup flow with explicit trusted gog references ---
+call_target("c_install_auth_credentials", "https://gogcli.sh/").
+call_target("c_install_auth_add", "https://gogcli.sh/").
+call_target("c_install_auth_list", "https://gogcli.sh/").
+// --- Add missing command-surface anchoring for README CLI examples ---
+// Related text: 1. Validate config:
+// Related text: - `hold-sync --config <path> validate-config`
+doc_note("chs", "example_usage", "Manual smoke test begins with validate-config using --config path").
+// Related text: 2. Dry-run baseline reconcile:
+// Related text: - `hold-sync --config <path> reconcile --mapping <name> --dry-run`
+doc_note("chs", "example_usage", "Manual smoke test includes dry-run reconcile for a named mapping").
+// Related text: 3. Apply baseline reconcile:
+// Related text: - `hold-sync --config <path> reconcile --mapping <name>`
+doc_note("chs", "example_usage", "Manual smoke test includes non-dry-run reconcile apply step").
+// Related text: 7. Run watch loop:
+// Related text: - `hold-sync --config <path> watch --mapping <name> --interval-seconds 900`
+doc_note("chs", "example_usage", "Manual smoke test includes watch loop with explicit interval override").
+// --- Cover config defaults and watch cadence text not yet grounded in behavioral facts ---
+// Related text: - `mappings[].targetCalendarId` (default `primary`)
+doc_note("chs", "notes", "Default target calendar id is primary when unspecified").
+// Related text: - `mappings[].lookaheadDays` (default `30`)
+doc_note("chs", "notes", "Default lookahead window is 30 days unless overridden per mapping").
+// Related text: - `scheduling.watchIntervalSeconds` (optional, default `20`)
+doc_note("chs", "notes", "Default watch interval is 20 seconds if config does not override it").
+// Related text: Recommend baseline values:
+// Related text: - `watchIntervalSeconds: 900` (15 minutes)
+// Related text: - `lookaheadDays: 1` (24 hours)
+doc_note("chs", "notes", "Recommended baseline is 900-second watch interval with 1-day lookahead window").
+// --- Add barrier coverage for custom-command safety on backfill/watch too ---
+barrier_sanitize("v_backfill_config_data", "validate gog custom command overrides remain disabled by default unless gog.allowCustomCommands=true and only gog argv templates are accepted").
+barrier_sanitize("v_watch_config_data", "validate gog custom command overrides remain disabled by default unless gog.allowCustomCommands=true and only gog argv templates are accepted").
+// --- Strengthen reconcile/backfill/status coverage with explicit SYNCV1 metadata usage ---
+doc_note("chs", "notes", "SYNCV1 metadata payload tracks srcAccount srcCalendar eventId start end and title").
+// --- Fix likely over-specific unresolved labeling for self-command invocation ---
+// Related text: - Use the same command surface and config schema.
+// Related text: - Preserve identical reconcile/backfill semantics.
+doc_note("chs", "metadata", "Provider variants preserve identical command surface config schema and reconcile backfill semantics").
+// --- Add provider/openclaw boundary note as non-behavioral anchor ---
+// Related text: - Avoid provider-specific APIs; treat the CLI as the boundary.
+doc_note("chs", "notes", "Implementation treats gog CLI as the integration boundary rather than provider-specific APIs").
+// --- Add required-test anchors individually for better semantic coverage ---
+doc_note("chs", "notes", "Required test covers metadata encode decode round-trip").
+doc_note("chs", "notes", "Required test covers overlap detection correctness").
+doc_note("chs", "notes", "Required test covers idempotent reconcile upsert and delete behavior").

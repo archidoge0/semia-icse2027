@@ -1,0 +1,191 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: # Event Planner
+skill("eventp").
+
+// Related text: metadata: {"clawdbot":{"emoji":"🎉","requires":{"bins":["uv"],"env":["GOOGLE_PLACES_API_KEY"]},"primaryEnv":"GOOGLE_PLACES_API_KEY","install":[{"id":"uv-brew","kind":"brew","formula":"uv","bins":["uv"],"label":"Install uv (brew)"}]}}
+install_prerequisite("eventp", "requests>=2.31.0").
+
+// Related text: "Install uv (brew)"
+action("act_install_uv", "eventp").
+action_trigger("act_install_uv", "on_install").
+call("c_install_uv", "act_install_uv", "proc_exec").
+call_target("c_install_uv", "brew install uv").
+call_target_trusted("c_install_uv").
+
+// Related text: Plan a night out:
+// Related text: Plan a weekend day:
+// Related text: Plan a date night:
+// Related text: Use when asked to plan an outing, create an itinerary, find places for events, or organize activities.
+action("act_plan_event", "eventp").
+
+action_param("act_plan_event", "event_type", "v_event_type").
+action_param("act_plan_event", "location", "v_location").
+action_param("act_plan_event", "party_size", "v_party_size").
+action_param("act_plan_event", "budget", "v_budget").
+action_param("act_plan_event", "duration", "v_duration").
+action_param("act_plan_event", "preferences", "v_preferences").
+action_param("act_plan_event", "start_time", "v_start_time").
+action_param("act_plan_event", "output", "v_output").
+action_param("act_plan_event", "date", "v_date").
+
+// Related text: Both APIs can use the same `GOOGLE_PLACES_API_KEY` if enabled in Google Cloud Console.
+barrier_gate("act_plan_event", "credential_bound").
+
+// Related text: GOOGLE_PLACES_API_KEY
+call("c_read_api_key", "act_plan_event", "env_read").
+call_script("c_read_api_key", "eventp", "scripts/plan_event.py").
+call_target("c_read_api_key", "GOOGLE_PLACES_API_KEY").
+
+call("c_resolve_location", "act_plan_event", "net_read").
+call_script("c_resolve_location", "eventp", "scripts/plan_event.py").
+call_next("c_read_api_key", "c_resolve_location").
+call_target("c_resolve_location", "https://places.googleapis.com/v1/places:searchText").
+call_target_trusted("c_resolve_location").
+
+call("c_search_venues", "act_plan_event", "net_read").
+call_script("c_search_venues", "eventp", "scripts/plan_event.py").
+call_next("c_resolve_location", "c_search_venues").
+call_target("c_search_venues", "https://places.googleapis.com/v1/places:searchText").
+call_target_trusted("c_search_venues").
+
+// Related text: Travel times: Uses Google Directions API when available; falls back to distance-based estimates with 30% buffer
+call("c_get_directions", "act_plan_event", "net_read").
+call_script("c_get_directions", "eventp", "scripts/plan_event.py").
+call_next("c_search_venues", "c_get_directions").
+call_target("c_get_directions", "https://maps.googleapis.com/maps/api/directions/json").
+call_target_trusted("c_get_directions").
+
+call("c_render_output", "act_plan_event", "stdout").
+call_script("c_render_output", "eventp", "scripts/plan_event.py").
+call_next("c_search_venues", "c_render_output").
+call_next("c_get_directions", "c_render_output").
+call_conditional("c_search_venues", "c_render_output", "directions unavailable or itinerary has fewer than two venues").
+
+var_source("v_event_type", "param").
+var_source("v_location", "param").
+var_source("v_party_size", "param").
+var_source("v_budget", "param").
+var_source("v_duration", "param").
+var_source("v_preferences", "param").
+var_source("v_start_time", "param").
+var_source("v_output", "param").
+var_source("v_date", "param").
+
+call_output("c_read_api_key", "value", "v_api_key").
+
+call_input("c_resolve_location", "textQuery", "v_location").
+call_input("c_resolve_location", "api_key", "v_api_key").
+call_output("c_resolve_location", "coordinates", "v_coords").
+
+call_input("c_search_venues", "event_type", "v_event_type").
+call_input("c_search_venues", "location", "v_coords").
+call_input("c_search_venues", "budget", "v_budget_constraints").
+call_input("c_search_venues", "party_size", "v_party_size").
+call_input("c_search_venues", "preferences", "v_preferences").
+call_input("c_search_venues", "date", "v_date").
+call_input("c_search_venues", "api_key", "v_api_key").
+call_output("c_search_venues", "venues", "v_selected_venues").
+
+call_input("c_get_directions", "origin_and_destinations", "v_selected_venues").
+call_input("c_get_directions", "api_key", "v_api_key").
+call_output("c_get_directions", "travel_info", "v_travel_info").
+
+call_input("c_render_output", "event_type", "v_event_type").
+call_input("c_render_output", "location", "v_location").
+call_input("c_render_output", "party_size", "v_party_size").
+call_input("c_render_output", "budget", "v_budget").
+call_input("c_render_output", "start_time", "v_start_time").
+call_input("c_render_output", "output", "v_output").
+call_input("c_render_output", "venues", "v_selected_venues").
+call_input("c_render_output", "travel_info", "v_travel_info").
+
+
+// Related text: Invalid location → Returns error with suggestions
+// Related text: No venues found → Relaxes filters and retries
+// Related text: API failures → Retry with exponential backoff (3 attempts)
+doc_note("eventp", "notes", "Handles invalid locations, retries API failures with exponential backoff, and relaxes venue filters when no venues are found").
+
+// Related text: - **API limits**: Google Places API has usage quotas (check your billing)
+// Related text: - **Budget estimates**: Based on Google's price level (0-4), not exact costs
+// Related text: - **Opening hours**: Places without verified hours will show warnings; do not assume availability
+// Related text: - **Event venues**: Cultural centers, theaters, and event spaces may have variable hours depending on scheduled events
+doc_note("eventp", "notes", "Documents quota limits, approximate budget estimation, unverified opening-hours warnings, and variable hours for event-dependent venues").
+
+// Related text: **Default (text)**: Markdown itinerary with timeline, venue details, travel info, and Google Maps link
+// Related text: **JSON**: Structured data with all venue details, coordinates, and parsed metadata
+doc_note("eventp", "example_usage", "Outputs either markdown itinerary text or structured JSON including venue details and Google Maps link").
+
+// Related text: The event planner uses:
+// Related text: - **Google Places API (New)**: Required for venue search
+// Related text: - **Google Directions API**: Optional but recommended for accurate travel times
+doc_note("eventp", "notes", "Uses Google Places API for venue search and Google Directions API optionally for travel-time accuracy").
+// Related text: Plan events by searching venues and generating itineraries with Google Maps links.
+doc_note("eventp", "notes", "Generates itineraries with Google Maps route links").
+// Related text: - `--location`: City, address, or landmark (required)
+// Related text: - `--party-size`: Number of people (default: 2)
+// Related text: - `--budget`: "low/medium/high" or "$X per person" (default: medium)
+// Related text: - `--duration`: Hours available (e.g., "3h", "full day")
+// Related text: - `--preferences`: Comma-separated (e.g., "vegetarian, outdoor seating, live music")
+// Related text: - `--start-time`: When to start (default: inferred from event type)
+// Related text: - `--output`: text|json (default: text)
+// Related text: - `--date`: Target date in YYYY-MM-DD format for day-specific checks (default: today)
+doc_note("eventp", "options", "Parameters include location, party size, budget, duration, preferences, start time, output format, and date").
+// Related text: - **night-out**: Dinner + 1-2 bars/lounges (3-4 hours)
+// Related text: - **weekend-day**: Brunch/lunch + activity + dinner (6-8 hours)
+// Related text: - **date-night**: Romantic restaurant + dessert/drinks spot (2-3 hours)
+// Related text: - **team-event**: Group activity + dinner venue (3-5 hours)
+// Related text: - **lunch**: Single restaurant recommendation
+// Related text: - **dinner**: Single restaurant recommendation
+// Related text: - **trip**: Multi-day itinerary with daily plans
+doc_note("eventp", "notes", "Supports event types night-out, weekend-day, date-night, team-event, lunch, dinner, and trip").
+// Related text: print(f"Found: {coords.address} ({coords.lat}, {coords.lng})", file=sys.stderr)
+// Related text: print(f"Searching for: {query}", file=sys.stderr)
+// Related text: print(f"  Found: {best[0].name} ({best[0].rating}⭐, {best[0].price_level})", file=sys.stderr)
+call("c_status_log", "act_plan_event", "stdout").
+call_script("c_status_log", "eventp", "scripts/plan_event.py").
+call_next("c_resolve_location", "c_status_log").
+call_next("c_status_log", "c_search_venues").
+call_input("c_status_log", "location", "v_location").
+call_input("c_status_log", "coordinates", "v_coords").
+// Related text: budget = parse_budget(args.budget, args.party_size)
+call("c_parse_budget", "act_plan_event", "stdout").
+call_script("c_parse_budget", "eventp", "scripts/plan_event.py").
+call_next("c_status_log", "c_parse_budget").
+call_next("c_parse_budget", "c_search_venues").
+call_input("c_parse_budget", "budget", "v_budget").
+call_input("c_parse_budget", "party_size", "v_party_size").
+call_output("c_parse_budget", "budget_constraints", "v_budget_constraints").
+// Related text: if len(venues) < 3:
+// Related text: # Try larger radius
+// Related text: # Try without min_rating filter
+doc_note("eventp", "notes", "Venue search expands radius and relaxes min_rating filters when too few results are found").
+// Related text: 🗺️ **[View Route on Google Maps]({itinerary.map_link})**
+// Related text: def generate_google_maps_link(start_location: str, venues: list[Venue]) -> str:
+call_input("c_render_output", "map_origin", "v_location").
+// Related text: if args.output == "json":
+// Related text: print(format_output_json(itinerary))
+// Related text: else:
+// Related text: print(format_output_text(itinerary))
+barrier_sanitize("v_output", "choices text|json").
+// Related text: choices=["night-out", "weekend-day", "date-night", "team-event", "lunch", "dinner", "trip"]
+barrier_sanitize("v_event_type", "allowed event types from argparse choices").
+// Related text: - Invalid location → Returns error with suggestions
+// Related text: print(f"Error: Could not resolve location '{args.location}'", file=sys.stderr)
+// Related text: sys.exit(2)
+doc_note("eventp", "notes", "Invalid locations cause an error and non-zero exit").
+// Related text: if not API_KEY:
+// Related text: print("Error: GOOGLE_PLACES_API_KEY environment variable not set", file=sys.stderr)
+// Related text: sys.exit(1)
+doc_note("eventp", "notes", "Missing GOOGLE_PLACES_API_KEY causes an error and non-zero exit").
+// Related text: # Output Format
+call_output("c_render_output", "rendered_output", "v_rendered_output").
+doc_note("eventp", "metadata", "Requires uv binary and GOOGLE_PLACES_API_KEY environment variable").
+// Related text: **API limits**: Google Places API has usage quotas (check your billing)
+doc_note("eventp", "notes", "Google API usage is quota-limited and tied to the configured API key").
+// Related text: print(f"Rate limit hit, waiting {wait_time}s...", file=sys.stderr)
+// Related text: time.sleep(2 ** attempt)
+doc_note("eventp", "notes", "Google Places requests back off exponentially on rate limits and failures").
+// Related text: Returns (minutes, distance_km, source) where source is 'directions_api' or 'estimated'.
+// Related text: Fallback: Haversine with 30% buffer for realistic routes
+doc_note("eventp", "notes", "Travel time uses Directions API first and otherwise estimates from Haversine distance with a 30 percent buffer").
