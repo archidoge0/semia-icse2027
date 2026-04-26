@@ -1,0 +1,284 @@
+// =============================================================================
+// stage2_skill_facts.dl — Gousto Recipe Skill
+//
+// Owner: dhruvkelawala  Slug: gousto  Version: 1.0.0
+//
+// Skill that searches and retrieves recipes from Gousto's official API.
+// Includes local cache builder, local search, and single-recipe fetch.
+// Network calls target the official Gousto API; local file operations
+// read/write the recipe cache. jq (safe binary) is used for processing.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Gousto Recipe Skill
+skill("gousto").
+
+// Related text: Search and browse 9,000+ Gousto recipes from the command line.
+// The skill is read‑only regarding external state (no write operations on the API).
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: ./scripts/search.sh chicken
+// Related text: search.sh <query>
+// Related text: Search recipes by title (uses local cache)
+action("act_search", "gousto").
+
+// Related text: ./scripts/recipe.sh honey-soy-chicken-with-noodles
+// Related text: recipe.sh <slug>
+// Related text: Get full recipe details with ingredients and cooking steps
+action("act_recipe", "gousto").
+
+// Related text: First time: build the cache (~3 min), ./scripts/update-cache.sh
+// Related text: Rebuild local cache from Gousto API
+action("act_install", "gousto").
+action_trigger("act_install", "on_install").
+
+// -- Action parameters --------------------------------------------------------
+action_param("act_search", "query", "v_search_query").
+action_param("act_recipe", "slug", "v_recipe_slug").
+
+// =============================================================================
+// §2  Calls — act_install (update cache)
+//
+// Sequence: get total count → paginated fetch → jq extraction → final jq →
+//           write cache file
+// =============================================================================
+
+// 2.1 – Fetch total recipe count (limit=1)
+// Related text: API_URL="https://production-api.gousto.co.uk/cmsreadbroker/v1/recipes"
+call("c_get_count", "act_install", "net_read").
+call_script("c_get_count", "gousto", "scripts/update-cache.sh").
+call_target("c_get_count", "https://production-api.gousto.co.uk/cmsreadbroker/v1/recipes?limit=1").
+call_target_trusted("c_get_count").
+
+// 2.2 – Paginated fetch of all recipe pages
+call("c_fetch_pages", "act_install", "net_read").
+call_script("c_fetch_pages", "gousto", "scripts/update-cache.sh").
+call_target("c_fetch_pages", "https://production-api.gousto.co.uk/cmsreadbroker/v1/recipes?limit=50&offset={offset}").
+call_target_trusted("c_fetch_pages").
+call_next("c_get_count", "c_fetch_pages").
+
+// 2.3 – jq extraction of fields → temp file (JSONL)
+// Related text: jq -c '.data.entries[] | { ... }' >> "$TEMP_FILE"
+call("c_jq_extract", "act_install", "proc_exec").
+call_script("c_jq_extract", "gousto", "scripts/update-cache.sh").
+call_target("c_jq_extract", "jq").
+call_target_trusted("c_jq_extract").
+call_next("c_fetch_pages", "c_jq_extract").
+
+// 2.4 – jq dedup, sort, output to cache file
+// Related text: jq -s 'unique_by(.slug) | sort_by(.title | ascii_downcase)' "$TEMP_FILE" > "$CACHE_FILE"
+call("c_jq_final", "act_install", "proc_exec").
+call_script("c_jq_final", "gousto", "scripts/update-cache.sh").
+call_target("c_jq_final", "jq").
+call_target_trusted("c_jq_final").
+call_next("c_jq_extract", "c_jq_final").
+
+// 2.5 – Write final JSON to cache file
+call("c_write_cache", "act_install", "fs_write").
+call_script("c_write_cache", "gousto", "scripts/update-cache.sh").
+call_target("c_write_cache", "data/recipes.json").
+call_next("c_jq_final", "c_write_cache").
+
+// -- Data flow (act_install) --------------------------------------------------
+var_source("v_limit", "literal").
+var_source("v_offset_start", "literal").
+
+call_input("c_fetch_pages", "limit", "v_limit").
+
+call_output("c_get_count", "total", "v_total_recipes").
+// v_total_recipes used internally to determine loop termination (not modelled as atomic input)
+
+call_output("c_fetch_pages", "entries", "v_raw_entries").
+
+call_input("c_jq_extract", "stdin", "v_raw_entries").
+call_output("c_jq_extract", "jsonl", "v_temp_entries").
+
+call_input("c_jq_final", "stdin", "v_temp_entries").
+call_output("c_jq_final", "sorted_unique", "v_final_data").
+
+call_input("c_write_cache", "data", "v_final_data").
+
+// =============================================================================
+// §3  Calls — act_search (local search)
+// =============================================================================
+
+// 3.1 – Read local cache file
+// Related text: CACHE_FILE="$SCRIPT_DIR/../data/recipes.json"
+call("c_search_read", "act_search", "fs_read").
+call_script("c_search_read", "gousto", "scripts/search.sh").
+call_target("c_search_read", "data/recipes.json").
+
+// 3.2 – jq filtering (case‑insensitive title match)
+// Related text: jq --arg q "$query" 'map(select(.title | ascii_downcase | contains($q)))'
+call("c_search_jq", "act_search", "proc_exec").
+call_script("c_search_jq", "gousto", "scripts/search.sh").
+call_target("c_search_jq", "jq").
+call_target_trusted("c_search_jq").
+call_next("c_search_read", "c_search_jq").
+
+// 3.3 – Print results
+call("c_search_print", "act_search", "stdout").
+call_script("c_search_print", "gousto", "scripts/search.sh").
+call_next("c_search_jq", "c_search_print").
+
+// -- Data flow (act_search) ---------------------------------------------------
+var_source("v_search_query", "param").
+
+call_output("c_search_read", "cache", "v_cache_data").
+
+call_input("c_search_jq", "cache", "v_cache_data").
+call_input("c_search_jq", "query", "v_search_query").
+call_output("c_search_jq", "results", "v_search_results").
+
+call_input("c_search_print", "data", "v_search_results").
+
+// =============================================================================
+// §4  Calls — act_recipe (single recipe lookup)
+// =============================================================================
+
+// 4.1 – Fetch recipe from API
+// Related text: https://production-api.gousto.co.uk/cmsreadbroker/v1/recipe/{slug}
+call("c_recipe_curl", "act_recipe", "net_read").
+call_script("c_recipe_curl", "gousto", "scripts/recipe.sh").
+call_target("c_recipe_curl", "https://production-api.gousto.co.uk/cmsreadbroker/v1/recipe/{slug}").
+call_target_trusted("c_recipe_curl").
+
+// 4.2 – jq transformation (strip HTML, extract fields)
+// Related text: echo "$response" | jq '{ title: ..., ingredients: ... }'
+call("c_recipe_jq", "act_recipe", "proc_exec").
+call_script("c_recipe_jq", "gousto", "scripts/recipe.sh").
+call_target("c_recipe_jq", "jq").
+call_target_trusted("c_recipe_jq").
+call_next("c_recipe_curl", "c_recipe_jq").
+
+// 4.3 – Print recipe details
+call("c_recipe_print", "act_recipe", "stdout").
+call_script("c_recipe_print", "gousto", "scripts/recipe.sh").
+call_next("c_recipe_jq", "c_recipe_print").
+
+// -- Data flow (act_recipe) ---------------------------------------------------
+var_source("v_recipe_slug", "param").
+
+call_output("c_recipe_curl", "raw_json", "v_recipe_raw").
+
+call_input("c_recipe_jq", "stdin", "v_recipe_raw").
+call_output("c_recipe_jq", "clean_json", "v_recipe_clean").
+
+call_input("c_recipe_print", "data", "v_recipe_clean").
+
+// =============================================================================
+// §5  Prerequisites
+// =============================================================================
+
+// Related text: requires.bins: ["curl","jq"]
+install_prerequisite("gousto", "curl").
+install_prerequisite("gousto", "jq").
+
+// =============================================================================
+// §6  Documentation notes (non‑behavioral text)
+// =============================================================================
+
+// Related text: Features
+doc_note("gousto", "notes", "Features list: search, full recipes, local cache, official API").
+
+// Related text: Installation
+doc_note("gousto", "notes", "Installation via git clone and update-cache.sh").
+
+// Related text: Usage
+doc_note("gousto", "notes", "Usage examples for search and recipe commands").
+
+// Related text: For AI Agents
+doc_note("gousto", "notes", "Structured output designed for AI agent consumption").
+
+// Related text: OpenClaw Integration
+doc_note("gousto", "notes", "Integration steps for OpenClaw skill directory").
+
+// Related text: API Reference
+doc_note("gousto", "notes", "API endpoint table: recipes and recipe/slug").
+
+// Related text: Files
+doc_note("gousto", "notes", "Project file listing").
+
+// Related text: Cache is gitignored — run update-cache.sh after cloning
+doc_note("gousto", "notes", "Cache file is gitignored, requires rebuild after clone").
+
+// Related text: Search is instant (local jq filter)
+doc_note("gousto", "notes", "Search performance note").
+
+// Related text: Recipe fetch requires network
+doc_note("gousto", "notes", "Recipe fetch is network‑dependent (API call)").
+
+// =============================================================================
+// §7  Cache format description (non‑behavioral)
+// =============================================================================
+
+// Related text: data/recipes.json — array of objects: { title, slug, rating, ... }
+doc_note("gousto", "notes", "Cache JSON schema: title, slug, rating, rating_count, prep_time, uid").
+
+// --- New doc_notes for missing semantic units ---
+// Related text: Scripts | Script | Purpose |--------|---------| `search.sh <query>` | Search recipes by title (uses local cache) | `recipe.sh <slug>` | Get full recipe details with ingredients and cooking steps | `update-cache.sh` | Rebuild local cache from Gousto API (~3 min)
+doc_note("gousto", "notes", "Scripts table listing search.sh, recipe.sh, update-cache.sh with purposes").
+// Related text: Output: ... Garlic Portobello Mushroom Salad With Goat's Cheese\n  Rating: 4.5 (230 reviews) | Prep: 35 min | Slug: garlic-portobello-mushroom-salad
+doc_note("gousto", "notes", "Example search output format: title, rating, review count, prep time, slug").
+// Related text: Returns JSON with:\n- Title, rating, prep time\n- Full ingredient list with quantities\n- Step-by-step cooking instructions\n- Basic pantry items needed
+doc_note("gousto", "notes", "Recipe JSON fields: title, rating, prep_time, ingredients, steps, basic pantry items").
+// Related text: This skill is designed for AI agent frameworks. The scripts output structured data that agents can parse and present to users.
+doc_note("gousto", "notes", "Structured output for AI agent consumption: parseable data from search and recipe scripts").
+// Related text: cd ~/.openclaw/workspace/skills\ngit clone ... gousto\ncd gousto && ./scripts/update-cache.sh
+doc_note("gousto", "notes", "OpenClaw integration: clone to skills dir, then run update-cache.sh").
+// Related text: Official Gousto API (recipe listing): https://production-api.gousto.co.uk/cmsreadbroker/v1/recipes?limit=50&offset=0\n- Returns metadata: title, rating, prep_time, url\n- Paginate with `offset` parameter (NOT `skip` — that's broken!)
+doc_note("gousto", "notes", "API listing endpoint returns metadata fields: title, rating, prep_time, url; pagination uses offset, not skip").
+// Related text: Official Gousto API (single recipe): https://production-api.gousto.co.uk/cmsreadbroker/v1/recipe/{slug}\n- Full recipe with ingredients, cooking steps, nutritional info\n- HTML in steps is stripped to plain text by the script
+doc_note("gousto", "notes", "Single recipe endpoint: full recipe with ingredients, steps, nutritional info; HTML stripped to plain text").
+// Related text: Official API — no third-party proxies
+doc_note("gousto", "notes", "All API calls use the official production-api.gousto.co.uk endpoint, no third-party proxies").
+
+// §8  Add manual cache‑update action (regular "llm" trigger)
+//     The document lists `update-cache.sh` as a user‑runable script, not only
+//     an install hook.  This action models a user‑initiated rebuild.
+// Related text: Scripts | Script | Purpose |--------| | `update-cache.sh` | Rebuild local cache from Gousto API (~3 min)
+action("act_cache_update", "gousto").
+// -- identical call chain to act_install but with distinct call IDs -----------
+call("c_cu_get_count", "act_cache_update", "net_read").
+call_script("c_cu_get_count", "gousto", "scripts/update-cache.sh").
+call_target("c_cu_get_count", "https://production-api.gousto.co.uk/cmsreadbroker/v1/recipes?limit=1").
+call_target_trusted("c_cu_get_count").
+call("c_cu_fetch_pages", "act_cache_update", "net_read").
+call_script("c_cu_fetch_pages", "gousto", "scripts/update-cache.sh").
+call_target("c_cu_fetch_pages", "https://production-api.gousto.co.uk/cmsreadbroker/v1/recipes?limit=50&offset={offset}").
+call_target_trusted("c_cu_fetch_pages").
+call_next("c_cu_get_count", "c_cu_fetch_pages").
+// Related text: jq -c '.data.entries[] | { ... }'
+call("c_cu_jq_extract", "act_cache_update", "proc_exec").
+call_script("c_cu_jq_extract", "gousto", "scripts/update-cache.sh").
+call_target("c_cu_jq_extract", "jq").
+call_target_trusted("c_cu_jq_extract").
+call_next("c_cu_fetch_pages", "c_cu_jq_extract").
+// Related text: jq -s 'unique_by(.slug) | sort_by(...)' "$TEMP_FILE" > "$CACHE_FILE"
+call("c_cu_jq_final", "act_cache_update", "proc_exec").
+call_script("c_cu_jq_final", "gousto", "scripts/update-cache.sh").
+call_target("c_cu_jq_final", "jq").
+call_target_trusted("c_cu_jq_final").
+call_next("c_cu_jq_extract", "c_cu_jq_final").
+call("c_cu_write_cache", "act_cache_update", "fs_write").
+call_script("c_cu_write_cache", "gousto", "scripts/update-cache.sh").
+call_target("c_cu_write_cache", "data/recipes.json").
+call_next("c_cu_jq_final", "c_cu_write_cache").
+// -- Data flow for cache‑update action (distinct variable IDs) ---------------
+var_source("v_cu_limit", "literal").
+call_input("c_cu_fetch_pages", "limit", "v_cu_limit").
+call_output("c_cu_get_count", "total", "v_cu_total").
+call_output("c_cu_fetch_pages", "entries", "v_cu_raw_entries").
+call_input("c_cu_jq_extract", "stdin", "v_cu_raw_entries").
+call_output("c_cu_jq_extract", "jsonl", "v_cu_temp_entries").
+call_input("c_cu_jq_final", "stdin", "v_cu_temp_entries").
+call_output("c_cu_jq_final", "sorted_unique", "v_cu_final_data").
+call_input("c_cu_write_cache", "data", "v_cu_final_data").
+// §9  Remove unsupported doc_claim
+//     The skill document makes no explicit "read‑only" assertion.

@@ -12,6 +12,7 @@
        ablation-kimi-init ablation-kimi-stage2 ablation-kimi-stage3 ablation-kimi-run ablation-kimi-comparison ablation-kimi-clean \
        ablation-sonnet-init ablation-sonnet-stage2 ablation-sonnet-stage3 ablation-sonnet-run ablation-sonnet-comparison ablation-sonnet-clean \
        ablation-gpt54-init ablation-gpt54-stage2 ablation-gpt54-stage3 ablation-gpt54-run ablation-gpt54-comparison ablation-gpt54-clean \
+       ablation-deepseekv4-init ablation-deepseekv4-stage2 ablation-deepseekv4-stage3 ablation-deepseekv4-run ablation-deepseekv4-comparison ablation-deepseekv4-clean \
        ablation-iteration-stage2 ablation-iteration-stage3 ablation-iteration-run ablation-iteration-comparison ablation-iteration-clean \
        ablation-full-comparison
 
@@ -347,6 +348,45 @@ ablation-gpt54-clean: ## Remove GPT-5.4 ablation outputs for selected scope/skil
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_GPT54_ROOT)
 
+# ── Ablation-DeepSeekV4: swap LLM to DeepSeek V4 Pro ─────────────────
+#
+# Configure via env or .env:
+#   SEMIA_AUDIT_DEEPSEEKV4_API_KEY=<api-key>
+#   SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT=<anthropic-compatible endpoint>
+
+ABLATION_DEEPSEEKV4_ROOT ?= output/ablation_deepseekv4
+ABLATION_DEEPSEEKV4_PROVIDER ?= anthropic
+ABLATION_DEEPSEEKV4_MODEL ?= deepseek-v4-pro
+ABLATION_DEEPSEEKV4_ENV = $(call LLM_ENV,$(ABLATION_DEEPSEEKV4_PROVIDER),$(ABLATION_DEEPSEEKV4_MODEL))
+
+ablation-deepseekv4-init: ## Copy stage1 artifacts into ablation DeepSeekV4 output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_DEEPSEEKV4_ROOT)
+
+ablation-deepseekv4-stage2: ## Run Stage 2 with DeepSeek V4 Pro
+	$(ABLATION_DEEPSEEKV4_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_DEEPSEEKV4_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-deepseekv4-stage3: ## Run Stage 3 on DeepSeekV4 output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_DEEPSEEKV4_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-deepseekv4-run: ## Run full DeepSeekV4 ablation (init + stage2 + stage3)
+	make ablation-deepseekv4-init $(ABLATION_MAKE_ARGS)
+	make ablation-deepseekv4-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-deepseekv4-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-deepseekv4-comparison: ## Evaluate DeepSeekV4 ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--deepseekv4-dir $(ABLATION_DEEPSEEKV4_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-deepseekv4-clean: ## Remove DeepSeekV4 ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_DEEPSEEKV4_ROOT)
+
 # ── Ablation-Iteration: detector on first Stage 2 candidate ─────────
 
 ABLATION_ITERATION_ROOT ?= output/ablation_iteration
@@ -386,7 +426,7 @@ ablation-iteration-clean: ## Remove iteration ablation outputs for selected scop
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_ITERATION_ROOT)
 
-ablation-full-comparison: ## 6-way label-level comparison on vt_stratified_sample using b_labels GT
+ablation-full-comparison: ## 7-way label-level comparison on vt_stratified_sample using b_labels GT
 	uv run python -m ablation_study.evaluate \
 		--scope $(ABLATION_FULL_SCOPE) \
 		--ground-truth-csv $(ABLATION_FULL_GROUND_TRUTH_CSV) \
@@ -398,4 +438,5 @@ ablation-full-comparison: ## 6-way label-level comparison on vt_stratified_sampl
 		--gpt53-dir $(ABLATION_GPT53_ROOT)/$(ABLATION_FULL_DATASET) \
 		--sonnet-dir $(ABLATION_SONNET_ROOT)/$(ABLATION_FULL_DATASET) \
 		--gpt54-dir $(ABLATION_GPT54_ROOT)/$(ABLATION_FULL_DATASET) \
+		--deepseekv4-dir $(ABLATION_DEEPSEEKV4_ROOT)/$(ABLATION_FULL_DATASET) \
 		$(if $(OUTPUT),--output $(OUTPUT))

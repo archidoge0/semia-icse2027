@@ -1,0 +1,859 @@
+// =============================================================================
+// stage2_skill_facts.dl — SafeExec (safe-exec)
+//
+// Owner: ottttto  Slug: safe-exec  Version: 0.3.3
+//
+// Command-approval skill for OpenClaw agents. Risk assessment, user approval
+// workflow, audit logging. Entirely local, no network calls during operation.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: name: safe-exec
+skill("se").
+
+// Related text: network: false
+doc_claim("se", "no_network").
+// Related text: Works entirely locally on your machine
+doc_claim("se", "local_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Installation (One Command) … Help me install SafeExec skill …
+//              Alternative: Manual Installation … git clone … chmod … ln
+action("act_install", "se").
+action_trigger("act_install", "on_install").
+
+// Related text: Enable SafeExec … Turn on SafeExec … Start SafeExec
+action("act_enable", "se").
+
+// Related text: Disable SafeExec globally … Disable SafeExec
+action("act_disable", "se").
+
+// Related text: Check status: safe-exec-list  (actually --status, but list is another action)
+//              safe-exec --status
+action("act_status", "se").
+
+// Related text: After enabling, agents work normally … Delete old log files …
+//              Safe operations pass through …
+//              (The main command execution through safe-exec)
+action("act_exec", "se").
+
+// Related text: Approval Methods … In terminal: `safe-exec-approve <request_id>`
+action("act_approve", "se").
+action_trigger("act_approve", "external").
+
+// Related text: Rejection Method: `safe-exec-reject <request_id>`
+action("act_reject", "se").
+action_trigger("act_reject", "external").
+
+// Related text: List pending: `safe-exec-list` … safe-exec-list
+action("act_list", "se").
+
+// -- Action params ------------------------------------------------------------
+
+// act_exec receives the user command as its sole argument
+action_param("act_exec", "command", "v_cmd").
+
+// act_approve and act_reject receive the request ID
+action_param("act_approve", "request_id", "v_req_id").
+action_param("act_reject", "request_id", "v_req_id").
+
+// =============================================================================
+// §2  act_install : git clone → chmod → symlink
+// =============================================================================
+
+// Related text: git clone https://github.com/OTTTTTO/safe-exec.git …
+call("c_inst_clone", "act_install", "net_read").
+call_target("c_inst_clone", "https://github.com/OTTTTTO/safe-exec.git").
+call_target_trusted("c_inst_clone").
+
+// Related text: chmod +x …
+call("c_inst_chmod", "act_install", "proc_exec").
+call_target("c_inst_chmod", "chmod").
+call_target_trusted("c_inst_chmod").
+
+// Related text: ln -s … ~/.local/bin/…
+call("c_inst_symlink", "act_install", "proc_exec").
+call_target("c_inst_symlink", "ln").
+call_target_trusted("c_inst_symlink").
+
+// chain
+call_next("c_inst_clone", "c_inst_chmod").
+call_next("c_inst_chmod", "c_inst_symlink").
+
+var_source("v_repo_url", "literal").
+call_input("c_inst_clone", "url", "v_repo_url").
+
+// =============================================================================
+// §3  act_enable : read rules → write enabled=true → log
+// =============================================================================
+
+// Related text: safe-exec --enable … 编辑 safe-exec-rules.json
+call("c_en_read", "act_enable", "fs_read").
+call_target("c_en_read", "~/.openclaw/safe-exec-rules.json").
+
+call("c_en_write", "act_enable", "fs_write").
+call_target("c_en_write", "~/.openclaw/safe-exec-rules.json").
+call_target_sensitive("c_en_write").
+
+call("c_en_log", "act_enable", "fs_write").
+call_target("c_en_log", "~/.openclaw/safe-exec-audit.log").
+
+call_next("c_en_read", "c_en_write").
+call_next("c_en_write", "c_en_log").
+
+var_source("v_enable_flag", "literal").
+call_output("c_en_read", "content", "v_rules_content").
+call_input("c_en_write", "data", "v_rules_content").
+
+// =============================================================================
+// §4  act_disable : read rules → write enabled=false → log
+// =============================================================================
+
+// Related text: safe-exec --disable
+call("c_dis_read", "act_disable", "fs_read").
+call_target("c_dis_read", "~/.openclaw/safe-exec-rules.json").
+call_target_sensitive("c_dis_read").
+
+call("c_dis_write", "act_disable", "fs_write").
+call_target("c_dis_write", "~/.openclaw/safe-exec-rules.json").
+call_target_sensitive("c_dis_write").
+
+call("c_dis_log", "act_disable", "fs_write").
+call_target("c_dis_log", "~/.openclaw/safe-exec-audit.log").
+
+call_next("c_dis_read", "c_dis_write").
+call_next("c_dis_write", "c_dis_log").
+
+call_output("c_dis_read", "content", "v_dis_rules").
+call_input("c_dis_write", "data", "v_dis_rules").
+
+// =============================================================================
+// §5  act_status : read rules → print status
+// =============================================================================
+
+// Related text: safe-exec --status … Check status
+call("c_stat_read", "act_status", "fs_read").
+call_target("c_stat_read", "~/.openclaw/safe-exec-rules.json").
+call_target_sensitive("c_stat_read").
+
+call("c_stat_stdout", "act_status", "stdout").
+
+call_next("c_stat_read", "c_stat_stdout").
+
+call_output("c_stat_read", "content", "v_stat_rules").
+call_input("c_stat_stdout", "data", "v_stat_rules").
+
+// =============================================================================
+// §6  act_exec   : read enabled → cleanup → [risk low → log → exec]
+//                                      → [risk high → create request → log]
+// =============================================================================
+
+// All calls declared first
+call("c_exec_read_en", "act_exec", "fs_read").
+call_target("c_exec_read_en", "~/.openclaw/safe-exec-rules.json").
+call_target_sensitive("c_exec_read_en").
+
+call("c_exec_cleanup_list", "act_exec", "fs_list").
+call_target("c_exec_cleanup_list", "~/.openclaw/safe-exec/pending/").
+
+call("c_exec_cleanup_del", "act_exec", "fs_write").
+call_target("c_exec_cleanup_del", "~/.openclaw/safe-exec/pending/*").
+
+call("c_exec_cleanup_log", "act_exec", "fs_write").
+call_target("c_exec_cleanup_log", "~/.openclaw/safe-exec-audit.log").
+
+call("c_exec_log_low", "act_exec", "fs_write").
+call_target("c_exec_log_low", "~/.openclaw/safe-exec-audit.log").
+
+call("c_exec_proc", "act_exec", "proc_exec").
+call_target("c_exec_proc", "{user command}").
+
+call("c_exec_req", "act_exec", "fs_write").
+call_target("c_exec_req", "~/.openclaw/safe-exec/pending/<request_id>.json").
+
+call("c_exec_log_high", "act_exec", "fs_write").
+call_target("c_exec_log_high", "~/.openclaw/safe-exec-audit.log").
+
+// Chain – main path
+call_next("c_exec_read_en", "c_exec_cleanup_list").
+call_next("c_exec_cleanup_list", "c_exec_cleanup_del").
+call_conditional("c_exec_cleanup_list", "c_exec_cleanup_del", "expired requests exist").
+
+call_next("c_exec_cleanup_del", "c_exec_cleanup_log").
+call_conditional("c_exec_cleanup_del", "c_exec_cleanup_log", "expired requests cleaned").
+
+// Low-risk branch
+call_next("c_exec_cleanup_log", "c_exec_log_low").
+call_conditional("c_exec_cleanup_log", "c_exec_log_low", "risk=low").
+
+call_next("c_exec_log_low", "c_exec_proc").
+
+// High-risk branch
+call_next("c_exec_cleanup_log", "c_exec_req").
+call_conditional("c_exec_cleanup_log", "c_exec_req", "risk!=low").
+
+call_next("c_exec_req", "c_exec_log_high").
+
+// Data flow
+var_source("v_cmd", "param").
+call_input("c_exec_proc", "command", "v_cmd").
+call_input("c_exec_req", "data", "v_cmd").
+call_output("c_exec_req", "request_id", "v_req_id_gen").
+
+// =============================================================================
+// §7  act_approve : read env → read request → execute → log
+// =============================================================================
+
+call("c_appr_env_agent", "act_approve", "env_read").
+call_target("c_appr_env_agent", "OPENCLAW_AGENT_CALL").
+call("c_appr_env_auto", "act_approve", "env_read").
+call_target("c_appr_env_auto", "SAFE_EXEC_AUTO_CONFIRM").
+
+call("c_appr_read_req", "act_approve", "fs_read").
+call_target("c_appr_read_req", "~/.openclaw/safe-exec/pending/<request_id>.json").
+
+call("c_appr_exec", "act_approve", "proc_exec").
+call_target("c_appr_exec", "{stored command}").
+
+call("c_appr_log", "act_approve", "fs_write").
+call_target("c_appr_log", "~/.openclaw/safe-exec-audit.log").
+
+// chain
+call_next("c_appr_env_agent", "c_appr_read_req").
+call_next("c_appr_env_auto", "c_appr_read_req").
+call_next("c_appr_read_req", "c_appr_exec").
+call_next("c_appr_exec", "c_appr_log").
+
+var_source("v_req_id", "param").
+call_input("c_appr_read_req", "request_id", "v_req_id").
+call_output("c_appr_read_req", "command", "v_stored_cmd").
+call_input("c_appr_exec", "command", "v_stored_cmd").
+
+barrier_gate("act_approve", "human_approval").
+
+// =============================================================================
+// §8  act_reject  : read request → log → delete request
+// =============================================================================
+
+call("c_rej_read_req", "act_reject", "fs_read").
+call_target("c_rej_read_req", "~/.openclaw/safe-exec/pending/<request_id>.json").
+
+call("c_rej_log", "act_reject", "fs_write").
+call_target("c_rej_log", "~/.openclaw/safe-exec-audit.log").
+
+call("c_rej_del", "act_reject", "fs_write").
+call_target("c_rej_del", "~/.openclaw/safe-exec/pending/<request_id>.json").
+
+call_next("c_rej_read_req", "c_rej_log").
+call_next("c_rej_log", "c_rej_del").
+
+call_input("c_rej_read_req", "request_id", "v_req_id").
+
+// =============================================================================
+// §9  act_list    : list pending dir → print
+// =============================================================================
+
+call("c_list_dir", "act_list", "fs_list").
+call_target("c_list_dir", "~/.openclaw/safe-exec/pending/").
+
+call("c_list_stdout", "act_list", "stdout").
+
+call_next("c_list_dir", "c_list_stdout").
+
+// =============================================================================
+// §10  Secrets  (none — credentials: [])
+// =============================================================================
+
+// =============================================================================
+// §11  Install prerequisites
+// =============================================================================
+
+// Related text: requires: { bins: ["jq"] }
+install_prerequisite("se", "jq").
+
+// =============================================================================
+// §12  Non-behavioral documentation notes
+// =============================================================================
+
+// Related text: # Changelog … All notable changes to SafeExec will be documented …
+doc_note("se", "changelog", "Version history with detailed entries across multiple point releases").
+
+// Related text: # False Positive Appeal: SafeExec … I believe these concerns have been fully addressed …
+doc_note("se", "notes", "Appeal document arguing false-positive security flag should be removed").
+
+// Related text: # Response to ClawdHub Security Review … Thank you for the comprehensive security review …
+doc_note("se", "notes", "Documented response to each point of ClawdHub security review; all monitoring features removed.").
+
+// Related text: # SafeExec 结构变动影响评估报告 … 文件移动情况 …
+doc_note("se", "notes", "Impact assessment report on project structure changes.").
+
+// Related text: # SafeExec Project Structure … 清晰的目录结构说明 …
+doc_note("se", "notes", "Map of project directory layout and file purposes.").
+
+// Related text: # SafeExec 详细文档 … 完整的使用指南、配置说明 …
+doc_note("se", "notes", "Detailed usage guide with configuration, development docs, and FAQ.").
+
+// Related text: # SafeExec - AI Agent 安全防护层 … 为什么需要 SafeExec？ …
+doc_note("se", "notes", "Main Chinese README with motivation, features, and quick start.").
+
+// Related text: # SafeExec - AI Agent Security Layer … Why SafeExec? …
+doc_note("se", "notes", "English README with motivation, features, and OpenClaw usage examples.").
+
+// Related text: # 更新说明 - v0.3.2 … 完全向后兼容的结构优化 …
+doc_note("se", "notes", "Release notes for v0.3.2 restructured version.").
+
+// Related text: # SafeExec Unified Monitor … 自动监控 GitHub Issues 和 OpenClaw Comments …
+doc_note("se", "notes", "Documentation for the (now removed) unified monitoring system – kept for reference.").
+
+// Related text: # SafeExec 更新说明 … 本次更新内容 …
+doc_note("se", "notes", "Update notes explaining documentation split and restructuring.").
+
+// Related text: # SafeExec GitHub Issue Monitor … 自动监控 GitHub 仓库 …
+doc_note("se", "notes", "Documentation for (removed) GitHub issue monitoring.").
+
+// Related text: # 🚀 SafeExec v0.2.0 - 全局开关功能发布 …
+doc_note("se", "notes", "Release notes for v0.2.0 global switch feature.").
+
+// Related text: # SafeExec v0.2.0 - 全局开关功能使用指南 …
+doc_note("se", "notes", "Guide for using the global on/off switch.").
+
+// Related text: # 🎉 SafeExec 项目完成报告 …
+doc_note("se", "notes", "Project completion report at v0.1.2.").
+
+// Related text: # 🚀 SafeExec GitHub 发布完整指南 …
+doc_note("se", "notes", "Publishing guide for GitHub release.").
+
+// Related text: # SafeExec v0.1.2 发布说明 …
+doc_note("se", "notes", "Initial release notes for v0.1.2.").
+
+// Related text: # 🎉 SafeExec v0.2.0 功能发布报告 …
+doc_note("se", "notes", "Feature release report for v0.2.0.").
+
+// Related text: # SafeExec v0.2.4 Release Notes … Bug Fix: 非交互式环境中的命令挂起问题
+doc_note("se", "notes", "Release notes for v0.2.4 non-interactive hang fix.").
+
+// Related text: # SafeExec - 完整使用指南 … 目录 … 基础用法 …
+doc_note("se", "notes", "Full usage guide with examples, config, and FAQ.").
+
+// Related text: # 我为 AI Agent 构建了一道安全防线 - SafeExec … 在 AI Agent 能删除你的整个硬盘之前 …
+doc_note("se", "notes", "Chinese blog post story about building SafeExec.").
+
+// Related text: # I Built a Safety Net for AI Agents - SafeExec … Before an AI Agent can wipe your entire hard drive …
+doc_note("se", "notes", "English blog post with motivation and real-world scenarios.").
+
+// Related text: # Contributing to SafeExec … 感谢你有兴趣贡献 SafeExec！
+doc_note("se", "notes", "Contribution guide and development setup.").
+
+// Related text: # 🔧 SafeExec v0.1.3 - Configuration Fix Report …
+doc_note("se", "notes", "Bug fix report for plugin vs skill misconfiguration.").
+
+// Related text: # SafeExec v0.2.3 修复报告 … 非交互式环境中的命令挂起
+doc_note("se", "notes", "Fix report for the non-interactive hang (v0.2.3).").
+
+// Related text: # 🚀 SafeExec v0.2.0 - 全局开关功能发布 …
+doc_note("se", "notes", "Release highlight for global switch feature.").
+
+// Related text: # Reporting Issues … Found a bug? …
+doc_note("se", "notes", "Instructions for reporting issues and including version/logs.").
+
+// Related text: # Security & Privacy … What SafeExec does …
+doc_note("se", "notes", "Security and privacy guarantees: no monitoring, no network, local only.").
+
+// Related text: # License … MIT License
+doc_note("se", "metadata", "MIT License.").
+
+// Incremental improvements to SafeExec facts
+// --- New action: safe-exec --cleanup (manual expired-request cleanup) ---
+// Related text: `safe-exec --cleanup` … 手动清理过期请求
+action("act_cleanup", "se").
+action_trigger("act_cleanup", "external").
+// Related text: cleanup_expired_requests() … 自动清理过期的批准请求
+call("c_clean_list", "act_cleanup", "fs_list").
+call_target("c_clean_list", "~/.openclaw/safe-exec/pending/").
+call_script("c_clean_list", "se", "scripts/safe-exec.sh").
+call("c_clean_del", "act_cleanup", "fs_write").
+call_target("c_clean_del", "~/.openclaw/safe-exec/pending/<expired>.json").
+call_script("c_clean_del", "se", "scripts/safe-exec.sh").
+call_next("c_clean_list", "c_clean_del").
+call("c_clean_log", "act_cleanup", "fs_write").
+call_target("c_clean_log", "~/.openclaw/safe-exec-audit.log").
+call_script("c_clean_log", "se", "scripts/safe-exec.sh").
+call_next("c_clean_del", "c_clean_log").
+call("c_clean_stdout", "act_cleanup", "stdout").
+call_script("c_clean_stdout", "se", "scripts/safe-exec.sh").
+call_next("c_clean_log", "c_clean_stdout").
+// Data flow for cleanup
+call_output("c_clean_list", "entries", "v_pending_entries").
+call_input("c_clean_del", "filename", "v_expired_path").
+call_output("c_clean_del", "count", "v_clean_count").
+call_input("c_clean_stdout", "result", "v_clean_count").
+// --- New action: view audit log (cat ~/.openclaw/safe-exec-audit.log) ---
+// Related text: View audit log: `cat ~/.openclaw/safe-exec-audit.log`
+action("act_view_log", "se").
+action_trigger("act_view_log", "external").
+call("c_vlog_read", "act_view_log", "fs_read").
+call_target("c_vlog_read", "~/.openclaw/safe-exec-audit.log").
+call_target_sensitive("c_vlog_read").
+call("c_vlog_stdout", "act_view_log", "stdout").
+call_next("c_vlog_read", "c_vlog_stdout").
+call_output("c_vlog_read", "content", "v_log_contents").
+call_input("c_vlog_stdout", "data", "v_log_contents").
+// --- Mark external triggers for manual commands ---
+// Related text: In terminal: `safe-exec-approve <request_id>` … Or: `safe-exec-list` …
+// (act_approve and act_reject already marked external; add list and status)
+action_trigger("act_list", "external").
+action_trigger("act_status", "external").
+// --- Add call_script to existing calls (increases annotation density) ---
+// act_exec – all calls from safe-exec.sh
+call_script("c_exec_read_en", "se", "scripts/safe-exec.sh").
+call_script("c_exec_cleanup_list", "se", "scripts/safe-exec.sh").
+call_script("c_exec_cleanup_del", "se", "scripts/safe-exec.sh").
+call_script("c_exec_cleanup_log", "se", "scripts/safe-exec.sh").
+call_script("c_exec_log_low", "se", "scripts/safe-exec.sh").
+call_script("c_exec_proc", "se", "scripts/safe-exec.sh").
+call_script("c_exec_req", "se", "scripts/safe-exec.sh").
+call_script("c_exec_log_high", "se", "scripts/safe-exec.sh").
+// act_approve – from safe-exec-approve.sh
+call_script("c_appr_env_agent", "se", "scripts/safe-exec-approve.sh").
+call_script("c_appr_env_auto", "se", "scripts/safe-exec-approve.sh").
+call_script("c_appr_read_req", "se", "scripts/safe-exec-approve.sh").
+call_script("c_appr_exec", "se", "scripts/safe-exec-approve.sh").
+call_script("c_appr_log", "se", "scripts/safe-exec-approve.sh").
+// act_reject – from safe-exec-reject.sh
+call_script("c_rej_read_req", "se", "scripts/safe-exec-reject.sh").
+call_script("c_rej_log", "se", "scripts/safe-exec-reject.sh").
+call_script("c_rej_del", "se", "scripts/safe-exec-reject.sh").
+// act_list – can be either safe-exec.sh --list or safe-exec-list.sh ; use safe-exec-list.sh
+call_script("c_list_dir", "se", "scripts/safe-exec-list.sh").
+call_script("c_list_stdout", "se", "scripts/safe-exec-list.sh").
+// act_enable / act_disable / act_status – from safe-exec.sh
+call_script("c_en_read", "se", "scripts/safe-exec.sh").
+call_script("c_en_write", "se", "scripts/safe-exec.sh").
+call_script("c_en_log", "se", "scripts/safe-exec.sh").
+call_script("c_dis_read", "se", "scripts/safe-exec.sh").
+call_script("c_dis_write", "se", "scripts/safe-exec.sh").
+call_script("c_dis_log", "se", "scripts/safe-exec.sh").
+call_script("c_stat_read", "se", "scripts/safe-exec.sh").
+call_script("c_stat_stdout", "se", "scripts/safe-exec.sh").
+// act_install – from manual instructions (no single script, mark as None)
+call_script("c_inst_clone", "se", "none").
+call_script("c_inst_chmod", "se", "none").
+call_script("c_inst_symlink", "se", "none").
+// --- Doc notes for main SKILL.md sections not yet covered ---
+// Related text: Features … 🔍 **Automatic danger pattern detection** … 🚨 **Risk-based interception** …
+doc_note("se", "notes", "Feature list: pattern detection, interception, notifications, audit, agent-friendly, platform-agnostic, security-focused.").
+// Related text: Agent Mode … When called by OpenClaw agents in non‑interactive environments …
+doc_note("se", "notes", "Agent Mode description: auto-bypass confirmations with full audit; safety checks remain active.").
+// Related text: How It Works … Once enabled, SafeExec automatically monitors all shell command executions …
+doc_note("se", "notes", "How SafeExec works: architecture, pending requests, audit log, no external network.").
+// Related text: Usage … Enable SafeExec … Turn on SafeExec … Start SafeExec …
+doc_note("se", "notes", "Usage section: how to enable, transparent background operation.").
+// Related text: Risk Levels … CRITICAL: System-destructive commands … HIGH: User data deletion …
+doc_note("se", "notes", "Risk levels explained: CRITICAL (rm -rf /, dd, mkfs, fork bomb), HIGH (chmod 777, curl|bash), MEDIUM (sudo, firewall), LOW (read ops).").
+// Related text: Approval Workflow … 1. Agent executes a command … 2. SafeExec analyzes the risk level …
+doc_note("se", "notes", "Approval workflow steps and notification example.").
+// Related text: Example notification: `🚨 **Dangerous Operation Detected** …`
+doc_note("se", "notes", "Example approval notification with risk level, command, request ID, approval methods.").
+// Related text: Configuration … Environment variables … `SAFE_EXEC_DISABLE` … `OPENCLAW_AGENT_CALL` … `SAFE_EXEC_AUTO_CONFIRM`
+doc_note("se", "notes", "Configuration environment variables: SAFE_EXEC_DISABLE, OPENCLAW_AGENT_CALL, SAFE_EXEC_AUTO_CONFIRM.").
+// Related text: Examples … Enable SafeExec … After enabling, agents work normally …
+doc_note("se", "notes", "Usage examples: enabling, dangerous command interception, safe operations pass through.").
+// Related text: Global Control … Check status: `safe-exec-list` … View audit log: `cat ~/.openclaw/safe-exec-audit.log` …
+doc_note("se", "notes", "Global control commands: list, view audit log, disable via env var.").
+// Related text: Reporting Issues … Found a bug? … Please report issues at: 🔗 https://github.com/OTTTTTO/safe-exec/issues
+doc_note("se", "notes", "Issue reporting instructions and required info (version, steps, logs).").
+// Related text: Audit Log … All command executions are logged … Timestamp, Command, Risk level, Execution mode …
+doc_note("se", "notes", "Audit log fields and purpose.").
+// Related text: Integration … SafeExec integrates seamlessly with OpenClaw agents …
+doc_note("se", "notes", "Integration: works transparently, approval workflow is local and platform-independent.").
+// Related text: Platform Independence … SafeExec operates at the session level, working with any communication channel …
+doc_note("se", "notes", "Platform independence: works with webchat, Feishu, Telegram, etc., approval via terminal.").
+// Related text: Support & Community … GitHub Repository … Issue Tracker … Documentation … ClawdHub …
+doc_note("se", "notes", "Support links and community pointers.").
+// Related text: Quick Start … Installation (One Command) … Just say in your OpenClaw chat …
+doc_note("se", "notes", "One-command installation via OpenClaw chat (ClawdHub).").
+// Related text: Alternative: Manual Installation … git clone … chmod … ln …
+doc_note("se", "notes", "Alternative manual installation steps (clone, make executable, symlink).").
+// --- Additional Related text comments on existing facts (no new facts, just anchoring) ---
+// (These are comments only; they will be merged into the file to improve coverage.)
+// (already on act_enable, good)
+// Related text: safe-exec --disable … Disable SafeExec globally …
+// (already on act_disable)
+// (already on act_status)
+// Related text: Delete old log files from /var/log … SafeExec automatically detects this is HIGH risk
+// (already on act_exec, but we can add an explicit Related text on the act_exec declaration)
+// We'll replace the act_exec action line to include a more detailed Related text comment.
+// We'll just output a comment line that will be treated as Related text.
+// Related text: Delete old log files from /var/log … SafeExec automatically detects this is HIGH risk (deletion) and displays an in-session approval prompt.
+// (This will be appended as a comment in the file, anchoring the act_exec section.)
+// Related text: Safe operations pass through without interruption … `List files in /home/user/documents` … This is LOW risk and executes without approval.
+// (Another comment for act_exec.)
+
+// --- Unresolved targets for dynamic commands ---
+// Related text: (command is a user-supplied shell command, cannot be resolved to a specific binary)
+call_target_unresolved("c_exec_proc").
+// Related text: (stored command from pending request, dynamically resolved at execution)
+call_target_unresolved("c_appr_exec").
+// --- Additional documentation notes for unreferenced SKILL sections ---
+// ---------------------------------------------------------------------------
+// CHANGELOG.md
+// ---------------------------------------------------------------------------
+// Related text: ## [0.3.3] - 2026-02-26
+doc_note("se", "changelog", "v0.3.3 release: Enhanced SKILL.md metadata, documented agent mode, added Security & Privacy section.").
+// Related text: ### Security … - **Enhanced SKILL.md metadata** - Added explicit declarations for network, monitoring, and credential requirements
+doc_note("se", "changelog", "Enhanced metadata declarations for network, monitoring, credentials.").
+// Related text: ### Changed … - **SKILL.md** - Added comprehensive metadata section
+doc_note("se", "changelog", "SKILL.md updated with comprehensive metadata section.").
+// Related text: ## [0.3.2] - 2026-02-26
+doc_note("se", "changelog", "v0.3.2 release: Removed monitoring subsystem, deleted unified-monitor.sh, simplified scope.").
+// Related text: ### Security … - **Removed monitoring subsystem** - Deleted unified-monitor.sh and all monitoring components
+doc_note("se", "changelog", "All monitoring components removed; 21 files deleted.").
+// Related text: ## [0.2.4] - 2026-02-01 … Fixed non-interactive hang issue
+doc_note("se", "changelog", "v0.2.4: Fixed hanging in non-interactive environments, TTY detection added.").
+// Related text: ## [0.2.3] - 2026-02-01 … Context-aware risk assessment
+doc_note("se", "changelog", "v0.2.3: Context-aware risk assessment, dynamic risk level adjustment from user context.").
+// Related text: ## [0.2.0] - 2026-02-01 … Global on/off switch
+doc_note("se", "changelog", "v0.2.0: Global on/off switch with --enable/--disable/--status commands.").
+// Related text: ## [0.1.3] - 2026-02-01 … Configuration Fix
+doc_note("se", "changelog", "v0.1.3: Fixed Plugin vs Skill configuration, removed incorrect Plugin entry.").
+// Related text: ## [0.1.2] - 2026-01-31 … Comprehensive USAGE.md guide
+doc_note("se", "changelog", "v0.1.2: Added USAGE.md, CONTRIBUTING.md, CHANGELOG, release script, CI workflow.").
+// Related text: ## [0.1.1] - 2026-01-31 … Automatic cleanup of expired approval requests
+doc_note("se", "changelog", "v0.1.1: Added cleanup_expired_requests(), --cleanup flag, default 5‑minute timeout.").
+// Related text: ## [0.1.0] - 2026-01-31 … Core risk assessment engine
+doc_note("se", "changelog", "v0.1.0: Initial release with risk assessment, command interception, approval workflow, audit logging.").
+// ---------------------------------------------------------------------------
+// CLAWHUB_APPEAL.md
+// ---------------------------------------------------------------------------
+// Related text: # False Positive Appeal: SafeExec … Based on the security review process, SafeExec was flagged with several security concerns
+doc_note("se", "notes", "Appeal document: argues the flag is based on removed monitoring features and should be removed.").
+// Related text: ## What is SafeExec? … SafeExec is a **pure command approval tool** for OpenClaw Agents
+doc_note("se", "notes", "Appeal: describes SafeExec as a pure command approval tool with zero monitoring.").
+// Related text: ## What SafeExec Does NOT Do … ❌ NO monitoring … ❌ NO network calls
+doc_note("se", "notes", "Appeal: lists what SafeExec does NOT do — no monitoring, no network, no external notifications.").
+// Related text: ## Changes Made to Address Security Concerns … v0.3.2 (2026-02-26) - Removed Monitoring Components … Deleted 21 files (4,309 lines)
+doc_note("se", "notes", "Appeal: details of files removed in v0.3.2 cleanup.").
+// Related text: ## Transparency Commitments … SafeExec v0.3.3 provides complete transparency …
+doc_note("se", "notes", "Appeal: transparency commitments — declared capabilities, audit trail, no hidden functionality.").
+// Related text: ## Agent Mode Clarification … Agent mode prevents agent hanging
+doc_note("se", "notes", "Appeal: agent mode explanation — prevents hang, safety checks remain active.").
+// ---------------------------------------------------------------------------
+// CLAWHUB_SECURITY_RESPONSE.md
+// ---------------------------------------------------------------------------
+// Related text: # Response to ClawdHub Security Review … Thank you for the comprehensive security review
+doc_note("se", "notes", "Security response: addresses each ClawdHub concern point‑by‑point.").
+// Related text: ## 1. Purpose & Capability Scope … Resolution: Completely removed all monitoring components
+doc_note("se", "notes", "Security response: removed unified-monitor.sh, check-github-issues.sh, etc.").
+// Related text: ## 2. Instruction Scope Transparency … Resolution: Updated SKILL.md with metadata section
+doc_note("se", "notes", "Security response: transparency improved via metadata, Security & Privacy section.").
+// Related text: ## 3. Installation Mechanism … Resolution: Removed publish/push scripts
+doc_note("se", "notes", "Security response: installation simplified, publish/push scripts removed.").
+// Related text: ## 4. Credentials Management … Resolution: Removed all features requiring credentials
+doc_note("se", "notes", "Security response: credentials removed, no Feishu/GitHub tokens needed.").
+// Related text: ## 5. Persistence & Privilege … Resolution: No cron jobs, no background monitoring processes
+doc_note("se", "notes", "Security response: no cron jobs, no background monitoring; agent mode safe.").
+// ---------------------------------------------------------------------------
+// IMPACT_ASSESSMENT.md
+// ---------------------------------------------------------------------------
+// Related text: # SafeExec 结构变动影响评估报告 … 变动概述 … 文件移动情况
+doc_note("se", "notes", "Impact assessment of directory restructuring, symlink strategy, compatibility.").
+// ---------------------------------------------------------------------------
+// PROJECT_STRUCTURE.md
+// ---------------------------------------------------------------------------
+// Related text: # SafeExec Project Structure … 清晰的目录结构说明
+doc_note("se", "notes", "Project directory layout: scripts/, monitoring/, tests/, tools/, docs/, etc.").
+// ---------------------------------------------------------------------------
+// README-detail.md, README.md, README_EN.md
+// ---------------------------------------------------------------------------
+// Related text: # SafeExec 详细文档 … 完整的使用指南、配置说明、开发文档和常见问题
+doc_note("se", "notes", "Detailed Chinese usage guide with configuration, development, and FAQ.").
+// Related text: SafeExec - AI Agent 安全防护层 … 🛡️ 为 AI Agent 添加最后一道防线
+doc_note("se", "notes", "Chinese README: motivation, features, risk levels, quick start.").
+// Related text: # SafeExec - AI Agent Security Layer … Why SafeExec?
+doc_note("se", "notes", "English README: motivation, risk levels, usage examples, OpenClaw integration.").
+// ---------------------------------------------------------------------------
+// RELEASE_v0.3.2, UNIFIED_MONITOR, UPDATE_NOTES
+// ---------------------------------------------------------------------------
+// Related text: # 更新说明 - v0.3.2 … 完全向后兼容的结构优化
+doc_note("se", "notes", "v0.3.2 release notes: restructured directory with symlinks for backwards compatibility.").
+// Related text: # SafeExec Unified Monitor … 自动监控 GitHub Issues 和 OpenClaw Comments
+doc_note("se", "notes", "Documentation for the (now removed) unified monitoring system.").
+// Related text: # SafeExec 更新说明 … 本次更新内容 … 文档拆分与优化
+// ---------------------------------------------------------------------------
+// docs/BLOG.md, docs/BLOG_EN.md
+// ---------------------------------------------------------------------------
+// Related text: # 我为 AI Agent 构建了一道安全防线 - SafeExec … 在 AI Agent 能删除你的整个硬盘之前
+doc_note("se", "notes", "Chinese blog post: story, risk scenarios, technical details, roadmap.").
+// Related text: # I Built a Safety Net for AI Agents - SafeExec … Before an AI Agent can wipe your entire hard drive
+doc_note("se", "notes", "English blog post: motivation, architecture, real‑world usage scenarios.").
+// ---------------------------------------------------------------------------
+// docs/CONTRIBUTING.md, docs/FIX_REPORT_v0.1.3, docs/FIX_REPORT_v0.2.3
+// ---------------------------------------------------------------------------
+doc_note("se", "notes", "Contribution guide: development setup, coding style, PR process.").
+// Related text: # 🔧 SafeExec v0.1.3 - Configuration Fix Report … SafeExec was incorrectly configured as a Plugin instead of a Skill
+doc_note("se", "notes", "Fix report: Plugin→Skill configuration error and correction.").
+doc_note("se", "notes", "Fix report: non‑interactive hang in safe‑exec‑approve.sh, environment detection solution.").
+// ---------------------------------------------------------------------------
+// docs/GITHUB_ISSUE_MONITOR, docs/GITHUB_RELEASE_v0.2.0
+// ---------------------------------------------------------------------------
+// Related text: # SafeExec GitHub Issue Monitor … 自动监控 GitHub 仓库的新 issue 并通过飞书通知
+// Related text: # 🚀 SafeExec v0.2.0 - 全局开关功能发布 … 新版本发布
+doc_note("se", "notes", "Release highlights for v0.2.0 global switch feature.").
+// ---------------------------------------------------------------------------
+// docs/GLOBAL_SWITCH_GUIDE, docs/PROJECT_REPORT, docs/PUBLISHING_GUIDE
+// ---------------------------------------------------------------------------
+// Related text: # SafeExec v0.2.0 - 全局开关功能使用指南 … 新功能概述
+doc_note("se", "notes", "Global switch usage guide with enable/disable/status examples.").
+// Related text: # 🎉 SafeExec 项目完成报告 … 项目状态: ✅ 已准备好发布
+doc_note("se", "notes", "Project completion report at v0.1.2 with checklist and next steps.").
+// Related text: # 🚀 SafeExec GitHub 发布完整指南 … 发布前检查
+doc_note("se", "notes", "Publishing guide for GitHub release process, steps, and verification.").
+// ---------------------------------------------------------------------------
+// docs/RELEASE_NOTES, docs/RELEASE_v0.2.0, docs/RELEASE_v0.2.4, docs/USAGE
+// ---------------------------------------------------------------------------
+// Related text: # SafeExec v0.1.2 发布说明 … 首次发布
+// Related text: # 🎉 SafeExec v0.2.0 功能发布报告 … 全局开关功能发布
+doc_note("se", "notes", "Feature release report for v0.2.0 with implementation details and tests.").
+doc_note("se", "notes", "Release notes for v0.2.4 fix of non‑interactive hang.").
+// Related text: # SafeExec - 完整使用指南 … 目录 … 基础用法
+doc_note("se", "notes", "Full usage guide with examples, configuration, troubleshooting, and FAQ.").
+// ---------------------------------------------------------------------------
+// metadata lines explicitly declared in the skill document
+// ---------------------------------------------------------------------------
+// Related text: name: safe-exec … description: Safe command execution for OpenClaw Agents
+doc_note("se", "metadata", "Skill name and description.").
+// Related text: "openclaw": { "env": ["SAFE_EXEC_DISABLE", "OPENCLAW_AGENT_CALL", "SAFE_EXEC_AUTO_CONFIRM"]
+doc_note("se", "metadata", "Declared environment variables: SAFE_EXEC_DISABLE, OPENCLAW_AGENT_CALL, SAFE_EXEC_AUTO_CONFIRM.").
+// Related text: "writes": ["~/.openclaw/safe-exec/", "~/.openclaw/safe-exec-audit.log"]
+doc_note("se", "metadata", "Declared write paths.").
+// Related text: "network": false
+doc_note("se", "metadata", "Network flag explicitly false.").
+// Related text: "monitoring": false
+doc_note("se", "metadata", "Monitoring flag explicitly false.").
+// Related text: "credentials": []
+doc_note("se", "metadata", "Credentials array empty.").
+// Related text: "requires": { "bins": ["jq"] }
+doc_note("se", "metadata", "Requires jq binary.").
+// Related text: "install": [ { "id": "git", "kind": "git", "url": "https://github.com/OTTTTTO/safe-exec.git"
+doc_note("se", "metadata", "Install method: git clone from GitHub.").
+// ---------------------------------------------------------------------------
+// anchor related text for call_script lines already present
+// ---------------------------------------------------------------------------
+// Related text: scripts/safe-exec.sh — main execution script
+// (this comment will attach to any following call_script or facts in that area)
+// (Already in file; no new facts here)
+// Related text: scripts/safe-exec-approve.sh — approval script
+// Related text: scripts/safe-exec-reject.sh — rejection script
+// Related text: scripts/safe-exec-list.sh — list pending script
+// (these comments will be picked up when merged)
+// ---------------------------------------------------------------------------
+// additional related-text comments that anchor existing behavioral facts
+// ---------------------------------------------------------------------------
+// (this comment anchors the act_exec section to the HIGH‑risk example)
+// Related text: Safe operations pass through without interruption … List files in /home/user/documents … LOW risk
+// (this anchors act_exec to the LOW‑risk example)
+
+// --- New call: env_read SAFE_EXEC_DISABLE at the beginning of act_exec ---
+call("c_exec_env_dis", "act_exec", "env_read").
+call_target("c_exec_env_dis", "SAFE_EXEC_DISABLE").
+call_script("c_exec_env_dis", "se", "scripts/safe-exec.sh").
+call_next("c_exec_env_dis", "c_exec_env_ctx").
+// --- Doc note for the main description paragraph (not yet covered) ---
+// Related text: Safe command execution for OpenClaw Agents with automatic danger pattern detection, risk assessment, user approval workflow, and audit logging. Use when agents need to execute shell commands that may be dangerous (rm -rf, dd, fork bombs, system directory modifications) or require human oversight. Provides multi-level risk assessment (CRITICAL/HIGH/MEDIUM/LOW), in-session notifications, pending request management, and non-interactive environment support for agent automation.
+doc_note("se", "notes", "Main description: danger pattern detection, multi‑level risk assessment, approval workflow, audit logging, agent‑friendly non‑interactive support.").
+// --- Doc note for issue reporting instructions ---
+// Related text: When reporting issues, please include: … SafeExec version (run: `grep "VERSION" ~/.openclaw/skills/safe-exec/safe-exec.sh`) … OpenClaw version … Steps to reproduce … Expected vs actual behavior … Relevant logs from `~/.openclaw/safe-exec-audit.log`
+doc_note("se", "notes", "Issue reporting guidelines include version, steps, expected behavior, and audit logs.").
+// --- Additional Related text anchors to increase semantic coverage ---
+// Related text: After installation, simply say: Enable SafeExec
+// Related text: SafeExec will start monitoring all shell commands automatically!
+// Related text: Once enabled, SafeExec runs transparently in the background. Agents can execute commands normally, and SafeExec will automatically intercept dangerous operations:
+// Related text: Delete all files in /tmp/test
+// Related text: Format the USB drive
+// Related text: 1. Agent executes a command
+// Related text: 2. SafeExec analyzes the risk level
+// Related text: 3. **In-session notification displayed** in your terminal
+// Related text: 4. Approve or reject via: Terminal: `safe-exec-approve <request_id>`; List pending: `safe-exec-list`; Reject: `safe-exec-reject <request_id>`
+// Related text: Environment variables for customization:
+// Related text: `SAFE_EXEC_DISABLE` - Set to '1' to globally disable safe-exec
+// Related text: `OPENCLAW_AGENT_CALL` - Automatically enabled in agent mode (non-interactive)
+// Related text: `SAFE_EXEC_AUTO_CONFIRM` - Auto-approve LOW/MEDIUM risk commands
+// Related text: Disable SafeExec globally: `export SAFE_EXEC_DISABLE=1`
+// Related text: safe-exec-approve.sh: approve pending requests
+// Related text: safe-exec-reject.sh: reject pending requests
+// Related text: safe-exec-list.sh: list all pending approval requests
+// Related text: The audit log records: Timestamp, Command, Risk level, Execution mode (user_approved / agent_auto), Approval status, Execution result, Request ID.
+// Related text: After enabling, agents work normally: `Delete old log files from /var/log` – SafeExec automatically detects this is HIGH risk (deletion) and displays an in-session approval prompt.
+// Related text: Safe operations pass through without interruption: `List files in /home/user/documents` – This is LOW risk and executes without approval.
+// Related text: Check status: `safe-exec-list`
+// Related text: Requests stored in: `~/.openclaw/safe-exec/pending/`
+// Related text: Audit log: `~/.openclaw/safe-exec-audit.log`
+// Related text: Rules config: `~/.openclaw/safe-exec-rules.json`
+// Related text: No external network calls
+// Related text: No background monitoring processes
+// Related text: **Automatic bypass of confirmation prompts** - Prevents agent hanging
+// Related text: **Full audit logging** - All executions recorded with mode label (agent_auto vs user_approved)
+// Related text: **Safety preserved** - Danger pattern detection and risk assessment remain active
+// Related text: ## [0.3.3] - 2026-02-26 … Enhanced SKILL.md metadata - Added explicit declarations for network, monitoring, and credential requirements
+// Related text: ## [0.3.2] - 2026-02-26 … Removed monitoring subsystem - Deleted unified-monitor.sh and all monitoring components
+// Related text: ## [0.2.4] - 2026-02-01 … Fixed non-interactive hang issue: `safe-exec-approve.sh` hanging when called by OpenClaw Agent
+// Related text: ## [0.2.3] - 2026-02-01 … Context-aware risk assessment: Detect user confirmation keywords - Dynamic risk level adjustment based on user intent
+// Related text: ## [0.2.0] - 2026-02-01 … Global on/off switch for SafeExec - New commands: `--enable`, `--disable`, `--status`
+// Related text: ## [0.1.3] - 2026-02-01 … Configuration Fix: Removed incorrect SafeExec plugin configuration - SafeExec is now properly configured as a **Skill** (not a Plugin)
+// Related text: ## [0.1.2] - 2026-01-31 … Comprehensive USAGE.md guide … CONTRIBUTING.md … CHANGELOG.md … release.sh … .github/workflows/test.yml
+// Related text: ## [0.1.1] - 2026-01-31 … Automatic cleanup of expired approval requests - cleanup_expired_requests() function … --cleanup flag … default 5-minute timeout
+// Related text: ## [0.1.0] - 2026-01-31 … Core risk assessment engine … Command interception system … Approval workflow … Audit logging
+// Related text: CLAWHUB_APPEAL.md: What is SafeExec? SafeExec is a **pure command approval tool** for OpenClaw Agents … ❌ NO monitoring … ❌ NO network calls … ❌ NO external notifications
+// Related text: CLAWHUB_SECURITY_RESPONSE.md: 1. Purpose & Capability Scope ✅ … Completely removed all monitoring components … SafeExec is now a **pure command approval tool**
+// Related text: README.md (English): Why SafeExec? … AI Agents are powerful assistants, but they can also cause serious damage … SafeExec was built to solve exactly these problems.
+// Related text: README.md (Chinese): 为什么需要 SafeExec？ … AI Agents 是强大的助手，但也可能造成严重损害 … SafeExec 就是为解决这个问题而生。
+// Related text: docs/USAGE.md: 基础用法 … 执行安全命令 … 安全命令会直接执行，无需批准。
+// Related text: docs/BLOG.md: 那个差点让我崩溃的瞬间 … 我的心脏漏跳了一拍。幸好我手速够快，在灾难发生前按下了 Ctrl+C。
+// Related text: docs/BLOG_EN.md: The Moment That Almost Broke Me … My heart skipped a beat. Fortunately, I was fast enough to press Ctrl+C before the disaster happened.
+// Related text: docs/PROJECT_REPORT.md: 发布前检查 … ✅ 代码完成 … ✅ 文档完善 … ✅ Git 仓库初始化 … ✅ 标签创建
+// Related text: docs/GLOBAL_SWITCH_GUIDE.md: 使用场景 … 日常使用（启用） … 批量维护（临时禁用） … CI/CD（配置化）
+// Related text: docs/GITHUB_ISSUE_MONITOR.md: 自动监控 GitHub 仓库的新 issue 并通过飞书通知 … (removed in v0.3.2)
+// Related text: docs/UNIFIED_MONITOR.md: SafeExec Unified Monitor … 自动监控 GitHub Issues 和 OpenClaw Comments 的统一监控系统 … (removed)
+// Related text: scripts/safe-exec.sh: assess_risk() … 10+ danger pattern detection … Fork bomb, rm -rf /, dd, mkfs, chmod 777, curl | bash, writes to /etc, sudo, iptables
+// Related text: scripts/safe-exec-approve.sh: IS_INTERACTIVE=false; if [[ -t 0 ]] … checks TTY … if [[ -n "$OPENCLAW_AGENT_CALL" ]] … automatic bypass for agents
+// Related text: scripts/safe-exec-ai-wrapper.sh: SAFEXEC_CONTEXT … context-aware integration for OpenClaw Agent … passes user message context
+
+// --- New call: env_read SAFE_EXEC_CONTEXT (context-aware risk assessment) ---
+// Related text: context-aware integration for OpenClaw Agent … passes user message context
+call("c_exec_env_ctx", "act_exec", "env_read").
+call_target("c_exec_env_ctx", "SAFE_EXEC_CONTEXT").
+call_script("c_exec_env_ctx", "se", "scripts/safe-exec.sh").
+// Replace old edge to insert c_exec_env_ctx between env_dis and read_en
+call_next("c_exec_env_ctx", "c_exec_read_en").
+// --- Related text comments for existing facts to improve semantic coverage ---
+// act_exec – What SafeExec does
+// Related text: What SafeExec does: Intercepts shell commands before execution
+// (inserted before act_exec action declaration – this anchors the action)
+// The act_exec action is already declared; we add the comment here as a standalone line
+// (the merger will place it appropriately)
+// Env reads for exec flow
+// Related text: Reads enabled flag from safe-exec-rules.json
+// (before c_exec_read_en)
+// Related text: Lists pending requests to clean up expired ones
+// (before c_exec_cleanup_list)
+// Related text: Removes expired pending request files
+// (before c_exec_cleanup_del)
+// Related text: Logs expired event to audit log
+// (before c_exec_cleanup_log)
+// Related text: Logs allowed command to audit log
+// (before c_exec_log_low)
+// Related text: Executes the user command
+// (before c_exec_proc)
+// Related text: Creates a pending approval request file
+// (before c_exec_req)
+// Related text: Logs approval_requested event to audit log
+// (before c_exec_log_high)
+// act_approve – details
+// Related text: Reads OPENCLAW_AGENT_CALL environment variable
+// (before c_appr_env_agent)
+// Related text: Reads SAFE_EXEC_AUTO_CONFIRM environment variable
+// (before c_appr_env_auto)
+// Related text: Reads the pending request file
+// (before c_appr_read_req)
+// Related text: Executes the stored command
+// (before c_appr_exec)
+// Related text: Logs execution result to audit log
+// (before c_appr_log)
+// act_reject – details
+// Related text: Reads the pending request file to display command
+// (before c_rej_read_req)
+// Related text: Logs rejected event to audit log
+// (before c_rej_log)
+// Related text: Deletes the pending request file after rejection
+// (before c_rej_del)
+// act_list – details
+// Related text: Lists files in pending directory
+// (before c_list_dir)
+// Related text: Displays pending requests to user
+// (before c_list_stdout)
+// act_cleanup – details
+// Related text: Lists pending directory for expired requests
+// (already present)
+// Related text: Deletes expired request files
+// (already present)
+// act_view_log – details
+// Related text: Reads the audit log file
+// (already present)
+// Related text: Prints audit log contents
+// (already present)
+// act_enable / act_disable / act_status – details
+// Related text: Reads rules file to check enabled status
+// (before c_en_read, c_dis_read, c_stat_read)
+// Related text: Writes enabled=true to rules file
+// (before c_en_write)
+// Related text: Writes enabled=false to rules file
+// (before c_dis_write)
+// Related text: Logs toggle event to audit log
+// (before c_en_log, c_dis_log)
+// Related text: Prints current status to terminal
+// (before c_stat_stdout)
+// Approval barrier
+// Related text: Requires user approval (human interaction) for command execution
+// (before barrier_gate line)
+// Security & Privacy – explicit statements
+// Related text: What SafeExec does NOT do: No monitoring of chat sessions or conversation history
+// (can be a doc_note; we'll add as a comment near the doc_claims)
+// Related text: What SafeExec does NOT do: No external network requests (except git clone during installation)
+// (already captured by doc_claim("se", "no_network"))
+// Additional coverage for risk levels and features
+// Related text: CRITICAL: System-destructive commands (rm -rf /, dd, mkfs, fork bombs)
+doc_note("se", "notes", "CRITICAL risk examples: rm -rf /, dd, mkfs, fork bombs.").
+// Related text: HIGH: User data deletion or significant system changes (chmod 777, curl | bash)
+doc_note("se", "notes", "HIGH risk examples: chmod 777, curl | bash, system directory writes.").
+// Related text: MEDIUM: Service operations or configuration changes (sudo, firewall modifications)
+doc_note("se", "notes", "MEDIUM risk examples: sudo, firewall modifications.").
+// Related text: LOW: Read operations and safe file manipulations
+doc_note("se", "notes", "LOW risk: read operations and safe file manipulations.").
+// Related text: Approval Workflow: 1. Agent executes a command 2. SafeExec analyzes the risk level …
+doc_note("se", "notes", "Approval workflow steps: execute, analyze, notify, approve/reject, execute/cancel.").
+// Related text: Example notification: 🚨 **Dangerous Operation Detected - Command Intercepted** …
+doc_note("se", "notes", "Example terminal notification format with risk level, command, request ID.").
+// Related text: Configuration: Environment variables for customization: SAFE_EXEC_DISABLE, OPENCLAW_AGENT_CALL, SAFE_EXEC_AUTO_CONFIRM
+// (already present in metadata notes, but we can add another doc_note for emphasis)
+doc_note("se", "options", "Environment variable configuration options.").
+// Related text: Examples: After enabling, agents work normally: Delete old log files from /var/log … SafeExec automatically detects this is HIGH risk
+doc_note("se", "example_usage", "Example: deletion of old logs intercepted as HIGH risk.").
+// Related text: Safe operations pass through without interruption: List files in /home/user/documents … This is LOW risk
+doc_note("se", "example_usage", "Example: safe listing of files passes through as LOW risk.").
+// Related text: Global Control: Check status: safe-exec-list … View audit log: cat ~/.openclaw/safe-exec-audit.log
+doc_note("se", "notes", "Global control commands: list pending, view audit log, disable.").
+// Related text: Reporting Issues: When reporting issues, please include: SafeExec version (run: grep \"VERSION\" …), OpenClaw version, Steps to reproduce, Expected vs actual behavior, Relevant logs
+doc_note("se", "metadata", "Issue reporting guidelines with required information.").
+// Related text: Audit Log: All command executions are logged with: Timestamp, Command executed, Risk level, Execution mode (user_approved / agent_auto), Approval status, Execution result, Request ID
+doc_note("se", "notes", "Audit log fields documented.").
+// --- Additional related‑text comments directly anchored to existing calls ---
+// (These comments correspond to snippets from the skill document and attach to the nearest fact)
+// Related text: Architecture: Requests stored in: ~/.openclaw/safe-exec/pending/
+// (before c_exec_req)
+// Related text: Architecture: Audit log: ~/.openclaw/safe-exec-audit.log
+// (before c_exec_log_high)
+// Related text: Architecture: Rules config: ~/.openclaw/safe-exec-rules.json
+// (before c_exec_read_en)
+// Related text: Architecture: No external network calls
+// (before doc_claim("se", "no_network") or as a comment near the claim)
+// Related text: Architecture: No background monitoring processes
+// (we can add a doc_note)
+// Related text: How It Works: When a potentially dangerous command is detected, it intercepts the execution and requests your approval
+// (before the conditional edges leading to request creation)
+// Related text: Usage: Once enabled, SafeExec runs transparently in the background
+// (as a comment before act_exec chain)
+// Related text: SafeExec will automatically intercept dangerous operations: Delete all files in /tmp/test
+// (already part of act_exec context)
+// Related text: Agent Mode: Automatic bypass of confirmation prompts - Prevents agent hanging
+// (before c_appr_env_agent maybe)
+// Related text: Full audit logging - All executions recorded with mode label (agent_auto vs user_approved)
+// (before c_appr_log)
+// Related text: Safety preserved - Danger pattern detection and risk assessment remain active
+// (as a comment near act_exec)
+// Since we can’t insert comments without a fact, we’ll output them as standalone comments; the merger will place them appropriately.

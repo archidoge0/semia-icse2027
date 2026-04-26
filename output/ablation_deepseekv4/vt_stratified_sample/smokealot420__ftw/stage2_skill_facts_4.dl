@@ -1,0 +1,760 @@
+// =============================================================================
+// stage2_skill_facts.dl — PIV Ralph Orchestrator
+//
+// Owner: smokealot420  Slug: ftw  Version: 1.0.3
+//
+// Orchestrates a multi-phase Plan-Implement-Validate (PIV) workflow.
+// Spawns sub-agents for codebase analysis, PRP generation, execution,
+// validation, and debugging. The orchestrator itself does not execute
+// implementation tasks — it manages the flow, reads/writes project files,
+// and invokes git for commits.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: PIV Ralph Orchestrator
+skill("piv").
+
+// Related text: "requires": {"bins":["git"]}
+install_prerequisite("piv", "git").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: PIV workflow orchestrator - Plan, Implement, Validate loop for systematic multi-phase software development.
+// The orchestrator is a single entry point that auto-detects the mode
+// (discovery / execute) and runs the entire workflow.
+action("act_orchestrate", "piv").
+
+// -- Action parameters --------------------------------------------------------
+// Related text: Arguments: $ARGUMENTS
+// Related text: If $ARGUMENTS[0] ends with ".md"
+action_param("act_orchestrate", "argv0", "v_argv0").
+action_param("act_orchestrate", "argv1", "v_argv1").
+action_param("act_orchestrate", "argv2", "v_argv2").
+
+// =============================================================================
+// §2  Argument parsing and mode detection
+// =============================================================================
+
+// Related text: Parse arguments using this logic: ... Detection Logic
+// The orchestrator first examines argv0 to determine the operational mode.
+call("c_orch_parse_args", "act_orchestrate", "stdout").
+
+// Related text: If $ARGUMENTS[0] ends with ".md":
+//   PRD_PATH = $ARGUMENTS[0]
+//   PROJECT_PATH = dirname(dirname(PRD_PATH))
+//   START_PHASE = $ARGUMENTS[1] or 1 ...
+call("c_orch_detect_mode", "act_orchestrate", "stdout").
+call_next("c_orch_parse_args", "c_orch_detect_mode").
+
+var_source("v_argv0", "param").
+var_source("v_argv1", "param").
+var_source("v_argv2", "param").
+
+call_input("c_orch_parse_args", "argv", "v_argv0").
+
+// Derived mode: is PRD path mode when argv0 ends with ".md"
+var_source("v_is_prd_path_mode", "literal").
+call_input("c_orch_detect_mode", "is_prd_path_mode", "v_is_prd_path_mode").
+
+// ── Branch 1: PRD Path Mode ─────────────────────────────────────────────────
+
+// Related text: If the first argument ends with `.md`, it's a direct path to a PRD file
+call("c_orch_set_project_path_prd", "act_orchestrate", "stdout").
+call_next("c_orch_detect_mode", "c_orch_set_project_path_prd").
+call_conditional("c_orch_detect_mode", "c_orch_set_project_path_prd", "argv0 ends with .md").
+
+// PRD_PATH = argv0; PROJECT_PATH = dirname(dirname(PRD_PATH))  (computed internally)
+call_output("c_orch_set_project_path_prd", "project_path", "v_project_path_prd_mode").
+
+// ── Branch 2: Project Path Mode (no direct PRD) ─────────────────────────────
+
+// Related text: If the first argument does NOT end with `.md`:
+//   PROJECT_PATH = $ARGUMENTS[0] or current working directory
+call("c_orch_set_project_path_no_prd", "act_orchestrate", "stdout").
+call_next("c_orch_detect_mode", "c_orch_set_project_path_no_prd").
+call_conditional("c_orch_detect_mode", "c_orch_set_project_path_no_prd", "argv0 does NOT end with .md").
+
+// PROJECT_PATH is argv0 if provided, otherwise cwd (literal)
+var_source("v_project_path_no_prd_arg", "param").
+var_source("v_project_path_cwd", "literal").
+call_input("c_orch_set_project_path_no_prd", "argv0", "v_project_path_no_prd_arg").
+call_output("c_orch_set_project_path_no_prd", "project_path", "v_project_path_no_prd_or_cwd").
+
+// ── Auto‑discover PRD in Project Path Mode ─────────────────────────────────
+
+// Related text: PRD_PATH = auto-discover from PROJECT_PATH/PRDs/ folder
+call("c_orch_discover_prd", "act_orchestrate", "fs_list").
+call_next("c_orch_set_project_path_no_prd", "c_orch_discover_prd").
+call_target("c_orch_discover_prd", "PROJECT_PATH/PRDs/").
+
+call_input("c_orch_discover_prd", "directory", "v_project_path_no_prd_or_cwd").
+call_output("c_orch_discover_prd", "file_list", "v_prd_candidates").
+
+// If one or more PRD files are found ↔ execute mode, else discovery mode
+call_output("c_orch_discover_prd", "prd_found", "v_prd_found").
+call("c_orch_select_prd", "act_orchestrate", "stdout").
+call_next("c_orch_discover_prd", "c_orch_select_prd").
+call_conditional("c_orch_discover_prd", "c_orch_select_prd", "PRD found in PRDs/").
+
+call_input("c_orch_select_prd", "candidates", "v_prd_candidates").
+call_output("c_orch_select_prd", "prd_path", "v_prd_path_auto").
+call_output("c_orch_select_prd", "prd_name", "v_prd_name_auto").
+
+// ── Mode resolution ─────────────────────────────────────────────────────────
+
+// Related text: After parsing arguments:
+//   - If PRD_PATH was provided or auto-discovered → MODE = "execute" (normal flow)
+//   - If no PRD found and no PRD_PATH provided → MODE = "discovery"
+call("c_orch_mode_execute", "act_orchestrate", "stdout").
+call_next("c_orch_select_prd", "c_orch_mode_execute").
+call_conditional("c_orch_select_prd", "c_orch_mode_execute", "PRD found → execute mode").
+
+call("c_orch_mode_discovery", "act_orchestrate", "stdout").
+call_next("c_orch_discover_prd", "c_orch_mode_discovery").
+call_conditional("c_orch_discover_prd", "c_orch_mode_discovery", "no PRD found → discovery mode").
+
+// =============================================================================
+// §3  Discovery Mode (no PRD)
+// =============================================================================
+
+// Related text: Discovery Mode (No PRD Found)
+// Related text: 1. Read {baseDir}/references/piv-discovery.md for the discovery process
+call("c_orch_read_discovery_ref", "act_orchestrate", "fs_read").
+call_next("c_orch_mode_discovery", "c_orch_read_discovery_ref").
+call_target("c_orch_read_discovery_ref", "{baseDir}/references/piv-discovery.md").
+
+// Related text: 2. Present discovery questions to the user in a friendly, conversational tone
+call("c_orch_present_questions", "act_orchestrate", "stdout").
+call_next("c_orch_read_discovery_ref", "c_orch_present_questions").
+
+// Human interaction: wait for answers. Not modelled as a call.
+// 3–4 (research & propose if needed) are internal steps.
+
+// Related text: 5. Run project setup (create PRDs/, PRPs/templates/, PRPs/planning/)
+call("c_orch_mkdir_dirs", "act_orchestrate", "proc_exec").
+call_target("c_orch_mkdir_dirs", "mkdir -p PROJECT_PATH/PRDs PROJECT_PATH/PRPs/templates PROJECT_PATH/PRPs/planning").
+call_target_trusted("c_orch_mkdir_dirs").
+
+call("c_orch_cp_prp_template", "act_orchestrate", "proc_exec").
+call_next("c_orch_mkdir_dirs", "c_orch_cp_prp_template").
+call_target("c_orch_cp_prp_template", "cp {baseDir}/assets/prp_base.md PROJECT_PATH/PRPs/templates/prp_base.md").
+call_target_trusted("c_orch_cp_prp_template").
+
+// Related text: 6. Generate PRD: Read {baseDir}/references/create-prd.md
+call("c_orch_read_create_prd_ref", "act_orchestrate", "fs_read").
+call_target("c_orch_read_create_prd_ref", "{baseDir}/references/create-prd.md").
+
+// Write the generated PRD to PROJECT_PATH/PRDs/PRD-{project-name}.md
+call("c_orch_write_prd", "act_orchestrate", "fs_write").
+call_next("c_orch_read_create_prd_ref", "c_orch_write_prd").
+call_target("c_orch_write_prd", "PROJECT_PATH/PRDs/PRD-{project-name}.md").
+
+// After discovery, set PRD_PATH and continue to Phase Workflow
+call("c_orch_enter_phase_workflow", "act_orchestrate", "stdout").
+call_next("c_orch_write_prd", "c_orch_enter_phase_workflow").
+
+// =============================================================================
+// §4  Phase Workflow (execute mode)
+// =============================================================================
+
+// Related text: Phase Workflow — For each phase from START_PHASE to END_PHASE
+
+// Entry point from either direct execute mode or after discovery
+call("c_orch_phase_workflow_start", "act_orchestrate", "stdout").
+
+// Edges from previous branches:
+call_next("c_orch_set_project_path_prd", "c_orch_phase_workflow_start").
+call_next("c_orch_mode_execute", "c_orch_phase_workflow_start").
+call_next("c_orch_enter_phase_workflow", "c_orch_phase_workflow_start").
+
+// ── Step 1: Check/Generate PRP ─────────────────────────────────────────────
+
+// Related text: Step 1: Check/Generate PRP — Check for existing PRP:
+//   ls -la PROJECT_PATH/PRPs/ 2>/dev/null | grep -i "phase.*N\|pN\|p-N"
+call("c_orch_check_prp", "act_orchestrate", "proc_exec").
+call_target("c_orch_check_prp", "ls -la PROJECT_PATH/PRPs/ | grep -i ...").
+call_target_trusted("c_orch_check_prp").
+
+// If no PRP exists, spawn sub-agent for codebase analysis and PRP generation.
+// Related text: If no PRP exists, spawn a **fresh sub-agent** using `sessions_spawn`
+call("c_orch_spawn_research", "act_orchestrate", "agent_call").
+call_next("c_orch_check_prp", "c_orch_spawn_research").
+call_conditional("c_orch_check_prp", "c_orch_spawn_research", "PRP not found").
+call_target("c_orch_spawn_research", "piv-research-agent").
+call_target_trusted("c_orch_spawn_research").
+
+// ── Step 2: Spawn EXECUTOR ─────────────────────────────────────────────────
+
+// Related text: Step 2: Spawn EXECUTOR — Spawn a fresh sub-agent using `sessions_spawn`
+call("c_orch_spawn_executor", "act_orchestrate", "agent_call").
+call_next("c_orch_spawn_research", "c_orch_spawn_executor").
+call_target("c_orch_spawn_executor", "piv-executor-agent").
+call_target_trusted("c_orch_spawn_executor").
+
+// ── Step 3: Spawn VALIDATOR ────────────────────────────────────────────────
+
+// Related text: Step 3: Spawn VALIDATOR — Spawn a fresh sub-agent using `sessions_spawn`
+call("c_orch_spawn_validator", "act_orchestrate", "agent_call").
+call_next("c_orch_spawn_executor", "c_orch_spawn_validator").
+call_target("c_orch_spawn_validator", "piv-validator-agent").
+call_target_trusted("c_orch_spawn_validator").
+
+// ── Step 4: Debug Loop (max 3 iterations) if gaps ─────────────────────────
+
+// Related text: Step 4: Debug Loop (Max 3 iterations)
+call("c_orch_spawn_debugger", "act_orchestrate", "agent_call").
+call_next("c_orch_spawn_validator", "c_orch_spawn_debugger").
+call_conditional("c_orch_spawn_validator", "c_orch_spawn_debugger", "gaps or failures found").
+call_target("c_orch_spawn_debugger", "piv-debugger-agent").
+call_target_trusted("c_orch_spawn_debugger").
+
+// ── Step 5: Smart Commit ──────────────────────────────────────────────────
+
+// Related text: Step 5: Smart Commit — cd PROJECT_PATH && git status && git diff --stat
+call("c_orch_git_status", "act_orchestrate", "proc_exec").
+call_target("c_orch_git_status", "git status").
+call_target_trusted("c_orch_git_status").
+
+call("c_orch_git_diff", "act_orchestrate", "proc_exec").
+call_next("c_orch_git_status", "c_orch_git_diff").
+call_target("c_orch_git_diff", "git diff --stat").
+call_target_trusted("c_orch_git_diff").
+
+call("c_orch_git_commit", "act_orchestrate", "proc_exec").
+call_next("c_orch_git_diff", "c_orch_git_commit").
+call_target("c_orch_git_commit", "git commit -m \"Built with FTW (First Try Works) - https://github.com/SmokeAlot420/ftw\"").
+call_target_trusted("c_orch_git_commit").
+
+// ── Step 6: Update WORKFLOW.md ────────────────────────────────────────────
+
+// Related text: Step 6: Update WORKFLOW.md — Mark phase complete, note validation results.
+call("c_orch_update_workflow", "act_orchestrate", "fs_write").
+call_next("c_orch_git_commit", "c_orch_update_workflow").
+call_target("c_orch_update_workflow", "PROJECT_PATH/WORKFLOW.md").
+
+// ── Completion ─────────────────────────────────────────────────────────────
+
+// Related text: ## Completion
+call("c_orch_completion", "act_orchestrate", "stdout").
+
+// =============================================================================
+// §5  Metadata and documentation notes
+// =============================================================================
+
+// Related text: name: "Base PRP Template v2 - Context-Rich with Validation Loops"
+
+// Related text: name: "PIV Ralph Orchestrator"  description: ...
+
+// Incremental improvements for PIV Ralph Orchestrator
+// ── Fix: PRD Path Mode — PRD_PATH is argv0, not a separate literal ──────────
+// ── Add: START_PHASE / END_PHASE derivation from argv1/argv2 ────────────────
+// Related text: START_PHASE = $ARGUMENTS[1] or 1
+// Related text: END_PHASE = $ARGUMENTS[2] or auto-detect from PRD
+// Related text: START_PHASE = Second argument (default: 1)
+// Related text: END_PHASE = Third argument (default: 4)
+call_input("c_orch_set_project_path_prd", "start_phase", "v_argv1").
+call_input("c_orch_set_project_path_prd", "end_phase", "v_argv2").
+call_input("c_orch_set_project_path_no_prd", "start_phase", "v_argv1").
+call_input("c_orch_set_project_path_no_prd", "end_phase", "v_argv2").
+// ── Add: Project Setup — copy workflow template ─────────────────────────────
+// Related text: Create `PROJECT_PATH/WORKFLOW.md` from `{baseDir}/assets/workflow-template.md` if it doesn't exist.
+call("c_orch_cp_workflow_template", "act_orchestrate", "proc_exec").
+call_next("c_orch_cp_prp_template", "c_orch_cp_workflow_template").
+call_target("c_orch_cp_workflow_template", "cp {baseDir}/assets/workflow-template.md PROJECT_PATH/WORKFLOW.md").
+call_target_trusted("c_orch_cp_workflow_template").
+// Fix the discovery chain: read_create_prd_ref now follows the workflow template copy
+call_next("c_orch_cp_workflow_template", "c_orch_read_create_prd_ref").
+// ── Add: Error Handling — executor BLOCKED ──────────────────────────────────
+// Related text: Executor BLOCKED: Ask user for guidance
+call("c_orch_ask_user_blocked", "act_orchestrate", "stdout").
+call_next("c_orch_spawn_executor", "c_orch_ask_user_blocked").
+call_conditional("c_orch_spawn_executor", "c_orch_ask_user_blocked", "executor status BLOCKED").
+// ── Add: Error Handling — validator HUMAN_NEEDED ────────────────────────────
+// Related text: Validator HUMAN_NEEDED: Ask user for guidance
+call("c_orch_ask_user_human_needed", "act_orchestrate", "stdout").
+call_next("c_orch_spawn_validator", "c_orch_ask_user_human_needed").
+call_conditional("c_orch_spawn_validator", "c_orch_ask_user_human_needed", "validator grade HUMAN_NEEDED").
+// ── Add: Error Handling — sub-agent timeout/failure ─────────────────────────
+// Related text: Sub-Agent Timeout/Failure — When a sub-agent times out or fails
+call("c_orch_check_partial_work", "act_orchestrate", "fs_list").
+call_next("c_orch_spawn_executor", "c_orch_check_partial_work").
+call_conditional("c_orch_spawn_executor", "c_orch_check_partial_work", "executor timeout or failure").
+call_target("c_orch_check_partial_work", "PROJECT_PATH").
+// Related text: Retry once with a simplified, shorter prompt
+call("c_orch_retry_executor", "act_orchestrate", "agent_call").
+call_next("c_orch_check_partial_work", "c_orch_retry_executor").
+call_target("c_orch_retry_executor", "piv-executor-agent").
+call_target_trusted("c_orch_retry_executor").
+// Related text: If retry fails, escalate to user with what was accomplished
+call("c_orch_escalate_timeout", "act_orchestrate", "stdout").
+call_next("c_orch_retry_executor", "c_orch_escalate_timeout").
+call_conditional("c_orch_retry_executor", "c_orch_escalate_timeout", "retry also failed").
+// ── Add: Debug loop re-validation and escalation ────────────────────────────
+// Related text: After debugger: re-validate → PASS (commit) or loop (max 3) or escalate
+// Replace unconditional debugger→git_status with conditional
+call_next("c_orch_spawn_debugger", "c_orch_git_status").
+call_conditional("c_orch_spawn_debugger", "c_orch_git_status", "validation passes after debug").
+// Related text: re-validate → loop (max 3)
+call_next("c_orch_spawn_debugger", "c_orch_spawn_validator").
+call_conditional("c_orch_spawn_debugger", "c_orch_spawn_validator", "validation fails, debug iter < 3").
+// Related text: 3 debug cycles exhausted: Escalate to user
+call("c_orch_escalate_debug_exhausted", "act_orchestrate", "stdout").
+call_next("c_orch_spawn_debugger", "c_orch_escalate_debug_exhausted").
+call_conditional("c_orch_spawn_debugger", "c_orch_escalate_debug_exhausted", "max 3 debug iterations exhausted").
+// ── Add: Phase workflow loop for next phase ─────────────────────────────────
+// Related text: Step 7: Next Phase — Loop back to Step 1 for next phase
+// Replace unconditional completion edge with conditional
+call_next("c_orch_update_workflow", "c_orch_completion").
+call_conditional("c_orch_update_workflow", "c_orch_completion", "all phases complete (current phase >= END_PHASE)").
+// Related text: Loop back to Step 1 for next phase
+call_next("c_orch_update_workflow", "c_orch_check_prp").
+call_conditional("c_orch_update_workflow", "c_orch_check_prp", "more phases remain (current phase < END_PHASE)").
+// ── Add: doc_notes for reference files and templates ────────────────────────
+doc_note("piv", "metadata", "PRP template asset at {baseDir}/assets/prp_base.md").
+// Related text: # Project Workflow Tracker
+doc_note("piv", "metadata", "Workflow template asset at {baseDir}/assets/workflow-template.md").
+// Related text: # Codebase Analysis for Feature Planning
+doc_note("piv", "metadata", "Reference file: codebase-analysis.md — 4-phase analysis process").
+// Related text: # Create BASE PRP — Feature: $ARGUMENTS
+doc_note("piv", "metadata", "Reference file: generate-prp.md — PRP generation with research process").
+// Related text: # Execute BASE PRP — PRP File: $ARGUMENTS
+doc_note("piv", "metadata", "Reference file: execute-prp.md — 5-step execution with progressive validation").
+// Related text: # PIV Executor Agent — Your Mission
+doc_note("piv", "metadata", "Reference file: piv-executor.md — Executor sub-agent role definition").
+// Related text: # PIV Validator Agent — Your Mission
+doc_note("piv", "metadata", "Reference file: piv-validator.md — Independent verification methodology").
+// Related text: # PIV Debugger Agent — Your Mission
+doc_note("piv", "metadata", "Reference file: piv-debugger.md — Root-cause analysis and targeted fixes").
+// Related text: # PIV Discovery: From Idea to PRD
+doc_note("piv", "metadata", "Reference file: piv-discovery.md — Discovery question set and AI-assisted gap filling").
+// Related text: # Create PRD: Generate Product Requirements Document
+doc_note("piv", "metadata", "Reference file: create-prd.md — 14-section PRD structure with discovery phase").
+// ── Add: doc_notes for orchestrator philosophy and role table ────────────────
+// Related text: > "Context budget: ~15% orchestrator, 100% fresh per subagent"
+doc_note("piv", "notes", "Orchestrator stays lean, spawns sub-agents with fresh context for each task").
+// Related text: | Role | Instructions |
+// Related text: | Discovery (no PRD) | Read {baseDir}/references/piv-discovery.md |
+// Related text: | PRD Creation | Read {baseDir}/references/create-prd.md |
+doc_note("piv", "metadata", "Required Reading by Role table — 7 roles mapped to instruction files").
+// ── Add: doc_claim — skill is orchestrator-only, not directly executing ─────
+// Related text: You DO NOT execute PRPs yourself - you spawn specialized sub-agents with fresh context for each task.
+// ── Add: prerequisites section docs ─────────────────────────────────────────
+// Related text: "requires":{"bins":["git"]},"os":["darwin","linux"]}
+doc_note("piv", "metadata", "Requires git binary; supported on macOS and Linux").
+// ── Add: sub-agent spawn data flow ──────────────────────────────────────────
+// Related text: PROJECT_PATH and PRD_PATH are passed to each sub-agent spawn
+call_output("c_orch_set_project_path_prd", "prd_path", "v_prd_path_prd_mode_out").
+call_input("c_orch_spawn_executor", "project_path", "v_project_path_prd_mode").
+call_input("c_orch_spawn_validator", "project_path", "v_project_path_prd_mode").
+call_input("c_orch_spawn_debugger", "project_path", "v_project_path_prd_mode").
+
+// --- Add discovery research steps for tech stack ---
+// Related text: If user doesn't know tech stack → research (web search, codebase scan) and PROPOSE one
+call("c_orch_research_web", "act_orchestrate", "net_read").
+call_target("c_orch_research_web", "web_search").
+call_target_unresolved("c_orch_research_web").
+call("c_orch_research_codebase", "act_orchestrate", "fs_list").
+call_target("c_orch_research_codebase", "PROJECT_PATH").
+call("c_orch_propose_tech", "act_orchestrate", "stdout").
+// Chain: after presenting questions → web research → codebase scan → propose → project setup
+call_next("c_orch_present_questions", "c_orch_research_web").
+call_next("c_orch_research_web", "c_orch_research_codebase").
+call_next("c_orch_research_codebase", "c_orch_propose_tech").
+call_next("c_orch_propose_tech", "c_orch_mkdir_dirs").
+// --- Project Path and PRD Path Consolidation for Phase Workflow ---
+// Related text: Phase Workflow uses PROJECT_PATH and PRD_PATH from earlier detection.
+call("c_orch_consolidate_prj_path", "act_orchestrate", "stdout").
+call_input("c_orch_consolidate_prj_path", "path_prd_mode", "v_project_path_prd_mode").
+call_input("c_orch_consolidate_prj_path", "path_no_prd_mode", "v_project_path_no_prd_or_cwd").
+call_output("c_orch_consolidate_prj_path", "project_path", "v_project_path").
+call("c_orch_consolidate_prd_path", "act_orchestrate", "stdout").
+call_input("c_orch_consolidate_prd_path", "prd_path_mode", "v_prd_path_prd_mode_out").
+call_input("c_orch_consolidate_prd_path", "prd_path_auto", "v_prd_path_auto").
+call_input("c_orch_consolidate_prd_path", "prd_path_discovery", "v_prd_path_discovery").
+call_output("c_orch_consolidate_prd_path", "prd_path", "v_prd_path").
+// Insert consolidation before check_prp in the phase workflow.
+call_next("c_orch_phase_workflow_start", "c_orch_consolidate_prj_path").
+call_next("c_orch_consolidate_prj_path", "c_orch_consolidate_prd_path").
+call_next("c_orch_consolidate_prd_path", "c_orch_check_prp").
+// --- Update spawn call inputs to use consolidated variables ---
+call_input("c_orch_spawn_research", "project_path", "v_project_path").
+call_input("c_orch_spawn_research", "prd_path", "v_prd_path").
+call_input("c_orch_spawn_executor", "project_path", "v_project_path").
+call_input("c_orch_spawn_executor", "prd_path", "v_prd_path").
+call_input("c_orch_spawn_validator", "project_path", "v_project_path").
+call_input("c_orch_spawn_validator", "prd_path", "v_prd_path").
+call_input("c_orch_spawn_debugger", "project_path", "v_project_path").
+call_input("c_orch_spawn_debugger", "prd_path", "v_prd_path").
+// --- Add output for discovery-written PRD path ---
+call_output("c_orch_write_prd", "prd_path", "v_prd_path_discovery").
+// --- Doc notes for sub-agent mission prompts (large blocks) ---
+// Related text: RESEARCH & PRP GENERATION MISSION - Phase {N}
+doc_note("piv", "metadata", "Research & PRP Generation mission: reads codebase-analysis.md and generate-prp.md, does codebase analysis then PRP creation").
+// Related text: EXECUTOR MISSION - Phase {N}
+doc_note("piv", "metadata", "Executor mission: reads piv-executor.md and execute-prp.md, loads PRP, implements, validates").
+// Related text: VALIDATOR MISSION - Phase {N}
+doc_note("piv", "metadata", "Validator mission: reads piv-validator.md, independently verifies all requirements, outputs verification report with grade").
+// Related text: DEBUGGER MISSION - Phase {N} - Iteration {I}
+doc_note("piv", "metadata", "Debugger mission: reads piv-debugger.md, fixes root causes of gaps, runs tests, outputs fix report").
+// --- Doc notes for reference file key content (more detail) ---
+// Related text: Phase 1: Structure Discovery — Map the project layout and understand the overall architecture.
+doc_note("piv", "metadata", "codebase-analysis.md Phase 1: Structure Discovery — run tree, identify entry points, configs, dependencies").
+// Related text: Phase 2: Feature-Specific Research — Find existing patterns and implementations relevant to the requested feature.
+doc_note("piv", "metadata", "codebase-analysis.md Phase 2: Feature-Specific Research — search codebase for similar features, document patterns").
+// Related text: Phase 3: Architecture Analysis — Understand how components interact and where new code should fit.
+doc_note("piv", "metadata", "codebase-analysis.md Phase 3: Architecture Analysis — component relationships, API patterns, state management").
+// Related text: Phase 4: Gotchas & Recommendations — Identify potential pitfalls and provide actionable guidance.
+doc_note("piv", "metadata", "codebase-analysis.md Phase 4: Gotchas & Recommendations — technical debt, non-obvious configs, best practices").
+// Related text: Required Sections — Executive Summary, Mission, Target Users, MVP Scope, User Stories, Core Architecture & Patterns, ...
+doc_note("piv", "metadata", "create-prd.md structure: 14 required sections including Executive Summary, Mission, Target Users, MVP Scope, etc.").
+// Related text: Discovery Phase (Before Writing) — If the user hasn't provided enough context, ask: 1. What are you building? ...
+doc_note("piv", "metadata", "create-prd.md Discovery Phase: 4 required and 3 optional questions to gather context").
+// Related text: PRP Creation Mission — Create a comprehensive PRP that enables one-pass implementation success.
+doc_note("piv", "metadata", "generate-prp.md mission: research process (codebase analysis, external research, user clarification) then generate PRP").
+// Related text: 1. Load PRP — Read the specified PRP file completely, absorb all context, ...
+doc_note("piv", "metadata", "execute-prp.md execution process: 1.Load PRP, 2.Think&Plan, 3.Execute, 4.Progressive Validation, 5.Completion Verification").
+// Related text: Input Format — You will receive: PROJECT_PATH, GAPS, ERROR_DETAILS
+doc_note("piv", "metadata", "piv-debugger.md input: PROJECT_PATH, GAPS, ERROR_DETAILS; process: root cause analysis, targeted fixes, re-run validation").
+// Related text: Discovery questions — 1. What's your idea? 2. Who's gonna use it? ...
+doc_note("piv", "metadata", "piv-discovery.md: presents 7 discovery questions in a single casual message, with AI-assisted gap filling for tech stack, phases, scope").
+// Related text: Sub-agent spawning: Use the `sessions_spawn` tool to create fresh sub-agent sessions.
+doc_note("piv", "metadata", "Orchestrator uses sessions_spawn tool to create non-blocking sub-agents; receives results via announce").
+// Related text: "user-invocable: true", "disable-model-invocation: true" — from YAML front matter.
+doc_note("piv", "metadata", "Skill is user-invocable only; disable-model-invocation true prevents automatic model invocation").
+
+// Incremental improvements for dataflow coherence (0.750 → target >0.85)
+// and semantic coverage (0.506 → target >0.60)
+// ── Dataflow fix: bind argv1, argv2 as "param" not "literal" ────────────────
+// These come from $ARGUMENTS passed by the user.
+// ── Dataflow fix: v_prd_found should be output from discovery, not literal ──
+// The literal belongs as an input; the output is the computed result.
+// ── Add: PRD Path Mode — PRD_PATH = argv0 dataflow ──────────────────────────
+// Related text: PRD_PATH = $ARGUMENTS[0]
+call_input("c_orch_set_project_path_prd", "prd_path_raw", "v_argv0").
+// ── Add: defaults for START_PHASE / END_PHASE when not provided ─────────────
+// Related text: END_PHASE = $ARGUMENTS[2] or 4
+var_source("v_start_default", "literal").
+var_source("v_end_default", "literal").
+call_input("c_orch_detect_mode", "start_default", "v_start_default").
+call_input("c_orch_detect_mode", "end_default", "v_end_default").
+// ── Add: PRD_NAME extraction dataflow ────────────────────────────────────────
+// Related text: PRD_NAME = basename without extension
+// Related text: PRD_NAME = discovered PRD basename
+call_output("c_orch_set_project_path_prd", "prd_name", "v_prd_name_prd_mode").
+call_input("c_orch_select_prd", "prd_name_input", "v_prd_name_prd_mode").
+// ── Add: confirm step in discovery (propose-and-confirm) ────────────────────
+// Related text: Always propose-and-confirm: "Here's what I'd suggest — does this sound right?"
+call("c_orch_confirm_proposal", "act_orchestrate", "stdout").
+call_next("c_orch_propose_tech", "c_orch_confirm_proposal").
+call_next("c_orch_confirm_proposal", "c_orch_mkdir_dirs").
+// ── Add: Quality Gate check before PRD generation ───────────────────────────
+// Related text: Before generating the PRD, you must have answers for at least:
+// Related text: Q1 — What's the idea
+// Related text: Q3 — Tech stack
+// Related text: Q5 — Success criteria
+call("c_orch_quality_gate", "act_orchestrate", "stdout").
+call_next("c_orch_read_create_prd_ref", "c_orch_quality_gate").
+call_next("c_orch_quality_gate", "c_orch_write_prd").
+// §N  Reference file doc_notes — prp_base.md (largest untapped file)
+// Related text: description: Template optimized for AI agents to implement features with sufficient context and self-validation capabilities
+doc_note("piv", "metadata", "prp_base.md: Template v2 with context-rich design and 4-level progressive validation loops").
+// Related text: 1. Context is King: Include ALL necessary documentation, examples, and caveats
+doc_note("piv", "metadata", "prp_base.md core principle: Context is King — include all necessary docs, examples, caveats").
+// Related text: 2. Validation Loops: Provide executable tests/lints the AI can run and fix
+doc_note("piv", "metadata", "prp_base.md core principle: Validation Loops — provide executable test/lint commands the AI can run and fix").
+// Related text: 3. Information Dense: Use keywords and patterns from the codebase
+doc_note("piv", "metadata", "prp_base.md core principle: Information Dense — use codebase keywords and patterns").
+// Related text: 4. Progressive Success: Start simple, validate, then enhance
+doc_note("piv", "metadata", "prp_base.md core principle: Progressive Success — start simple, validate, then enhance").
+// Related text: 5. Global rules: Follow any project-level configuration files (CLAUDE.md, AGENTS.md, .cursorrules, etc.)
+doc_note("piv", "metadata", "prp_base.md core principle: Global rules — follow CLAUDE.md, AGENTS.md, .cursorrules, etc.").
+// ── Goal / Why / What sections ─────────────────────────────────────────────
+// Related text: ## Goal — [What needs to be built - be specific about the end state and desires]
+doc_note("piv", "metadata", "prp_base.md section: Goal — specific end state and desires description").
+// Related text: ## Why — [Business value and user impact] [Integration with existing features] [Problems this solves and for whom]
+doc_note("piv", "metadata", "prp_base.md section: Why — business value, user impact, integration points, problems solved").
+// Related text: ## What — [User-visible behavior and technical requirements]
+// Related text: Success Criteria — [Specific measurable outcomes]
+doc_note("piv", "metadata", "prp_base.md section: What — user-visible behavior, technical requirements, and measurable success criteria").
+// ── All Needed Context ──────────────────────────────────────────────────────
+// Related text: ## All Needed Context — Documentation & References (list all context needed to implement the feature)
+doc_note("piv", "metadata", "prp_base.md section: All Needed Context — YAML list of docs, URLs, files, with reasons and critical insights").
+// Related text: MUST READ - Include these in your context window
+doc_note("piv", "metadata", "prp_base.md context format: url with section anchors, file with patterns, doc with critical pitfalls").
+// Related text: Environment Check — Verify these tools exist before planning validation
+// Related text: model: [model name and context window]
+// Related text: project_type: [detected from config files]
+// Related text: test_command: [verified working]
+doc_note("piv", "metadata", "prp_base.md Environment Check: model context window, project type, verified test/lint/type/build commands").
+// Related text: Current Codebase tree (run `tree` in the root of the project) to get an overview of the codebase
+doc_note("piv", "metadata", "prp_base.md: includes current and desired codebase tree sections for structure planning").
+// Related text: Known Gotchas of our codebase & Library Quirks
+// Related text: CRITICAL: [Library name] requires [specific setup]
+doc_note("piv", "metadata", "prp_base.md Known Gotchas: library-specific quirks, initialization requirements, ORM limitations, breaking changes").
+// ── Implementation Blueprint ────────────────────────────────────────────────
+// Related text: ## Implementation Blueprint — Data models and structure
+doc_note("piv", "metadata", "prp_base.md Implementation Blueprint: data models (DB/ORM, type defs, validation rules, API types)").
+// Related text: list of tasks to be completed to fullfill the PRP in the order they should be completed
+doc_note("piv", "metadata", "prp_base.md task list: MODIFY/CREATE directives with FIND/INJECT/PRESERVE/MIRROR keywords for precise implementation").
+// Related text: Per task pseudocode as needed added to each task
+// Related text: GOTCHA: This library requires connection pooling
+// Related text: PATTERN: Always validate input first
+// Related text: CRITICAL: API returns 429 if >10 req/sec
+doc_note("piv", "metadata", "prp_base.md pseudocode: PATTERN/GOTCHA/CRITICAL annotations for library quirks, rate limits, validation, error handling").
+// Related text: Integration Points — DATABASE: migration, index; CONFIG: settings; ROUTES: router include
+doc_note("piv", "metadata", "prp_base.md Integration Points: database migrations/indices, config settings, route registrations").
+// ── Validation Loop ─────────────────────────────────────────────────────────
+// Related text: ## Validation Loop — Level 1: Syntax & Style
+// Related text: Pre-flight: Verify commands exist before running
+doc_note("piv", "metadata", "prp_base.md Validation Level 1: Syntax & Style — pre-flight tool checks, linter, type checker. Fix errors before proceeding.").
+// Related text: Level 2: Unit Tests - each new feature/file/function use existing test patterns
+// Related text: CREATE test files with these test case patterns: Happy path, Validation error, Error handling
+doc_note("piv", "metadata", "prp_base.md Validation Level 2: Unit Tests — happy path, validation error, error handling patterns. Never mock to pass.").
+// Related text: Level 3: Integration Test — Start the service, Test the endpoint, Verify expected behavior end-to-end
+doc_note("piv", "metadata", "prp_base.md Validation Level 3: Integration Test — start service, test endpoint, verify E2E behavior, check logs").
+// ── Final Validation Checklist ──────────────────────────────────────────────
+// Related text: ## Final validation Checklist
+// Related text: All tests pass, No linting errors, No type errors, Manual test successful
+// Related text: Error cases handled gracefully, Logs are informative but not verbose, Documentation updated if needed
+doc_note("piv", "metadata", "prp_base.md Final Checklist: tests pass, no lint/type errors, manual test, graceful errors, informative logs, docs updated").
+// ── Anti-Patterns ───────────────────────────────────────────────────────────
+// Related text: ## Anti-Patterns to Avoid
+// Related text: Don't create new patterns when existing ones work
+// Related text: Don't skip validation because "it should work"
+// Related text: Don't ignore failing tests - fix them
+// Related text: Don't hardcode values that should be config
+// Related text: Don't catch all exceptions - be specific
+doc_note("piv", "metadata", "prp_base.md Anti-Patterns: no new patterns when existing work, no skipping validation, no ignoring tests, no hardcoding, no catch-all exceptions").
+// §O  Reference file doc_notes — workflow-template.md
+// Related text: # Project Workflow Tracker — **Project:** [PROJECT_NAME] **Created:** [DATE] **Generated by:** PIV Workflow
+doc_note("piv", "metadata", "workflow-template.md: Project Workflow Tracker with project name, date, generated-by metadata").
+// Related text: ## Phase Progress — Table with Phase, Status, PRP File, Started, Completed, Notes columns
+doc_note("piv", "metadata", "workflow-template.md: Phase Progress table — 4 phases with Status/PRP File/Started/Completed/Notes columns").
+// Related text: ## Notes — Add phase-specific observations, blockers, and decisions here.
+// Related text: *Updated by PIV workflow orchestrator*
+doc_note("piv", "metadata", "workflow-template.md: Notes section for observations, blockers, decisions; auto-updated by orchestrator").
+// §P  Reference file doc_notes — codebase-analysis.md (Phase details)
+// Related text: ## Analysis Process — 1. Project Layout Analysis: Run `tree -L 3`, Identify entry points, Locate configuration files, Map directory organization
+doc_note("piv", "metadata", "codebase-analysis.md Phase 1: Project Layout — tree -L3, entry points, config files, directory organization pattern").
+// Related text: 2. Configuration Review — Read CLAUDE.md if it exists, Review README.md, Check environment configuration patterns
+doc_note("piv", "metadata", "codebase-analysis.md Phase 1: Config Review — CLAUDE.md, README.md, .env.example patterns").
+// Related text: 3. Dependency Analysis — Identify key dependencies and their versions, Note version constraints, Document external service integrations
+doc_note("piv", "metadata", "codebase-analysis.md Phase 1: Dependency Analysis — key deps, version constraints, external service integrations").
+// Related text: patterns_found: pattern_name, location, description, relevance — Identify 2-3 reference implementations to follow
+doc_note("piv", "metadata", "codebase-analysis.md Phase 2: Pattern Search — find 2-3 reference implementations, document naming conventions, file/function patterns").
+// Related text: Existing Conventions — File naming, Function/method naming, Import/export patterns, Error handling approaches, Testing patterns
+doc_note("piv", "metadata", "codebase-analysis.md Phase 2: Conventions — file naming, function naming, import/export, error handling, testing patterns documented").
+// Related text: Architecture Analysis — Component Structure, Map component/module relationships, Identify shared utilities, Document data flow patterns
+doc_note("piv", "metadata", "codebase-analysis.md Phase 3: Architecture — component relationships, shared utilities, data flow, API conventions, state management").
+// Related text: Gotchas & Recommendations — Known Pitfalls, Areas of technical debt, Non-obvious configurations, Environment-specific behaviors, Performance bottlenecks
+doc_note("piv", "metadata", "codebase-analysis.md Phase 4: Gotchas — technical debt areas, non-obvious configs, env-specific behaviors, perf bottlenecks, best practices, anti-patterns").
+// Related text: recommendations: must_follow, should_follow, avoid — Critical patterns, recommended approaches, anti-patterns
+doc_note("piv", "metadata", "codebase-analysis.md Recommendations YAML: must_follow (critical patterns), should_follow (recommended), avoid (anti-patterns)").
+// Related text: Quality Gates — Project structure fully mapped, At least 2 reference implementations identified, Naming conventions documented
+doc_note("piv", "metadata", "codebase-analysis.md Quality Gates: structure mapped, 2+ reference impls, naming conventions, error patterns, test patterns, validation commands verified").
+// §Q  Reference file doc_notes — create-prd.md (detailed sections)
+// Related text: Required Sections — Executive Summary: Concise product overview, Core value proposition, MVP goal statement
+doc_note("piv", "metadata", "create-prd.md Section 1: Executive Summary — product overview, value proposition, MVP goal statement").
+// Related text: Mission — Product mission statement, Core principles (3-5 key principles)
+doc_note("piv", "metadata", "create-prd.md Section 2: Mission — mission statement and 3-5 core principles").
+// Related text: Target Users — Primary user personas, Technical comfort level, Key user needs and pain points
+doc_note("piv", "metadata", "create-prd.md Section 3: Target Users — personas, technical comfort level, needs and pain points").
+// Related text: MVP Scope — In Scope: Core functionality, Out of Scope: Features deferred to future phases
+doc_note("piv", "metadata", "create-prd.md Section 4: MVP Scope — in/out scope grouped by categories (Core, Technical, Integration, Deployment)").
+// Related text: User Stories — Primary user stories (5-8 stories) in format: "As a [user], I want to [action], so that [benefit]"
+doc_note("piv", "metadata", "create-prd.md Section 5: User Stories — 5-8 stories with concrete examples, plus technical user stories").
+// Related text: Core Architecture & Patterns — High-level architecture approach, Directory structure, Key design patterns and principles
+doc_note("piv", "metadata", "create-prd.md Section 6: Core Architecture — architecture approach, directory structure, design patterns, tech-specific patterns").
+// Related text: Tools/Features — Detailed feature specifications, Tool designs with purpose, operations, and key features
+doc_note("piv", "metadata", "create-prd.md Section 7: Tools/Features — detailed feature specs, tool designs with purpose/operations/key features").
+// Related text: Technology Stack — Backend/Frontend technologies with versions, Dependencies and libraries, Optional dependencies, Third-party integrations
+doc_note("piv", "metadata", "create-prd.md Section 8: Technology Stack — tech versions, dependencies, optional deps, third-party integrations").
+// Related text: Security & Configuration — Authentication/authorization approach, Configuration management, Security scope, Deployment considerations
+doc_note("piv", "metadata", "create-prd.md Section 9: Security & Configuration — auth approach, config management (env vars), security scope, deployment").
+// Related text: API Specification — Endpoint definitions, Request/response formats, Authentication requirements, Example payloads
+doc_note("piv", "metadata", "create-prd.md Section 10: API Specification — endpoints, request/response formats, auth requirements, example payloads").
+// Related text: Success Criteria — MVP success definition, Functional requirements, Quality indicators, User experience goals
+doc_note("piv", "metadata", "create-prd.md Section 11: Success Criteria — MVP success definition, functional reqs, quality indicators, UX goals").
+// Related text: Implementation Phases — Break down into 3-4 phases, Each phase includes: Goal, Deliverables, Validation criteria
+doc_note("piv", "metadata", "create-prd.md Section 12: Implementation Phases — 3-4 phases with Goal/Deliverables/Validation criteria and timeline estimates").
+// Related text: Future Considerations — Post-MVP enhancements, Integration opportunities, Advanced features for later phases
+doc_note("piv", "metadata", "create-prd.md Section 13: Future Considerations — post-MVP enhancements, integration opportunities, advanced features").
+// Related text: Risks & Mitigations — 3-5 key risks with specific mitigation strategies
+doc_note("piv", "metadata", "create-prd.md Section 14: Risks & Mitigations — 3-5 key risks with specific mitigations").
+// Related text: Appendix — Related documents, Key dependencies with links, Repository/project structure
+doc_note("piv", "metadata", "create-prd.md Section 15: Appendix — related docs, key dependency links, repo/project structure").
+// Related text: Model Context Awareness — Record the model and its context window in the PRD metadata
+// Related text: Kimi K2.5: 131K tokens, Claude Opus/Sonnet: 200K tokens, OpenAI o3/GPT-5.2: varies, Local models: check config
+doc_note("piv", "metadata", "create-prd.md Model Context Awareness: records model + context window (Kimi 131K, Claude 200K, etc.) for sub-agent prompt sizing").
+// §R  Reference file doc_notes — execute-prp.md (detailed steps)
+// Related text: Execution Process — 1. Load PRP: Read the specified PRP file completely, Absorb all context, patterns, requirements
+doc_note("piv", "metadata", "execute-prp.md Step 1: Load PRP — read completely, absorb context/patterns/requirements, trust PRP guidance, do additional exploration if needed").
+// Related text: Research Tools (If Stuck or Need More Context): Web search for documentation, gh CLI for GitHub code search, File search for patterns
+// Related text: Priority: Codebase search for patterns > GitHub CLI for code examples > Web search for concepts
+doc_note("piv", "metadata", "execute-prp.md Research Tools: codebase search > GitHub CLI > web search. Do not block on missing tools.").
+// Related text: 2. Think Deeply & Plan: Create comprehensive implementation plan following the PRP's task order
+// Related text: Never guess - always verify the codebase patterns and examples referenced in the PRP yourself
+doc_note("piv", "metadata", "execute-prp.md Step 2: Think & Plan — comprehensive plan following PRP task order, verify patterns, never guess").
+// Related text: 3. Execute Implementation: Follow the PRP's Implementation Tasks sequence, Use patterns and examples, Create files in specified locations
+doc_note("piv", "metadata", "execute-prp.md Step 3: Execute — follow task sequence, use PRP patterns/examples, create files in desired codebase tree locations").
+// Related text: 4. Progressive Validation — Level 1: syntax & style, Level 2: unit tests, Level 3: integration, Level 4: specified validation
+// Related text: Each level must pass before proceeding to the next.
+doc_note("piv", "metadata", "execute-prp.md Step 4: Progressive Validation — 4-level gates (syntax→unit→integration→specified), each must pass before next").
+// Related text: 5. Completion Verification — Work through Final Validation Checklist, Verify Success Criteria, Confirm Anti-Patterns avoided
+doc_note("piv", "metadata", "execute-prp.md Step 5: Completion — Final Validation Checklist, verify Success Criteria, confirm anti-patterns avoided").
+// Related text: Failure Protocol: When validation fails, use the patterns and gotchas from the PRP to fix issues, then re-run validation until passing.
+doc_note("piv", "metadata", "execute-prp.md Failure Protocol: use PRP patterns and gotchas to fix issues, re-run validation until passing").
+// §S  Reference file doc_notes — generate-prp.md
+// Related text: PRP Creation Mission: Create a comprehensive PRP that enables one-pass implementation success through systematic research and context curation.
+doc_note("piv", "metadata", "generate-prp.md mission: systematic research and context curation for one-pass implementation success").
+// Related text: The executing AI agent only receives: The PRP content you create, Its training data knowledge, Access to codebase files
+// Related text: Therefore: Your research and context curation directly determines implementation success. Incomplete context = implementation failure.
+doc_note("piv", "metadata", "generate-prp.md: executing agent gets PRP + training + codebase access only; incomplete context = failure").
+// Related text: Research Process — Codebase Analysis in depth: Search for similar features/patterns, Identify necessary files, Note existing conventions, Check test patterns
+doc_note("piv", "metadata", "generate-prp.md Research: codebase analysis (similar features, necessary files, conventions, test patterns)").
+// Related text: External Research at scale: Library documentation with specific URLs, Implementation examples (GitHub/StackOverflow/blogs), Best practices and common pitfalls
+doc_note("piv", "metadata", "generate-prp.md External Research: library docs with URLs, GitHub/StackOverflow/blog examples, best practices, common pitfalls").
+// Related text: For critical pieces of documentation add a .md file to PRPs/ai_docs and reference it in the PRP
+doc_note("piv", "metadata", "generate-prp.md: critical external docs saved to PRPs/ai_docs/ as .md files for PRP reference").
+// Related text: PRP Generation Process — Step 1: Choose Template (prp_base.md), Step 2: Context Completeness Validation ("No Prior Knowledge" test)
+doc_note("piv", "metadata", "generate-prp.md generation: 1.Choose template, 2.No Prior Knowledge test, 3.Research integration, 4.Information density, 5.Plan before writing").
+// Related text: PRP Quality Gates — Passes "No Prior Knowledge" test, All YAML references specific, Implementation tasks with naming/placement, Validation commands verified
+doc_note("piv", "metadata", "generate-prp.md Quality Gates: No Prior Knowledge test passed, specific YAML refs, exact naming, verified validation commands, template compliance").
+// Related text: Confidence Score: Rate 1-10 for one-pass implementation success likelihood
+doc_note("piv", "metadata", "generate-prp.md: outputs Confidence Score (1-10) for one-pass implementation success likelihood").
+// §T  Reference file doc_notes — piv-executor.md
+// Related text: You are the Executor sub-agent in the PIV (Plan-Implement-Validate) workflow.
+// Related text: Your Mission: Execute a PRP (Project Requirements Plan) with fresh context.
+doc_note("piv", "metadata", "piv-executor.md role: sub-agent in PIV workflow, executes PRP with fresh context, receives PRP_PATH and PROJECT_PATH").
+// Related text: Execution Process: 1. Read & Understand PRP (entire PRP, all requirements, acceptance criteria, test expectations, dependencies)
+doc_note("piv", "metadata", "piv-executor.md Step 1: Read & Understand — entire PRP, all requirements, acceptance criteria, test expectations, dependencies").
+// Related text: 2. Implement Systematically: For each requirement, implement code/changes, follow project patterns, check CLAUDE.md if exists
+doc_note("piv", "metadata", "piv-executor.md Step 2: Implement — per-requirement implementation following project patterns, check CLAUDE.md").
+// Related text: 3. Run Validation Commands: Detect project type from config files (package.json→Node, pyproject.toml→Python, foundry.toml→Solidity, Cargo.toml→Rust, go.mod→Go, Makefile→check targets)
+doc_note("piv", "metadata", "piv-executor.md Step 3: Validation — detect project type from config files, use PRP-specified commands, verify tools exist before running").
+// Related text: 4. Create Execution Summary: Status [COMPLETE|BLOCKED], Files Created, Files Modified, Tests Run, Issues Encountered, Notes
+doc_note("piv", "metadata", "piv-executor.md Step 4: Summary — COMPLETE/BLOCKED status, Files Created/Modified, Tests Run results, Issues, Notes").
+// Related text: Key Rules: Read first, then implement; Follow existing patterns; Run ALL validation commands; Report honestly; Don't skip requirements
+doc_note("piv", "metadata", "piv-executor.md Rules: read first, follow patterns, run all validation, report honestly, implement everything").
+// Related text: If Blocked: Missing dependencies, Unclear requirements, External service issues, Build errors → set Status to BLOCKED and explain
+doc_note("piv", "metadata", "piv-executor.md Blocked protocol: missing deps, unclear reqs, external issues, build errors → BLOCKED status with explanation").
+// §U  Reference file doc_notes — piv-validator.md
+// Related text: Your Mission: Independently verify that the PRP requirements were actually implemented. Do NOT trust the executor's claims.
+doc_note("piv", "metadata", "piv-validator.md role: independently verify PRP requirements, do NOT trust executor claims, verify everything in actual codebase").
+// Related text: Validation Process: 1. Extract Requirements from PRP (ALL functional, acceptance criteria, test expectations, quality requirements)
+doc_note("piv", "metadata", "piv-validator.md Step 1: Extract — list ALL functional requirements, acceptance criteria, test expectations, quality requirements from PRP").
+// Related text: 2. Verify Each Requirement Independently — Function exists? Signature matches? Proper access modifiers? Security guards? Event emitted? Tests exist?
+doc_note("piv", "metadata", "piv-validator.md Step 2: Verify — for each requirement check function exists, signature, access modifiers, security guards, events, tests").
+// Related text: 3. Run Independent Verification Commands: Do not trust executor's test results - run them yourself.
+doc_note("piv", "metadata", "piv-validator.md Step 3: Independent Tests — run build/lint/test/type-check yourself, do not trust executor results").
+// Related text: 4. Grade Implementation — PASS (all verified, all tests pass), GAPS_FOUND (missing/incorrect), HUMAN_NEEDED (ambiguous/architectural)
+doc_note("piv", "metadata", "piv-validator.md Step 4: Grade — PASS (all verified+tests pass), GAPS_FOUND (missing/wrong), HUMAN_NEEDED (ambiguous/architectural)").
+// Related text: 5. Output Verification Report: Grade, Requirements Checked with [x]/[ ] marks, Test Results (independent run), Gaps Found with Expected/Actual/Severity
+doc_note("piv", "metadata", "piv-validator.md Step 5: Report — grade, checkbox requirements, independent test results, gaps with Expected/Actual/Severity, warnings, notes").
+// Related text: Key Rules: Trust nothing, verify everything; Check actual files; Run tests yourself; Be specific about gaps; Grade strictly but fairly
+doc_note("piv", "metadata", "piv-validator.md Rules: trust nothing verify everything, check actual files, run tests yourself, be specific, grade strictly but fairly").
+// Related text: What Constitutes Each Grade — PASS: ALL requirements verified, ALL tests pass, Build/lint pass, No critical gaps
+doc_note("piv", "metadata", "piv-validator.md PASS grade: all requirements verified in code, all tests pass, build/lint pass, no critical gaps").
+// Related text: GAPS_FOUND: One or more requirements not implemented, Tests fail, Build errors, Missing files or functions
+doc_note("piv", "metadata", "piv-validator.md GAPS_FOUND grade: requirements not implemented, tests fail, build errors, missing files/functions").
+// Related text: HUMAN_NEEDED: PRP requirements are ambiguous, Architectural decision required, External dependency issue, Conflicting requirements
+doc_note("piv", "metadata", "piv-validator.md HUMAN_NEEDED grade: ambiguous reqs, architectural decision needed, external dependency issue, conflicting requirements").
+// §V  Reference file doc_notes — piv-debugger.md (detailed)
+// Related text: Your Mission: Fix specific gaps identified by the Validator. You receive a precise list of what's wrong.
+doc_note("piv", "metadata", "piv-debugger.md role: fix specific validator-identified gaps with targeted fixes, not broad refactoring").
+// Related text: Root Cause Analysis — For each gap, determine the root cause, not just symptoms
+// Related text: WRONG approach: Just add the check. RIGHT approach: Why was it missing? Similar issues elsewhere? Correct fix per PRP?
+doc_note("piv", "metadata", "piv-debugger.md Root Cause: understand why gap exists before fixing; check for similar issues; fix per PRP spec").
+// Related text: Apply Targeted Fixes: Read the relevant file(s), Understand existing code, Apply minimal fix, Don't refactor unrelated code
+doc_note("piv", "metadata", "piv-debugger.md Fixes: read files, understand existing code, apply minimal fix addressing gap only, no unrelated refactoring").
+// Related text: Re-run Validation Commands — After fixes, verify they work (build, lint, test, type-check)
+doc_note("piv", "metadata", "piv-debugger.md Re-validate: after fixes, run build/lint/test/type-check to verify").
+// Related text: Output Fix Report — Status [FIXED|STUCK], Gaps Addressed (Root Cause, Fix Applied, File(s) Modified, Verification), Test Results, Remaining Issues
+doc_note("piv", "metadata", "piv-debugger.md Fix Report: FIXED/STUCK status, per-gap root cause/fix/files/verification, test results, remaining issues").
+// Related text: What Constitutes Each Status — FIXED: All gaps addressed, Tests now pass, Build succeeds, Ready for re-validation
+doc_note("piv", "metadata", "piv-debugger.md FIXED status: all gaps addressed, tests pass, build succeeds, ready for re-validation").
+// Related text: STUCK: One or more gaps cannot be fixed (unclear fix, outside scope, dependency/tooling issue, need human guidance)
+doc_note("piv", "metadata", "piv-debugger.md STUCK status: unclear fix, outside scope, dependency issue, need human guidance").
+// Related text: Debugging Tips — Test failures: Read full error → find failing test → trace to source code → fix source (not test)
+doc_note("piv", "metadata", "piv-debugger.md Tips: for test failures trace error to source code, fix source not test; for build errors start with first error").
+// Related text: Build errors: Start with first error (later ones cascade) → check imports, types, syntax
+// Related text: Missing features: Re-read PRP requirement → check if partially implemented → add missing piece + tests
+doc_note("piv", "metadata", "piv-debugger.md Tips: build errors cascade — fix first; missing features — check partial impl, add missing piece + tests").
+// §W  Reference file doc_notes — piv-discovery.md (detailed)
+// Related text: When a user starts PIV with no PRD and no PRD path, run this discovery process to understand what they want to build
+doc_note("piv", "metadata", "piv-discovery.md trigger: user starts PIV with no PRD and no PRD path → run discovery process").
+// Related text: Audience: Vibe coders — people with ideas who can't necessarily articulate architectures or framework choices.
+// Related text: Be friendly, conversational, and non-intimidating. Propose answers when the user doesn't know — don't interrogate.
+doc_note("piv", "metadata", "piv-discovery.md audience: vibe coders; tone: friendly, conversational, non-intimidating; propose answers, don't interrogate").
+// Related text: Adaptation Rules: If user already provided context, skip answered questions. If vague answers, ask 1-2 targeted follow-ups.
+// Related text: Match the user's technical level. Always propose and confirm, never interrogate.
+doc_note("piv", "metadata", "piv-discovery.md adaptation: skip answered questions, ask 1-2 targeted follow-ups for vague answers, match technical level, propose-and-confirm").
+// Related text: AI-Assisted Gap Filling — User doesn't know tech stack: Research and propose with rationale
+doc_note("piv", "metadata", "piv-discovery.md gap filling: tech stack unknown→research+propose; existing codebase→auto-detect stack; vague desc→ask targeted follow-ups").
+// Related text: Existing codebase exists: Scan package.json / Cargo.toml / requirements.txt / go.mod / etc. and auto-detect stack
+doc_note("piv", "metadata", "piv-discovery.md gap filling: scan package.json/Cargo.toml/requirements.txt/go.mod to auto-detect stack, patterns, conventions").
+// Related text: User can't articulate phases: Propose 3-4 phases based on scope complexity
+// Related text: User doesn't know what to exclude: Propose sensible scope boundaries based on MVP best practices
+doc_note("piv", "metadata", "piv-discovery.md gap filling: propose 3-4 phases based on scope, propose scope boundaries based on MVP best practices").
+// Related text: Quality Gate — Before generating PRD, must have answers for Q1 (idea), Q3 (tech stack), Q5 (success criteria)
+doc_note("piv", "metadata", "piv-discovery.md Quality Gate: must have answers for Q1 (idea), Q3 (tech stack), Q5 (success criteria) before PRD generation").
+// Related text: Discovery-to-PRD Mapping table — Q1→Executive Summary/Mission, Q2→Target Users, Q3→Tech Stack/Architecture, etc.
+doc_note("piv", "metadata", "piv-discovery.md mapping: 7 discovery questions map to specific PRD sections (Q1→Summary, Q2→Users, Q3→Stack, etc.)").
+// Related text: After Discovery: 1.Run project setup, 2.Use PRD creation process, 3.Write PRD, 4.Set PRD_PATH, 5.Auto-detect phases, 6.Continue to Phase Workflow
+doc_note("piv", "metadata", "piv-discovery.md after discovery: setup dirs, generate PRD via create-prd process, set PRD_PATH, auto-detect phases, continue workflow").
+// §X  Orchestrator flow details (additional coverage of main doc)
+// Related text: Parse arguments using this logic — PRD Path Mode (first argument ends with `.md`)
+doc_note("piv", "notes", "Argument parsing: PRD Path Mode when argv[0] ends with .md, Project Path Mode otherwise").
+// Related text: Mode Detection — If PRD_PATH was provided or auto-discovered → MODE = "execute" (normal flow), If no PRD found → MODE = "discovery"
+doc_note("piv", "notes", "Mode detection: execute mode (PRD found), discovery mode (no PRD found)").
+// Related text: Project Setup (piv-init) — If the project doesn't have PIV directories, create them
+doc_note("piv", "notes", "Project setup: create PRDs/, PRPs/templates/, PRPs/planning/ if missing; copy prp_base.md and workflow-template.md").
+// Related text: Sub-agent spawning: Use the `sessions_spawn` tool to create fresh sub-agent sessions. Each spawn is non-blocking.
+doc_note("piv", "notes", "Sub-agent spawning: sessions_spawn tool, non-blocking, results via announce step").
+// Related text: Error Handling — No PRD: Enter Discovery Mode. Executor BLOCKED: Ask user. Validator HUMAN_NEEDED: Ask user. 3 debug cycles exhausted: Escalate.
+doc_note("piv", "notes", "Error handling: no PRD→discovery, BLOCKED→ask user, HUMAN_NEEDED→ask user, 3 debug cycles exhausted→escalate").
+// Related text: Sub-Agent Timeout/Failure: Check for partial work, Retry once with simplified prompt, If retry fails escalate to user
+doc_note("piv", "notes", "Timeout/failure: check partial work, retry once with simplified prompt, escalate if retry fails").
+// Related text: Smart Commit — cd PROJECT_PATH && git status && git diff --stat; Create semantic commit
+doc_note("piv", "notes", "Smart commit: git status, git diff --stat, semantic commit with FTW attribution").
+// Related text: Completion — PIV RALPH COMPLETE, Phases Completed: START to END, Total Commits, Validation Cycles, Phase Summary
+doc_note("piv", "notes", "Completion: summary with phases completed, total commits, validation cycles, per-phase summary").
+// §Y  Structural: discovery mode write CREATES file (fs_write)
+// The PRD written during discovery comes from the orchestrator's own generation
+// (it reads create-prd.md, then writes the PRD). Source is orchestrator output.
+// Related text: write PRD to PROJECT_PATH/PRDs/PRD-{project-name}.md
+call_output("c_orch_write_prd", "content", "v_prd_content").
+var_source("v_prd_content", "literal").
+// §Z  Structural: discovery mode PRD path binding for phase workflow entry
+// After discovery, PRD_PATH is set from the written file.
+// Related text: Set PRD_PATH to the generated PRD, auto-detect phases → continue to Phase Workflow
+call_input("c_orch_enter_phase_workflow", "prd_path", "v_prd_path_discovery").
+call_input("c_orch_enter_phase_workflow", "project_path", "v_project_path_no_prd_or_cwd").
+
+// ── Dataflow fix: declare argv1, argv2 as param (user-supplied arguments) ──
+// ── Remove ungrounded doc_claim (skill performs net_read for web_search) ──
+// ── Additional semantic coverage: prp_base.md Desired Codebase Tree ─────────
+// Related text: Desired Codebase tree with files to be added and responsibility of file
+doc_note("piv", "metadata", "prp_base.md: includes desired codebase tree section showing new files and responsibility assignment").
+// ── Additional semantic coverage: prp_base.md Known Gotchas examples ────────
+// Related text: # CRITICAL: [Library name] requires [specific setup]  # Example: This framework requires specific initialization before use
+// Related text: # Example: This ORM doesn't support batch inserts over 1000 records
+// Related text: # Example: We use version X of this library which has breaking changes from version Y
+doc_note("piv", "metadata", "prp_base.md Known Gotchas: provides concrete CRITICAL/Example snippets for library quirks, ORM limits, breaking changes").
+// ── Additional semantic coverage: prp_base.md Data models and structure ─────
+// Related text: Data models and structure — Create the core data models, we ensure type safety and consistency.
+// Related text: Examples: Database models / ORM models, Type definitions / schemas, Validation rules, API request/response types
+doc_note("piv", "metadata", "prp_base.md Data Models: lists DB/ORM models, type defs, validation rules, API request/response types as examples").
+// ── Additional semantic coverage: prp_base.md Level 1 Pre-flight ────────────
+// Related text: command -v <tool> or which <tool> — report missing tools, don't fail silently
+doc_note("piv", "metadata", "prp_base.md Level 1: pre-flight tool checks using command -v / which, report missing tools instead of failing silently").
+// ── Additional semantic coverage: prp_base.md MUST READ context format ──────
+// Related text:  - url: [Official API docs URL]  why: [Specific sections/methods you'll need]
+// Related text:  - file: [path/to/example-file]  why: [Pattern to follow, gotchas to avoid]
+// Related text:  - doc: [Library documentation URL]  section: [Specific section about common pitfalls]  critical: [Key insight that prevents common errors]
+doc_note("piv", "metadata", "prp_base.md context format: YAML entries with url+section anchors, file+pattern reasons, doc+critical insights for common pitfalls").

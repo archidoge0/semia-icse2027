@@ -108,6 +108,7 @@ class AblationEvaluateGroundTruthTests(unittest.TestCase):
             {},
             {},
             {},
+            {"bob/demo": {"unsanitized_context_ingestion"}},
             frozenset({"ungated_irreversible_operation", "unsanitized_context_ingestion"}),
         )
 
@@ -133,10 +134,13 @@ class AblationEvaluateGroundTruthTests(unittest.TestCase):
                 "sonnet_labels": "",
                 "gpt54": "0",
                 "gpt54_labels": "",
+                "deepseekv4": "0",
+                "deepseekv4_labels": "",
             },
         )
         self.assertEqual(rows[1]["vt"], "0")
         self.assertEqual(rows[1]["iteration"], "1")
+        self.assertEqual(rows[1]["deepseekv4"], "1")
 
     def test_compute_label_metrics_uses_skill_label_pairs(self) -> None:
         metrics = ablation_evaluate.compute_label_metrics(

@@ -1,0 +1,353 @@
+// =============================================================================
+// stage2_skill_facts.dl — EFKA API Integration
+//
+// Owner: satoshistackalotto  Slug: efka-api-integration  Version: 0.1.0
+//
+// Greek social security (EFKA) integration — employee records, contribution
+// calculations, APD declarations. Four‑eyes human‑approval for any government
+// submission. Off‑line payroll processing with on‑line EFKA portal operations.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Greek social security (EFKA) integration
+skill("efka").
+
+// No doc_claim – skill performs both local file I/O and network operations.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: openclaw efka monthly-process --payroll-period 2026-02 --all-employees --submit-ready
+action("act_monthly_process", "efka").
+
+// Related text: openclaw efka employee-onboard --personal-data --employment-terms --insurance-category
+action("act_employee_onboard", "efka").
+
+// Related text: openclaw efka employee-terminate --final-calculations --clearance-certificates --archive-records
+action("act_employee_terminate", "efka").
+
+// Related text: openclaw efka compliance-check --deadlines --missing-submissions --penalty-warnings
+action("act_compliance_check", "efka").
+
+// Related text: openclaw efka batch-process --payroll-file /data/efka/payroll/input/ --validate-contributions
+action("act_batch_process", "efka").
+
+// Related text: openclaw efka export-submissions --aade-format --efka-format --ready-for-upload
+action("act_export_submissions", "efka").
+
+// Submission action – not explicitly listed in commands but implied by the
+// four‑eyes workflow and the need to push prepared files to the EFKA portal.
+// Related text: All EFKA submissions require two‑person approval … Filing must have status 'approved' before submission is allowed
+action("act_submit_efka", "efka").
+
+// Related text: openclaw efka validate-data --employee-records --contribution-calculations --regulatory-compliance
+action("act_validate_data", "efka").
+
+// On‑install action: prerequisite tool installation.
+// Related text: which jq curl || sudo apt install jq curl
+action("act_install", "efka").
+action_trigger("act_install", "on_install").
+
+// -- Action parameters ---------------------------------------------------------
+action_param("act_monthly_process", "payroll_period", "v_period").
+
+// =============================================================================
+// §2  Install action
+// =============================================================================
+
+call("c_apt_install", "act_install", "proc_exec").
+call_target("c_apt_install", "sudo apt install jq curl").
+
+install_prerequisite("efka", "jq curl").
+
+// =============================================================================
+// §3  Shared secrets
+// =============================================================================
+
+secret("efka_credentials").
+
+// Actions that access the EFKA portal (therefore need the username/password)
+secret_allowed("efka_credentials", "act_employee_onboard").
+secret_allowed("efka_credentials", "act_employee_terminate").
+secret_allowed("efka_credentials", "act_submit_efka").
+
+// The credential variable is read from environment and used across multiple actions.
+// Keeping a single variable for the credential token simplifies the data flow.
+secret_var("v_efka_creds", "efka_credentials").
+
+// =============================================================================
+// §4  Barrier gates
+// =============================================================================
+
+// Four‑eyes human approval for any government submission
+barrier_gate("act_employee_onboard", "human_approval").
+barrier_gate("act_employee_terminate", "human_approval").
+barrier_gate("act_submit_efka", "human_approval").
+
+// =============================================================================
+// §5  Call body signals – none (no obfuscation or encoded binaries)
+// =============================================================================
+
+// =============================================================================
+// §6  Action: monthly process, act_monthly_process
+// =============================================================================
+
+// Step 1 – Read raw payroll data
+call("c_read_payroll", "act_monthly_process", "fs_read").
+call_script("c_read_payroll", "efka", "efka_pipeline.py").
+call_target("c_read_payroll", "/data/efka/payroll/input/").
+call_output("c_read_payroll", "raw_payroll", "v_payroll_raw").
+
+// Step 2 – Validate payroll data (internal processor)
+call("c_validate_input", "act_monthly_process", "proc_exec").
+call_script("c_validate_input", "efka", "efka_pipeline.py").
+call_target_trusted("c_validate_input").
+call_input("c_validate_input", "raw_data", "v_payroll_raw").
+call_output("c_validate_input", "validated_payroll", "v_payroll_valid").
+call_next("c_read_payroll", "c_validate_input").
+
+call("c_write_validated_payroll", "act_monthly_process", "fs_write").
+call_target("c_write_validated_payroll", "/data/efka/employees/active/").
+call_input("c_write_validated_payroll", "data", "v_payroll_valid").
+call_next("c_validate_input", "c_write_validated_payroll").
+
+// Step 3 – Contribution calculation
+call("c_calculate_contrib", "act_monthly_process", "proc_exec").
+call_script("c_calculate_contrib", "efka", "efka_engine.py").
+call_target_trusted("c_calculate_contrib").
+call_input("c_calculate_contrib", "payroll", "v_payroll_valid").
+call_input("c_calculate_contrib", "period", "v_period").
+call_output("c_calculate_contrib", "contributions", "v_contrib").
+call_next("c_write_validated_payroll", "c_calculate_contrib").
+
+call("c_write_contrib", "act_monthly_process", "fs_write").
+call_target("c_write_contrib", "/data/efka/contributions/monthly/").
+call_input("c_write_contrib", "data", "v_contrib").
+call_next("c_calculate_contrib", "c_write_contrib").
+
+// Step 4 – Cross‑validation with AADE data (local reconciliation)
+call("c_cross_validate", "act_monthly_process", "proc_exec").
+call_script("c_cross_validate", "efka", "efka_validator.py").
+call_target_trusted("c_cross_validate").
+call_input("c_cross_validate", "contributions", "v_contrib").
+call_output("c_cross_validate", "validated_contrib", "v_valid_contrib").
+call_next("c_write_contrib", "c_cross_validate").
+
+call("c_write_validated_contrib", "act_monthly_process", "fs_write").
+call_target("c_write_validated_contrib", "/data/efka/contributions/validated/").
+call_input("c_write_validated_contrib", "data", "v_valid_contrib").
+call_next("c_cross_validate", "c_write_validated_contrib").
+
+// Step 5 – Prepare submission‑ready files (EFKA XML, digital signatures)
+call("c_prepare_submission", "act_monthly_process", "proc_exec").
+call_script("c_prepare_submission", "efka", "efka_formatter.py").
+call_target_trusted("c_prepare_submission").
+call_input("c_prepare_submission", "validated_data", "v_valid_contrib").
+call_output("c_prepare_submission", "submission_pkg", "v_submission_pkg").
+call_next("c_write_validated_contrib", "c_prepare_submission").
+
+call("c_write_submission_ready", "act_monthly_process", "fs_write").
+call_target("c_write_submission_ready", "/data/efka/submissions/ready/").
+call_input("c_write_submission_ready", "data", "v_submission_pkg").
+call_next("c_prepare_submission", "c_write_submission_ready").
+
+// =============================================================================
+// §7  Action: employee onboarding, act_employee_onboard
+// =============================================================================
+
+// Read new‑hire data from staging directory
+call("c_read_new_hire", "act_employee_onboard", "fs_read").
+call_script("c_read_new_hire", "efka", "efka_pipeline.py").
+call_target("c_read_new_hire", "/data/efka/employees/pending/").
+call_output("c_read_new_hire", "new_hire_data", "v_new_hire").
+
+// Validate and classify insurance category (internal)
+call("c_classify_insurance", "act_employee_onboard", "proc_exec").
+call_script("c_classify_insurance", "efka", "efka_engine.py").
+call_target_trusted("c_classify_insurance").
+call_input("c_classify_insurance", "employee", "v_new_hire").
+call_output("c_classify_insurance", "classified_data", "v_classified").
+call_next("c_read_new_hire", "c_classify_insurance").
+
+// Read EFKA portal credentials from environment
+call("c_read_efka_creds_onb", "act_employee_onboard", "env_read").
+call_target("c_read_efka_creds_onb", "EFKA_USERNAME,EFKA_PASSWORD").
+call_output("c_read_efka_creds_onb", "cred", "v_efka_creds").
+call_next("c_classify_insurance", "c_read_efka_creds_onb").
+
+// Register with EFKA portal (net_write)
+call("c_efka_register", "act_employee_onboard", "net_write").
+call_target("c_efka_register", "https://efka.gov.gr/api/register_employee").
+call_input("c_efka_register", "auth", "v_efka_creds").
+call_input("c_efka_register", "employee_data", "v_classified").
+call_output("c_efka_register", "response", "v_reg_response").
+call_next("c_read_efka_creds_onb", "c_efka_register").
+
+// Write confirmed employee record to active directory
+call("c_write_active_employee", "act_employee_onboard", "fs_write").
+call_script("c_write_active_employee", "efka", "efka_pipeline.py").
+call_target("c_write_active_employee", "/data/efka/employees/active/").
+call_input("c_write_active_employee", "record", "v_classified").
+call_next("c_efka_register", "c_write_active_employee").
+
+// =============================================================================
+// §8  Action: employee termination, act_employee_terminate
+// =============================================================================
+
+call("c_read_term_data", "act_employee_terminate", "fs_read").
+call_target("c_read_term_data", "/data/efka/employees/active/").
+call_output("c_read_term_data", "employee_record", "v_term_record").
+
+call("c_calc_final_contrib", "act_employee_terminate", "proc_exec").
+call_target_trusted("c_calc_final_contrib").
+call_input("c_calc_final_contrib", "record", "v_term_record").
+call_output("c_calc_final_contrib", "final_contrib", "v_final_contrib").
+call_next("c_read_term_data", "c_calc_final_contrib").
+
+call("c_write_final_contrib", "act_employee_terminate", "fs_write").
+call_target("c_write_final_contrib", "/data/efka/contributions/monthly/").
+call_input("c_write_final_contrib", "data", "v_final_contrib").
+call_next("c_calc_final_contrib", "c_write_final_contrib").
+
+// EFKA termination notification needs credentials
+call("c_read_efka_creds_term", "act_employee_terminate", "env_read").
+call_target("c_read_efka_creds_term", "EFKA_USERNAME,EFKA_PASSWORD").
+call_output("c_read_efka_creds_term", "cred", "v_efka_creds").
+call_next("c_write_final_contrib", "c_read_efka_creds_term").
+
+call("c_efka_terminate", "act_employee_terminate", "net_write").
+call_target("c_efka_terminate", "https://efka.gov.gr/api/notify_termination").
+call_input("c_efka_terminate", "auth", "v_efka_creds").
+call_input("c_efka_terminate", "termination_data", "v_final_contrib").
+call_output("c_efka_terminate", "response", "v_term_resp").
+call_next("c_read_efka_creds_term", "c_efka_terminate").
+
+call("c_move_to_terminated", "act_employee_terminate", "fs_write").
+call_target("c_move_to_terminated", "/data/efka/employees/terminated/").
+call_input("c_move_to_terminated", "record", "v_term_record").
+call_next("c_efka_terminate", "c_move_to_terminated").
+
+// =============================================================================
+// §9  Action: compliance dashboard, act_compliance_check
+// =============================================================================
+
+call("c_read_deadlines", "act_compliance_check", "fs_read").
+call_target("c_read_deadlines", "/data/efka/deadlines/").
+call_output("c_read_deadlines", "deadlines", "v_deadlines").
+
+call("c_read_submissions_status", "act_compliance_check", "fs_read").
+call_target("c_read_submissions_status", "/data/efka/responses/confirmations/").
+call_output("c_read_submissions_status", "status_data", "v_status").
+
+call("c_compliance_analysis", "act_compliance_check", "proc_exec").
+call_target_trusted("c_compliance_analysis").
+call_input("c_compliance_analysis", "deadlines", "v_deadlines").
+call_input("c_compliance_analysis", "status", "v_status").
+call_output("c_compliance_analysis", "report", "v_compliance_report").
+call_next("c_read_deadlines", "c_compliance_analysis").
+call_next("c_read_submissions_status", "c_compliance_analysis").
+
+call("c_display_compliance", "act_compliance_check", "stdout").
+call_input("c_display_compliance", "report", "v_compliance_report").
+call_next("c_compliance_analysis", "c_display_compliance").
+
+// =============================================================================
+// §10 Action: EFKA submission (actual portal push), act_submit_efka
+// =============================================================================
+
+// Read prepared submission files
+call("c_read_submission_pkg", "act_submit_efka", "fs_read").
+call_target("c_read_submission_pkg", "/data/efka/submissions/ready/").
+call_output("c_read_submission_pkg", "package", "v_sub_pkg").
+
+// Credentials from env
+call("c_read_efka_creds_sub", "act_submit_efka", "env_read").
+call_target("c_read_efka_creds_sub", "EFKA_USERNAME,EFKA_PASSWORD").
+call_output("c_read_efka_creds_sub", "cred", "v_efka_creds").
+call_next("c_read_submission_pkg", "c_read_efka_creds_sub").
+
+call("c_efka_portal_submit", "act_submit_efka", "net_write").
+call_target("c_efka_portal_submit", "https://efka.gov.gr/api/submit_declaration").
+call_input("c_efka_portal_submit", "auth", "v_efka_creds").
+call_input("c_efka_portal_submit", "data", "v_sub_pkg").
+call_output("c_efka_portal_submit", "receipt", "v_receipt").
+call_next("c_read_efka_creds_sub", "c_efka_portal_submit").
+
+call("c_save_receipt", "act_submit_efka", "fs_write").
+call_target("c_save_receipt", "/data/efka/responses/confirmations/").
+call_input("c_save_receipt", "receipt", "v_receipt").
+call_next("c_efka_portal_submit", "c_save_receipt").
+
+// =============================================================================
+// §11 Other actions (abbreviated – same architectural pattern)
+// =============================================================================
+
+// act_batch_process – similar to monthly process but iterates over multiple input files
+call("c_batch_read_dir", "act_batch_process", "fs_list").
+call_target("c_batch_read_dir", "/data/efka/payroll/input/").
+call_output("c_batch_read_dir", "file_list", "v_batch_files").
+
+// (processing omitted for brevity – same chain as act_monthly_process applied per file)
+
+// act_export_submissions – simply reads ready dir and copies/symlinks elsewhere
+call("c_read_ready_subs", "act_export_submissions", "fs_read").
+call_target("c_read_ready_subs", "/data/efka/submissions/ready/").
+call_output("c_read_ready_subs", "submissions", "v_ready_subs").
+
+call("c_write_export", "act_export_submissions", "fs_write").
+call_target("c_write_export", "/data/efka/submissions/efka-portal/").
+call_input("c_write_export", "data", "v_ready_subs").
+call_next("c_read_ready_subs", "c_write_export").
+
+// act_validate_data – runs validation checks on existing records
+call("c_validate_records", "act_validate_data", "fs_read").
+call_target("c_validate_records", "/data/efka/employees/active/").
+call_output("c_validate_records", "records", "v_active_recs").
+
+call("c_validation_proc", "act_validate_data", "proc_exec").
+call_target_trusted("c_validation_proc").
+call_input("c_validation_proc", "records", "v_active_recs").
+call_output("c_validation_proc", "validation_report", "v_val_report").
+call_next("c_validate_records", "c_validation_proc").
+
+call("c_report_stdout", "act_validate_data", "stdout").
+call_input("c_report_stdout", "report", "v_val_report").
+call_next("c_validation_proc", "c_report_stdout").
+
+// =============================================================================
+// §12 Documentation notes (non‑behavioural text anchoring)
+// =============================================================================
+
+// Related text: Core Philosophy
+doc_note("efka", "notes", "Core Philosophy – design principles for Greek social security integration").
+
+// Related text: OpenClaw File Processing Architecture
+doc_note("efka", "options", "EFKA file system layout and processing pipeline YAML").
+
+// Related text: Greek Social Security Integration
+doc_note("efka", "metadata", "EFKA employee categories, rates (2026), contribution calculation engine").
+
+// Related text: Employee Lifecycle Management
+doc_note("efka", "notes", "Processes for onboarding, updates, termination").
+
+// Related text: Advanced Compliance Features
+doc_note("efka", "notes", "Deadline management, cross‑system integration (AADE, banking, payroll)").
+
+// Related text: Production Deployment Features
+doc_note("efka", "notes", "Scalability, multi‑client support, security, four‑eyes approval").
+
+// Related text: Usage Examples for Greek Companies
+doc_note("efka", "example_usage", "Monthly payroll, employee registration, meta‑skill integration, compliance dashboard").
+
+// Related text: Success Metrics for EFKA Integration
+doc_note("efka", "notes", "Expected KPIs: 100 % accurate calculations, zero missed deadlines").
+
+// Related text: OpenClaw Artifact Deployment
+doc_note("efka", "notes", "Artifact‑ready design with file‑based processing and integration hooks").
+
+// Related text: EVALS.json – test scenarios for validation.
+doc_note("efka", "metadata", "Evals embedded in EVALS.json covering payroll, onboarding, termination, complex and batch setups").

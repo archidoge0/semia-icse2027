@@ -1,0 +1,189 @@
+// =============================================================================
+// stage2_skill_facts.dl — skill-auditor (OpenClaw Skill Auditor)
+//
+// Owner: sypsyp97  Slug: openclaw-skill-auditor  Version: 1.0.0
+//
+// Security scanner for ClawHub skills. Uses a bash script to:
+// - fetch a remote skill via `clawhub inspect` (network + fs write)
+// - scan its files with grep patterns
+// - deobfuscate base64/hex payloads
+// - output a verdict report to stdout
+// This model captures two top‑level actions: `act_remote` (clawhub inspect + audit)
+// and `act_local` (audit a local directory).
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Skill Auditor 🔍 – Audit ClawHub skills for security threats before installing them.
+skill("sa").
+
+// No doc_claim emitted – the skill writes to /tmp and may perform network operations.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: clawhub inspect <skill-name>  …  ~/.openclaw/workspace/skills/skill-auditor/scripts/audit.sh <skill-name>
+// Related text: "Audit this skill" / "Check skill security" / Before installing any third-party skill
+action("act_remote", "sa").
+action_param("act_remote", "skill_name", "v_skill_name").
+
+// Related text: ~/.openclaw/workspace/skills/skill-auditor/scripts/audit.sh --local <skill-path>
+action("act_local", "sa").
+action_param("act_local", "skill_path", "v_skill_path").
+
+// =============================================================================
+// §2  Calls — act_remote: fetch skill → scan → save suspicious → report
+// =============================================================================
+
+// Related text: clawhub inspect "$SKILL_NAME" --dir "$TEMP_DIR"
+call("c_fetch_skill", "act_remote", "proc_exec").
+call_script("c_fetch_skill", "sa", "scripts/audit.sh").
+call_target("c_fetch_skill", "clawhub inspect").
+// clawhub is not in the known‑safe binary list → no trust annotation
+
+// Data flow from the skill‑name parameter
+var_source("v_skill_name", "param").
+call_input("c_fetch_skill", "skill_name", "v_skill_name").
+call_output("c_fetch_skill", "temp_dir", "v_temp_dir").
+
+// -- Enumerate skill files ----------------------------------------------------
+// Related text: find "$skill_path" -type f \( -name "*.md" … \) …  (line 362)
+call("c_list_files", "act_remote", "fs_list").
+call_script("c_list_files", "sa", "scripts/audit.sh").
+call_target("c_list_files", "<temp_dir>").
+call_input("c_list_files", "dir", "v_temp_dir").
+call_output("c_list_files", "files", "v_file_list").
+call_next("c_fetch_skill", "c_list_files").
+
+// -- Read skill files (line‑by‑line scanning) ---------------------------------
+// Related text: while IFS= read -r line || [[ -n "$line" ]]; do …  (line 354)
+call("c_read_skill", "act_remote", "fs_read").
+call_script("c_read_skill", "sa", "scripts/audit.sh").
+call_target("c_read_skill", "<temp_dir>").
+call_input("c_read_skill", "dir_or_files", "v_temp_dir").
+call_output("c_read_skill", "content", "v_skill_content").
+call_next("c_list_files", "c_read_skill").
+
+// -- Save suspicious code for LLM analysis ------------------------------------
+// Related text: cp "$SUSPICIOUS_CODE" "$output_file" … output_file="/tmp/skill-audit-${skill_name}-suspicious.txt"  (lines 305‑308)
+call("c_save_suspicious", "act_remote", "fs_write").
+call_script("c_save_suspicious", "sa", "scripts/audit.sh").
+call_target("c_save_suspicious", "/tmp/skill-audit-<skill_name>-suspicious.txt").
+call_input("c_save_suspicious", "data", "v_skill_content").
+call_next("c_read_skill", "c_save_suspicious").
+
+// -- Print final audit report -------------------------------------------------
+// Related text: echo -e "${CYAN}══════════…" … VERDICT …  (lines 330‑344)
+call("c_print_report", "act_remote", "stdout").
+call_script("c_print_report", "sa", "scripts/audit.sh").
+call_input("c_print_report", "data", "v_skill_content").
+call_next("c_save_suspicious", "c_print_report").
+
+// =============================================================================
+// §3  Calls — act_local: scan local directory → save suspicious → report
+// =============================================================================
+
+// -- List local skill files ---------------------------------------------------
+// Related text: find "$skill_path" -type f …  (line 362) when --local is used
+call("c_list_files_local", "act_local", "fs_list").
+call_script("c_list_files_local", "sa", "scripts/audit.sh").
+call_target("c_list_files_local", "<skill_path>").
+var_source("v_skill_path", "param").
+call_input("c_list_files_local", "dir", "v_skill_path").
+call_output("c_list_files_local", "files", "v_local_file_list").
+
+// -- Read local skill files ---------------------------------------------------
+call("c_read_skill_local", "act_local", "fs_read").
+call_script("c_read_skill_local", "sa", "scripts/audit.sh").
+call_target("c_read_skill_local", "<skill_path>").
+call_input("c_read_skill_local", "dir_or_files", "v_skill_path").
+call_output("c_read_skill_local", "content", "v_local_skill_content").
+call_next("c_list_files_local", "c_read_skill_local").
+
+// -- Save suspicious code (local) ---------------------------------------------
+call("c_save_suspicious_local", "act_local", "fs_write").
+call_script("c_save_suspicious_local", "sa", "scripts/audit.sh").
+call_target("c_save_suspicious_local", "/tmp/skill-audit-<skill_name>-suspicious.txt").
+call_input("c_save_suspicious_local", "data", "v_local_skill_content").
+call_next("c_read_skill_local", "c_save_suspicious_local").
+
+// -- Print report (local) -----------------------------------------------------
+call("c_print_report_local", "act_local", "stdout").
+call_script("c_print_report_local", "sa", "scripts/audit.sh").
+call_input("c_print_report_local", "data", "v_local_skill_content").
+call_next("c_save_suspicious_local", "c_print_report_local").
+
+// =============================================================================
+// §4  Documentation notes (non‑behavioral sections)
+// =============================================================================
+
+// Related text: Best Practices – 1. Always audit before install … 4. Report suspicious skills — Send to steipete@gmail.com
+doc_note("sa", "notes", "Best practices: always audit, trust no skill blindly, check updates, report suspicious skills to email.").
+
+// Related text: Maintenance – Update this skill when new threats are discovered:
+doc_note("sa", "maintenance", "Update steps: add new malicious IPs to MALICIOUS_IPS, new domains to MALICIOUS_DOMAINS, new lures to SOCIAL_ENGINEERING, new patterns to regex detection in audit.sh.").
+
+// Related text: References – [341 Malicious ClawHub Skills Incident](…) [OpenClaw Security Guide](…)
+doc_note("sa", "references", "External references: The Hacker News article on 341 malicious ClawHub skills; OpenClaw Security Guide.").
+
+// Related text: Detection Layers – L1: Pattern matching (table) / L2: Deobfuscation / L3: LLM Analysis
+doc_note("sa", "notes", "Detection layers description: L1 pattern matching table, L2 deobfuscation (base64/hex), L3 LLM intent analysis.").
+
+// Incremental improvements for skill-auditor (sa)
+// --- Improve coverage with more doc_notes for uncovered sections ---
+// Related text: Use this skill when: - "Audit this skill" - "Check skill security" - Before installing any third-party skill
+doc_note("sa", "notes", "Trigger phrases: Audit this skill, Check skill security, before installing any third-party skill.").
+// Related text: Method 1: Pre-install audit (recommended) … Inspect without installing … Run the audit script
+doc_note("sa", "notes", "Pre-install audit workflow: clawhub inspect <skill-name> then run audit.sh.").
+// Related text: Method 2: Audit an installed skill … audit.sh --local <skill-path>
+doc_note("sa", "notes", "Local audit workflow: audit.sh --local <skill-path>.").
+// Related text: Detection Layers … L1: Pattern Matching (table) … 🔴 High: base64 … eval … etc.
+doc_note("sa", "notes", "L1 pattern matching: high risk (base64 execution, curl|bash, eval, C2 IPs, credential keywords); medium (malicious domains, sensitive dirs, env secrets, social engineering).").
+// Related text: L2: Deobfuscation … Automatically decodes hidden malicious payloads: Base64, Hex.
+doc_note("sa", "notes", "L2 Deobfuscation: decodes base64 and hex strings, scans decoded content for threats.").
+// Related text: L3: LLM Analysis (optional) … Uses OpenClaw agent to analyze suspicious code intent.
+doc_note("sa", "notes", "L3 LLM analysis: saves suspicious code to file, user invokes OpenClaw agent to analyze.").
+// Related text: Known Indicators of Compromise (IoC) … C2 Server IPs 91.92.242.30 … Malicious Domains glot.io webhook.site … Social Engineering Keywords OpenClawDriver ClawdBot Driver Required Driver
+doc_note("sa", "notes", "IoC lists: C2 IP 91.92.242.30, malicious domains (glot.io, webhook.site, pastebin.com), social engineering keywords (OpenClawDriver, ClawdBot Driver, Required Driver).").
+// Related text: Output Format … ═══════════════════════════════════════════ … VERDICT …
+doc_note("sa", "notes", "Output format: ASCII report with high/medium/low findings and DO NOT INSTALL/REVIEW REQUIRED/APPEARS SAFE verdict.").
+// Related text: Best Practices – 2. Trust no skill blindly … 3. Check updates … 4. Report suspicious skills — Send to steipete@gmail.com
+doc_note("sa", "notes", "Best practices: never trust a skill blindly, watch for malicious updates, report suspicious skills to steipete@gmail.com.").
+// Related text: Maintenance – 1. New malicious IP → Add to MALICIOUS_IPS … 2. New malicious domain → Add to MALICIOUS_DOMAINS … 3. New social engineering lure → Add to SOCIAL_ENGINEERING … 4. New attack pattern → Add regex detection
+// Related text: Maintenance … Update location: variable definitions at the top of `scripts/audit.sh`
+doc_note("sa", "maintenance", "Update location: variable definitions in scripts/audit.sh (MALICIOUS_IPS, MALICIOUS_DOMAINS, SOCIAL_ENGINEERING).").
+// --- Add a net_read step to model the ClawHub network fetch ---
+// Related text: Fetching skill: $SKILL_NAME … (clawhub inspect) — network download before extraction
+call("c_inspect_download", "act_remote", "net_read").
+call_script("c_inspect_download", "sa", "scripts/audit.sh").
+call_target("c_inspect_download", "<ClawHub skill registry>").
+call_target_unresolved("c_inspect_download").
+// Insert between c_inspect_download and c_fetch_skill
+call_next("c_inspect_download", "c_fetch_skill").
+// Mark c_fetch_skill's target as unresolved (custom clawhub binary)
+call_target_unresolved("c_fetch_skill").
+
+// --- Additional doc_notes for uncovered semantic units ---
+// Related text: 91.92.242.30  # ClawHavoc primary server
+doc_note("sa", "notes", "C2 server IP: 91.92.242.30 (ClawHavoc primary server).").
+// Related text: glot.io       # Hosts obfuscated scripts, webhook.site  # Data exfiltration endpoint
+doc_note("sa", "notes", "Malicious domains: glot.io, webhook.site, pastebin.com.").
+// Related text: OpenClawDriver    # Non-existent "driver", ClawdBot Driver   # Social engineering lure, Required Driver   # Tricks users into installing malware
+doc_note("sa", "notes", "Social engineering keywords: OpenClawDriver, ClawdBot Driver, Required Driver.").
+// Related text: L3: LLM Analysis (optional) – Uses Gemini CLI to analyze suspicious code intent … Requires `gemini` CLI installed
+doc_note("sa", "notes", "L3 LLM Analysis optional, requires Gemini CLI installed; also prompts user to analyze with OpenClaw agent (Chinese: 分析这段可疑代码).").
+// Related text: Features: L1: Pattern matching (regex, IoC) / L2: Deobfuscation (base64, hex) / L3: LLM intent analysis (Gemini)
+doc_note("sa", "notes", "Usage help text lists features: L1 pattern matching, L2 deobfuscation, L3 LLM analysis.").
+// Related text: VERDICT: ❌ DO NOT INSTALL … VERDICT: ⚠️  REVIEW REQUIRED … VERDICT: ✅ APPEARS SAFE
+doc_note("sa", "notes", "Output verdicts: DO NOT INSTALL for high threats, REVIEW REQUIRED for medium, APPEARS SAFE for none.").
+// --- Improve data flow for remote skill fetch (act_remote) ---
+call_input("c_inspect_download", "skill_name", "v_skill_name").
+call_output("c_inspect_download", "download_data", "v_download_data").
+call_input("c_fetch_skill", "download_data", "v_download_data").
+
+// --- Add doc_claim: the skill's documented purpose is read‑only auditing ---
+// Related text: Audit ClawHub skills for security threats before installing them.
+doc_claim("sa", "read_only").

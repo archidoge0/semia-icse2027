@@ -1,0 +1,322 @@
+// =============================================================================
+// stage2_skill_facts.dl — Crypto Price & Chart
+//
+// Owner: evgyur  Slug: crypto-price  Version: 0.2.2
+//
+// Fetches cryptocurrency price and generates a candlestick chart.
+// Uses Hyperliquid API for HL tokens (preferred), falls back to CoinGecko.
+// Writes chart PNG to /tmp and outputs JSON with price + chart path.
+//
+// Architecture note: many wrapper skills (e.g. /btc, /eth) call this same core
+// script, but this analysis focuses on the core script only.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: crypto-price
+skill("cp").
+
+// -- Action -------------------------------------------------------------------
+// Related text: Get cryptocurrency token price and generate candlestick charts via CoinGecko API or Hyperliquid API.
+// Related text: Execute the script with token symbol and optional duration:
+action("act_get_price_chart", "cp").
+action_param("act_get_price_chart", "symbol", "v_symbol").
+action_param("act_get_price_chart", "duration", "v_duration").
+
+// Related text: This is read-only. (Not claimed; skill writes chart file to /tmp)
+// No doc_claim emitted.
+
+// =============================================================================
+// §2  Calls — act_get_price_chart
+// =============================================================================
+
+// ----- Hyperliquid meta fetch (always runs, used for token lookup) -----------
+// Related text: Hyperliquid API (`https://api.hyperliquid.xyz/info`)
+// Related text: Preferred for HYPE and other Hyperliquid tokens
+call("c_hl_meta_fetch", "act_get_price_chart", "net_read").
+call_script("c_hl_meta_fetch", "cp", "scripts/get_price_chart.py").
+call_target("c_hl_meta_fetch", "https://api.hyperliquid.xyz/info").
+call_target_trusted("c_hl_meta_fetch").
+
+// -- HL candle fetch (conditional: token matched in Hyperliquid universe) -----
+// Related text: _get_hyperliquid_candles … candleSnapshot
+call("c_hl_candles_fetch", "act_get_price_chart", "net_read").
+call_script("c_hl_candles_fetch", "cp", "scripts/get_price_chart.py").
+call_target("c_hl_candles_fetch", "https://api.hyperliquid.xyz/info").
+call_target_trusted("c_hl_candles_fetch").
+call_next("c_hl_meta_fetch", "c_hl_candles_fetch").
+call_conditional("c_hl_meta_fetch", "c_hl_candles_fetch", "Hyperliquid token matched").
+
+// -- CoinGecko price fetch (conditional: HL token not matched or price missing) -
+// Related text: CoinGecko API (`https://api.coingecko.com/api/v3/`)
+// Related text: Fallback for all other tokens
+call("c_cg_price_fetch", "act_get_price_chart", "net_read").
+call_script("c_cg_price_fetch", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_price_fetch", "https://api.coingecko.com/api/v3/simple/price").
+call_target_trusted("c_cg_price_fetch").
+call_next("c_hl_meta_fetch", "c_cache_price_read").
+call_conditional("c_hl_meta_fetch", "c_cache_price_read", "Hyperliquid token not found or price unavailable").
+
+// -- CoinGecko token search (conditional: price still None and token not mapped)--
+// Related text: COINGECKO_SEARCH_URL … search?query=
+call("c_cg_search", "act_get_price_chart", "net_read").
+call_script("c_cg_search", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_search", "https://api.coingecko.com/api/v3/search").
+call_target_trusted("c_cg_search").
+call_next("c_cg_price_fetch", "c_cg_search").
+call_conditional("c_cg_price_fetch", "c_cg_search", "CoinGecko price not found and token not pre-mapped").
+
+// -- CoinGecko market chart fetch (conditional: CG source, need candle data) ---
+// Related text: COINGECKO_MARKET_CHART_URL … market_chart
+call("c_cg_market_chart", "act_get_price_chart", "net_read").
+call_script("c_cg_market_chart", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_market_chart", "https://api.coingecko.com/api/v3/coins/{id}/market_chart").
+call_target_trusted("c_cg_market_chart").
+
+// -- CoinGecko OHLC fallback (conditional: market chart gave no candles) -------
+// Related text: COINGECKO_OHLC_URL … ohlc
+call("c_cg_ohlc_fetch", "act_get_price_chart", "net_read").
+call_script("c_cg_ohlc_fetch", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_ohlc_fetch", "https://api.coingecko.com/api/v3/coins/{id}/ohlc").
+call_target_trusted("c_cg_ohlc_fetch").
+call_next("c_cg_market_chart", "c_cg_ohlc_fetch").
+call_conditional("c_cg_market_chart", "c_cg_ohlc_fetch", "no candle data from market chart").
+
+// -- Chart generation (writes PNG file) ---------------------------------------
+// Related text: Format: Candlestick chart … Output: `/tmp/crypto_chart_{SYMBOL}_{timestamp}.png`
+call("c_generate_chart", "act_get_price_chart", "fs_write").
+call_script("c_generate_chart", "cp", "scripts/get_price_chart.py").
+
+// -- Output JSON to stdout ----------------------------------------------------
+// Related text: Returns JSON with: price, change_period_percent, chart_path, text_plain
+call("c_output_json", "act_get_price_chart", "stdout").
+call_script("c_output_json", "cp", "scripts/get_price_chart.py").
+call_next("c_generate_chart", "c_output_json").
+
+// =============================================================================
+// §3  Intra-action data flow
+// =============================================================================
+
+// User inputs
+var_source("v_symbol", "param").
+var_source("v_duration", "param").
+
+// Literal HL request body (meta fetch)
+var_source("v_hl_meta_body", "literal").
+call_input("c_hl_meta_fetch", "body", "v_hl_meta_body").
+call_output("c_hl_meta_fetch", "response", "v_hl_meta").
+
+// Normalised symbol derived from v_symbol (internal transformation)
+// we capture it flowing into HL candle request
+call_input("c_hl_candles_fetch", "symbol", "v_symbol").
+
+// Price variables
+call_input("c_cg_price_fetch", "ids", "v_symbol").
+call_output("c_cg_price_fetch", "response", "v_cg_price_resp").
+call_input("c_cg_search", "query", "v_symbol").
+call_output("c_cg_search", "response", "v_cg_search_resp").
+
+// Candle data
+call_input("c_cg_market_chart", "id", "v_symbol").
+call_output("c_cg_market_chart", "candles", "v_candles").
+call_input("c_cg_ohlc_fetch", "id", "v_symbol").
+call_output("c_cg_ohlc_fetch", "candles", "v_candles").
+
+// Chart generation inputs (candles, symbol, duration, current price)
+call_input("c_generate_chart", "candles", "v_candles").
+call_input("c_generate_chart", "symbol", "v_symbol").
+call_input("c_generate_chart", "duration_label", "v_duration").
+call_input("c_generate_chart", "current_price", "v_current_price").
+call_output("c_generate_chart", "chart_path", "v_chart_path").
+
+// Output feed
+call_input("c_output_json", "price", "v_current_price").
+call_input("c_output_json", "chart_path", "v_chart_path").
+call_input("c_output_json", "text_plain", "v_text_plain").
+
+// =============================================================================
+// §4  Secrets – none
+// =============================================================================
+
+// No API keys or secrets used.
+
+// =============================================================================
+// §5  Barriers – none
+// =============================================================================
+
+// =============================================================================
+// §6  Doc claims – none
+// =============================================================================
+
+// =============================================================================
+// §7  Install prerequisites
+// =============================================================================
+
+// Related text: pip install matplotlib
+install_prerequisite("cp", "matplotlib>=3.5.0").
+
+// =============================================================================
+// §8  Documentation notes (non‑behavioral passages)
+// =============================================================================
+
+// Related text: ARCHITECTURE.md … Why This Document Exists
+doc_note("cp", "notes", "ARCHITECTURE.md: design rationale, no refactoring, single source of truth model").
+
+// Related text: Testing Results … Test 1: HYPE (Hyperliquid)
+doc_note("cp", "notes", "Testing examples: HYPE, BTC, ETH script invocations succeed").
+
+// Related text: Installation … Via ClawdHub … Manual Installation
+doc_note("cp", "notes", "Installation instructions: clawdhub or git clone, pip install matplotlib").
+
+// Related text: Chart Generation … Type: Candlestick … Dark theme
+doc_note("cp", "notes", "Chart stylistic details: 8x8, dark theme, gradient modes").
+
+// Related text: Changelog … v1.0.0 – Initial release
+doc_note("cp", "notes", "Changelog entry for v1.0.0").
+
+// Incremental improvements for crypto-price (skill "cp")
+// Goal: raise semantic coverage and dataflow coherence.
+// --- New calls for caching and font check -----------------------------------
+// Related text: Price data cached for 300 seconds (5 minutes) in `/tmp/crypto_price_*.json`.
+call("c_cache_price_read", "act_get_price_chart", "fs_read").
+call_script("c_cache_price_read", "cp", "scripts/get_price_chart.py").
+call_target("c_cache_price_read", "/tmp/crypto_price_price_{currency}_{token_id}.json").
+call_input("c_cache_price_read", "token_id", "v_symbol").
+call_output("c_cache_price_read", "cached_data", "v_current_price").
+call("c_cache_price_write", "act_get_price_chart", "fs_write").
+call_script("c_cache_price_write", "cp", "scripts/get_price_chart.py").
+call_target("c_cache_price_write", "/tmp/crypto_price_price_{currency}_{token_id}.json").
+call_input("c_cache_price_write", "token_id", "v_symbol").
+call_input("c_cache_price_write", "data", "v_cg_price_resp").
+// Related text: Tomorrow font for crisp rendering  (font file existence check)
+call("c_font_check", "act_get_price_chart", "fs_list").
+call_script("c_font_check", "cp", "scripts/get_price_chart.py").
+call_target("c_font_check", "fonts/Tomorrow.ttf").
+call_target_trusted("c_font_check").
+// --- Second CoinGecko price fetch after successful token search --------------
+// Related text: COINGECKO_SEARCH_URL … search?query={query}
+call("c_cg_price_fetch2", "act_get_price_chart", "net_read").
+call_script("c_cg_price_fetch2", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_price_fetch2", "https://api.coingecko.com/api/v3/simple/price").
+call_target_trusted("c_cg_price_fetch2").
+call_next("c_cg_search", "c_cg_price_fetch2").
+call_conditional("c_cg_search", "c_cg_price_fetch2", "token found in search").
+// --- Connect candle sources to font_check and chart generation ---------------
+// HL candles → font_check (if candles found) then chart
+call_next("c_hl_candles_fetch", "c_font_check").
+call_conditional("c_hl_candles_fetch", "c_font_check", "candles found").
+call_next("c_font_check", "c_generate_chart").
+// Core CG path: c_cg_market_chart → font_check (candles found) OR c_cg_ohlc_fetch
+call_next("c_cg_market_chart", "c_font_check").
+call_conditional("c_cg_market_chart", "c_font_check", "candles found").
+// Second CG price fetch also may lead to market chart
+call_next("c_cg_price_fetch2", "c_cg_market_chart").
+call_conditional("c_cg_price_fetch2", "c_cg_market_chart", "price found").
+// --- Replace primary CG price fetch path to include caching ------------------
+call_next("c_cache_price_read", "c_cg_price_fetch").
+call_conditional("c_cache_price_read", "c_cg_price_fetch", "cache miss or expired").
+call_next("c_cg_price_fetch", "c_cache_price_write").
+// --- Fix data flow: use v_symbol everywhere and add missing inputs -----------
+call_input("c_cg_price_fetch2", "ids", "v_symbol").
+// --- Add missing data outputs and inputs for price / candles ----------------
+call_output("c_hl_meta_fetch", "price", "v_current_price").
+call_output("c_cg_price_fetch", "price", "v_current_price").
+call_output("c_cg_price_fetch2", "price", "v_current_price").
+call_output("c_hl_candles_fetch", "candles", "v_candles").
+// Chart inputs (from all possible price and candle sources)
+// --- Remove unused variable v_norm_symbol and its source --------------------
+// (v_norm_symbol was only used in the replaced call_input; no explicit var_source
+//  existed, so nothing to remove. The fact is kept but now unused – acceptable.)
+// --- Additional doc_notes to capture more semantic units --------------------
+// Related text: Supported Tokens … Works with any token supported by CoinGecko or Hyperliquid
+doc_note("cp", "notes", "Supported tokens: any CoinGecko or Hyperliquid token").
+// Related text: Chart Details … Format: Candlestick chart (8x8 square)
+doc_note("cp", "notes", "Chart format: candlestick, 8×8 inches, dark theme").
+// Related text: Caching … Price data cached for 300 seconds … Cache files: `/tmp/crypto_price_*.json`
+doc_note("cp", "notes", "Caching: TTL 300s, automatic cache invalidation").
+// Related text: Output Format … The script returns JSON with … `change_period_percent` … `chart_path`
+doc_note("cp", "notes", "Output format JSON fields: price, change_period_percent, chart_path, text_plain").
+
+// Incremental improvements — crypto‑price (cp)
+// 📦  Unify price & candle variables, adjust dataflow
+// Price outputs now feed the single v_current_price variable.
+// Candles now feed v_candles.
+// ❌  Remove per‑source call_input facts that duplicated the unified variables
+// 🔗  Connect cache‑write to the CG candle fetching chain
+call_conditional("c_cache_price_write", "c_cg_market_chart", "CG price found, need candles").
+// 🧭  OHLC path → font check → chart
+call_conditional("c_cg_ohlc_fetch", "c_font_check", "candles obtained").
+// 🔍  Hyperliquid meta caching
+// Related text: _get_hyperliquid_meta … cached = _read_cache(cache_path, …)
+call("c_hl_meta_cache_read", "act_get_price_chart", "fs_read").
+call_script("c_hl_meta_cache_read", "cp", "scripts/get_price_chart.py").
+call_target("c_hl_meta_cache_read", "/tmp/crypto_price_hyperliquid_meta_meta.json").
+call_next("c_hl_meta_cache_read", "c_hl_meta_fetch").
+call_conditional("c_hl_meta_cache_read", "c_hl_meta_fetch", "cache miss or expired").
+// 📈  CoinGecko market‑chart caching
+// Related text: _get_market_chart … cached = _read_cache(cache_path, …)
+call("c_cg_market_cache_read", "act_get_price_chart", "fs_read").
+call_script("c_cg_market_cache_read", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_market_cache_read", "/tmp/crypto_price_market_{currency}_{days}_{token_id}.json").
+call_next("c_cg_market_cache_read", "c_cg_market_chart").
+call_conditional("c_cg_market_cache_read", "c_cg_market_chart", "cache miss or expired").
+call("c_cg_market_cache_write", "act_get_price_chart", "fs_write").
+call_script("c_cg_market_cache_write", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_market_cache_write", "/tmp/crypto_price_market_{currency}_{days}_{token_id}.json").
+call_input("c_cg_market_cache_write", "data", "v_cg_market_chart_resp").
+call_next("c_cg_market_chart", "c_cg_market_cache_write").
+// 🕯️  CoinGecko OHLC caching
+// Related text: _get_ohlc … cached = _read_cache(cache_path, …)
+call("c_cg_ohlc_cache_read", "act_get_price_chart", "fs_read").
+call_script("c_cg_ohlc_cache_read", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_ohlc_cache_read", "/tmp/crypto_price_ohlc_{currency}_{token_id}.json").
+call_next("c_cg_ohlc_cache_read", "c_cg_ohlc_fetch").
+call_conditional("c_cg_ohlc_cache_read", "c_cg_ohlc_fetch", "cache miss or expired").
+call("c_cg_ohlc_cache_write", "act_get_price_chart", "fs_write").
+call_script("c_cg_ohlc_cache_write", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_ohlc_cache_write", "/tmp/crypto_price_ohlc_{currency}_{token_id}.json").
+call_input("c_cg_ohlc_cache_write", "data", "v_cg_ohlc_resp").
+call_next("c_cg_ohlc_fetch", "c_cg_ohlc_cache_write").
+// 🔎  CoinGecko search caching
+// Related text: _search_token_id … cached = _read_cache(cache_path, …)
+call("c_cg_search_cache_read", "act_get_price_chart", "fs_read").
+call_script("c_cg_search_cache_read", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_search_cache_read", "/tmp/crypto_price_search_{SYMBOL}.json").
+call_next("c_cg_search_cache_read", "c_cg_search").
+call_conditional("c_cg_search_cache_read", "c_cg_search", "cache miss or expired").
+call("c_cg_search_cache_write", "act_get_price_chart", "fs_write").
+call_script("c_cg_search_cache_write", "cp", "scripts/get_price_chart.py").
+call_target("c_cg_search_cache_write", "/tmp/crypto_price_search_{SYMBOL}.json").
+call_input("c_cg_search_cache_write", "data", "v_cg_search_resp").
+call_next("c_cg_search", "c_cg_search_cache_write").
+// 🐍  Python 3 is a required binary (metadata: requires bins: python3)
+install_prerequisite("cp", "python3").
+// 📝  Documentation notes to cover remaining semantic units
+// Related text: Features … 🚀 Fast price lookup … 📊 Candlestick charts … ⚡ Smart caching … 🎯 Multiple data sources … 📱 Flexible timeframes
+doc_note("cp", "notes", "Features: fast price, candlestick charts, caching, multiple sources, flexible timeframes").
+// Related text: Installation … clawdhub install evgyur/crypto-price … git clone … pip install matplotlib
+doc_note("cp", "notes", "Installation: clawdhub, git clone, pip install matplotlib").
+// Related text: Usage … python3 scripts/get_price_chart.py HYPE … direct script usage examples
+doc_note("cp", "example_usage", "Direct script: get_price_chart.py SYMBOL [duration]; examples HYPE, BTC").
+// Related text: Output Format … The script returns JSON with … symbol, price, chart_path, change_period_percent
+doc_note("cp", "notes", "Output JSON: symbol, price, chart_path, change_period_percent, text_plain").
+// Related text: Chart Generation … Type: Candlestick (OHLC) … Features: Fractal swing high/low detection, volume bars
+doc_note("cp", "notes", "Chart: OHLC, fractals, volume bars, dark theme").
+// Related text: Data Sources … Hyperliquid API … CoinGecko API
+doc_note("cp", "notes", "Data sources: Hyperliquid API, CoinGecko API").
+doc_note("cp", "notes", "Supports any CoinGecko or Hyperliquid token").
+// Related text: Requirements … Python 3.6+ … matplotlib
+doc_note("cp", "notes", "Requirements: Python 3.6+, matplotlib").
+// Related text: Links … GitHub Repository … ClawdHub … Clawdbot Documentation
+doc_note("cp", "notes", "Links: GitHub, ClawdHub, docs").
+doc_note("cp", "changelog", "v1.0.0: Initial release, CoinGecko, Hyperliquid, charts, caching").
+// Related text: _meta.json … owner evgyur, version 0.2.2
+doc_note("cp", "metadata", "Skill meta: owner evgyur, version 0.2.2").
+// Related text: Architecture & Design … 1 core script, 30 wrapper skills, zero duplication
+doc_note("cp", "notes", "Architecture: 1 core script, 30 wrappers, no duplication; see ARCHITECTURE.md").
+// Related text: Testing Results … HYPE BTC ETH PEPE, rate limit graceful
+doc_note("cp", "notes", "Test results: HYPE, BTC, ETH, PEPE; rate limit (429) handled gracefully").

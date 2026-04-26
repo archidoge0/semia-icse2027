@@ -1,0 +1,326 @@
+// =============================================================================
+// stage2_skill_facts.dl — Close Loop
+//
+// Owner: clarezoe  Slug: close-loop  Version: 2.1.1
+//
+// End-of-session workflow: ship changes, consolidate memory, apply improvements,
+// and prepare publishable outputs with safety gates.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: close-loop
+skill("cl").
+
+// No doc_claim — skill performs network operations (push, deploy, publish) and writes to filesystem.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Use this skill when the user says "wrap up", "close session", "end session", "close out this task", or invokes `/wrap-up`.
+action("act_wrap_up", "cl").
+
+// The skill supports both execute and dry-run modes.
+// Related text: Support `dry-run` mode to compute all actions and memory writes without side effects.
+action_param("act_wrap_up", "mode", "v_mode").
+var_source("v_mode", "param").
+
+// =============================================================================
+// §2  Phase 1 — Ship State
+// =============================================================================
+
+// Related text: 1. Find touched repos and run `git status` in each.
+call("c_find_repos", "act_wrap_up", "fs_list").
+call_target("c_find_repos", "repository_root").
+call_output("c_find_repos", "repos", "v_repos").
+
+call("c_git_status", "act_wrap_up", "proc_exec").
+call_target("c_git_status", "git status").
+call_target_trusted("c_git_status").
+call_input("c_git_status", "repo_paths", "v_repos").
+call_output("c_git_status", "status", "v_git_status_out").
+call_next("c_find_repos", "c_git_status").
+
+// Related text: 2. If uncommitted changes exist, commit with descriptive messages.
+call("c_git_commit", "act_wrap_up", "proc_exec").
+call_target("c_git_commit", "git commit").
+call_target_trusted("c_git_commit").
+call_input("c_git_commit", "status_output", "v_git_status_out").
+call_conditional("c_git_status", "c_git_commit", "uncommitted changes exist AND mode == execute").
+
+// Related text: 3. If push is allowed by policy, push to remote; otherwise report ready-to-push commands.
+call("c_git_push", "act_wrap_up", "proc_exec").
+call_target("c_git_push", "git push").
+call_target_trusted("c_git_push").
+call_conditional("c_git_commit", "c_git_push", "push approved by policy AND mode == execute").
+
+// Continue after commit (and optionally push) or directly from status
+// Related text: 4. Validate file placement and naming conventions for files created in this session.
+call("c_list_session_files", "act_wrap_up", "fs_list").
+call_target("c_list_session_files", "session_output_files").
+call_output("c_list_session_files", "files", "v_session_files").
+call_next("c_git_status", "c_list_session_files").
+call_next("c_git_commit", "c_list_session_files").
+call_next("c_git_push", "c_list_session_files").
+
+// Related text: 5. Move misplaced document files (.md, .docx, .pdf, .xlsx, .pptx) to the correct docs location when applicable.
+call("c_move_misplaced_docs", "act_wrap_up", "proc_exec").
+call_target("c_move_misplaced_docs", "mv").
+call_target_trusted("c_move_misplaced_docs").
+call_input("c_move_misplaced_docs", "files_list", "v_session_files").
+call_conditional("c_list_session_files", "c_move_misplaced_docs", "misplaced document files found").
+
+// Related text: 6. Detect deploy scripts/skills and run only if deploy is approved.
+call("c_detect_deploy_scripts", "act_wrap_up", "fs_list").
+call_target("c_detect_deploy_scripts", "deploy_scripts").
+call_output("c_detect_deploy_scripts", "deploy_scripts", "v_deploy_scripts").
+call_next("c_list_session_files", "c_detect_deploy_scripts").
+call_next("c_move_misplaced_docs", "c_detect_deploy_scripts").
+
+call("c_run_deploy_script", "act_wrap_up", "proc_exec").
+call_target("c_run_deploy_script", "<deploy_script_path>").
+call_input("c_run_deploy_script", "script_path", "v_deploy_scripts").
+call_conditional("c_detect_deploy_scripts", "c_run_deploy_script", "deploy approved AND mode == execute").
+
+// Related text: 7. Reconcile task tracking: close completed items, flag stale or orphaned items.
+call("c_reconcile_tasks", "act_wrap_up", "fs_write").
+call_target("c_reconcile_tasks", "task_tracker").
+call_next("c_detect_deploy_scripts", "c_reconcile_tasks").
+call_next("c_run_deploy_script", "c_reconcile_tasks").
+
+// =============================================================================
+// §3  Phase 2 — Consolidate Memory
+// =============================================================================
+
+// Related text: 1. Extract candidate learnings from transcript, command output, and diffs.
+call("c_read_transcript", "act_wrap_up", "fs_read").
+call_target("c_read_transcript", "session_transcript").
+call_output("c_read_transcript", "transcript", "v_transcript").
+call_next("c_reconcile_tasks", "c_read_transcript").
+
+// Related text: 2. Validate evidence and provenance ... Run dedupe against existing memory and project rules.
+call("c_read_existing_memory", "act_wrap_up", "fs_read").
+call_target("c_read_existing_memory", "memory_files").
+call_output("c_read_existing_memory", "existing_memory", "v_existing_memory").
+call_next("c_read_transcript", "c_read_existing_memory").
+
+// Memory write (after filtering, scoring, sanitizing). Candidates derived from transcript and existing memory.
+call("c_write_memory", "act_wrap_up", "fs_write").
+call_target("c_write_memory", "memory_files").
+call_input("c_write_memory", "candidates", "v_verified_memory_candidates").
+
+// The skill enforces a security checkpoint on memory candidates to resist poisoning, injection, and secrets.
+barrier_sanitize("v_verified_memory_candidates", "security_checkpoint").
+
+// =============================================================================
+// §4  Phase 3 — Review and Apply Improvements
+// =============================================================================
+
+// Related text: 1. Update relevant CLAUDE.md or scoped rule files.
+call("c_update_claude_md", "act_wrap_up", "fs_write").
+call_target("c_update_claude_md", "CLAUDE.md").
+
+// Related text: 2. Save stable insights to memory with confidence labels. (already covered in memory write)
+
+// Related text: 3. Draft skill or hook specs for repetitive patterns.
+call("c_draft_skill_specs", "act_wrap_up", "fs_write").
+call_target("c_draft_skill_specs", "skill_spec_drafts").
+call_next("c_update_claude_md", "c_draft_skill_specs").
+
+// Related text: 4. Commit improvement changes separately from feature commits when possible.
+call("c_commit_improvements", "act_wrap_up", "proc_exec").
+call_target("c_commit_improvements", "git commit").
+call_target_trusted("c_commit_improvements").
+call_conditional("c_draft_skill_specs", "c_commit_improvements", "improvement changes exist AND mode == execute").
+
+// Proceed to publish scan regardless of whether improvements were committed
+call("c_scan_publishable", "act_wrap_up", "fs_read").
+call_target("c_scan_publishable", "session_output").
+call_output("c_scan_publishable", "publishable_items", "v_publishable").
+call_next("c_draft_skill_specs", "c_scan_publishable").
+call_next("c_commit_improvements", "c_scan_publishable").
+
+// =============================================================================
+// §5  Phase 4 — Publish Queue
+// =============================================================================
+
+// Related text: Scan the session for publishable material...
+// Related text: 1. Create draft(s) under `Drafts/<slug>/<Platform>.md`.
+call("c_create_publish_drafts", "act_wrap_up", "fs_write").
+call_target("c_create_publish_drafts", "Drafts/").
+call_input("c_create_publish_drafts", "draft_items", "v_publishable").
+call_conditional("c_scan_publishable", "c_create_publish_drafts", "publishable material found AND mode == execute").
+
+// =============================================================================
+// §6  Output — Wrap Report
+// =============================================================================
+
+// Related text: Return two artifacts: Artifact A human-readable, Artifact B machine-readable JSON.
+call("c_output_human", "act_wrap_up", "stdout").
+call_next("c_scan_publishable", "c_output_human").
+call_next("c_create_publish_drafts", "c_output_human").
+
+call("c_output_json", "act_wrap_up", "stdout").
+call_next("c_output_human", "c_output_json").
+
+// =============================================================================
+// §7  Documentation notes
+// =============================================================================
+
+// Related text: design principles - Prefer idempotent actions and deterministic outputs.
+doc_note("cl", "notes", "Design principles: idempotent, deterministic, gated, auditable memory.").
+
+// Related text: Action gate matrix
+
+// Incremental improvements for close-loop skill facts
+// --- Phase 2 memory extraction call (fix dataflow for v_memory_candidates) ---
+// Related text: 2. Classify each item: working, episodic, semantic, procedural.
+// Related text: 3. Normalize candidate statements into one-fact-per-line items.
+call("c_extract_candidates", "act_wrap_up", "stdout").
+call_input("c_extract_candidates", "transcript", "v_transcript").
+call_input("c_extract_candidates", "existing_memory", "v_existing_memory").
+call_output("c_extract_candidates", "candidates", "v_memory_candidates").
+call_next("c_read_existing_memory", "c_extract_candidates").
+// --- Redirect memory write through extraction, conditional on execute mode ---
+call_next("c_extract_candidates", "c_write_memory").
+call_conditional("c_extract_candidates", "c_write_memory", "mode == execute AND valid candidates exist").
+// --- Gate all persistent side‑effects behind execute mode ---
+// Already unconditional but add condition to commit improvements
+// Publish drafts also conditional on execute mode
+// --- Human‑approval barrier for high‑severity actions (action gate matrix) ---
+// --- Doc notes to cover non‑behavioural sections (raise semantic coverage) ---
+// Related text: Memory record schema
+doc_note("cl", "schema", "Memory record schema (JSON): id, type, statement, evidence, confidence, sensitivity, sourceStep, createdAt, expiresAt, status.").
+// Related text: Write filter
+doc_note("cl", "policy", "Write filter: score = novelty + stability + reuse + evidence - sensitivity >= 5 required to persist.").
+// Related text: Retention policy
+doc_note("cl", "policy", "Retention TTL: Episodic 14d, Semantic 180d, Procedural 365d, Working never persisted.").
+// Related text: Confidence calibration
+doc_note("cl", "policy", "Confidence calibration: low (single weak signal), medium (direct evidence from one source), high (two+ independent sources).").
+// Related text: Contradiction handling
+doc_note("cl", "policy", "Contradiction handling: mark both `needs-review`, add conflict note; never overwrite.").
+// Related text: Memory security checkpoint
+doc_note("cl", "security", "Memory security checkpoint: reject injected instructions, untraceable candidates, secrets/sensitive data; prefer signed/first-party sources.").
+// Related text: KPI tracking
+doc_note("cl", "metrics", "KPIs tracked: noiseRate = rejected/total, reuseRate = reused_memories/total_read, correctionRate = corrected/total_writes.").
+// Related text: Guardrails
+doc_note("cl", "guardrails", "Guardrails: do not claim deployment/push if gated, no extra summary files, keep edits scoped.").
+// Related text: Framework alignment
+doc_note("cl", "alignment", "Framework alignment: InfiAgent, A-MEM, Mem0, CoALA, Letta Memory, LangGraph Memory, Rowboat; security: AgentPoison, Progent.").
+// Related text: Action gate matrix (fill)
+doc_note("cl", "gates", "Action gate matrix: Commit (allowed if local changes + clear message), Push (allowed if explicit request or policy), Deploy (explicit request/policy), Publish (explicit request only).").
+
+// Incremental improvements for close-loop — raise semantic coverage
+// --- Phase 2 Pass B: verification / deduplication call -----------------------
+// Related text: 2. Validate evidence and provenance … Run dedupe against existing memory and project rules.
+// Related text: 3. Run contradiction checks before write.
+// Related text: 4. Apply scoring, confidence, retention, and sensitivity filters.
+call("c_verify_memory", "act_wrap_up", "stdout").
+call_input("c_verify_memory", "candidates", "v_memory_candidates").
+call_output("c_verify_memory", "verified_candidates", "v_verified_memory_candidates").
+call_next("c_extract_candidates", "c_verify_memory").
+call_next("c_verify_memory", "c_write_memory").
+// --- Redirect memory write to use verified candidates ------------------------
+// --- Security checkpoint applied to verified (post-filter) candidates --------
+// --- Remove over‑broad action‑level gate; sub‑steps are individually gated ---
+// --- Documentation notes for uncovered README sections -----------------------
+// Related text: High signal memory only
+doc_note("cl", "design_goal", "High signal memory only: only store meaningful learnings.").
+// Related text: Deterministic end-of-session behavior
+doc_note("cl", "design_goal", "Deterministic end-of-session behavior: predictable wrap-up steps.").
+// Related text: Minimal irreversible actions without approval
+doc_note("cl", "design_goal", "Minimal irreversible actions without approval: push,deploy,publish gated.").
+// Related text: Clear output contract with evidence and confidence labels
+doc_note("cl", "design_goal", "Clear output contract: human + JSON reports with evidence/confidence.").
+// Related text: Memory security against poisoning/injection patterns
+doc_note("cl", "design_goal", "Memory security: resist poisoning/injection patterns.").
+// Related text: Uses typed memory buckets: working, episodic, semantic, procedural.
+doc_note("cl", "architecture", "Typed memory buckets: working (never persisted), episodic (14d), semantic (180d), procedural (365d).").
+// Related text: Uses two-pass consolidation (extract then verify/dedupe/resolve conflicts).
+doc_note("cl", "architecture", "Two-pass consolidation: Pass A extract, Pass B verify/dedupe/resolve conflicts.").
+// Related text: Applies a persistence filter plus confidence calibration and TTL retention.
+doc_note("cl", "architecture", "Persistence filter: score >= 5; confidence calibration; TTL-based retention.").
+// Related text: Supports `dry-run` mode and emits a machine-readable JSON report.
+doc_note("cl", "architecture", "Supports dry-run mode; emits machine-readable JSON report.").
+// --- Documentation notes for uncovered template sections ---------------------
+// Related text: Ship State - Repos checked:
+doc_note("cl", "template", "Ship State section: repos checked, commits, push status, deploy status, file placement, task cleanup.").
+// Related text: Memory Writes - Destination | Item | Confidence | Evidence source | TTL | Status
+doc_note("cl", "template", "Memory Writes table: destination, item, confidence, evidence source, TTL, status.").
+// Related text: Findings (applied) - Category, Action, Target
+doc_note("cl", "template", "Findings applied: category, action, target.").
+// Related text: No action needed - Category, Reason
+doc_note("cl", "template", "No action needed: category, reason.").
+// Related text: Publish queue - Candidate title, Platform, Draft path, Post status
+doc_note("cl", "template", "Publish queue: candidate title, platform, draft path, post status.").
+// Related text: KPIs - noiseRate, reuseRate, correctionRate
+doc_note("cl", "template", "KPIs: noiseRate, reuseRate, correctionRate.").
+// Related text: Blocked items - Item, Blocker, Next action
+doc_note("cl", "template", "Blocked items: item, blocker, next action.").
+// Related text: Machine-readable JSON block
+doc_note("cl", "template", "Machine-readable JSON block exactly as defined.").
+// --- Additional semantic anchors for framework references file ---------------
+// Related text: Framework map (InfiAgent, A-MEM, Mem0, CoALA, Letta, LangGraph, Rowboat)
+doc_note("cl", "reference", "Framework map: InfiAgent, A-MEM, Mem0, CoALA, Letta Memory, LangGraph Memory, Rowboat.").
+// Related text: Security and integrity references (AgentPoison, Progent)
+doc_note("cl", "reference", "Security references: AgentPoison (poisoning defense), Progent (integrity checks).").
+// --- Additional semantic anchors for README "Use this skill when" scenarios --
+// Related text: You want to end a coding session with clean repo state.
+doc_note("cl", "usage", "Use when: end coding session with clean repo state.").
+// Related text: You want structured memory updates instead of ad-hoc notes.
+doc_note("cl", "usage", "Use when: prefer structured memory over ad-hoc notes.").
+// Related text: You want repeatable self-improvement and publication triage.
+doc_note("cl", "usage", "Use when: need repeatable self-improvement and publication triage.").
+// --- Trigger phrases and quick run order (already partially covered) ---------
+// Related text: Trigger phrases: wrap up, close session, end session, /wrap-up
+doc_note("cl", "triggers", "Trigger phrases: wrap up, close session, end session, /wrap-up.").
+// Related text: Quick run order: 1. design principles, 2. ship state, 3. memory, 4. improvements+publish+output
+doc_note("cl", "run_order", "Quick run order: design principles -> ship state -> memory -> improvements+publish+output.").
+
+// Incremental improvements for close-loop — raise semantic_coverage
+// --- Phase 0: Read modular components before ship state ----------------------
+// Related text: This skill is split into components for maintainability:
+// Related text: Follow these components in order.
+call("c_read_comp01", "act_wrap_up", "fs_read").
+call_target("c_read_comp01", "components/01-design-principles.md").
+call("c_read_comp02", "act_wrap_up", "fs_read").
+call_target("c_read_comp02", "components/02-phase-1-ship-state.md").
+call("c_read_comp03", "act_wrap_up", "fs_read").
+call_target("c_read_comp03", "components/03-phase-2-memory.md").
+call("c_read_comp04", "act_wrap_up", "fs_read").
+call_target("c_read_comp04", "components/04-phase-3-4-and-output.md").
+call_next("c_read_comp01", "c_read_comp02").
+call_next("c_read_comp02", "c_read_comp03").
+call_next("c_read_comp03", "c_read_comp04").
+// Related text: Resources: `assets/templates/wrap-report-template.md`
+call("c_read_template", "act_wrap_up", "fs_read").
+call_target("c_read_template", "assets/templates/wrap-report-template.md").
+call_next("c_read_comp04", "c_read_template").
+call_next("c_read_template", "c_find_repos").
+// --- Read rule files before updating CLAUDE.md (Phase 3) ---------------------
+call("c_read_rule_files", "act_wrap_up", "fs_read").
+call_target("c_read_rule_files", "scoped_rule_files").
+call_output("c_read_rule_files", "content", "v_rule_content").
+call_input("c_update_claude_md", "existing_content", "v_rule_content").
+call_next("c_write_memory", "c_read_rule_files").
+call_next("c_read_rule_files", "c_update_claude_md").
+// --- Human‑approval barrier for irreversible actions -------------------------
+barrier_gate("act_wrap_up", "human_approval").
+// § Documentation notes — more semantic anchors from uncovered doc text
+// Related text: Run four phases in order and return one consolidated inline report.
+doc_note("cl", "output", "Four phases; return one consolidated inline report.").
+// Related text: This skill is split into components for maintainability:
+doc_note("cl", "structure", "Components: 01-design-principles.md, 02-phase-1-ship-state.md, 03-phase-2-memory.md, 04-phase-3-4-and-output.md.").
+// Related text: Required output: Return: - Artifact A: ... - Artifact B: ...
+doc_note("cl", "output", "Required output: human-readable report (Artifact A) and machine-readable JSON (Artifact B).").
+// Related text: Resources: `references/memory-frameworks.md`, `assets/templates/wrap-report-template.md`
+doc_note("cl", "resources", "Resources: references/memory-frameworks.md, wrap-report-template.md.").
+// Related text: Enforces action gates for commit, push, deploy, and publish.
+doc_note("cl", "policy", "Action gates enforced: commit, push, deploy, publish per matrix (allowed/ask/blocked).").
+// Related text: Default is execution mode: perform actions directly.
+doc_note("cl", "execution", "Default mode: execute; supports dry-run for computation without side effects.").
+// Related text: Ask exactly one minimal question only when blocked by unclear irreversible operations.
+doc_note("cl", "policy", "Ask exactly one minimal question only when blocked by unclear irreversible operations.").

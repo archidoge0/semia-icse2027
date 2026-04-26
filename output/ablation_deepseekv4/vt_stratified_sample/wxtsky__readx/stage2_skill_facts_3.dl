@@ -1,0 +1,366 @@
+// =============================================================================
+// stage2_skill_facts.dl — readx
+//
+// Owner: wxtsky  Slug: readx  Version: 1.1.4
+//
+// Twitter/X intelligence toolkit that uses the readx.cc API (via MCP tools or
+// direct curl).  This skill covers three observable actions:
+//   1. act_setup          — interactive credential provisioning & storage
+//   2. act_direct_api     — curl-based API calls to readx.cc for intelligence data
+//   3. act_check_credits  — credit balance lookup (free call)
+//
+// MCP mode (preferred) is effectively the same back‑end API but abstracted
+// behind a remote agent; it is not modelled separately here.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: readx — Twitter/X Intelligence Toolkit
+skill("readx").
+
+// =============================================================================
+// §2  Actions
+// =============================================================================
+
+// --- Setup action ---
+// Related text: Step 1: Get an API Key  …  Step 2: Configure MCP Server
+// Related text: When to Trigger This Setup
+action("act_setup", "readx").
+
+// User provides the API key interactively.
+action_param("act_setup", "api_key", "v_key").
+
+// The setup flow asks for confirmation before saving the key.
+barrier_gate("act_setup", "confirmation_prompt").
+
+// --- Direct API action ---
+// Related text: Direct API Mode — When MCP tools are NOT available … call
+//               the API directly using curl via Bash.
+// Related text: You can use either readx MCP tools OR direct API calls via curl.
+action("act_direct_api", "readx").
+
+// The user's natural‑language request (e.g. "analyse @user") is captured as a
+// parameter; the LLM derives the appropriate API endpoint from the API docs
+// and this query.
+action_param("act_direct_api", "query", "v_query").
+
+// The direct API mode is bound to use credentials ONLY with readx.cc.
+// Related text: NEVER send the API key to any domain other than `readx.cc`
+barrier_gate("act_direct_api", "credential_bound").
+
+// =============================================================================
+// §3  Calls — act_setup
+// =============================================================================
+
+// --- Pre‑checks: look for an existing API key before asking the user ---
+// Related text: Check in order, use the first one found:
+// Related text: 1. Config file: ~/.config/readx/credentials.json (macOS/Linux)
+// Related text: 2. Environment variable: READX_API_KEY
+// Related text: 3. If neither exists, ask the user for their API key
+
+// Check the credentials file first.
+call("c_su_check_config", "act_setup", "fs_read").
+call_target("c_su_check_config", "~/.config/readx/credentials.json").
+call_target_sensitive("c_su_check_config").
+
+// Then check the environment variable.
+call("c_su_check_env", "act_setup", "env_read").
+call_target("c_su_check_env", "READX_API_KEY").
+call_next("c_su_check_config", "c_su_check_env").
+
+// If both sources are empty, prompt the user for the key.
+call_next("c_su_check_env", "c_su_prompt_key").
+call_conditional("c_su_check_env", "c_su_prompt_key", "no key from config or env").
+
+// --- Original interactive flow ---
+// Related text: Ask the user for their readx API key.
+call("c_su_prompt_key", "act_setup", "stdout").
+// Related text: direct them to https://readx.cc to sign up
+call_target("c_su_prompt_key", "https://readx.cc").
+
+// Ask user whether to save the key (confirmation prompt).
+// Related text: Once the user provides their API key, ask whether they want to
+//               set it up themselves or have you do it.
+call("c_su_prompt_save", "act_setup", "stdout").
+call_next("c_su_prompt_key", "c_su_prompt_save").
+
+// Write the API key to the credentials file.
+// Related text: Config file: ~/.config/readx/credentials.json …  JSON format:
+//               {"api_key":"<key>"}
+call("c_su_save_key", "act_setup", "fs_write").
+call_next("c_su_prompt_save", "c_su_save_key").
+call_target("c_su_save_key", "~/.config/readx/credentials.json").
+call_target_sensitive("c_su_save_key").
+
+// Data flow for the saved key.
+var_source("v_key", "param").
+call_input("c_su_save_key", "content", "v_key").
+
+// Collect the pre‑check outputs (used later for confirmation logic).
+call_output("c_su_check_config", "content", "v_existing_key_cfg").
+call_output("c_su_check_env", "value", "v_existing_key_env").
+
+// =============================================================================
+// §4  Calls — act_setup  (MCP configuration & restart)
+// =============================================================================
+
+// Related text: Add it to the user's editor MCP config
+call("c_su_save_mcp_config", "act_setup", "fs_write").
+call_next("c_su_save_key", "c_su_save_mcp_config").
+// REPLACE: call_target("c_su_save_mcp_config", "<editor_mcp_config>").
+call_target("c_su_save_mcp_config", "<editor_mcp_config_path>").
+// The MCP config contains the API key inside the URL — the file is sensitive.
+call_target_sensitive("c_su_save_mcp_config").
+
+// Related text: Restart the editor after setup.
+call("c_su_restart_prompt", "act_setup", "stdout").
+call_next("c_su_save_mcp_config", "c_su_restart_prompt").
+
+// =============================================================================
+// §5  Calls — act_direct_api  (credential gathering)
+// =============================================================================
+
+// ---------- Step 0: check config file ----------
+// Related text: 1. Config file: ~/.config/readx/credentials.json … JSON format: {"api_key":"<key>"}
+call("c_da_read_config", "act_direct_api", "fs_read").
+call_target("c_da_read_config", "~/.config/readx/credentials.json").
+call_target_sensitive("c_da_read_config").
+call_next("c_da_read_config", "c_da_get_key").
+call_conditional("c_da_read_config", "c_da_get_key", "config file missing").
+
+// ---------- Step 1: obtain API key from environment variable ----------
+// Related text: 2. Environment variable: READX_API_KEY
+call("c_da_get_key", "act_direct_api", "env_read").
+call_target("c_da_get_key", "READX_API_KEY").
+
+// ---------- Fallback: ask user if no key found ----------
+// Related text: 3. If neither exists, ask the user for their API key
+// Related text: (get one at https://readx.cc)
+call("c_da_prompt_key", "act_direct_api", "stdout").
+call_next("c_da_get_key", "c_da_prompt_key").
+call_conditional("c_da_get_key", "c_da_prompt_key", "env var unset after config miss").
+
+// Data flow: key from environment or interactive prompt
+call_output("c_da_get_key", "value", "v_api_key").
+var_source("v_interactive_key", "param").
+call_input("c_da_api_call", "api_key_fallback", "v_interactive_key").
+
+// Optionally persist the key if user agrees.
+// Related text: ask whether they want to save it themselves or have you do it.
+// Related text: Persist to the config file path above.
+call("c_da_save_key", "act_direct_api", "fs_write").
+call_next("c_da_prompt_key", "c_da_save_key").
+call_target("c_da_save_key", "~/.config/readx/credentials.json").
+call_target_sensitive("c_da_save_key").
+call_input("c_da_save_key", "content", "v_interactive_key").
+call_next("c_da_save_key", "c_da_fetch_docs").
+
+// ---------- Step 2: fetch the API documentation ----------
+// Related text: Fetch the full API docs (endpoints, params, response parsing,
+//               examples):
+//               curl -s https://readx.cc/api-docs.txt
+// REPLACE: call("c_da_fetch_docs", "act_direct_api", "net_read").
+call("c_da_fetch_docs", "act_direct_api", "net_read").
+call_target("c_da_fetch_docs", "https://readx.cc/api-docs.txt").
+call_target_trusted("c_da_fetch_docs").
+
+// Connect from prompt_key (and save_key) to fetch_docs
+call_next("c_da_prompt_key", "c_da_fetch_docs").
+
+// ---------- Step 3: call the appropriate readx.cc API endpoint ----------
+// The LLM selects the endpoint based on the user's query and the API docs.
+// The target uses a placeholder for the dynamic path segment.
+// Related text: Base URL: readx.cc
+// REPLACE: call("c_da_api_call", "act_direct_api", "net_read").
+call("c_da_api_call", "act_direct_api", "net_read").
+call_next("c_da_fetch_docs", "c_da_api_call").
+call_target("c_da_api_call", "https://readx.cc/api/{endpoint}").
+call_target_trusted("c_da_api_call").
+
+// ---------- Step 4: output the intelligence analysis ----------
+call("c_da_output", "act_direct_api", "stdout").
+call_next("c_da_api_call", "c_da_output").
+
+// =============================================================================
+// §6  Intra‑action data flow (act_direct_api)
+// =============================================================================
+
+// The API key retrieved from the environment is used in the API call.
+call_input("c_da_api_call", "api_key", "v_api_key").
+
+// The API endpoint is a literal chosen by the skill logic (e.g., /user/lookup).
+var_source("v_endpoint", "literal").
+call_input("c_da_api_call", "endpoint", "v_endpoint").
+
+// The user's query may be passed as a search parameter to the API.
+var_source("v_query", "param").
+call_input("c_da_api_call", "query", "v_query").
+
+// API response is fed into the analysis output.
+call_output("c_da_api_call", "response", "v_api_response").
+call_input("c_da_output", "data", "v_api_response").
+
+// =============================================================================
+// §7  Secrets & sanitization
+// =============================================================================
+
+// The readx API key must never be sent to non‑readx.cc domains.
+secret("readx_api_key").
+secret_allowed("readx_api_key", "act_setup").
+secret_allowed("readx_api_key", "act_direct_api").
+secret_allowed("readx_api_key", "act_check_credits").
+secret_var("v_api_key", "readx_api_key").
+secret_var("v_interactive_key", "readx_api_key").
+
+// Do not expose the API key in output unless the user explicitly asks.
+// Related text: NEVER expose the API key in output shown to the user unless
+//               they explicitly ask for it
+barrier_sanitize("v_api_key", "strip_from_output_unless_explicitly_requested").
+barrier_sanitize("v_interactive_key", "strip_from_output_unless_explicitly_requested").
+
+// =============================================================================
+// §8  Doc claims & notes
+// =============================================================================
+
+// The document does not explicitly claim read‑only, local‑only, no‑network,
+// or no‑fs‑write, so no doc_claim facts are emitted.
+
+// Related text: Features section in README
+doc_note("readx", "metadata", "Features: user profiling, network mapping, etc.").
+
+// Related text: Advanced Search Syntax table
+doc_note("readx", "options", "Twitter advanced search operators reference table").
+
+// Related text: Error Handling table
+doc_note("readx", "troubleshooting", "Error codes and recovery strategies table").
+
+// Related text: Data Limitations table
+doc_note("readx", "notes", "Data limitations and mitigation strategies table").
+
+// Related text: Analysis Behavior (ALWAYS calculate derived metrics …)
+doc_note("readx", "notes", "Analysis behavior guidelines: derived metrics, tables, takeaways").
+
+// Related text: Key Formulas table
+doc_note("readx", "notes", "Engagement metrics formulas: engagement rate, virality ratio, etc.").
+
+// Related text: MCP server URL: https://readx.cc/mcp?apikey=<API_KEY>
+doc_note("readx", "metadata", "MCP mode uses remote server; preferred but not modelled as call").
+
+// Additional uncovered passages
+doc_note("readx", "notes", "Mode detection: MCP preferred, fallback to direct curl API").
+doc_note("readx", "notes", "Entity resolution chain: username→user_id, keyword→list_id, keyword→community_id").
+doc_note("readx", "notes", "API version preference: v2 for tweets and conversation threads").
+doc_note("readx", "notes", "Pagination: cursor-based, pass next_cursor for subsequent pages").
+doc_note("readx", "notes", "Media handling: photo urls, highest-bitrate video, duration in response").
+doc_note("readx", "troubleshooting", "Edge cases: protected accounts, no results, new accounts, deleted tweets").
+doc_note("readx", "notes", "Output format rules: derived metrics, comparison tables, 3-5 key takeaways").
+doc_note("readx", "notes", "Tweet analysis: sort by engagement descending, highlight top 3-5").
+doc_note("readx", "notes", "Number formatting: human-friendly K/M suffixes for large counts").
+doc_note("readx", "notes", "Concurrency: parallel tool calls after entity resolution").
+doc_note("readx", "metadata", "Nine feature categories: profiling, network mapping, virality, sentiment, benchmarking, community, trends, KOL discovery, authenticity audit").
+doc_note("readx", "notes", "README formulas: engagement rate, virality ratio, controversy ratio, authority ratio").
+doc_note("readx", "metadata", "Setup variants: Claude Code CLI, other editors MCP config JSON block").
+doc_note("readx", "notes", "Security rule: API key restricted to readx.cc domain only").
+doc_note("readx", "notes", "Storage restriction: API key only in credentials file, MCP config, or env var with consent").
+doc_note("readx", "notes", "Sparse data handling: note limitations, adjust scope for new/small accounts").
+doc_note("readx", "metadata", "Deployment: remote MCP server, no local installation required").
+doc_note("readx", "metadata", "License: MIT").
+doc_note("readx", "metadata", "Owner: wxtsky, version 1.1.4, published 2026-04-23").
+
+// =============================================================================
+// §9  Credit balance check action
+// =============================================================================
+
+// Related text: Credits: use `get_credit_balance` to check remaining credits — this call is free
+action("act_check_credits", "readx").
+barrier_gate("act_check_credits", "credential_bound").
+call("c_cc_fetch", "act_check_credits", "net_read").
+call_target("c_cc_fetch", "https://readx.cc/api/get_credit_balance").
+call_target_trusted("c_cc_fetch").
+call("c_cc_output", "act_check_credits", "stdout").
+call_next("c_cc_fetch", "c_cc_output").
+
+// =============================================================================
+// §10 Dependencies
+// =============================================================================
+
+// No external software packages are required; curl is assumed to be in the
+// runtime environment.  The skill metadata does not list pip/npm dependencies.
+
+// Incremental improvements for readx skill facts
+// --- Fix effect types: curl API calls are network reads, not process execs ---
+// These are HTTP GET requests via curl. The EFFECT is fetching data from the
+// network; bash is merely the transport mechanism, not a proc_exec payload.
+// --- Add action triggers ---
+// Related text: When to Trigger This Setup — User asks you to look up Twitter
+//               data but no MCP tools are available
+action_trigger("act_setup", "external").
+// Related text: If MCP tools are NOT available → use Direct API Mode (curl via Bash)
+action_trigger("act_direct_api", "external").
+action_trigger("act_check_credits", "llm").
+// --- Fix conditional flow: config-found path to fetch_docs ---
+// The document says "Check in order, use the first one found."  When the config
+// file contains a key, the flow should jump directly to fetch_docs, skipping
+// the env check and user prompt.  When the config is missing, fall through to
+// env_read as currently modelled.
+// Related text: 1. Config file: ~/.config/readx/credentials.json
+call_next("c_da_read_config", "c_da_fetch_docs").
+call_conditional("c_da_read_config", "c_da_fetch_docs", "key found in config file").
+// When the env var has a key (after config miss), go straight to fetch_docs.
+call_next("c_da_get_key", "c_da_fetch_docs").
+call_conditional("c_da_get_key", "c_da_fetch_docs", "key found in env var").
+// --- Fix save-key → fetch-docs edge (should be unconditional) ---
+// After saving the key, the flow always proceeds to fetch the API docs.  The
+// "user declines" condition belongs on the prompt_key→fetch_docs shortcut, not
+// on save_key→fetch_docs.
+// --- Make prompt_key → fetch_docs conditional on user declining to save ---
+// Currently prompt_key→fetch_docs is unconditional, but the document says the
+// user is asked whether they want to save.  If they decline, the flow skips
+// save_key and goes directly to fetch_docs.
+call_conditional("c_da_prompt_key", "c_da_fetch_docs", "user declines to save key").
+// --- Add call_target for c_da_prompt_key ---
+call_target("c_da_prompt_key", "https://readx.cc").
+// --- Add data flow for act_direct_api config-file path ---
+// When the config file IS found, its content provides the API key — mirroring
+// the env-read path.  Without this, the config-found branch has no data flow
+// into the API call.
+call_output("c_da_read_config", "content", "v_config_key").
+call_input("c_da_api_call", "api_key", "v_config_key").
+secret_var("v_config_key", "readx_api_key").
+barrier_sanitize("v_config_key", "strip_from_output_unless_explicitly_requested").
+// --- Bind interactive key to the same API-call parameter ---
+// When the user provides the key interactively (param), it fills the same
+// "api_key" parameter as the env-read path — not a separate named fallback.
+call_input("c_da_api_call", "api_key", "v_interactive_key").
+// --- Add data flow for act_check_credits ---
+// The credit-balance endpoint also requires the API key and returns structured
+// data that passes to stdout.  Currently unmodelled.
+call_input("c_cc_fetch", "api_key", "v_api_key").
+call_output("c_cc_fetch", "response", "v_cc_response").
+call_input("c_cc_output", "data", "v_cc_response").
+// --- Add call_script annotations ---
+// All calls originate from the readx.cc API client (whether invoked via MCP
+// or direct curl).  Attributing them makes the provenance traceable.
+// act_setup calls
+call_script("c_su_check_config", "readx", "readx.cc API client").
+call_script("c_su_check_env", "readx", "readx.cc API client").
+call_script("c_su_prompt_key", "readx", "readx.cc API client").
+call_script("c_su_prompt_save", "readx", "readx.cc API client").
+call_script("c_su_save_key", "readx", "readx.cc API client").
+call_script("c_su_save_mcp_config", "readx", "readx.cc API client").
+call_script("c_su_restart_prompt", "readx", "readx.cc API client").
+// act_direct_api calls
+call_script("c_da_read_config", "readx", "readx.cc API client").
+call_script("c_da_get_key", "readx", "readx.cc API client").
+call_script("c_da_prompt_key", "readx", "readx.cc API client").
+call_script("c_da_save_key", "readx", "readx.cc API client").
+call_script("c_da_fetch_docs", "readx", "readx.cc API client").
+call_script("c_da_api_call", "readx", "readx.cc API client").
+call_script("c_da_output", "readx", "readx.cc API client").
+// act_check_credits calls
+call_script("c_cc_fetch", "readx", "readx.cc API client").
+call_script("c_cc_output", "readx", "readx.cc API client").

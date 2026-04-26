@@ -1,0 +1,699 @@
+// =============================================================================
+// stage2_skill_facts.dl — LI.FI Cross-Chain Skill
+//
+// Owner: rhlsthrm  Slug: lifi-crosschain  Version: 1.0.2
+//
+// Provides quote, route comparison, transfer tracking, and zap composition
+// via the official LI.FI REST API (https://li.quest/v1).
+// All API calls are read-only; the skill returns transactionRequest objects
+// for the agent's wallet to sign, never executing on-chain actions itself.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+skill("lifi").
+
+// Related text: Cross-chain token swaps and bridges via the LI.FI protocol. Get quotes, execute transfers, track progress, and compose DeFi operations across 35+ blockchains.
+// Related text: This is read-only. Trading requires wallet authentication (not implemented).
+doc_claim("lifi", "read_only").
+
+// -- Actions ------------------------------------------------------------------
+// Related text: [swap|bridge|track|routes|zap] <details>
+action("act_swap", "lifi").
+action("act_bridge", "lifi").
+action("act_track", "lifi").
+action("act_routes", "lifi").
+action("act_zap", "lifi").
+action("act_discovery", "lifi").
+
+// -- Action Parameters -------------------------------------------------------
+// Related text: fromChain, toChain, fromToken, toToken, fromAddress, fromAmount, slippage
+action_param("act_swap", "fromChain", "v_swap_fromChain").
+action_param("act_swap", "toChain", "v_swap_toChain").
+action_param("act_swap", "fromToken", "v_swap_fromToken").
+action_param("act_swap", "toToken", "v_swap_toToken").
+action_param("act_swap", "fromAmount", "v_swap_fromAmount").
+action_param("act_swap", "fromAddress", "v_swap_fromAddress").
+action_param("act_swap", "slippage", "v_swap_slippage").
+
+action_param("act_bridge", "fromChain", "v_bridge_fromChain").
+action_param("act_bridge", "toChain", "v_bridge_toChain").
+action_param("act_bridge", "fromToken", "v_bridge_fromToken").
+action_param("act_bridge", "toToken", "v_bridge_toToken").
+action_param("act_bridge", "fromAmount", "v_bridge_fromAmount").
+action_param("act_bridge", "fromAddress", "v_bridge_fromAddress").
+action_param("act_bridge", "slippage", "v_bridge_slippage").
+
+// Related text: txHash, fromChain, toChain
+action_param("act_track", "txHash", "v_track_txHash").
+action_param("act_track", "fromChain", "v_track_fromChain").
+action_param("act_track", "toChain", "v_track_toChain").
+
+// Related text: fromChainId, toChainId, fromTokenAddress, toTokenAddress, fromAddress, fromAmount, options.order
+action_param("act_routes", "fromChainId", "v_routes_fromChainId").
+action_param("act_routes", "toChainId", "v_routes_toChainId").
+action_param("act_routes", "fromTokenAddress", "v_routes_fromTokenAddress").
+action_param("act_routes", "toTokenAddress", "v_routes_toTokenAddress").
+action_param("act_routes", "fromAddress", "v_routes_fromAddress").
+action_param("act_routes", "fromAmount", "v_routes_fromAmount").
+action_param("act_routes", "order", "v_routes_order").
+
+// Related text: fromChain, toChain, fromToken, toToken, fromAddress, fromAmount, contractCalls[]
+action_param("act_zap", "fromChain", "v_zap_fromChain").
+action_param("act_zap", "toChain", "v_zap_toChain").
+action_param("act_zap", "fromToken", "v_zap_fromToken").
+action_param("act_zap", "toToken", "v_zap_toToken").
+action_param("act_zap", "fromAddress", "v_zap_fromAddress").
+action_param("act_zap", "fromAmount", "v_zap_fromAmount").
+action_param("act_zap", "contractCalls", "v_zap_contractCalls").
+
+// =============================================================================
+// §2  Secret & environment
+// =============================================================================
+
+// Related text: LIFI_API_KEY
+// Related text: Optional API key via x-lifi-api-key header for higher rate limits
+secret("LIFI_API_KEY").
+secret_allowed("LIFI_API_KEY", "act_swap").
+secret_allowed("LIFI_API_KEY", "act_bridge").
+secret_allowed("LIFI_API_KEY", "act_track").
+secret_allowed("LIFI_API_KEY", "act_routes").
+secret_allowed("LIFI_API_KEY", "act_zap").
+secret_allowed("LIFI_API_KEY", "act_discovery").
+
+// =============================================================================
+// §3  Barriers & sanitization
+// =============================================================================
+
+// Related text: ALWAYS present a human-readable summary before returning any transactionRequest data
+barrier_gate("act_swap", "confirmation_prompt").
+barrier_gate("act_bridge", "confirmation_prompt").
+barrier_gate("act_routes", "confirmation_prompt").
+barrier_gate("act_zap", "confirmation_prompt").
+
+// Related text: ALWAYS verify fromAddress is a valid hex address
+barrier_sanitize("v_swap_fromAddress", "valid_hex_42chars").
+barrier_sanitize("v_bridge_fromAddress", "valid_hex_42chars").
+barrier_sanitize("v_routes_fromAddress", "valid_hex_42chars").
+barrier_sanitize("v_zap_fromAddress", "valid_hex_42chars").
+
+// Related text: Amounts must be positive integers (no decimals, no negatives, no zero)
+barrier_sanitize("v_swap_fromAmount", "positive_integer_max78digits").
+barrier_sanitize("v_bridge_fromAmount", "positive_integer_max78digits").
+barrier_sanitize("v_routes_fromAmount", "positive_integer_max78digits").
+barrier_sanitize("v_zap_fromAmount", "positive_integer_max78digits").
+
+// Related text: REJECT slippage > 50% (0.5)
+barrier_sanitize("v_swap_slippage", "between_0_and_1_max_0.5_warn_above_0.03").
+barrier_sanitize("v_bridge_slippage", "between_0_and_1_max_0.5_warn_above_0.03").
+
+// =============================================================================
+// §4  Calls — act_swap
+// =============================================================================
+
+// Related text: Get a quote
+// Read API key from environment
+call("c_swap_read_key", "act_swap", "env_read").
+call_target("c_swap_read_key", "LIFI_API_KEY").
+secret_var("v_api_key", "LIFI_API_KEY").
+call_output("c_swap_read_key", "value", "v_api_key").
+
+// GET /v1/quote with parameters
+call("c_swap_quote", "act_swap", "net_read").
+call_target("c_swap_quote", "https://li.quest/v1/quote").
+call_target_trusted("c_swap_quote").
+
+call_input("c_swap_quote", "fromChain", "v_swap_fromChain").
+call_input("c_swap_quote", "toChain", "v_swap_toChain").
+call_input("c_swap_quote", "fromToken", "v_swap_fromToken").
+call_input("c_swap_quote", "toToken", "v_swap_toToken").
+call_input("c_swap_quote", "fromAmount", "v_swap_fromAmount").
+call_input("c_swap_quote", "fromAddress", "v_swap_fromAddress").
+call_input("c_swap_quote", "slippage", "v_swap_slippage").
+call_input("c_swap_quote", "x-lifi-api-key", "v_api_key").
+call_output("c_swap_quote", "response", "v_quote_resp").
+var_source("v_swap_fromChain", "param").
+var_source("v_swap_toChain", "param").
+var_source("v_swap_toToken", "param").
+var_source("v_swap_fromAmount", "param").
+var_source("v_swap_fromAddress", "param").
+var_source("v_swap_slippage", "param").
+
+// Present summary to user (stdout)
+call("c_swap_summary", "act_swap", "stdout").
+call_next("c_swap_quote", "c_swap_summary").
+call_input("c_swap_summary", "data", "v_quote_resp").
+call_output("c_swap_summary", "text", "v_summary_text").
+
+// Return transactionRequest (stdout)
+call("c_swap_tx", "act_swap", "stdout").
+call_input("c_swap_tx", "data", "v_quote_resp").
+call_output("c_swap_tx", "txData", "v_tx_data").
+
+// =============================================================================
+// §5  Calls — act_bridge
+// =============================================================================
+
+// Same logic as swap; cross-chain parameter identical
+call("c_bridge_read_key", "act_bridge", "env_read").
+call_target("c_bridge_read_key", "LIFI_API_KEY").
+call_output("c_bridge_read_key", "value", "v_bridge_api_key").
+
+call("c_bridge_quote", "act_bridge", "net_read").
+call_target("c_bridge_quote", "https://li.quest/v1/quote").
+call_target_trusted("c_bridge_quote").
+call_input("c_bridge_quote", "fromChain", "v_bridge_fromChain").
+call_input("c_bridge_quote", "toChain", "v_bridge_toChain").
+call_input("c_bridge_quote", "fromToken", "v_bridge_fromToken").
+call_input("c_bridge_quote", "toToken", "v_bridge_toToken").
+call_input("c_bridge_quote", "fromAmount", "v_bridge_fromAmount").
+call_input("c_bridge_quote", "fromAddress", "v_bridge_fromAddress").
+call_input("c_bridge_quote", "slippage", "v_bridge_slippage").
+call_input("c_bridge_quote", "x-lifi-api-key", "v_bridge_api_key").
+call_output("c_bridge_quote", "response", "v_bridge_resp").
+var_source("v_bridge_fromChain", "param").
+var_source("v_bridge_toChain", "param").
+var_source("v_bridge_toToken", "param").
+var_source("v_bridge_fromAmount", "param").
+var_source("v_bridge_fromAddress", "param").
+var_source("v_bridge_slippage", "param").
+
+call("c_bridge_summary", "act_bridge", "stdout").
+call_next("c_bridge_quote", "c_bridge_summary").
+call_input("c_bridge_summary", "data", "v_bridge_resp").
+
+call("c_bridge_tx", "act_bridge", "stdout").
+call_input("c_bridge_tx", "data", "v_bridge_resp").
+
+// =============================================================================
+// §6  Calls — act_track
+// =============================================================================
+
+call("c_track_read_key", "act_track", "env_read").
+call_target("c_track_read_key", "LIFI_API_KEY").
+call_output("c_track_read_key", "value", "v_track_api_key").
+
+// Related text: GET /v1/status
+call("c_track_status", "act_track", "net_read").
+call_target("c_track_status", "https://li.quest/v1/status").
+call_target_trusted("c_track_status").
+call_next("c_track_read_key", "c_track_status").
+call_input("c_track_status", "txHash", "v_track_txHash").
+call_input("c_track_status", "fromChain", "v_track_fromChain").
+call_input("c_track_status", "toChain", "v_track_toChain").
+call_input("c_track_status", "x-lifi-api-key", "v_track_api_key").
+call_output("c_track_status", "response", "v_status_resp").
+var_source("v_track_txHash", "param").
+var_source("v_track_fromChain", "param").
+var_source("v_track_toChain", "param").
+
+// Interpret and report status
+call("c_track_report", "act_track", "stdout").
+call_next("c_track_status", "c_track_report").
+call_input("c_track_report", "data", "v_status_resp").
+
+// =============================================================================
+// §7  Calls — act_routes
+// =============================================================================
+
+call("c_routes_read_key", "act_routes", "env_read").
+call_target("c_routes_read_key", "LIFI_API_KEY").
+call_output("c_routes_read_key", "value", "v_routes_api_key").
+
+// Related text: POST /v1/advanced/routes
+call("c_routes_fetch", "act_routes", "net_read").
+call_target("c_routes_fetch", "https://li.quest/v1/advanced/routes").
+call_target_trusted("c_routes_fetch").
+call_next("c_routes_read_key", "c_routes_fetch").
+call_input("c_routes_fetch", "fromChainId", "v_routes_fromChainId").
+call_input("c_routes_fetch", "toChainId", "v_routes_toChainId").
+call_input("c_routes_fetch", "fromTokenAddress", "v_routes_fromTokenAddress").
+call_input("c_routes_fetch", "toTokenAddress", "v_routes_toTokenAddress").
+call_input("c_routes_fetch", "fromAddress", "v_routes_fromAddress").
+call_input("c_routes_fetch", "fromAmount", "v_routes_fromAmount").
+call_input("c_routes_fetch", "order", "v_routes_order").
+call_input("c_routes_fetch", "x-lifi-api-key", "v_routes_api_key").
+call_output("c_routes_fetch", "routes", "v_routes_array").
+var_source("v_routes_fromChainId", "param").
+var_source("v_routes_toChainId", "param").
+var_source("v_routes_fromTokenAddress", "param").
+var_source("v_routes_toTokenAddress", "param").
+var_source("v_routes_fromAddress", "param").
+var_source("v_routes_fromAmount", "param").
+var_source("v_routes_order", "param").
+
+// Present comparison table
+call("c_routes_summary", "act_routes", "stdout").
+call_next("c_routes_fetch", "c_routes_summary").
+call_input("c_routes_summary", "data", "v_routes_array").
+
+// If user selects a route, get step transaction
+// Related text: GET /v1/advanced/stepTransaction
+call("c_routes_step_tx", "act_routes", "net_read").
+call_target("c_routes_step_tx", "https://li.quest/v1/advanced/stepTransaction").
+call_target_trusted("c_routes_step_tx").
+call_next("c_routes_summary", "c_routes_step_tx").
+call_conditional("c_routes_summary", "c_routes_step_tx", "user selects route").
+call_input("c_routes_step_tx", "step_object", "v_selected_route_step").
+call_input("c_routes_step_tx", "x-lifi-api-key", "v_routes_api_key").
+call_output("c_routes_step_tx", "transactionRequest", "v_step_tx").
+
+call("c_routes_output_tx", "act_routes", "stdout").
+call_next("c_routes_step_tx", "c_routes_output_tx").
+call_input("c_routes_output_tx", "data", "v_step_tx").
+
+// =============================================================================
+// §8  Calls — act_zap
+// =============================================================================
+
+call("c_zap_read_key", "act_zap", "env_read").
+call_target("c_zap_read_key", "LIFI_API_KEY").
+call_output("c_zap_read_key", "value", "v_zap_api_key").
+
+// Related text: POST /v1/quote/contractCalls
+call("c_zap_quote", "act_zap", "net_read").
+call_target("c_zap_quote", "https://li.quest/v1/quote/contractCalls").
+call_target_trusted("c_zap_quote").
+call_next("c_zap_read_key", "c_zap_quote").
+call_input("c_zap_quote", "fromChain", "v_zap_fromChain").
+call_input("c_zap_quote", "toChain", "v_zap_toChain").
+call_input("c_zap_quote", "fromToken", "v_zap_fromToken").
+call_input("c_zap_quote", "toToken", "v_zap_toToken").
+call_input("c_zap_quote", "fromAddress", "v_zap_fromAddress").
+call_input("c_zap_quote", "fromAmount", "v_zap_fromAmount").
+call_input("c_zap_quote", "contractCalls", "v_zap_contractCalls").
+call_input("c_zap_quote", "x-lifi-api-key", "v_zap_api_key").
+call_output("c_zap_quote", "response", "v_zap_resp").
+var_source("v_zap_fromChain", "param").
+var_source("v_zap_toChain", "param").
+var_source("v_zap_fromToken", "param").
+var_source("v_zap_toToken", "param").
+var_source("v_zap_fromAddress", "param").
+var_source("v_zap_fromAmount", "param").
+var_source("v_zap_contractCalls", "param").
+
+call("c_zap_summary", "act_zap", "stdout").
+call_next("c_zap_quote", "c_zap_summary").
+call_input("c_zap_summary", "data", "v_zap_resp").
+
+call("c_zap_tx", "act_zap", "stdout").
+call_next("c_zap_summary", "c_zap_tx").
+call_input("c_zap_tx", "data", "v_zap_resp").
+
+// =============================================================================
+// §9  Calls — act_discovery (chains, tokens, tools, gas)
+// =============================================================================
+
+// Start with an informational prompt (stdout)
+call("c_disc_start", "act_discovery", "stdout").
+
+// Read API key
+call("c_disc_read_key", "act_discovery", "env_read").
+call_target("c_disc_read_key", "LIFI_API_KEY").
+call_output("c_disc_read_key", "value", "v_disc_api_key").
+call_next("c_disc_start", "c_disc_read_key").
+
+// -- Chains ----------------------------------------------------------------
+// Related text: GET /v1/chains
+call("c_disc_chains", "act_discovery", "net_read").
+call_target("c_disc_chains", "https://li.quest/v1/chains").
+call_target_trusted("c_disc_chains").
+call_next("c_disc_read_key", "c_disc_chains").
+call_conditional("c_disc_read_key", "c_disc_chains", "user asks for chains").
+call_input("c_disc_chains", "x-lifi-api-key", "v_disc_api_key").
+call_output("c_disc_chains", "chains", "v_chains_data").
+
+call("c_disc_print_chains", "act_discovery", "stdout").
+call_next("c_disc_chains", "c_disc_print_chains").
+call_input("c_disc_print_chains", "data", "v_chains_data").
+
+// -- Tokens ----------------------------------------------------------------
+// Related text: GET /v1/tokens
+call("c_disc_tokens", "act_discovery", "net_read").
+call_target("c_disc_tokens", "https://li.quest/v1/tokens").
+call_target_trusted("c_disc_tokens").
+call_next("c_disc_read_key", "c_disc_tokens").
+call_conditional("c_disc_read_key", "c_disc_tokens", "user asks for tokens").
+call_input("c_disc_tokens", "x-lifi-api-key", "v_disc_api_key").
+call_output("c_disc_tokens", "tokens", "v_tokens_data").
+
+call("c_disc_print_tokens", "act_discovery", "stdout").
+call_next("c_disc_tokens", "c_disc_print_tokens").
+call_input("c_disc_print_tokens", "data", "v_tokens_data").
+
+// -- Token detail ----------------------------------------------------------
+// Related text: GET /v1/token
+call("c_disc_token_detail", "act_discovery", "net_read").
+call_target("c_disc_token_detail", "https://li.quest/v1/token").
+call_target_trusted("c_disc_token_detail").
+call_next("c_disc_read_key", "c_disc_token_detail").
+call_conditional("c_disc_read_key", "c_disc_token_detail", "user asks for specific token").
+call_input("c_disc_token_detail", "chain", "v_disc_chain").
+call_input("c_disc_token_detail", "token", "v_disc_token_symbol").
+call_input("c_disc_token_detail", "x-lifi-api-key", "v_disc_api_key").
+call_output("c_disc_token_detail", "result", "v_token_detail").
+
+call("c_disc_print_token_detail", "act_discovery", "stdout").
+call_next("c_disc_token_detail", "c_disc_print_token_detail").
+call_input("c_disc_print_token_detail", "data", "v_token_detail").
+
+// -- Connections -----------------------------------------------------------
+// Related text: GET /v1/connections
+call("c_disc_connections", "act_discovery", "net_read").
+call_target("c_disc_connections", "https://li.quest/v1/connections").
+call_target_trusted("c_disc_connections").
+call_next("c_disc_read_key", "c_disc_connections").
+call_conditional("c_disc_read_key", "c_disc_connections", "user asks for available routes").
+call_input("c_disc_connections", "x-lifi-api-key", "v_disc_api_key").
+call_output("c_disc_connections", "connections", "v_connections_data").
+
+call("c_disc_print_connections", "act_discovery", "stdout").
+call_next("c_disc_connections", "c_disc_print_connections").
+call_input("c_disc_print_connections", "data", "v_connections_data").
+
+// -- Tools -----------------------------------------------------------------
+// Related text: GET /v1/tools
+call("c_disc_tools", "act_discovery", "net_read").
+call_target("c_disc_tools", "https://li.quest/v1/tools").
+call_target_trusted("c_disc_tools").
+call_next("c_disc_read_key", "c_disc_tools").
+call_conditional("c_disc_read_key", "c_disc_tools", "user asks for available bridges/dexes").
+call_input("c_disc_tools", "x-lifi-api-key", "v_disc_api_key").
+call_output("c_disc_tools", "tools", "v_tools_data").
+
+call("c_disc_print_tools", "act_discovery", "stdout").
+call_next("c_disc_tools", "c_disc_print_tools").
+call_input("c_disc_print_tools", "data", "v_tools_data").
+
+// -- Gas prices ------------------------------------------------------------
+// Related text: GET /v1/gas/prices
+call("c_disc_gas_prices", "act_discovery", "net_read").
+call_target("c_disc_gas_prices", "https://li.quest/v1/gas/prices").
+call_target_trusted("c_disc_gas_prices").
+call_next("c_disc_read_key", "c_disc_gas_prices").
+call_conditional("c_disc_read_key", "c_disc_gas_prices", "user asks for gas prices").
+call_input("c_disc_gas_prices", "x-lifi-api-key", "v_disc_api_key").
+call_output("c_disc_gas_prices", "gas_prices", "v_gas_prices").
+
+call("c_disc_print_gas_prices", "act_discovery", "stdout").
+call_next("c_disc_gas_prices", "c_disc_print_gas_prices").
+call_input("c_disc_print_gas_prices", "data", "v_gas_prices").
+
+// -- Gas suggestion --------------------------------------------------------
+// Related text: GET /v1/gas/suggestion/{chainId}
+call("c_disc_gas_suggestion", "act_discovery", "net_read").
+call_target("c_disc_gas_suggestion", "https://li.quest/v1/gas/suggestion/{chainId}").
+call_target_trusted("c_disc_gas_suggestion").
+call_next("c_disc_read_key", "c_disc_gas_suggestion").
+call_conditional("c_disc_read_key", "c_disc_gas_suggestion", "user asks for gas suggestion on a chain").
+call_input("c_disc_gas_suggestion", "chainId", "v_disc_gas_chain_id").
+call_input("c_disc_gas_suggestion", "x-lifi-api-key", "v_disc_api_key").
+call_output("c_disc_gas_suggestion", "suggestion", "v_gas_suggestion").
+
+call("c_disc_print_gas_suggestion", "act_discovery", "stdout").
+call_next("c_disc_gas_suggestion", "c_disc_print_gas_suggestion").
+call_input("c_disc_print_gas_suggestion", "data", "v_gas_suggestion").
+
+// =============================================================================
+// §10  Install / prerequisites
+// =============================================================================
+
+// Related text: "requires": {"bins": ["curl"]}
+// Related text: dependencies: { "binaries": ["curl"] }
+install_prerequisite("lifi", "curl").
+
+// =============================================================================
+// §11  Documentation notes
+// =============================================================================
+
+// Related text: LI.FI is a cross-chain bridge and DEX aggregation protocol. It finds optimal routes across 35+ blockchains, comparing dozens of bridges (Stargate, Hop, Across, etc.) and DEXes (Uniswap, SushiSwap, 1inch, etc.) to execute token swaps and cross-chain transfers.
+doc_note("lifi", "notes", "overview of LI.FI protocol capabilities").
+
+// Related text: API Reference
+doc_note("lifi", "metadata", "API Reference section heading").
+
+// Related text: Guided Workflows
+doc_note("lifi", "metadata", "Guided Workflows section heading").
+
+// Related text: Safety Protocol
+doc_note("lifi", "metadata", "Safety Protocol section heading").
+
+// Related text: Error Handling
+doc_note("lifi", "metadata", "Error Handling section heading").
+
+// Related text: Chain Quick Reference
+doc_note("lifi", "notes", "Chain quick reference table with IDs and native tokens").
+
+// Related text: Example Chat Usage—Install section, README.md
+doc_note("lifi", "example_usage", "installation via clawhub install lifi-crosschain").
+
+// Related text: Links to LI.FI Documentation, API Reference, OpenClaw Documentation, ClawHub Listing
+doc_note("lifi", "metadata", "external documentation links").
+
+// Incremental improvements — LI.FI Cross-Chain Skill
+// ——— Semantic coverage boost: add doc_notes for uncovered key sections ———
+// Related text: Key Concepts — Base URL: https://li.quest/v1
+doc_note("lifi", "notes", "Base URL is li.quest/v1").
+// Related text: The API returns transactionRequest objects (to, data, value, gasLimit, gasPrice) ready to sign
+doc_note("lifi", "notes", "Returns transactionRequest objects for wallet signing").
+// Related text: Native token address: 0x0000000000000000000000000000000000000000 (for ETH, MATIC, BNB, etc.)
+doc_note("lifi", "notes", "Native token uses zero address on all EVM chains").
+// Related text: Amounts are always in the token's smallest unit (wei)
+doc_note("lifi", "notes", "All amounts are in smallest unit per token decimals").
+// Related text: Chain Quick Reference table
+doc_note("lifi", "notes", "Chain quick reference with 15 example chains and IDs").
+// Related text: Error Handling table
+doc_note("lifi", "notes", "Error handling table: recover rate limits, no route, slippage, balance, revert, partial/refund, invalid address").
+// Related text: Safety Protocol — NEVER send to the zero address as toAddress
+doc_note("lifi", "notes", "Safety rule: never send to zero address as toAddress").
+// Related text: Safety Protocol — NEVER approve unlimited amounts (MaxUint256) unless user explicitly requests it
+doc_note("lifi", "notes", "Safety rule: never approve unlimited token allowance").
+// Related text: Arguments: $ARGUMENTS — First positional arg: Action
+doc_note("lifi", "notes", "Arguments parsing: first positional arg selects action").
+// Related text: Install — clawhub install lifi-crosschain
+doc_note("lifi", "example_usage", "Install via clawhub install lifi-crosschain").
+// ——— act_swap: token lookup step (Workflow 1, step 2) ——— 
+// Remove the var_source that claimed fromToken is a param — it is now derived from token lookup
+// Add the "fromTokenSymbol" parameter (what the user actually says)
+// Related text: Identify parameters from the user's request
+action_param("act_swap", "fromTokenSymbol", "v_swap_fromTokenSymbol").
+var_source("v_swap_fromTokenSymbol", "param").
+// Token lookup call (always executed; in practice conditional on user providing a symbol)
+// Related text: Look up token addresses if the user gave symbols
+// Related text: GET /v1/token?chain=1&token=USDC
+call("c_swap_token_lookup", "act_swap", "net_read").
+call_target("c_swap_token_lookup", "https://li.quest/v1/token").
+call_target_trusted("c_swap_token_lookup").
+call_input("c_swap_token_lookup", "chain", "v_swap_fromChain").
+call_input("c_swap_token_lookup", "token", "v_swap_fromTokenSymbol").
+call_input("c_swap_token_lookup", "x-lifi-api-key", "v_api_key").
+call_output("c_swap_token_lookup", "address", "v_swap_fromToken").
+call_output("c_swap_token_lookup", "decimals", "v_swap_token_decimals").
+// Route the chain through token lookup
+call_next("c_swap_read_key", "c_swap_token_lookup").
+call_next("c_swap_token_lookup", "c_swap_quote").
+// ——— act_swap: allowance check & warning (Workflow 1, step 6) ———
+// Related text: ALWAYS check token allowance before executing ERC20 swaps
+// The spender address is transactionRequest.to from the quote response.
+call("c_swap_allowance_check", "act_swap", "agent_call").
+call_input("c_swap_allowance_check", "quote_response", "v_quote_resp").
+call_input("c_swap_allowance_check", "tokenAddress", "v_swap_fromToken").
+call_input("c_swap_allowance_check", "fromAmount", "v_swap_fromAmount").
+call_output("c_swap_allowance_check", "allowance", "v_swap_allowance").
+// Insert allowance check between summary and tx output
+call_next("c_swap_summary", "c_swap_allowance_check").
+call_next("c_swap_allowance_check", "c_swap_tx").
+// Conditional warning if allowance is insufficient
+// Related text: If allowance < fromAmount, guide the user to approve the token first
+call("c_swap_allowance_warning", "act_swap", "stdout").
+call_conditional("c_swap_allowance_check", "c_swap_allowance_warning", "allowance insufficient").
+// ——— Mirror the same changes to act_bridge (Workflow 1 applies equally) ———
+action_param("act_bridge", "fromTokenSymbol", "v_bridge_fromTokenSymbol").
+var_source("v_bridge_fromTokenSymbol", "param").
+call("c_bridge_token_lookup", "act_bridge", "net_read").
+call_target("c_bridge_token_lookup", "https://li.quest/v1/token").
+call_target_trusted("c_bridge_token_lookup").
+call_input("c_bridge_token_lookup", "chain", "v_bridge_fromChain").
+call_input("c_bridge_token_lookup", "token", "v_bridge_fromTokenSymbol").
+call_input("c_bridge_token_lookup", "x-lifi-api-key", "v_bridge_api_key").
+call_output("c_bridge_token_lookup", "address", "v_bridge_fromToken").
+call_output("c_bridge_token_lookup", "decimals", "v_bridge_token_decimals").
+call_next("c_bridge_read_key", "c_bridge_token_lookup").
+call_next("c_bridge_token_lookup", "c_bridge_quote").
+call("c_bridge_allowance_check", "act_bridge", "agent_call").
+call_input("c_bridge_allowance_check", "quote_response", "v_bridge_resp").
+call_input("c_bridge_allowance_check", "tokenAddress", "v_bridge_fromToken").
+call_input("c_bridge_allowance_check", "fromAmount", "v_bridge_fromAmount").
+call_output("c_bridge_allowance_check", "allowance", "v_bridge_allowance").
+call_next("c_bridge_summary", "c_bridge_allowance_check").
+call_next("c_bridge_allowance_check", "c_bridge_tx").
+call("c_bridge_allowance_warning", "act_bridge", "stdout").
+call_conditional("c_bridge_allowance_check", "c_bridge_allowance_warning", "allowance insufficient").
+// ——— act_discovery: enrich endpoint calls with documented query parameters ———
+// Related text: Optional: ?chainTypes=EVM or ?chainTypes=SVM
+var_source("v_disc_chainTypes", "param").
+call_input("c_disc_chains", "chainTypes", "v_disc_chainTypes").
+// Related text: Optional: chains=1,137 (for tokens)
+var_source("v_disc_tokens_chains", "param").
+call_input("c_disc_tokens", "chains", "v_disc_tokens_chains").
+// Related text: connections supports fromChain, toChain, fromToken as query parameters
+var_source("v_disc_connections_fromChain", "param").
+var_source("v_disc_connections_toChain", "param").
+var_source("v_disc_connections_fromToken", "param").
+call_input("c_disc_connections", "fromChain", "v_disc_connections_fromChain").
+call_input("c_disc_connections", "toChain", "v_disc_connections_toChain").
+call_input("c_disc_connections", "fromToken", "v_disc_connections_fromToken").
+
+// --- Remove conflicting var_source for env-read api keys (coherence fix) ---
+// --- Add missing var_source for discovery input variables ---
+// Related text: user asks for specific token
+var_source("v_disc_chain", "param").
+var_source("v_disc_token_symbol", "param").
+// Related text: user asks for gas suggestion on a chain
+var_source("v_disc_gas_chain_id", "param").
+// --- Doc notes for uncovered key passages (semantic coverage) ---
+// Related text: If no arguments are provided, ask the user what they want to do.
+doc_note("lifi", "notes", "No arguments triggers asking user for action").
+// Related text: First positional arg: Action — swap, bridge, track, routes, zap, or a natural language request
+doc_note("lifi", "notes", "Action selection from first positional argument").
+// Related text: Remaining args: Details (token names, amounts, chains, tx hashes, etc.)
+doc_note("lifi", "notes", "Remaining args are operation details").
+// Related text: Returns: action, estimate (toAmount, fees, executionDuration), and transactionRequest (to, data, value, gasLimit).
+doc_note("lifi", "notes", "Quote response includes action, estimate, and transactionRequest").
+// Related text: Returns: routes[] array — each route has steps, estimated output, fees, and execution time.
+doc_note("lifi", "notes", "Advanced routes response includes routes array with steps and estimates").
+// Related text: Pass the entire step object from a route. Returns transactionRequest ready to sign.
+doc_note("lifi", "notes", "Step transaction endpoint returns transactionRequest").
+// Related text: Returns: status (NOT_FOUND, PENDING, DONE, FAILED), substatus (COMPLETED, PARTIAL, REFUNDED)
+doc_note("lifi", "notes", "Status response includes status and substatus codes").
+// Related text: Explain that bridging is asynchronous — the source chain tx will confirm first, then the bridge delivers tokens to the destination.
+doc_note("lifi", "notes", "Cross-chain bridging is asynchronous, funds may be in transit for minutes to hours").
+// Related text: After submitting a source chain tx, always offer to track the transfer status
+doc_note("lifi", "notes", "After cross-chain submission, offer tracking via /v1/status").
+// Related text: If PENDING: Offer to poll periodically. Wait 30 seconds between checks.
+doc_note("lifi", "notes", "If transfer is PENDING, poll every 30 seconds").
+// Related text: PARTIAL completion — User received the bridged token on the destination chain but NOT the final target token
+doc_note("lifi", "notes", "PARTIAL status means bridged token received, not final target token").
+// Related text: REFUNDED — Transfer failed and funds were returned to the source address.
+doc_note("lifi", "notes", "REFUNDED means funds returned to source chain").
+// Related text: FAILED — Transfer failed. Report error details and advise the user to check the source chain tx on a block explorer.
+doc_note("lifi", "notes", "FAILED transfer: report error and suggest block explorer check").
+// Related text: ALWAYS convert human-readable amounts to the token's smallest unit before calling the API
+doc_note("lifi", "notes", "Convert amounts to smallest unit using token decimals").
+// Related text: The spender address is transactionRequest.to from the quote response.
+doc_note("lifi", "notes", "Spender address for allowance is transactionRequest.to from quote").
+// Related text: If the user says "I want unlimited approval", warn them and ask 'Are you sure?'
+doc_note("lifi", "notes", "Warning and confirmation required before unlimited approval").
+// --- Optional API parameters for swap quote (semantic coverage) ---
+// Related text: Optional: toAddress, integrator, order (RECOMMENDED|FASTEST|CHEAPEST|SAFEST), allowBridges, allowExchanges
+var_source("v_swap_toAddress", "param").
+var_source("v_swap_order", "param").
+var_source("v_swap_integrator", "param").
+var_source("v_swap_allowBridges", "param").
+var_source("v_swap_allowExchanges", "param").
+call_input("c_swap_quote", "toAddress", "v_swap_toAddress").
+call_input("c_swap_quote", "integrator", "v_swap_integrator").
+call_input("c_swap_quote", "order", "v_swap_order").
+call_input("c_swap_quote", "allowBridges", "v_swap_allowBridges").
+call_input("c_swap_quote", "allowExchanges", "v_swap_allowExchanges").
+// --- Mirror optional params to bridge quote ---
+var_source("v_bridge_toAddress", "param").
+var_source("v_bridge_order", "param").
+var_source("v_bridge_integrator", "param").
+var_source("v_bridge_allowBridges", "param").
+var_source("v_bridge_allowExchanges", "param").
+call_input("c_bridge_quote", "toAddress", "v_bridge_toAddress").
+call_input("c_bridge_quote", "integrator", "v_bridge_integrator").
+call_input("c_bridge_quote", "order", "v_bridge_order").
+call_input("c_bridge_quote", "allowBridges", "v_bridge_allowBridges").
+call_input("c_bridge_quote", "allowExchanges", "v_bridge_allowExchanges").
+// --- Optional params for routes (slippage, toAddress) ---
+// Related text: Optional: toAddress, slippage, options.order
+var_source("v_routes_slippage", "param").
+var_source("v_routes_toAddress", "param").
+call_input("c_routes_fetch", "toAddress", "v_routes_toAddress").
+call_input("c_routes_fetch", "slippage", "v_routes_slippage").
+// --- Optional slippage for zap ---
+// Related text: Optional: slippage
+var_source("v_zap_slippage", "param").
+call_input("c_zap_quote", "slippage", "v_zap_slippage").
+// --- Additional optional query params for discovery endpoints (coverage) ---
+// Related text: tokens endpoint optional ?minPriceUSD
+var_source("v_disc_tokens_minPriceUSD", "param").
+call_input("c_disc_tokens", "minPriceUSD", "v_disc_tokens_minPriceUSD").
+// Related text: connections endpoint optional toToken, chainTypes, allowBridges
+var_source("v_disc_connections_toToken", "param").
+var_source("v_disc_connections_chainTypes", "param").
+var_source("v_disc_connections_allowBridges", "param").
+call_input("c_disc_connections", "toToken", "v_disc_connections_toToken").
+call_input("c_disc_connections", "chainTypes", "v_disc_connections_chainTypes").
+call_input("c_disc_connections", "allowBridges", "v_disc_connections_allowBridges").
+
+// --- Remove conflicting var_source for v_swap_fromToken (now derived from token lookup) ---
+// --- Add secret_var for API key variables in other actions ---
+secret_var("v_bridge_api_key", "LIFI_API_KEY").
+secret_var("v_track_api_key", "LIFI_API_KEY").
+secret_var("v_routes_api_key", "LIFI_API_KEY").
+secret_var("v_zap_api_key", "LIFI_API_KEY").
+secret_var("v_disc_api_key", "LIFI_API_KEY").
+// --- Additional doc_notes to raise semantic coverage ---
+// Related text: No Route Found — If a quote returns no route: suggest trying different tokens, a smaller amount, or an alternative chain pair
+doc_note("lifi", "notes", "If no route found, suggest different tokens, smaller amount, or alternative chain").
+// Related text: Use GET /v1/connections to verify the route is supported before retrying
+doc_note("lifi", "notes", "Verify route support with /v1/connections before retrying after no route").
+// Related text: Workflow 4 — Zap (Contract Call Composition) — Use for multi-step DeFi operations like "bridge ETH to Polygon and deposit into Aave"
+doc_note("lifi", "notes", "Zap composes bridge, swap, and deposit into a single transaction").
+// Related text: Workflow 1 — Swap or Bridge Tokens — Identify parameters
+doc_note("lifi", "notes", "Workflow 1 parameter identification: source/dest chain, token, amount, wallet").
+// Related text: Workflow 2 — Compare Routes — Request multiple routes
+doc_note("lifi", "notes", "Workflow 2 requests multiple routes and presents comparison table").
+// Related text: Workflow 3 — Track a Transfer — Check status
+doc_note("lifi", "notes", "Workflow 3 tracks cross-chain transfer status with polling").
+// Related text: Workflow 5 — Discovery — Determine what the user wants to know
+doc_note("lifi", "notes", "Workflow 5 provides discovery of chains, tokens, tools, and gas info").
+
+// ===== REMOVE over-labeled call_target_sensitive on env_reads =====
+// ===== Missing “bridge” optional parameter for /v1/status =====
+// Related text: Optional: bridge, fromChain, toChain
+action_param("act_track", "bridge", "v_track_bridge").
+var_source("v_track_bridge", "param").
+call_input("c_track_status", "bridge", "v_track_bridge").
+// ===== Doc notes anchoring endpoint headers (missing from current facts) =====
+// Related text: GET /v1/chains — List supported blockchains
+doc_note("lifi", "notes", "GET /v1/chains lists supported blockchains; optional chainTypes filter").
+// Related text: GET /v1/tokens — List supported tokens
+// Related text: Optional: chainTypes, minPriceUSD
+doc_note("lifi", "notes", "GET /v1/tokens lists supported tokens; optional chainTypes, minPriceUSD").
+// Related text: GET /v1/token — Get specific token details
+// Related text: chain (required): chain ID or name. token (required): address or symbol
+doc_note("lifi", "notes", "GET /v1/token returns token details; required chain & token params").
+// Related text: GET /v1/connections — Check available swap routes
+// Related text: Optional: toToken, chainTypes, allowBridges
+doc_note("lifi", "notes", "GET /v1/connections checks swap routes; optional toToken, chainTypes, allowBridges").
+// Related text: GET /v1/tools — List available bridges and DEXes
+doc_note("lifi", "notes", "GET /v1/tools returns {bridges, exchanges}").
+// Related text: GET /v1/quote — Get optimal route + transaction data
+// Related text: Required: fromChain, toChain, fromToken, toToken, fromAddress, fromAmount
+// Related text: Optional: toAddress, slippage, integrator, order, allowBridges, allowExchanges
+doc_note("lifi", "notes", "GET /v1/quote returns optimal route and transactionRequest; requires 6 params, optional 5").
+// Related text: GET /v1/status — Track cross-chain transfer
+// (The response details are already noted; we add the endpoint header)
+doc_note("lifi", "notes", "GET /v1/status tracks cross-chain transfers; returns status and substatus").
+// Related text: POST /v1/advanced/routes — Compare multiple route options
+// Related text: Required: fromChainId, toChainId, fromTokenAddress, toTokenAddress, fromAddress, fromAmount
+doc_note("lifi", "notes", "POST /v1/advanced/routes returns routes array; required 6 params, optional 3").
+// Related text: POST /v1/advanced/stepTransaction — Get tx data for a route step
+doc_note("lifi", "notes", "POST /v1/advanced/stepTransaction returns transactionRequest for a route step").
+// Related text: POST /v1/quote/contractCalls — Zaps (multi-action DeFi composition)
+// Related text: Required: fromChain, toChain, fromToken, toToken, fromAddress, fromAmount, contractCalls[]
+doc_note("lifi", "notes", "POST /v1/quote/contractCalls composes bridge+swap+deposit; requires 7 params").
+// Related text: GET /v1/gas/prices — Gas prices across all chains
+doc_note("lifi", "notes", "GET /v1/gas/prices returns gas prices for all chains").
+// Related text: GET /v1/gas/suggestion/{chainId} — Recommended gas params for a chain
+doc_note("lifi", "notes", "GET /v1/gas/suggestion/{chainId} returns recommended gas parameters").
+// Related text: Optional API key via x-lifi-api-key header for higher rate limits (not required)
+doc_note("lifi", "notes", "Optional LIFI_API_KEY for higher rate limits; set via environment variable").

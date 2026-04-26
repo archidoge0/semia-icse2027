@@ -1,0 +1,596 @@
+// =============================================================================
+// stage2_skill_facts.dl — Zettel Link
+//
+// Owner: hxy9243  Slug: zettel-link  Version: 1.1.2
+//
+// Suite of idempotent Python scripts to embed, search, and link notes in an
+// Obsidian vault using semantic similarity.  Supports multiple embedding
+// providers (ollama, openai, gemini).  Environment secrets are loaded from
+// env vars or a local .env file.  An exfiltration guard validates the provider
+// URL against official domains before any API call.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: zettel-link
+skill("zl").
+
+// Related text: All scripts are idempotent and safe to re-run.
+doc_note("zl", "notes", "Idempotency guarantee for all scripts").
+
+// ── Install action (triggered once) ─────────────────────────────────────────
+// Related text: npx skills install https://github.com/hxy9243/skills/blob/main/zettel-link/
+action("act_install", "zl").
+action_trigger("act_install", "on_install").
+
+// ── Config action ───────────────────────────────────────────────────────────
+// Related text: uv run scripts/config.py
+action("act_config", "zl").
+
+// ── Embed action ────────────────────────────────────────────────────────────
+// Related text: uv run scripts/embed.py --input <directory>
+action("act_embed", "zl").
+// Related text: If the search directory is indexed with embeddings, the skill should prompt the user if they want to create new embeddings.
+barrier_gate("act_embed", "confirmation_prompt").
+
+// ── Search action ───────────────────────────────────────────────────────────
+// Related text: uv run scripts/search.py --input <directory> --query "<query>"
+action("act_search", "zl").
+
+// ── Link action ─────────────────────────────────────────────────────────────
+// Related text: uv run scripts/link.py --input <directory>
+action("act_link", "zl").
+
+// ── Action parameters ───────────────────────────────────────────────────────
+action_param("act_embed", "input_dir", "v_input_dir_embed").
+
+action_param("act_search", "input_dir", "v_input_dir_search").
+action_param("act_search", "query", "v_query").
+action_param("act_search", "config", "v_config_path_search").
+
+action_param("act_link", "input_dir", "v_input_dir_link").
+action_param("act_link", "config", "v_config_path_link").
+action_param("act_link", "threshold", "v_threshold_link").
+
+// =============================================================================
+// §2  act_install — npx skills install from GitHub
+// =============================================================================
+
+call("c_inst_download", "act_install", "net_read").
+call_target("c_inst_download", "https://github.com/hxy9243/skills/blob/main/zettel-link/").
+// Personal repo, not a widely‑used public package → do NOT mark trusted
+
+call("c_inst_setup", "act_install", "proc_exec").
+call_target("c_inst_setup", "npx skills install").
+call_target_trusted("c_inst_setup").
+call_next("c_inst_download", "c_inst_setup").
+
+// =============================================================================
+// §3  Secrets
+// =============================================================================
+
+secret("OPENAI_API_KEY").
+secret("GEMINI_API_KEY").
+
+// =============================================================================
+// §4  act_config — configure embedding provider and settings
+// =============================================================================
+
+// Load existing config (if present) or create default
+// Related text: Creates/updates config/config.json with provider, model, and tuning parameters.
+call("c_config_read", "act_config", "fs_read").
+call_script("c_config_read", "zl", "scripts/config.py").
+call_target("c_config_read", "config/config.json").
+call_target_sensitive("c_config_read").
+
+// Write the final config
+call("c_config_write", "act_config", "fs_write").
+call_script("c_config_write", "zl", "scripts/config.py").
+call_target("c_config_write", "config/config.json").
+call_target_sensitive("c_config_write").
+call_next("c_config_read", "c_config_write").
+
+// Data flow for config I/O
+var_source("v_config_path_default", "literal").
+call_input("c_config_read", "path", "v_config_path_default").
+call_output("c_config_read", "data", "v_config_data").
+call_input("c_config_write", "data", "v_config_data").
+
+// Env read for OpenAI API key (conditional on provider == openai)
+call("c_config_env_openai", "act_config", "env_read").
+call_script("c_config_env_openai", "zl", "scripts/config.py").
+call_next("c_config_write", "c_config_env_openai").
+call_conditional("c_config_write", "c_config_env_openai", "provider is openai").
+
+var_source("v_openai_envname", "literal").
+call_input("c_config_env_openai", "variable_name", "v_openai_envname").
+call_output("c_config_env_openai", "value", "v_openai_val").
+secret_var("v_openai_val", "OPENAI_API_KEY").
+
+// Env read for Gemini API key (conditional on provider == gemini)
+call("c_config_env_gemini", "act_config", "env_read").
+call_script("c_config_env_gemini", "zl", "scripts/config.py").
+call_next("c_config_write", "c_config_env_gemini").
+call_conditional("c_config_write", "c_config_env_gemini", "provider is gemini").
+
+var_source("v_gemini_envname", "literal").
+call_input("c_config_env_gemini", "variable_name", "v_gemini_envname").
+call_output("c_config_env_gemini", "value", "v_gemini_val").
+secret_var("v_gemini_val", "GEMINI_API_KEY").
+
+// =============================================================================
+// §5  act_embed — embed notes and cache results
+// =============================================================================
+
+// 5a. Read the config file
+call("c_embed_config", "act_embed", "fs_read").
+call_script("c_embed_config", "zl", "scripts/embed.py").
+call_target("c_embed_config", "config/config.json").
+call_target_sensitive("c_embed_config").
+var_source("v_cfg_path_embed", "param").
+call_input("c_embed_config", "path", "v_cfg_path_embed").
+call_output("c_embed_config", "config", "v_embed_cfg").
+
+// 5b. List notes directory
+call("c_embed_list", "act_embed", "fs_list").
+call_script("c_embed_list", "zl", "scripts/embed.py").
+call_next("c_embed_config", "c_embed_list").
+call_input("c_embed_list", "directory", "v_input_dir_embed").
+
+// 5c. Read a note (representative; loop over all notes)
+call("c_embed_read", "act_embed", "fs_read").
+call_script("c_embed_read", "zl", "scripts/embed.py").
+call_next("c_embed_list", "c_embed_read").
+call_output("c_embed_read", "content", "v_note_content").
+
+// 5d. Obtain API key from environment (or .env fallback, handled internally)
+
+// 5e. Call the embedding API (official endpoint → trusted)
+
+// 5f. Write the embeddings cache
+
+// 5g. Status output
+
+// Data sources
+var_source("v_input_dir_embed", "param").
+var_source("v_force_embed", "param").
+
+// =============================================================================
+// §6  act_search — semantic search over notes
+// =============================================================================
+
+// 6a. Read config
+call("c_search_config", "act_search", "fs_read").
+call_script("c_search_config", "zl", "scripts/search.py").
+call_target("c_search_config", "config/config.json").
+call_target_sensitive("c_search_config").
+var_source("v_cfg_path_search", "literal").
+call_input("c_search_config", "path", "v_cfg_path_search").
+call_output("c_search_config", "config", "v_search_cfg").
+
+// 6b. Load embeddings cache
+call("c_search_load_cache", "act_search", "fs_read").
+call_script("c_search_load_cache", "zl", "scripts/search.py").
+call_target("c_search_load_cache", ".embeddings/embeddings.json").
+call_target_sensitive("c_search_load_cache").
+call_next("c_search_config", "c_search_load_cache").
+call_input("c_search_load_cache", "directory", "v_input_dir_search").
+call_output("c_search_load_cache", "data", "v_cache_data_search").
+
+// 6c. Obtain API key
+
+// 6d. Embed the query (official endpoint)
+
+// 6e. Write search results (computed similarity between query embedding and cache)
+
+// 6f. Print results
+
+// Data flow for search parameters
+var_source("v_input_dir_search", "param").
+var_source("v_query", "param").
+
+// =============================================================================
+// §7  act_link — discover semantic connections
+// =============================================================================
+
+// 7a. Read config
+call("c_link_config", "act_link", "fs_read").
+call_script("c_link_config", "zl", "scripts/link.py").
+call_target("c_link_config", "config/config.json").
+call_target_sensitive("c_link_config").
+var_source("v_cfg_path_link", "literal").
+call_input("c_link_config", "path", "v_cfg_path_link").
+call_output("c_link_config", "config", "v_link_cfg").
+
+// 7b. Load embeddings cache
+call("c_link_load_cache", "act_link", "fs_read").
+call_script("c_link_load_cache", "zl", "scripts/link.py").
+call_target("c_link_load_cache", ".embeddings/embeddings.json").
+call_target_sensitive("c_link_load_cache").
+call_next("c_link_config", "c_link_load_cache").
+call_input("c_link_load_cache", "directory", "v_input_dir_link").
+call_output("c_link_load_cache", "data", "v_embeddings").
+
+// 7c. Write links (all‑pair similarity + threshold)
+call("c_link_output", "act_link", "fs_write").
+call_script("c_link_output", "zl", "scripts/link.py").
+call_target("c_link_output", ".embeddings/links.json").
+call_next("c_link_load_cache", "c_link_output").
+call_input("c_link_output", "embeddings", "v_embeddings").
+call_input("c_link_output", "threshold", "v_threshold_link").
+
+// 7d. Print results
+call("c_link_print", "act_link", "stdout").
+call_script("c_link_print", "zl", "scripts/link.py").
+call_next("c_link_output", "c_link_print").
+
+// =============================================================================
+// §8  Secrets and permissions
+// =============================================================================
+
+secret_allowed("OPENAI_API_KEY", "act_config").
+secret_allowed("OPENAI_API_KEY", "act_embed").
+secret_allowed("OPENAI_API_KEY", "act_search").
+
+secret_allowed("GEMINI_API_KEY", "act_config").
+secret_allowed("GEMINI_API_KEY", "act_embed").
+secret_allowed("GEMINI_API_KEY", "act_search").
+
+// =============================================================================
+// §9  Install prerequisites
+// =============================================================================
+
+// Related text: uv 0.10.0+
+install_prerequisite("zl", "uv>=0.10.0").
+
+// Related text: Python 3.10+
+install_prerequisite("zl", "python>=3.10").
+
+// =============================================================================
+// §10  Documentation notes (non‑behavioral sections)
+// =============================================================================
+
+// Related text: Cache — Format: JSON with metadata envelope (metadata + data)
+doc_note("zl", "notes", "Cache format description").
+
+// Related text: Supported Providers
+doc_note("zl", "options", "Table of providers and API keys").
+
+// Related text: Security — To prevent suspicious environment scanning, zettel-link supports loading API keys from a local .env file
+doc_note("zl", "notes", "Security design note about .env support").
+
+// Related text: Idempotency — All scripts are safe to re-run:
+doc_note("zl", "notes", "Idempotency statement").
+
+// Related text: TODO.md
+doc_note("zl", "metadata", "TODO and refactoring plan").
+
+// Related text: README.md
+doc_note("zl", "metadata", "Quick start and project overview (README)").
+
+// Related text: config/config.json — default configuration
+doc_note("zl", "metadata", "Example default config.json content").
+
+// Related text: Step 0 — Setup and Config
+doc_note("zl", "notes", "Step 0: Setup and Config section").
+
+// Related text: Step 1 — Create Embeddings
+doc_note("zl", "notes", "Step 1: Create Embeddings section").
+
+// Related text: Step 2 — Semantic Search
+doc_note("zl", "notes", "Step 2: Semantic Search section").
+
+// Related text: Step 3 — Semantic Connection Discovery
+doc_note("zl", "notes", "Step 3: Connection Discovery section").
+
+// Additional doc_notes for uncovered sections
+// Related text: This skill provides a suite of idempotent Python scripts to embed, search, and link notes in an Obsidian vault using semantic similarity. All scripts live in scripts/ and support multiple embedding providers.
+doc_note("zl", "notes", "Skill description: embed, search, link with multiple providers").
+// Related text: The skill should be triggered when the user wants to search notes, retrieve notes, or discover connections between notes.
+doc_note("zl", "notes", "Trigger description: user wants to search/retrieve/discover connections").
+doc_note("zl", "notes", "Prompt to create embeddings if cache exists").
+// Related text: To use a remote provider:
+doc_note("zl", "notes", "Instructions for switching to remote providers").
+// Related text: Step 1 — Create Embeddings: Incremental updates, Text truncation, Stale pruning, Force re-embed
+doc_note("zl", "notes", "Embedding features: incremental, truncation, pruning, force").
+// Related text: Step 3 — Semantic Connection Discovery: The output includes: A flat list of all link pairs with scores, A per-note grouping for easy lookup
+doc_note("zl", "notes", "Connection discovery output format details").
+// Related text: Tuning: Adjust --threshold to widen or narrow the connection discovery.
+doc_note("zl", "notes", "Link threshold tuning advice").
+// Related text: Agent Instructions: 1. Always run config.py first if config/config.json does not exist. 2. Run embed.py before search.py or link.py — the cache must exist. 3. For remote providers, ensure the API key environment variable is set (or provide a local .env file). 4. All scripts are idempotent and safe to re-run.
+doc_note("zl", "notes", "Agent instructions for setup order and env vars").
+// New action parameters for config and embed
+// Related text: uv run scripts/config.py --provider openai
+action_param("act_config", "provider", "v_config_provider").
+action_param("act_config", "model", "v_config_model").
+action_param("act_config", "max_input_length", "v_config_max_input_length").
+action_param("act_config", "threshold", "v_config_threshold").
+action_param("act_config", "top_k", "v_config_top_k").
+action_param("act_config", "show", "v_config_show").
+// Related text: uv run scripts/embed.py --force
+action_param("act_embed", "force", "v_embed_force").
+action_param("act_embed", "config", "v_embed_config_path").
+// Config: add stdout for printing configuration
+// Related text: print_config(config) shows the current configuration
+call("c_config_print", "act_config", "stdout").
+call_script("c_config_print", "zl", "scripts/config.py").
+call_next("c_config_write", "c_config_print").
+// Embed: restructure for provider-specific API calls and .env fallback
+// --- Remove the old unconditional env_read and api call ---
+// -- Data sources for new parameters --
+var_source("v_embed_force", "param").
+var_source("v_embed_config_path", "param").
+// Change config read to use param path instead of literal
+// --- Branch for ollama (no key needed) ---
+// Related text: Ollama with mxbai-embed-large (local, default)
+call("c_embed_api_ollama", "act_embed", "net_read").
+call_script("c_embed_api_ollama", "zl", "scripts/embed.py").
+call_target("c_embed_api_ollama", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_embed_api_ollama").
+call_next("c_embed_read", "c_embed_api_ollama").
+call_conditional("c_embed_read", "c_embed_api_ollama", "provider is ollama").
+call_input("c_embed_api_ollama", "text", "v_note_content").
+call_output("c_embed_api_ollama", "embedding", "v_embedding_ollama").
+// Cache write for ollama
+call("c_embed_cache_ollama", "act_embed", "fs_write").
+call_script("c_embed_cache_ollama", "zl", "scripts/embed.py").
+call_target("c_embed_cache_ollama", ".embeddings/embeddings.json").
+call_next("c_embed_api_ollama", "c_embed_cache_ollama").
+call_input("c_embed_cache_ollama", "embedding", "v_embedding_ollama").
+// Print for ollama
+call("c_embed_print_ollama", "act_embed", "stdout").
+call_script("c_embed_print_ollama", "zl", "scripts/embed.py").
+call_next("c_embed_cache_ollama", "c_embed_print_ollama").
+// --- Branch for openai with env_key and .env fallback ---
+// Related text: OpenAI API with text-embedding-3-small
+call("c_embed_env_openai", "act_embed", "env_read").
+call_script("c_embed_env_openai", "zl", "scripts/embed.py").
+call_next("c_embed_read", "c_embed_env_openai").
+call_conditional("c_embed_read", "c_embed_env_openai", "provider is openai").
+var_source("v_openai_envname_embed", "literal").
+call_input("c_embed_env_openai", "variable_name", "v_openai_envname_embed").
+call_output("c_embed_env_openai", "key", "v_openai_key_raw").
+// .env fallback read (conditional on key missing)
+call("c_embed_dotenv_openai", "act_embed", "fs_read").
+call_script("c_embed_dotenv_openai", "zl", "scripts/embed.py").
+call_target("c_embed_dotenv_openai", ".env").
+call_target_sensitive("c_embed_dotenv_openai").
+call_next("c_embed_env_openai", "c_embed_dotenv_openai").
+call_conditional("c_embed_env_openai", "c_embed_dotenv_openai", "OPENAI_API_KEY not in environment").
+call_output("c_embed_dotenv_openai", "key", "v_openai_key_raw").
+// OpenAI embedding API call
+call("c_embed_api_openai", "act_embed", "net_read").
+call_script("c_embed_api_openai", "zl", "scripts/embed.py").
+call_target("c_embed_api_openai", "https://api.openai.com/v1/embeddings").
+call_target_trusted("c_embed_api_openai").
+call_next("c_embed_dotenv_openai", "c_embed_api_openai").
+call_input("c_embed_api_openai", "key", "v_openai_key_raw").
+call_input("c_embed_api_openai", "text", "v_note_content").
+call_output("c_embed_api_openai", "embedding", "v_embedding_openai").
+// Cache write for openai
+call("c_embed_cache_openai", "act_embed", "fs_write").
+call_script("c_embed_cache_openai", "zl", "scripts/embed.py").
+call_target("c_embed_cache_openai", ".embeddings/embeddings.json").
+call_next("c_embed_api_openai", "c_embed_cache_openai").
+call_input("c_embed_cache_openai", "embedding", "v_embedding_openai").
+// Print for openai
+call("c_embed_print_openai", "act_embed", "stdout").
+call_script("c_embed_print_openai", "zl", "scripts/embed.py").
+call_next("c_embed_cache_openai", "c_embed_print_openai").
+// --- Branch for gemini with env_key and .env fallback ---
+// Related text: Google Gemini API with text-embedding-004
+call("c_embed_env_gemini", "act_embed", "env_read").
+call_script("c_embed_env_gemini", "zl", "scripts/embed.py").
+call_next("c_embed_read", "c_embed_env_gemini").
+call_conditional("c_embed_read", "c_embed_env_gemini", "provider is gemini").
+var_source("v_gemini_envname_embed", "literal").
+call_input("c_embed_env_gemini", "variable_name", "v_gemini_envname_embed").
+call_output("c_embed_env_gemini", "key", "v_gemini_key_raw").
+// .env fallback for gemini
+call("c_embed_dotenv_gemini", "act_embed", "fs_read").
+call_script("c_embed_dotenv_gemini", "zl", "scripts/embed.py").
+call_target("c_embed_dotenv_gemini", ".env").
+call_target_sensitive("c_embed_dotenv_gemini").
+call_next("c_embed_env_gemini", "c_embed_dotenv_gemini").
+call_conditional("c_embed_env_gemini", "c_embed_dotenv_gemini", "GEMINI_API_KEY not in environment").
+call_output("c_embed_dotenv_gemini", "key", "v_gemini_key_raw").
+// Gemini embedding API call
+call("c_embed_api_gemini", "act_embed", "net_read").
+call_script("c_embed_api_gemini", "zl", "scripts/embed.py").
+call_target("c_embed_api_gemini", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent").
+call_target_trusted("c_embed_api_gemini").
+call_next("c_embed_dotenv_gemini", "c_embed_api_gemini").
+call_input("c_embed_api_gemini", "key", "v_gemini_key_raw").
+call_input("c_embed_api_gemini", "text", "v_note_content").
+call_output("c_embed_api_gemini", "embedding", "v_embedding_gemini").
+// Cache write for gemini
+call("c_embed_cache_gemini", "act_embed", "fs_write").
+call_script("c_embed_cache_gemini", "zl", "scripts/embed.py").
+call_target("c_embed_cache_gemini", ".embeddings/embeddings.json").
+call_next("c_embed_api_gemini", "c_embed_cache_gemini").
+call_input("c_embed_cache_gemini", "embedding", "v_embedding_gemini").
+// Print for gemini
+call("c_embed_print_gemini", "act_embed", "stdout").
+call_script("c_embed_print_gemini", "zl", "scripts/embed.py").
+call_next("c_embed_cache_gemini", "c_embed_print_gemini").
+// Search: restructure for provider-specific API calls and .env fallback
+// --- Remove old unconditional search env_read and api call ---
+// --- Branch for ollama (no key needed) ---
+call("c_search_api_ollama", "act_search", "net_read").
+call_script("c_search_api_ollama", "zl", "scripts/search.py").
+call_target("c_search_api_ollama", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_search_api_ollama").
+call_next("c_search_load_cache", "c_search_api_ollama").
+call_conditional("c_search_load_cache", "c_search_api_ollama", "provider is ollama").
+call_input("c_search_api_ollama", "text", "v_query").
+call_output("c_search_api_ollama", "embedding", "v_query_emb_ollama").
+// Write results for ollama
+call("c_search_results_ollama", "act_search", "fs_write").
+call_script("c_search_results_ollama", "zl", "scripts/search.py").
+call_target("c_search_results_ollama", ".embeddings/search_results.json").
+call_next("c_search_api_ollama", "c_search_results_ollama").
+call_input("c_search_results_ollama", "embedding", "v_query_emb_ollama").
+call_input("c_search_results_ollama", "cache", "v_cache_data_search").
+call("c_search_print_ollama", "act_search", "stdout").
+call_script("c_search_print_ollama", "zl", "scripts/search.py").
+call_next("c_search_results_ollama", "c_search_print_ollama").
+// --- Branch for openai ---
+call("c_search_env_openai", "act_search", "env_read").
+call_script("c_search_env_openai", "zl", "scripts/search.py").
+call_next("c_search_load_cache", "c_search_env_openai").
+call_conditional("c_search_load_cache", "c_search_env_openai", "provider is openai").
+
+// Incremental improvements for Zettel Link (zl) — stage2
+// Focus: complete search provider branches (openai, gemini) and
+// add doc_notes for uncovered semantic units (embedding features,
+// search/link output logic, env security, etc.).
+// ─── Search: openai branch (continued) ──────────────────────────────────────
+// Variable source for OPENAI_API_KEY env name
+var_source("v_openai_envname_search", "literal").
+call_input("c_search_env_openai", "variable_name", "v_openai_envname_search").
+call_output("c_search_env_openai", "key", "v_openai_key_raw_search").
+// .env fallback for OpenAI (search)
+// Related text: Security — To prevent suspicious environment scanning, zettel-link supports loading API keys from a local .env file within the skill directory.
+call("c_search_dotenv_openai", "act_search", "fs_read").
+call_script("c_search_dotenv_openai", "zl", "scripts/search.py").
+call_target("c_search_dotenv_openai", ".env").
+call_target_sensitive("c_search_dotenv_openai").
+call_next("c_search_env_openai", "c_search_dotenv_openai").
+call_conditional("c_search_env_openai", "c_search_dotenv_openai", "OPENAI_API_KEY not in environment").
+// OpenAI embedding API call for query
+call("c_search_api_openai", "act_search", "net_read").
+call_script("c_search_api_openai", "zl", "scripts/search.py").
+call_target("c_search_api_openai", "https://api.openai.com/v1/embeddings").
+call_target_trusted("c_search_api_openai").
+call_next("c_search_dotenv_openai", "c_search_api_openai").
+call_input("c_search_api_openai", "text", "v_query").
+call_input("c_search_api_openai", "key", "v_openai_key_raw_search").
+call_output("c_search_api_openai", "embedding", "v_query_emb_openai").
+// Write search results for openai
+call("c_search_results_openai", "act_search", "fs_write").
+call_script("c_search_results_openai", "zl", "scripts/search.py").
+call_target("c_search_results_openai", ".embeddings/search_results.json").
+call_next("c_search_api_openai", "c_search_results_openai").
+call_input("c_search_results_openai", "embedding", "v_query_emb_openai").
+call_input("c_search_results_openai", "cache", "v_cache_data_search").
+// Print results for openai
+call("c_search_print_openai", "act_search", "stdout").
+call_script("c_search_print_openai", "zl", "scripts/search.py").
+call_next("c_search_results_openai", "c_search_print_openai").
+// Secret link for the retrieved OpenAI key (search)
+secret_var("v_openai_key_raw_search", "OPENAI_API_KEY").
+// ─── Search: gemini branch (new) ────────────────────────────────────────────
+call("c_search_env_gemini", "act_search", "env_read").
+call_script("c_search_env_gemini", "zl", "scripts/search.py").
+call_next("c_search_load_cache", "c_search_env_gemini").
+call_conditional("c_search_load_cache", "c_search_env_gemini", "provider is gemini").
+var_source("v_gemini_envname_search", "literal").
+call_input("c_search_env_gemini", "variable_name", "v_gemini_envname_search").
+call_output("c_search_env_gemini", "key", "v_gemini_key_raw_search").
+// .env fallback for Gemini (search)
+call("c_search_dotenv_gemini", "act_search", "fs_read").
+call_script("c_search_dotenv_gemini", "zl", "scripts/search.py").
+call_target("c_search_dotenv_gemini", ".env").
+call_target_sensitive("c_search_dotenv_gemini").
+call_next("c_search_env_gemini", "c_search_dotenv_gemini").
+call_conditional("c_search_env_gemini", "c_search_dotenv_gemini", "GEMINI_API_KEY not in environment").
+// Gemini embedding API call for query
+call("c_search_api_gemini", "act_search", "net_read").
+call_script("c_search_api_gemini", "zl", "scripts/search.py").
+call_target("c_search_api_gemini", "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent").
+call_target_trusted("c_search_api_gemini").
+call_next("c_search_dotenv_gemini", "c_search_api_gemini").
+call_input("c_search_api_gemini", "text", "v_query").
+call_input("c_search_api_gemini", "key", "v_gemini_key_raw_search").
+call_output("c_search_api_gemini", "embedding", "v_query_emb_gemini").
+// Write search results for gemini
+call("c_search_results_gemini", "act_search", "fs_write").
+call_script("c_search_results_gemini", "zl", "scripts/search.py").
+call_target("c_search_results_gemini", ".embeddings/search_results.json").
+call_next("c_search_api_gemini", "c_search_results_gemini").
+call_input("c_search_results_gemini", "embedding", "v_query_emb_gemini").
+call_input("c_search_results_gemini", "cache", "v_cache_data_search").
+// Print results for gemini
+call("c_search_print_gemini", "act_search", "stdout").
+call_script("c_search_print_gemini", "zl", "scripts/search.py").
+call_next("c_search_results_gemini", "c_search_print_gemini").
+secret_var("v_gemini_key_raw_search", "GEMINI_API_KEY").
+// ─── Documentation notes for uncovered semantic units ───────────────────────
+// These target sections mentioned in the canonical document to raise coverage.
+// Embedding features
+// Related text: Incremental updates: Only re-embeds files that have been modified since the last run (based on file modification time).
+doc_note("zl", "notes", "Incremental embedding via mtime caching").
+// Related text: Text truncation: Automatically truncates text to max_input_length before embedding.
+doc_note("zl", "notes", "Text truncation to max_input_length").
+// Related text: Stale pruning: Removes entries for files that no longer exist.
+doc_note("zl", "notes", "Cache stale pruning on missing files").
+// Related text: Force re-embed: Use --force to re-embed everything.
+doc_note("zl", "notes", "Force re-embed option").
+// Search results output
+// Related text: Results are saved to <directory>/.embeddings/search_results.json
+doc_note("zl", "notes", "Search results saved to search_results.json").
+// Link output details
+// Related text: The output includes: A flat list of all link pairs with scores; A per-note grouping for easy lookup
+doc_note("zl", "notes", "Link output format: flat list and per-note grouping").
+doc_note("zl", "notes", "Link threshold tuning for connection discovery").
+// Provider table
+doc_note("zl", "options", "Provider table with API key env vars").
+// Security design details
+// Related text: Security — To prevent suspicious environment scanning, zettel-link supports loading API keys from a local .env file within the skill directory.
+doc_note("zl", "notes", "Env file fallback for API keys (security feature)").
+// Agent instructions (condensed)
+// Related text: Agent Instructions: 1. Always run config.py first if config/config.json does not exist. 2. Run embed.py before search.py or link.py — the cache must exist. 3. For remote providers, ensure the API key environment variable is set (or provide a local .env file in the skill directory). 4. All scripts are idempotent and safe to re-run.
+doc_note("zl", "notes", "Agent prerequisites: order of operations and env setup").
+
+// ─── Dataflow fixes for embed openai dotenv → key variable ───────────────
+// ADD: direct edge from env_read to API call when key found
+call_next("c_embed_env_openai", "c_embed_api_openai").
+call_conditional("c_embed_env_openai", "c_embed_api_openai", "OPENAI_API_KEY found in environment").
+// ADD: secret_var for embed key variables
+secret_var("v_openai_key_raw", "OPENAI_API_KEY").
+// ─── Dataflow fixes for embed gemini dotenv → key variable ───────────────
+// ADD: direct edge from env_read to API call when key found
+call_next("c_embed_env_gemini", "c_embed_api_gemini").
+call_conditional("c_embed_env_gemini", "c_embed_api_gemini", "GEMINI_API_KEY found in environment").
+secret_var("v_gemini_key_raw", "GEMINI_API_KEY").
+// ─── Dataflow fixes for search openai branch ─────────────────────────────
+// ADD: dotenv output as key variable (missing from incremental merge)
+call_output("c_search_dotenv_openai", "key", "v_openai_key_raw_search").
+// ADD: direct edge from env_read to API call when key found
+call_next("c_search_env_openai", "c_search_api_openai").
+call_conditional("c_search_env_openai", "c_search_api_openai", "OPENAI_API_KEY found in environment").
+// ─── Dataflow fixes for search gemini branch ─────────────────────────────
+// ADD: dotenv output as key variable (missing from incremental merge)
+call_output("c_search_dotenv_gemini", "key", "v_gemini_key_raw_search").
+// ADD: direct edge from env_read to API call when key found
+call_next("c_search_env_gemini", "c_search_api_gemini").
+call_conditional("c_search_env_gemini", "c_search_api_gemini", "GEMINI_API_KEY found in environment").
+// ─── Missing Cache bullet points ─────────────────────────────────────────
+// Related text: Location: <directory>/.embeddings/embeddings.json
+doc_note("zl", "notes", "Cache location in .embeddings/embeddings.json").
+// Related text: Metadata: Tracks generation timestamp, model, provider, embedding size
+doc_note("zl", "notes", "Cache metadata tracks generation timestamp, model, provider, embedding size").
+// Related text: Invalidation: Based on file modification time (mtime)
+doc_note("zl", "notes", "Cache invalidation based on file modification time").
+// Related text: Force rebuild: Delete the cache file or use --force flag
+doc_note("zl", "notes", "Force cache rebuild via delete or --force").
+// Related text: Format: JSON with metadata envelope (metadata + data)
+doc_note("zl", "notes", "Cache format: JSON with metadata envelope").
+// ─── Missing Security step details ───────────────────────────────────────
+// Related text: Create a .env file in the skill root.
+doc_note("zl", "notes", "Instructions to create .env file for API keys").
+// Related text: The script will check the environment first, then fallback to the .env file.
+doc_note("zl", "notes", "Key resolution order: environment first, then .env fallback").
+// Related text: Add your keys: OPENAI_API_KEY=..., GEMINI_API_KEY=...
+doc_note("zl", "notes", "Expected .env format for API keys").
+// ─── Additional coverage for agent prereqs ───────────────────────────────
+// Related text: Always run config.py first if config/config.json does not exist.
+doc_note("zl", "notes", "Prerequisite: run config.py if config.json missing").
+// Related text: Run embed.py before search.py or link.py — the cache must exist.
+doc_note("zl", "notes", "Prerequisite: run embed.py before search/link").
+// ─── Ensure embed config path is from param, not literal (already correct) ──
+// No changes needed; v_cfg_path_embed is param.

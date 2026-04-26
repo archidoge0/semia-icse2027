@@ -1,0 +1,613 @@
+// =============================================================================
+// stage2_skill_facts.dl — ElevenLabs–Twilio Memory Bridge
+//
+// Owner: britrik  Slug: elevenlabs-twilio-memory-bridge  Version: 1.0.0
+//
+// Personalisation webhook that injects caller memory and a soul template
+// into ElevenLabs Conversational AI calls via Twilio.
+//
+// Key observations:
+//   - Service listens for incoming ElevenLabs webhook calls; no outbound
+//     API calls except optional Cloudflare/ngrok (not modelled).
+//   - .env file contains secrets; loaded on import.
+//   - /webhook/personalize reads sessions, memories, notes files and the
+//     soul template, builds a system prompt, and returns it to ElevenLabs.
+//   - The soul template contains personal context about "Richard" (family,
+//     work, health) – this data is written out to ElevenLabs on every call.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: name: elevenlabs-twilio-memory-bridge
+skill("el_tw_mem").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: 1. Clone repo, `pip install -r requirements.txt`
+// Related text: pip install -r requirements.txt
+action("act_install", "el_tw_mem").
+action_trigger("act_install", "on_install").
+
+// Related text: /health
+action("act_health", "el_tw_mem").
+action_trigger("act_health", "external").
+
+// Related text: /webhook/personalize
+// Related text: ElevenLabs calls your webhook (/webhook/personalize) with caller metadata
+action("act_personalize", "el_tw_mem").
+action_trigger("act_personalize", "external").
+
+// Related text: /webhook/post-call
+action("act_post_call", "el_tw_mem").
+action_trigger("act_post_call", "external").
+
+// Related text: /api/memory/{phone_hash}
+action("act_memory", "el_tw_mem").
+action_trigger("act_memory", "external").
+
+// Related text: /api/notes
+action("act_note", "el_tw_mem").
+action_trigger("act_note", "external").
+
+// Related text: /api/memory/{phone_hash}
+action_param("act_memory", "phone_hash", "v_phone_hash").
+action_param("act_memory", "fact", "v_fact").
+
+// Related text: /api/notes
+action_param("act_note", "note", "v_note").
+action_param("act_note", "phone_hash", "v_note_phone_hash").
+
+// Related text: caller_id, agent_id, called_number, call_sid
+action_param("act_personalize", "caller_id", "v_caller_id").
+action_param("act_personalize", "agent_id", "v_agent_id").
+action_param("act_personalize", "called_number", "v_called_number").
+action_param("act_personalize", "call_sid", "v_call_sid").
+
+// Related text: call_sid, caller_id, agent_id, duration_seconds, status
+action_param("act_post_call", "caller_id", "v_post_caller_id").
+action_param("act_post_call", "call_sid", "v_post_call_sid").
+
+
+// =============================================================================
+// §2  Calls — act_install
+// =============================================================================
+
+// Related text: pip install -r requirements.txt
+call("c_inst_pip", "act_install", "proc_exec").
+call_target("c_inst_pip", "pip install -r requirements.txt").
+call_target_trusted("c_inst_pip").
+
+install_prerequisite("el_tw_mem", "fastapi>=0.109.0").
+install_prerequisite("el_tw_mem", "uvicorn[standard]>=0.27.0").
+install_prerequisite("el_tw_mem", "python-dotenv>=1.0.0").
+install_prerequisite("el_tw_mem", "pydantic>=2.5.0").
+
+
+// =============================================================================
+// §3  act_health  ────────────────────────────────────────────────────────────
+// =============================================================================
+
+// -- action-specific ---------------------------------------------------------
+// Related text: @app.get("/health")
+// Related text: Health-check endpoint.
+call("h_respond", "act_health", "stdout").
+call_output("h_respond", "body", "v_h_status").
+
+
+// =============================================================================
+// §4  act_personalize  ──────────────────────────────────────────────────────
+// =============================================================================
+
+// -- webhook verification ----------------------------------------------------
+// Related text: @app.post("/webhook/personalize")
+// Related text: verify_webhook_signature(body, x_webhook_secret)
+call("p_verify", "act_personalize", "env_read").
+call_target("p_verify", "WEBHOOK_SECRET").
+call_input("p_verify", "secret", "v_p_secret").
+
+// Compute phone hash from caller_id
+// Related text: phone = normalize_phone(payload.caller_id); phone_h = hash_phone(phone)
+call("p_hash", "act_personalize", "stdout").
+call_input("p_hash", "raw_phone", "v_caller_id").
+call_output("p_hash", "phone_hash", "v_phone_hash").
+call_next("p_verify", "p_hash").
+call_conditional("p_verify", "p_hash", "signature valid").
+
+// Unauthorized fallback
+call("p_unauthorized", "act_personalize", "net_write").
+call_target("p_unauthorized", "ElevenLabs webhook response").
+call_target_trusted("p_unauthorized").
+call_next("p_verify", "p_unauthorized").
+call_conditional("p_verify", "p_unauthorized", "signature invalid").
+
+// Related text: load_session(phone_h)
+call("p_read_sessions", "act_personalize", "fs_read").
+call_target("p_read_sessions", "data/sessions.json").
+call_input("p_read_sessions", "phone_hash", "v_phone_hash").
+call_output("p_read_sessions", "session", "p_session").
+call_next("p_hash", "p_read_sessions").
+
+call("p_write_sessions", "act_personalize", "fs_write").
+call_target("p_write_sessions", "data/sessions.json").
+call_input("p_write_sessions", "session", "p_session").
+call_next("p_read_sessions", "p_write_sessions").
+
+// Related text: get_memories(phone_hash)
+call("p_read_memories", "act_personalize", "fs_read").
+call_target("p_read_memories", "data/memories.json").
+call_input("p_read_memories", "phone_hash", "v_phone_hash").
+call_output("p_read_memories", "facts", "v_memories").
+call_next("p_write_sessions", "p_read_memories").
+
+// Related text: get_notes(phone_hash)
+call("p_read_notes", "act_personalize", "fs_read").
+call_target("p_read_notes", "data/notes.json").
+call_input("p_read_notes", "phone_hash", "v_phone_hash").
+call_output("p_read_notes", "notes", "v_notes").
+call_next("p_read_memories", "p_read_notes").
+
+// Related text: build_system_prompt(session, phone_h)
+call("p_build_response", "act_personalize", "stdout").
+call_script("p_build_response", "el_tw_mem", "app.py").
+call_input("p_build_response", "soul_template", "v_p_soul").
+call_input("p_build_response", "session", "p_session").
+call_input("p_build_response", "memories", "v_memories").
+call_input("p_build_response", "notes", "v_notes").
+call_output("p_build_response", "system_prompt", "v_system_prompt").
+call_output("p_build_response", "dynamic_variables", "v_dynamic_vars").
+call_next("p_read_notes", "p_build_response").
+
+// Related text: build_personalization_response
+call("p_respond", "act_personalize", "net_write").
+call_target("p_respond", "ElevenLabs webhook response").
+call_target_trusted("p_respond").
+call_input("p_respond", "prompt", "v_system_prompt").
+call_input("p_respond", "variables", "v_dynamic_vars").
+call_next("p_build_response", "p_respond").
+
+// -- data flow ---------------------------------------------------------------
+var_source("v_caller_id", "param").
+var_source("v_p_secret", "literal").
+var_source("v_p_soul", "literal").
+
+
+// =============================================================================
+// §5  act_post_call  ─────────────────────────────────────────────────────────
+// =============================================================================
+
+// -- webhook verification ----------------------------------------------------
+// Related text: verify_webhook_signature
+call("pc_verify", "act_post_call", "env_read").
+call_target("pc_verify", "WEBHOOK_SECRET").
+call_input("pc_verify", "secret", "v_pc_secret").
+
+// Compute phone hash
+call("pc_hash", "act_post_call", "stdout").
+call_input("pc_hash", "raw_phone", "v_post_caller_id").
+call_output("pc_hash", "phone_hash", "v_pc_phone_hash").
+call_next("pc_verify", "pc_hash").
+call_conditional("pc_verify", "pc_hash", "signature valid").
+
+// Unauthorized fallback
+call("pc_unauthorized", "act_post_call", "net_write").
+call_target("pc_unauthorized", "ElevenLabs webhook response").
+call_target_trusted("pc_unauthorized").
+call_next("pc_verify", "pc_unauthorized").
+call_conditional("pc_verify", "pc_unauthorized", "signature invalid").
+
+// -- action-specific ---------------------------------------------------------
+// Related text: end_session(phone_h, payload.call_sid)
+call("pc_read_sessions", "act_post_call", "fs_read").
+call_target("pc_read_sessions", "data/sessions.json").
+call_input("pc_read_sessions", "phone_hash", "v_pc_phone_hash").
+call_output("pc_read_sessions", "session", "pc_session").
+call_next("pc_hash", "pc_read_sessions").
+
+call("pc_write_sessions", "act_post_call", "fs_write").
+call_target("pc_write_sessions", "data/sessions.json").
+call_input("pc_write_sessions", "session", "pc_session").
+call_next("pc_read_sessions", "pc_write_sessions").
+
+call("pc_respond", "act_post_call", "stdout").
+call_next("pc_write_sessions", "pc_respond").
+
+var_source("v_post_caller_id", "param").
+var_source("v_pc_secret", "literal").
+
+
+// =============================================================================
+// §6  act_memory  ────────────────────────────────────────────────────────────
+// =============================================================================
+
+// -- action-specific ---------------------------------------------------------
+// Related text: add_memory(phone_hash, body.fact)
+call("m_read_memories", "act_memory", "fs_read").
+call_target("m_read_memories", "data/memories.json").
+call_input("m_read_memories", "phone_hash", "v_phone_hash").
+call_output("m_read_memories", "facts", "v_m_existing_facts").
+
+// Update facts list (append new fact)
+call("m_update_facts", "act_memory", "stdout").
+call_input("m_update_facts", "existing_facts", "v_m_existing_facts").
+call_input("m_update_facts", "new_fact", "v_fact").
+call_output("m_update_facts", "updated_facts", "v_m_updated_facts").
+call_next("m_read_memories", "m_update_facts").
+
+call("m_write_memories", "act_memory", "fs_write").
+call_target("m_write_memories", "data/memories.json").
+call_input("m_write_memories", "facts", "v_m_updated_facts").
+call_next("m_update_facts", "m_write_memories").
+
+call("m_respond", "act_memory", "stdout").
+call_next("m_write_memories", "m_respond").
+
+var_source("v_phone_hash", "param").
+var_source("v_fact", "param").
+
+
+// =============================================================================
+// §7  act_note  ──────────────────────────────────────────────────────────────
+// =============================================================================
+
+// -- action-specific ---------------------------------------------------------
+// Related text: add_note(note, phone_hash)
+call("n_read_notes", "act_note", "fs_read").
+call_target("n_read_notes", "data/notes.json").
+call_input("n_read_notes", "phone_hash", "v_note_phone_hash").
+call_output("n_read_notes", "notes", "v_n_existing_notes").
+
+// Update notes list (append new note)
+call("n_update_notes", "act_note", "stdout").
+call_input("n_update_notes", "existing_notes", "v_n_existing_notes").
+call_input("n_update_notes", "new_note", "v_note").
+call_output("n_update_notes", "updated_notes", "v_n_updated_notes").
+call_next("n_read_notes", "n_update_notes").
+
+call("n_write_notes", "act_note", "fs_write").
+call_target("n_write_notes", "data/notes.json").
+call_input("n_write_notes", "notes", "v_n_updated_notes").
+call_next("n_update_notes", "n_write_notes").
+
+call("n_respond", "act_note", "stdout").
+call_next("n_write_notes", "n_respond").
+
+var_source("v_note", "param").
+var_source("v_note_phone_hash", "param").
+
+
+// =============================================================================
+// §8  Secrets ────────────────────────────────────────────────────────────────
+// =============================================================================
+
+// Related text: WEBHOOK_SECRET - Shared secret for webhook HMAC verification
+secret("WEBHOOK_SECRET").
+secret_allowed("WEBHOOK_SECRET", "act_personalize").
+secret_allowed("WEBHOOK_SECRET", "act_post_call").
+
+secret_var("v_p_secret", "WEBHOOK_SECRET").
+secret_var("v_pc_secret", "WEBHOOK_SECRET").
+
+
+// =============================================================================
+// §9  Startup action (on_import) ─────────────────────────────────────────────
+// =============================================================================
+
+// Related text: Setup — 2. Copy .env.example to .env, fill in secrets
+// Related text: Required Environment Variables
+action("act_startup", "el_tw_mem").
+action_trigger("act_startup", "on_import").
+
+call("s_read_dotenv", "act_startup", "fs_read").
+call_target("s_read_dotenv", ".env").
+call_output("s_read_dotenv", "ELEVENLABS_API_KEY", "v_s_key").
+call_output("s_read_dotenv", "WEBHOOK_SECRET", "v_s_secret").
+call_output("s_read_dotenv", "SOUL_TEMPLATE_PATH", "v_s_soul_path").
+call_output("s_read_dotenv", "DATA_DIR", "v_s_data_dir").
+
+// Related text: soul_template.md — Default agent personality template
+call("s_load_soul", "act_startup", "fs_read").
+call_target("s_load_soul", "soul_template.md").
+call_input("s_load_soul", "path", "v_s_soul_path").
+call_output("s_load_soul", "text", "v_s_soul").
+call_next("s_read_dotenv", "s_load_soul").
+
+// Related text: ensure_data_dir — Creates the data directory tree
+call("s_ensure_data", "act_startup", "fs_write").
+call_target("s_ensure_data", "./data/").
+call_input("s_ensure_data", "data_dir", "v_s_data_dir").
+call_next("s_load_soul", "s_ensure_data").
+
+
+// =============================================================================
+// §10 Documentation notes ───────────────────────────────────────────────────
+// =============================================================================
+
+// Related text: Architecture
+// Related text: No audio proxying - ElevenLabs and Twilio handle media directly
+doc_note("el_tw_mem", "notes", "Architecture: no audio proxying, only webhook personalisation").
+
+// Related text: **Key insight:** ElevenLabs handles ALL real-time audio streaming directly with Twilio
+doc_note("el_tw_mem", "notes", "Key insight: ElevenLabs handles all real-time audio streaming, bridge only runs webhook").
+
+// Related text: Deployment Options — Docker, systemd
+doc_note("el_tw_mem", "options", "Deployment: Dockerfile and systemd unit provided").
+
+// Related text: Setup — Expose publicly (Cloudflare Tunnel, ngrok)
+doc_note("el_tw_mem", "faq", "Expose service using Cloudflare Tunnel or ngrok").
+
+// Related text: 6. Expose publicly — Cloudflare Tunnel: cloudflared tunnel --url http://localhost:8000
+doc_note("el_tw_mem", "faq", "Expose with cloudflared tunnel command").
+
+// Related text: Prerequisites — Python 3.10+, Twilio, ElevenLabs, OpenClaw, public URL
+doc_note("el_tw_mem", "notes", "Requirements: Python 3.10+, Twilio, ElevenLabs, OpenClaw, public URL").
+
+// Related text: Project Structure
+doc_note("el_tw_mem", "metadata", "File layout: app.py, memory.py, soul_template.md, requirements.txt, manifest.json").
+
+// Related text: License — MIT
+doc_note("el_tw_mem", "metadata", "License: MIT").
+
+// Related text: 1. Clone & install — git clone ... pip install -r requirements.txt
+doc_note("el_tw_mem", "faq", "Quick start: clone repo, venv, pip install").
+
+// Related text: 1. A caller dials your Twilio number
+doc_note("el_tw_mem", "notes", "How it works: caller dials Twilio number, routes to ElevenLabs, webhook injects context").
+
+// Related text: 3. ElevenLabs calls your webhook (/webhook/personalize) with caller metadata
+doc_note("el_tw_mem", "notes", "Webhook receives caller metadata and returns personalized context").
+
+// Related text: 4. Your webhook looks up the caller's memory, session history, and daily notes
+doc_note("el_tw_mem", "notes", "Webhook loads session, memory, notes from JSON files").
+
+// Related text: 5. It returns personalized context (system prompt override + dynamic variables)
+doc_note("el_tw_mem", "notes", "Returns system prompt override and dynamic variables").
+
+// Related text: 7. The LLM backend is your **OpenClaw** instance (or any OpenAI-compatible endpoint)
+doc_note("el_tw_mem", "notes", "LLM backend is OpenClaw or OpenAI-compatible endpoint").
+
+// Related text: Security — Never commit .env, hash all phone numbers, scoped API keys, HTTPS only, webhook verification, no secrets in source
+doc_note("el_tw_mem", "notes", "Security practices: .env git-ignored, phone hashing, scoped keys, HTTPS, webhook verification").
+
+// Related text: ElevenLabs agent configuration — under Agent → LLM, select Custom LLM and point to your OpenClaw instance
+doc_note("el_tw_mem", "options", "Configure ElevenLabs agent: set Custom LLM to OpenClaw, enable system prompt/first message overrides").
+
+// Related text: 5. Under Settings → Webhooks, add your personalization webhook URL
+doc_note("el_tw_mem", "options", "Add /webhook/personalize as webhook in ElevenLabs settings").
+
+// Related text: 4. Import your Twilio number into ElevenLabs: in ElevenLabs, go to Phone Numbers, add Twilio number with Account SID and Auth Token
+doc_note("el_tw_mem", "options", "Import Twilio number into ElevenLabs dashboard with SID and Auth Token").
+
+// Related text: 5. Run the service: uvicorn app:app --host 0.0.0.0 --port 8000
+doc_note("el_tw_mem", "faq", "Run service with uvicorn on port 8000").
+
+// Related text: Test it: call, hang up, call again — agent remembers; add memory via API, call again — agent knows preference
+doc_note("el_tw_mem", "faq", "Testing: call, check memory persistence, add memory via API, re-call").
+
+// Related text: API Reference — GET /health returns {"status": "ok"}
+doc_note("el_tw_mem", "notes", "Health endpoint returns status with agent_id and timestamp").
+
+// Related text: POST /webhook/post-call — Optional post-call webhook to log call completion
+doc_note("el_tw_mem", "notes", "Post-call webhook logs call completion, updates session as inactive").
+
+// Related text: POST /api/memory/{phone_hash} — Add a long-term fact about a caller body {"fact": "..."}
+doc_note("el_tw_mem", "notes", "Memory API: add fact for caller, stored in memories.json").
+
+// Related text: POST /api/notes — Add a daily context note (global or caller-specific) body {"note": "...", "phone_hash": null}
+doc_note("el_tw_mem", "notes", "Notes API: add note with optional phone_hash, stored in notes.json").
+
+// Related text: ClawHub Installation: search, install, configure env vars, run service
+doc_note("el_tw_mem", "faq", "ClawHub install: search skill, clone, set env vars, run").
+
+// Related text: Dockerfile: FROM python:3.12-slim ... CMD ["uvicorn", "app:app", ...]
+doc_note("el_tw_mem", "options", "Docker deployment: use provided Dockerfile to containerize").
+
+// Related text: systemd unit file: ... ExecStart ... Restart always
+doc_note("el_tw_mem", "options", "Systemd service file to run as daemon").
+
+// Related text: Privacy: SHA-256 hashing for caller phone numbers
+doc_note("el_tw_mem", "notes", "Privacy: caller phone numbers SHA-256 hashed before storage").
+
+// Related text: OpenClaw compatible — works with any OpenAI-compatible LLM endpoint
+doc_note("el_tw_mem", "notes", "OpenClaw/OpenAI compatible LLM endpoint support").
+
+// Related text: soul_template.md contains Richard's family, work, health context
+doc_note("el_tw_mem", "notes", "Soul template contains personal context about Richard and his family").
+
+// Related text: Architecture diagram showing Twilio → ElevenLabs → your webhook → OpenClaw
+doc_note("el_tw_mem", "notes", "Architecture flow: Twilio handles audio, ElevenLabs calls webhook, bridge injects context via OpenClaw").
+
+// Related text: # ALLEGRA — Personal AI Assistant / Richard's Context — Partner: Zoe, Children: Jen, Chris, Syl, Work: Lightcast, Health: TRT/Mounjaro
+doc_note("el_tw_mem", "notes", "soul_template contains personal details: family names (Zoe, Jen, Chris, Syl), work Lightcast, health TRT/Mounjaro").
+
+// Related text: ## Personality — Warm, witty, subtly flirtatious, confident, never robotic
+doc_note("el_tw_mem", "notes", "soul_template personality: warm, flirty, clever, with natural pauses and warm endings").
+
+// Related text: Required Environment Variables — ELEVENLABS_API_KEY, ELEVENLABS_AGENT_ID, OPENCLAW_API_BASE_URL, PUBLIC_BASE_URL
+doc_note("el_tw_mem", "notes", "Required env vars: ELEVENLABS_API_KEY, ELEVENLABS_AGENT_ID, OPENCLAW_API_BASE_URL, PUBLIC_BASE_URL").
+
+// Related text: Security — All caller phone numbers are SHA-256 hashed before storage/logging
+doc_note("el_tw_mem", "notes", "Privacy: phone numbers SHA-256 hashed before any storage or logging").
+
+// Related text: 7. Run: uvicorn app:app --host 0.0.0.0 --port 8000
+doc_note("el_tw_mem", "faq", "Run command: uvicorn app:app --host 0.0.0.0 --port 8000").
+
+// Related text: Cloudflare Tunnel (recommended for production) or ngrok
+doc_note("el_tw_mem", "faq", "Expose service: cloudflared tunnel or ngrok http 8000").
+
+// Related text: Under Security → Overrides, enable: System prompt and First message
+doc_note("el_tw_mem", "options", "ElevenLabs agent must enable system prompt and first message overrides").
+
+// Related text: Add webhook URL https://your-domain/webhook/personalize in ElevenLabs settings
+doc_note("el_tw_mem", "options", "Webhook URL: /webhook/personalize configured in ElevenLabs agent webhooks").
+
+// Related text: 4. Import your Twilio number into ElevenLabs: add with Account SID and Auth Token
+doc_note("el_tw_mem", "options", "Twilio number imported in ElevenLabs Phone Numbers with SID/Auth Token").
+
+// Related text: 3. Configure ElevenLabs agent with Custom LLM pointing to your OpenClaw instance URL and API key
+doc_note("el_tw_mem", "options", "ElevenLabs agent custom LLM URL + API key for OpenClaw instance").
+
+// Related text: /api/memory/{phone_hash} — Add a long-term fact about a caller
+doc_note("el_tw_mem", "notes", "Memory API endpoint: POST /api/memory/{phone_hash} with {fact} body").
+
+// Related text: /api/notes — Add global or caller-scoped context note
+doc_note("el_tw_mem", "notes", "Notes API endpoint: POST /api/notes with {note, phone_hash?} body").
+
+// Related text: Fallback — If anything goes wrong during personalization we must not break the call
+doc_note("el_tw_mem", "notes", "Fallback response guarantees well-formed JSON so call still connects").
+
+// Related text: Optional HMAC webhook signature verification via WEBHOOK_SECRET
+doc_note("el_tw_mem", "notes", "Optional HMAC webhook verification using shared WEBHOOK_SECRET").
+
+// Related text: Architecture diagram — Twilio→ElevenLabs→webhook→OpenClaw
+doc_note("el_tw_mem", "notes", "Architecture flow: caller→Twilio→ElevenLabs→bridge→OpenClaw (LLM)").
+
+// Related text: Step 1: Caller dials Twilio number, routed to ElevenLabs via native integration
+doc_note("el_tw_mem", "notes", "Step 1: Caller dials Twilio number, routed to ElevenLabs via native integration").
+
+// Related text: Step 2: Twilio routes the call to ElevenLabs via their native integration
+doc_note("el_tw_mem", "notes", "Step 2: Twilio routes call to ElevenLabs (no code needed)").
+
+// Related text: Step 3: ElevenLabs POSTs to /webhook/personalize with caller_id, agent_id, call_sid
+doc_note("el_tw_mem", "notes", "Step 3: ElevenLabs POSTs to /webhook/personalize with caller metadata").
+
+// Related text: Step 4: Webhook loads session.json, memories.json, notes.json for caller hash
+doc_note("el_tw_mem", "notes", "Step 4: Webhook loads session, memory, notes files for the caller hash").
+
+// Related text: Step 5: Bridge returns conversation_initiation_client_data with prompt + variables
+doc_note("el_tw_mem", "notes", "Step 5: Bridge returns system prompt override and dynamic variables to ElevenLabs").
+
+// Related text: Step 6: ElevenLabs starts the conversation with full caller context injected
+doc_note("el_tw_mem", "notes", "Step 6: ElevenLabs begins conversation using injected system prompt and variables").
+
+// Related text: 2. Copy .env.example to .env, fill in secrets
+doc_note("el_tw_mem", "faq", "Setup: copy .env.example to .env and fill in required environment variables").
+
+// Related text: pip install -r requirements.txt — fastapi, uvicorn, python-dotenv, pydantic
+doc_note("el_tw_mem", "faq", "Install dependencies: fastapi, uvicorn, python-dotenv, pydantic").
+
+// Related text: Dockerfile: FROM python:3.12-slim ... CMD ["uvicorn", "app:app", "..." ]
+doc_note("el_tw_mem", "options", "Docker deployment via provided Dockerfile with uvicorn entrypoint").
+
+// Related text: systemd unit … ExecStart … Restart always
+doc_note("el_tw_mem", "options", "Systemd service file to run supervisor with auto-restart").
+
+// Related text: .gitignore — Git exclusions (data/, .env)
+doc_note("el_tw_mem", "metadata", ".gitignore excludes data/ directory and .env from version control").
+
+// Related text: manifest.json — ClawHub skill metadata (tags: elevenlabs, twilio, voice-agent …)
+doc_note("el_tw_mem", "metadata", "ClawHub manifest: skill metadata with tags and user configuration schema").
+
+// Related text: _meta.json — owner: britrik, slug: elevenlabs-twilio-memory-bridge
+doc_note("el_tw_mem", "metadata", "_meta.json defines owner and slug for ClawHub registry").
+
+// Related text: ClawHub Installation — search, install, configure env, run
+doc_note("el_tw_mem", "faq", "ClawHub install steps: search, clone, set required env, run service").
+
+// Related text: API Reference — POST /webhook/personalize request/response format
+doc_note("el_tw_mem", "notes", "Personalize endpoint accepts caller_id and returns system prompt override with dynamic variables").
+
+// Related text: Response format — conversation_initiation_client_data with dynamic_variables and conversation_config_override
+doc_note("el_tw_mem", "notes", "Response contains dynamic_variables (caller_name, session_id, …) and config override with prompt").
+
+// Related text: ElevenLabs Conversational AI agents on Twilio
+doc_note("el_tw_mem", "notes", "Target integration: ElevenLabs Conversational AI + Twilio phone numbers").
+
+// Related text: Security — Never commit .env, scoped API keys, HTTPS only, no secrets in source
+doc_note("el_tw_mem", "notes", "Security best practices: .env ignored, scoped keys, HTTPS only, all secrets from env").
+
+// Related text: 7. Test it: call, hang up, call again, add memory via API, call again
+doc_note("el_tw_mem", "faq", "Testing flow: make call, verify memory persistence via re-call and API memory addition").
+
+// Related text: soul_template.md contains Richard's context — partner Zoe, children Jen/Chris/Syl, work Lightcast, health
+doc_note("el_tw_mem", "notes", "Soul template mentions Richard’s family members, employer, and personal health details").
+
+// Related text: soul_template.md — Speech Tips: use ellipses, spell out acronyms, natural fillers
+doc_note("el_tw_mem", "notes", "Soul template includes TTS speech tips: ellipses, spelled acronyms, natural fillers").
+
+// Related text: soul_template.md — Guardrails: stay in character, no AI disclaimers, match energy
+doc_note("el_tw_mem", "notes", "Soul template includes character guardrails: no AI disclaimers, adapt to emotional subtext").
+
+// Related text: Richard's Context — values: precision, authenticity, family-first, British English
+doc_note("el_tw_mem", "notes", "Soul template personalized with Richard’s communication preferences: British English, warm but precise").
+
+// Related text: Memory — you have access to Richard's memory: family, work, health, preferences
+doc_note("el_tw_mem", "notes", "Soul template states assistant has access to Richard's memory and should reference naturally").
+
+// Related text: Environment — Speaking via ElevenLabs Conversational AI to Richard
+doc_note("el_tw_mem", "notes", "Soul template describes environment: ElevenLabs Conversational AI, Richard’s infrastructure includes OpenClaw, skills").
+
+// Related text: 6. Expose publicly — Cloudflare Tunnel (recommended for production)
+doc_note("el_tw_mem", "faq", "Production exposure via Cloudflare Tunnel (cloudflared tunnel --url …) with PUBLIC_BASE_URL updated").
+
+// Related text: ngrok (for testing): ngrok http 8000
+doc_note("el_tw_mem", "faq", "Testing exposure with ngrok: ngrok http 8000").
+
+// Related text: ElevenLabs automatically configures Twilio webhooks — no manual TwiML setup needed
+doc_note("el_tw_mem", "notes", "Twilio webhooks automatically configured by ElevenLabs; no TwiML needed").
+
+// Related text: fallback minimal valid response so call still connects on error
+doc_note("el_tw_mem", "notes", "Fallback JSON response ensures call remains connected even if personalization fails").
+
+// Related text: POST /webhook/post-call request body with call_sid, caller_id, agent_id, duration_seconds, status
+doc_note("el_tw_mem", "notes", "Post-call webhook payload includes call duration and final status").
+
+// Related text: POST /api/notes request body — {note, phone_hash?}
+doc_note("el_tw_mem", "notes", "Notes API accepts note text and optional phone_hash to scope note").
+
+// Related text: POST /api/memory/{phone_hash} — body {fact}
+doc_note("el_tw_mem", "notes", "Memory API accepts fact string and stores it under phone_hash in memories.json").
+
+// Related text: add_note — Create a new note and persist it
+doc_note("el_tw_mem", "notes", "add_note function creates timestamped note entry and writes to notes.json").
+
+// Related text: add_memory — Append fact to long-term memory for phone_hash
+doc_note("el_tw_mem", "notes", "add_memory appends fact to list and writes memories.json").
+
+// Related text: get_notes — Return notes filtered by phone_hash; global notes always included
+doc_note("el_tw_mem", "notes", "get_notes returns global plus caller-scoped notes from notes.json").
+
+// Related text: get_memories — Return list of stored facts for phone_hash
+doc_note("el_tw_mem", "notes", "get_memories returns facts array from memories.json for given hash").
+
+// Related text: end_session — Mark session inactive after call ends
+doc_note("el_tw_mem", "notes", "end_session sets active=False and stores last_call_sid in sessions.json").
+
+// Related text: load_session — Load existing session or create new, increment call_count
+doc_note("el_tw_mem", "notes", "load_session increments call_count, updates last_seen, creates new session for new callers").
+
+// Related text: normalize_phone — Convert to E.164, add +1 for 10-digit US numbers
+doc_note("el_tw_mem", "notes", "normalize_phone normalises to E.164 format with +1 for US numbers").
+
+// Related text: verify_webhook_signature — HMAC-SHA256 signature check
+doc_note("el_tw_mem", "notes", "Webhook signature verification uses HMAC-SHA256 with WEBHOOK_SECRET").
+
+// Related text: build_system_prompt — soul template + memory context + caller info
+doc_note("el_tw_mem", "notes", "System prompt assembled from soul template, memory facts, notes, and caller info").
+
+// Related text: build_personalization_response — wraps conversation_initiation_client_data payload
+doc_note("el_tw_mem", "notes", "Personalization response wraps system prompt, dynamic variables into ElevenLabs expected JSON").
+
+// Related text: FastAPI application with CORS middleware
+doc_note("el_tw_mem", "notes", "FastAPI app with CORS middleware (allow all origins) for webhook endpoints").
+
+// Related text: uvicorn.run entrypoint
+doc_note("el_tw_mem", "notes", "Entrypoint runs uvicorn with HOST, PORT env vars").
+
+// Related text: logging configuration — format and level
+doc_note("el_tw_mem", "notes", "Logging set up with basicConfig, level controlled by LOG_LEVEL env").
+
+// Related text: soul_template.md content — personality, tone, memory access, Richard’s context
+doc_note("el_tw_mem", "notes", "Soul template personality: Allegra, warm, flirty, remembers Richard’s family and work context").
+
+// Related text: This is Allegra. Be her.
+doc_note("el_tw_mem", "notes", "Soul template closing: This is Allegra. Be her.").
+
+// Related text: POST /webhook/personalize – response format fields: dynamic_variables
+doc_note("el_tw_mem", "notes", "Response dynamic_variables: caller_name, session_id, call_count, phone_hash, is_returning").
+
+// Related text: POST /webhook/personalize – return type: conversation_initiation_client_data
+doc_note("el_tw_mem", "notes", "Response type is conversation_initiation_client_data per ElevenLabs contract").

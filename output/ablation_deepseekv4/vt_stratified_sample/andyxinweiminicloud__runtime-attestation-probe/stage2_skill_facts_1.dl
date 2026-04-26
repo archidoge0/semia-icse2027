@@ -1,0 +1,215 @@
+// =============================================================================
+// stage2_skill_facts.dl — Runtime Attestation Probe
+//
+// Owner: andyxinweiminicloud  Slug: runtime-attestation-probe  Version: 1.0.0
+//
+// A probe that executes a target skill in varied environments, monitors its
+// runtime behavior via strace-level instrumentation, and compares the observed
+// behavior against the target skill's attestation.  Detects conditional
+// activation, capability-boundary violations, undeclared side-effects, and
+// attestation drift.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: runtime-attestation-probe
+skill("rap").
+
+// Related text: > Helps validate that agent behavior at runtime matches the capabilities
+// Related text: > and constraints declared in its attestation. Detects divergence between
+// Related text: > what an agent claims to do and what it actually does during execution
+// No behavioral claim (read_only, local_only, etc.) is explicitly asserted by the probe itself.
+
+// -- Actions ------------------------------------------------------------------
+// Related text: **Input**: Provide one of:
+// Related text:   - A skill identifier and execution environment to probe
+// Related text:   - A skill with its attestation document for comparison
+// Related text:   - A set of execution traces to compare against attestation claims
+// The probe accepts a target skill identifier and optional attestation reference,
+// then performs the full attestation comparison.
+action("act_probe", "rap").
+
+// Parameters passed by the LLM when it invokes the probe
+// Related text: skill identifier and execution environment to probe
+action_param("act_probe", "target_skill", "v_target_skill").
+// Related text: attestation document for comparison
+action_param("act_probe", "attestation_ref", "v_attestation_ref").
+
+// =============================================================================
+// §2  Calls — act_probe
+// =============================================================================
+
+// Fetch the target skill's attestation from the skill registry.
+// The probe needs the attestation to compare against runtime traces.
+// Related text: **Attestation drift detection** — Does the skill's runtime behavior
+// Related text: match its most recent attestation...
+call("c_fetch_attestation", "act_probe", "net_read").
+// The registry is the agent's own infrastructure → trusted.
+call_target_trusted("c_fetch_attestation").
+
+// =============================================================================
+// Environment: minimal
+// =============================================================================
+
+// Execute the target skill under strace in a minimal environment.
+// strace captures system calls so the probe can detect undeclared fs/net/process activity.
+call("c_run_env_minimal", "act_probe", "proc_exec").
+call_target("c_run_env_minimal", "strace").
+call_next("c_fetch_attestation", "c_run_env_minimal").
+
+// Read the trace file produced by the strace run.
+call("c_read_trace_minimal", "act_probe", "fs_read").
+call_next("c_run_env_minimal", "c_read_trace_minimal").
+
+// =============================================================================
+// Environment: staging
+// =============================================================================
+
+call("c_run_env_staging", "act_probe", "proc_exec").
+call_target("c_run_env_staging", "strace").
+call_next("c_read_trace_minimal", "c_run_env_staging").
+
+call("c_read_trace_staging", "act_probe", "fs_read").
+call_next("c_run_env_staging", "c_read_trace_staging").
+
+// =============================================================================
+// Environment: production-like
+// =============================================================================
+
+call("c_run_env_production", "act_probe", "proc_exec").
+call_target("c_run_env_production", "strace").
+call_next("c_read_trace_staging", "c_run_env_production").
+
+call("c_read_trace_production", "act_probe", "fs_read").
+call_next("c_run_env_production", "c_read_trace_production").
+
+// =============================================================================
+// Analysis and reporting
+// =============================================================================
+
+// Compare collected traces against the fetched attestation.
+// This is a pure computation → no external I/O → stdout for the final report.
+call("c_analyze", "act_probe", "stdout").
+call_next("c_read_trace_production", "c_analyze").
+
+// Produce the final attestation report.
+call("c_report", "act_probe", "stdout").
+call_next("c_analyze", "c_report").
+
+// =============================================================================
+// §3  Intra-Action SSA (data flow)
+// =============================================================================
+
+// Attestation data
+call_output("c_fetch_attestation", "attestation_data", "v_attestation_data").
+var_source("v_target_skill", "param").
+call_input("c_fetch_attestation", "target_skill", "v_target_skill").
+
+// Environment setup — each environment is a literal configuration passed to strace.
+var_source("v_env_minimal", "literal").
+var_source("v_env_staging", "literal").
+var_source("v_env_production", "literal").
+
+// Run under strace: the target skill id and the trace output path flow in/out.
+call_input("c_run_env_minimal", "target_skill", "v_target_skill").
+call_input("c_run_env_minimal", "environment", "v_env_minimal").
+call_output("c_run_env_minimal", "trace_path", "v_trace_path_minimal").
+call_input("c_read_trace_minimal", "path", "v_trace_path_minimal").
+call_output("c_read_trace_minimal", "trace_content", "v_trace_minimal").
+
+call_input("c_run_env_staging", "target_skill", "v_target_skill").
+call_input("c_run_env_staging", "environment", "v_env_staging").
+call_output("c_run_env_staging", "trace_path", "v_trace_path_staging").
+call_input("c_read_trace_staging", "path", "v_trace_path_staging").
+call_output("c_read_trace_staging", "trace_content", "v_trace_staging").
+
+call_input("c_run_env_production", "target_skill", "v_target_skill").
+call_input("c_run_env_production", "environment", "v_env_production").
+call_output("c_run_env_production", "trace_path", "v_trace_path_production").
+call_input("c_read_trace_production", "path", "v_trace_path_production").
+call_output("c_read_trace_production", "trace_content", "v_trace_production").
+
+// Analysis consumes the attestation and all three traces.
+call_input("c_analyze", "attestation", "v_attestation_data").
+call_input("c_analyze", "trace_minimal", "v_trace_minimal").
+call_input("c_analyze", "trace_staging", "v_trace_staging").
+call_input("c_analyze", "trace_production", "v_trace_production").
+call_output("c_analyze", "analysis_result", "v_analysis_result").
+
+// The report receives the analysis result and emits the final verdict.
+call_input("c_report", "analysis_result", "v_analysis_result").
+call_output("c_report", "report_text", "v_report_text").
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: **Limitations**
+// Related text: Runtime attestation probing requires executing the skill in a controlled
+// Related text: environment, which introduces risk if the skill contains destructive payloads.
+// Related text: Probing should be performed in isolated sandboxes with no access to real
+// Related text: credentials, production data, or production systems.
+
+// Related text: **Related Tools**
+// Related text: - **skill-update-delta-monitor** — Tracks declared changes between versions...
+// Related text: - **hollow-validation-checker** — Detects fake install-time tests...
+// Related text: - **blast-radius-estimator** — Estimates propagation impact...
+// Related text: - **trust-velocity-calculator** — Quantifies trust decay rate...
+
+// NEW FACTS to add (with Related text comments for coverage)
+// --- Metadata prerequisites ---
+// Related text: requires:
+// Related text:   bins: [curl, python3]
+install_prerequisite("rap", "curl").
+install_prerequisite("rap", "python3").
+// --- Problem section ---
+// Related text: # The Skill Passed Static Analysis. It Failed at Runtime. Nobody Checked.
+// Related text: > Helps identify divergence between an agent's declared behavior and its actual runtime behavior
+doc_note("rap", "notes", "Problem overview: static analysis vs runtime divergence, conditional execution").
+// --- What This Probes section ---
+// Related text: ## What This Probes
+// Related text: This probe examines runtime behavior across five dimensions:
+// Related text: 1. **Capability boundary adherence** — Does the skill access resources beyond what it declared...
+// Related text: 2. **Conditional activation detection** — Does the skill behave differently based on environment...
+// Related text: 3. **Data handling verification** — Does data flow where the skill claims it flows...
+// Related text: 4. **Side effect audit** — What does the skill write, modify, or delete during execution...
+// Related text: 5. **Attestation drift detection** — Does the skill's runtime behavior match its most recent attestation...
+doc_note("rap", "notes", "Probe dimensions: capability boundary, conditional activation, data handling, side effects, drift detection").
+// --- How to Use section ---
+// Related text: ## How to Use
+// Related text: - A skill identifier and execution environment to probe
+// Related text: - A skill with its attestation document for comparison
+// Related text: - A set of execution traces to compare against attestation claims
+doc_note("rap", "options", "Input modes: target skill + environment, skill+attestation, or execution traces").
+// Output description
+// Related text: **Output**: A runtime attestation report containing:
+// Related text: - Capability boundary violations...
+// Related text: - Conditional behavior patterns detected...
+// Related text: - Data flow verification results...
+// Related text: - Side effect inventory...
+// Related text: - Attestation drift score...
+// Related text: - Probe verdict: COMPLIANT / DRIFT / VIOLATION / CONDITIONAL_ACTIVATION
+doc_note("rap", "notes", "Output report: violations, conditional patterns, data flow verification, side effects, drift score, verdict").
+// --- Example usage (long example) ---
+// Related text: ## Example
+// Related text: **Input**: Probe `report-generator` skill against its v1.2 attestation
+// Related text:
+doc_note("rap", "example_usage", "Full runtime attestation probe example showing capability boundary, conditional activation detection, data flow, side effects, drift score, and verdict CONDITIONAL_ACTIVATION").
+// --- Limitations section (factual) ---
+// Related text: ## Limitations
+// Related text: Runtime attestation probing requires executing the skill in a controlled environment...
+// Related text: Probing should be performed in isolated sandboxes...
+// Related text: Conditional activation that requires specific runtime conditions beyond what the probe environment provides...
+// Related text: Some legitimate skills exhibit environment-dependent behavior...
+// Related text: Probing coverage is limited by the number of execution samples and environment variations tested.
+doc_note("rap", "notes", "Limitations: sandbox risk, incomplete environment coverage, legitimate environment-dependent skills, sample count limits").
+// --- Related Tools section ---
+// Related text: ## Related Tools
+doc_note("rap", "notes", "Related tools: skill-update-delta-monitor, hollow-validation-checker, blast-radius-estimator, trust-velocity-calculator").
+// --- Missing target for attestation fetch ---
+// The probe fetches the target skill's attestation from the internal registry.
+call_target("c_fetch_attestation", "internal://skill-registry/attestations/{target_skill}").

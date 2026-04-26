@@ -74,6 +74,25 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("SEMIA_AUDIT_LLM_PROVIDER=openai-responses", output)
         self.assertIn("SEMIA_AUDIT_OPENAI_MODEL=gpt-5.4", output)
 
+    def test_ablation_deepseekv4_stage2_defaults_to_anthropic_provider(self) -> None:
+        output = _make_dry_run("ablation-deepseekv4-stage2", "SKILL=alice/demo")
+        self.assertIn("SEMIA_AUDIT_LLM_PROVIDER=anthropic", output)
+        self.assertIn("SEMIA_AUDIT_ANTHROPIC_MODEL=deepseek-v4-pro", output)
+        self.assertNotIn("SEMIA_AUDIT_DEEPSEEKV4_ENABLED=1", output)
+
+    def test_ablation_deepseekv4_stage2_allows_model_override(self) -> None:
+        output = _make_dry_run(
+            "ablation-deepseekv4-stage2",
+            "SKILL=alice/demo",
+            "ABLATION_DEEPSEEKV4_MODEL=deepseek-v4-pro-preview",
+        )
+        self.assertIn("SEMIA_AUDIT_ANTHROPIC_MODEL=deepseek-v4-pro-preview", output)
+
+    def test_ablation_deepseekv4_comparison_uses_deepseekv4_stage3_output(self) -> None:
+        output = _make_dry_run("ablation-deepseekv4-comparison", "SCOPE=scope/vt_stratified_sample.scope")
+        self.assertIn("--deepseekv4-dir output/ablation_deepseekv4/vt_stratified_sample", output)
+        self.assertIn("--semia-dir output/stages/vt_stratified_sample", output)
+
     def test_fetch_clawhub_scan_results_defaults_to_resume_all_skills_scope(self) -> None:
         output = _make_dry_run("fetch-clawhub-scan-results")
         self.assertIn("scripts/resources/fetch_clawhub_scan_results.py", output)
@@ -101,6 +120,7 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("--iteration-dir output/ablation_iteration/vt_stratified_sample", output)
         self.assertIn("--semia-dir output/stages/vt_stratified_sample", output)
         self.assertIn("--gpt53-dir output/ablation_gpt53/vt_stratified_sample", output)
+        self.assertIn("--deepseekv4-dir output/ablation_deepseekv4/vt_stratified_sample", output)
         self.assertNotIn("--vt-csv", output)
         self.assertNotIn("--matrix-output", output)
 

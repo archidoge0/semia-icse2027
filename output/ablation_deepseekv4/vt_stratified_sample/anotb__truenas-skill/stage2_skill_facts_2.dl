@@ -1,0 +1,1679 @@
+// =============================================================================
+// stage2_skill_facts.dl — TrueNAS SCALE Skill
+//
+// Owner: anotb  Slug: truenas-skill  Version: 1.2.0
+//
+// Manages TrueNAS SCALE via WebSocket/REST API, Dockge via Socket.IO,
+// and homelab services (Overseerr, qBittorrent, SABnzbd, Karakeep, ntfy, Plex).
+// Uses env vars for secrets and service URLs. Recommends TLS, skip cert verify.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Manage TrueNAS SCALE via API. Check pool health, manage datasets and snapshots,
+//               monitor alerts, control services, manage apps, orchestrate Dockge container stacks,
+//               and manage bookmarks.
+skill("tn").
+
+// ---------------------------------------------------------------------------
+// Documentation notes (non-behavioral)
+// ---------------------------------------------------------------------------
+
+// Related text: Required Environment Variables
+doc_note("tn", "options", "Environment variable reference table").
+
+// Related text: Optional: TLS Configuration
+doc_note("tn", "options", "TLS/cert verification configuration").
+
+// Related text: API Notes — HTTPS REQUIRED: TrueNAS auto-revokes API keys used over HTTP.
+doc_note("tn", "notes", "HTTPS enforcement for API key safety").
+
+// Related text: REST API Deprecation Notice
+doc_note("tn", "notes", "REST API deprecated; use WebSocket forward-compatible method").
+
+// Related text: Security Notes — Self-signed certificates: TLS verification is skipped by default...
+doc_note("tn", "notes", "Self-signed cert handling (curl -k, rejectUnauthorized: false)").
+
+// Related text: Credentials stay local: All env vars are read at runtime and sent only to the configured service endpoints.
+doc_note("tn", "notes", "Privacy claim: no phoning home").
+
+// Related text: Scripts table
+doc_note("tn", "options", "List of provided helper scripts and their usage").
+
+// Related text: Reference Files table
+doc_note("tn", "options", "Reference files for homelab services API patterns").
+
+// Related text: Optional: Homelab Service API Keys
+doc_note("tn", "options", "Per-service env vars for Sonarr, Radarr, Prowlarr, Tautulli, Audiobookshelf, LazyLibrarian, Syncthing, n8n, NocoDB, ChangeDetection, Crafty — see references/ directory").
+
+// =============================================================================
+// §2  on_install
+// =============================================================================
+
+// Related text: Prerequisites — Node.js 18+ (for WebSocket and Dockge scripts)
+// Related text: npm install   # in this skill's root directory
+action("act_install", "tn").
+action_trigger("act_install", "on_install").
+
+action_param("act_install", "working_dir", "v_skill_root").
+var_source("v_skill_root", "literal").
+
+call("c_npm_install", "act_install", "proc_exec").
+call_script("c_npm_install", "tn", "package.json").
+call_target("c_npm_install", "npm install").
+call_target_trusted("c_npm_install").
+
+install_prerequisite("tn", "curl").
+install_prerequisite("tn", "jq").
+install_prerequisite("tn", "node").
+
+// =============================================================================
+// §3  Actions — TrueNAS management
+// Each action: env_read TRUENAS_URL + TRUENAS_API_KEY → WebSocket proc_exec
+// =============================================================================
+
+// -- System Info --------------------------------------------------------------
+// Related text: System Info — curl -sk "$TRUENAS_URL/api/v2.0/system/info" ...
+// Related text: node scripts/truenas-ws.mjs system.info
+action("act_sysinfo", "tn").
+
+call("e_r_url_sys", "act_sysinfo", "env_read").
+call_output("e_r_url_sys", "value", "v_truenas_url_sys").
+call("e_r_key_sys", "act_sysinfo", "env_read").
+call_output("e_r_key_sys", "value", "v_truenas_key_sys").
+call_next("e_r_url_sys", "e_r_key_sys").
+
+call("c_sysinfo_ws", "act_sysinfo", "proc_exec").
+call_script("c_sysinfo_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_sysinfo_ws", "TRUENAS_URL", "v_truenas_url_sys").
+call_input("c_sysinfo_ws", "TRUENAS_API_KEY", "v_truenas_key_sys").
+call_input("c_sysinfo_ws", "method", "v_m_sysinfo").
+call_input("c_sysinfo_ws", "params", "v_p_sysinfo").
+var_source("v_m_sysinfo", "literal").
+var_source("v_p_sysinfo", "literal").
+call_target("c_sysinfo_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_sysinfo_ws").
+call_next("e_r_key_sys", "c_sysinfo_ws").
+
+// -- Pool Health --------------------------------------------------------------
+// Related text: Pool Health — All pools with health status
+// Related text: node scripts/truenas-ws.mjs pool.query '[]'
+action("act_pool", "tn").
+
+call("e_r_url_pl", "act_pool", "env_read").
+call_output("e_r_url_pl", "value", "v_truenas_url_pl").
+call("e_r_key_pl", "act_pool", "env_read").
+call_output("e_r_key_pl", "value", "v_truenas_key_pl").
+call_next("e_r_url_pl", "e_r_key_pl").
+
+call("c_pool_ws", "act_pool", "proc_exec").
+call_script("c_pool_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_pool_ws", "TRUENAS_URL", "v_truenas_url_pl").
+call_input("c_pool_ws", "TRUENAS_API_KEY", "v_truenas_key_pl").
+call_input("c_pool_ws", "method", "v_m_pool").
+call_input("c_pool_ws", "params", "v_p_pool").
+var_source("v_m_pool", "literal").
+var_source("v_p_pool", "literal").
+call_target("c_pool_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_pool_ws").
+call_next("e_r_key_pl", "c_pool_ws").
+
+// -- Active Alerts ------------------------------------------------------------
+// Related text: Active Alerts — curl ... /alert/list | jq ...
+action("act_alerts", "tn").
+
+call("e_r_url_al", "act_alerts", "env_read").
+call_output("e_r_url_al", "value", "v_truenas_url_al").
+call("e_r_key_al", "act_alerts", "env_read").
+call_output("e_r_key_al", "value", "v_truenas_key_al").
+call_next("e_r_url_al", "e_r_key_al").
+
+call("c_alerts_ws", "act_alerts", "proc_exec").
+call_script("c_alerts_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_alerts_ws", "TRUENAS_URL", "v_truenas_url_al").
+call_input("c_alerts_ws", "TRUENAS_API_KEY", "v_truenas_key_al").
+call_input("c_alerts_ws", "method", "v_m_alerts").
+call_input("c_alerts_ws", "params", "v_p_alerts").
+var_source("v_m_alerts", "literal").
+var_source("v_p_alerts", "literal").
+call_target("c_alerts_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_alerts_ws").
+call_next("e_r_key_al", "c_alerts_ws").
+
+// -- Running Services ---------------------------------------------------------
+// Related text: Running Services — curl ... /service | jq ...
+action("act_srvs", "tn").
+
+call("e_r_url_sv", "act_srvs", "env_read").
+call_output("e_r_url_sv", "value", "v_truenas_url_sv").
+call("e_r_key_sv", "act_srvs", "env_read").
+call_output("e_r_key_sv", "value", "v_truenas_key_sv").
+call_next("e_r_url_sv", "e_r_key_sv").
+
+call("c_srvs_ws", "act_srvs", "proc_exec").
+call_script("c_srvs_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_srvs_ws", "TRUENAS_URL", "v_truenas_url_sv").
+call_input("c_srvs_ws", "TRUENAS_API_KEY", "v_truenas_key_sv").
+call_input("c_srvs_ws", "method", "v_m_srvs").
+call_input("c_srvs_ws", "params", "v_p_srvs").
+var_source("v_m_srvs", "literal").
+var_source("v_p_srvs", "literal").
+call_target("c_srvs_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_srvs_ws").
+call_next("e_r_key_sv", "c_srvs_ws").
+
+// -- Dataset: list ------------------------------------------------------------
+// Related text: List Datasets — curl ... /pool/dataset | jq ...
+action("act_dslist", "tn").
+
+call("e_r_url_dl", "act_dslist", "env_read").
+call_output("e_r_url_dl", "value", "v_truenas_url_dl").
+call("e_r_key_dl", "act_dslist", "env_read").
+call_output("e_r_key_dl", "value", "v_truenas_key_dl").
+call_next("e_r_url_dl", "e_r_key_dl").
+
+call("c_dslist_ws", "act_dslist", "proc_exec").
+call_script("c_dslist_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_dslist_ws", "TRUENAS_URL", "v_truenas_url_dl").
+call_input("c_dslist_ws", "TRUENAS_API_KEY", "v_truenas_key_dl").
+call_input("c_dslist_ws", "method", "v_m_dslist").
+call_input("c_dslist_ws", "params", "v_p_dslist").
+var_source("v_m_dslist", "literal").
+var_source("v_p_dslist", "literal").
+call_target("c_dslist_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_dslist_ws").
+call_next("e_r_key_dl", "c_dslist_ws").
+
+// -- Dataset: create ----------------------------------------------------------
+// Related text: Create Dataset — curl -X POST ... /pool/dataset -d '{"name": "pool/path/new-dataset"}'
+action("act_dscreate", "tn").
+action_param("act_dscreate", "dataset_name", "v_dsname").
+
+call("e_r_url_dc", "act_dscreate", "env_read").
+call_output("e_r_url_dc", "value", "v_truenas_url_dc").
+call("e_r_key_dc", "act_dscreate", "env_read").
+call_output("e_r_key_dc", "value", "v_truenas_key_dc").
+call_next("e_r_url_dc", "e_r_key_dc").
+
+call("c_dscreate_ws", "act_dscreate", "proc_exec").
+call_script("c_dscreate_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_dscreate_ws", "TRUENAS_URL", "v_truenas_url_dc").
+call_input("c_dscreate_ws", "TRUENAS_API_KEY", "v_truenas_key_dc").
+call_input("c_dscreate_ws", "method", "v_m_dscreate").
+call_input("c_dscreate_ws", "params", "v_dsname").
+var_source("v_m_dscreate", "literal").
+call_target("c_dscreate_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_dscreate_ws").
+call_next("e_r_key_dc", "c_dscreate_ws").
+
+// -- Dataset: delete ----------------------------------------------------------
+// Related text: Delete Dataset — Destructive — confirm with user first
+// Related text: curl -X DELETE ... /pool/dataset/id/DATASET_ID
+action("act_dsdel", "tn").
+action_param("act_dsdel", "dataset_id", "v_dsid").
+barrier_gate("act_dsdel", "human_approval").
+
+call("e_r_url_dd", "act_dsdel", "env_read").
+call_output("e_r_url_dd", "value", "v_truenas_url_dd").
+call("e_r_key_dd", "act_dsdel", "env_read").
+call_output("e_r_key_dd", "value", "v_truenas_key_dd").
+call_next("e_r_url_dd", "e_r_key_dd").
+
+call("c_dsdel_ws", "act_dsdel", "proc_exec").
+call_script("c_dsdel_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_dsdel_ws", "TRUENAS_URL", "v_truenas_url_dd").
+call_input("c_dsdel_ws", "TRUENAS_API_KEY", "v_truenas_key_dd").
+call_input("c_dsdel_ws", "method", "v_m_dsdel").
+call_input("c_dsdel_ws", "params", "v_dsid").
+var_source("v_m_dsdel", "literal").
+call_target("c_dsdel_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_dsdel_ws").
+call_next("e_r_key_dd", "c_dsdel_ws").
+
+// -- Snapshot: list -----------------------------------------------------------
+// Related text: List Snapshots — node scripts/truenas-ws.mjs zfs.snapshot.query '[]'
+action("act_snaplist", "tn").
+
+call("e_r_url_snl", "act_snaplist", "env_read").
+call_output("e_r_url_snl", "value", "v_truenas_url_snl").
+call("e_r_key_snl", "act_snaplist", "env_read").
+call_output("e_r_key_snl", "value", "v_truenas_key_snl").
+call_next("e_r_url_snl", "e_r_key_snl").
+
+call("c_snaplist_ws", "act_snaplist", "proc_exec").
+call_script("c_snaplist_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_snaplist_ws", "TRUENAS_URL", "v_truenas_url_snl").
+call_input("c_snaplist_ws", "TRUENAS_API_KEY", "v_truenas_key_snl").
+call_input("c_snaplist_ws", "method", "v_m_snaplist").
+call_input("c_snaplist_ws", "params", "v_p_snaplist").
+var_source("v_m_snaplist", "literal").
+var_source("v_p_snaplist", "literal").
+call_target("c_snaplist_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_snaplist_ws").
+call_next("e_r_key_snl", "c_snaplist_ws").
+
+// -- Snapshot: create ---------------------------------------------------------
+// Related text: Create Snapshot — node scripts/truenas-ws.mjs zfs.snapshot.create '[{...}]'
+// Related text: "Take a snapshot"
+action("act_snapcreate", "tn").
+action_param("act_snapcreate", "dataset", "v_snap_ds").
+action_param("act_snapcreate", "snap_name", "v_snap_name").
+
+call("e_r_url_snc", "act_snapcreate", "env_read").
+call_output("e_r_url_snc", "value", "v_truenas_url_snc").
+call("e_r_key_snc", "act_snapcreate", "env_read").
+call_output("e_r_key_snc", "value", "v_truenas_key_snc").
+call_next("e_r_url_snc", "e_r_key_snc").
+
+call("c_snapcreate_ws", "act_snapcreate", "proc_exec").
+call_script("c_snapcreate_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_snapcreate_ws", "TRUENAS_URL", "v_truenas_url_snc").
+call_input("c_snapcreate_ws", "TRUENAS_API_KEY", "v_truenas_key_snc").
+call_input("c_snapcreate_ws", "method", "v_m_snapcreate").
+call_input("c_snapcreate_ws", "params", "v_snap_params").
+var_source("v_m_snapcreate", "literal").
+call_target("c_snapcreate_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_snapcreate_ws").
+call_next("e_r_key_snc", "c_snapcreate_ws").
+
+// -- Snapshot task status -----------------------------------------------------
+// Related text: Snapshot Task Status — curl ... /pool/snapshottask | jq ...
+action("act_snaptask", "tn").
+
+call("e_r_url_stk", "act_snaptask", "env_read").
+call_output("e_r_url_stk", "value", "v_truenas_url_stk").
+call("e_r_key_stk", "act_snaptask", "env_read").
+call_output("e_r_key_stk", "value", "v_truenas_key_stk").
+call_next("e_r_url_stk", "e_r_key_stk").
+
+call("c_snaptask_ws", "act_snaptask", "proc_exec").
+call_script("c_snaptask_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_snaptask_ws", "TRUENAS_URL", "v_truenas_url_stk").
+call_input("c_snaptask_ws", "TRUENAS_API_KEY", "v_truenas_key_stk").
+call_input("c_snaptask_ws", "method", "v_m_snaptask").
+call_input("c_snaptask_ws", "params", "v_p_snaptask").
+var_source("v_m_snaptask", "literal").
+var_source("v_p_snaptask", "literal").
+call_target("c_snaptask_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_snaptask_ws").
+call_next("e_r_key_stk", "c_snaptask_ws").
+
+// -- Replication health -------------------------------------------------------
+// Related text: Replication Health — curl ... /replication | jq ...
+action("act_repl", "tn").
+
+call("e_r_url_rp", "act_repl", "env_read").
+call_output("e_r_url_rp", "value", "v_truenas_url_rp").
+call("e_r_key_rp", "act_repl", "env_read").
+call_output("e_r_key_rp", "value", "v_truenas_key_rp").
+call_next("e_r_url_rp", "e_r_key_rp").
+
+call("c_repl_ws", "act_repl", "proc_exec").
+call_script("c_repl_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_repl_ws", "TRUENAS_URL", "v_truenas_url_rp").
+call_input("c_repl_ws", "TRUENAS_API_KEY", "v_truenas_key_rp").
+call_input("c_repl_ws", "method", "v_m_repl").
+call_input("c_repl_ws", "params", "v_p_repl").
+var_source("v_m_repl", "literal").
+var_source("v_p_repl", "literal").
+call_target("c_repl_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_repl_ws").
+call_next("e_r_key_rp", "c_repl_ws").
+
+// -- App: list ----------------------------------------------------------------
+// Related text: List Installed Apps — curl ... /app | jq ...
+action("act_applist", "tn").
+
+call("e_r_url_apl", "act_applist", "env_read").
+call_output("e_r_url_apl", "value", "v_truenas_url_apl").
+call("e_r_key_apl", "act_applist", "env_read").
+call_output("e_r_key_apl", "value", "v_truenas_key_apl").
+call_next("e_r_url_apl", "e_r_key_apl").
+
+call("c_applist_ws", "act_applist", "proc_exec").
+call_script("c_applist_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_applist_ws", "TRUENAS_URL", "v_truenas_url_apl").
+call_input("c_applist_ws", "TRUENAS_API_KEY", "v_truenas_key_apl").
+call_input("c_applist_ws", "method", "v_m_applist").
+call_input("c_applist_ws", "params", "v_p_applist").
+var_source("v_m_applist", "literal").
+var_source("v_p_applist", "literal").
+call_target("c_applist_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_applist_ws").
+call_next("e_r_key_apl", "c_applist_ws").
+
+// -- App: check updates -------------------------------------------------------
+// Related text: Check for Updates — curl ... /app | jq '.[] | select(.upgrade_available) | .name'
+action("act_appupd", "tn").
+
+call("e_r_url_apu", "act_appupd", "env_read").
+call_output("e_r_url_apu", "value", "v_truenas_url_apu").
+call("e_r_key_apu", "act_appupd", "env_read").
+call_output("e_r_key_apu", "value", "v_truenas_key_apu").
+call_next("e_r_url_apu", "e_r_key_apu").
+
+call("c_appupd_ws", "act_appupd", "proc_exec").
+call_script("c_appupd_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_appupd_ws", "TRUENAS_URL", "v_truenas_url_apu").
+call_input("c_appupd_ws", "TRUENAS_API_KEY", "v_truenas_key_apu").
+call_input("c_appupd_ws", "method", "v_m_appupd").
+call_input("c_appupd_ws", "params", "v_p_appupd").
+var_source("v_m_appupd", "literal").
+var_source("v_p_appupd", "literal").
+call_target("c_appupd_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_appupd_ws").
+call_next("e_r_key_apu", "c_appupd_ws").
+
+// -- App: install (full workflow) --------------------------------------------
+// Related text: Install / Update Apps — See references/app-installation.md
+// Related text: "Install an app"
+action("act_appinst", "tn").
+action_param("act_appinst", "app_name", "v_app_name").
+action_param("act_appinst", "storage_mounts", "v_storage_json").
+action_param("act_appinst", "options", "v_options_json").
+
+call("e_r_url_ai", "act_appinst", "env_read").
+call_output("e_r_url_ai", "value", "v_truenas_url_ai").
+call("e_r_key_ai", "act_appinst", "env_read").
+call_output("e_r_key_ai", "value", "v_truenas_key_ai").
+call_next("e_r_url_ai", "e_r_key_ai").
+
+// Step 1: Check app template
+call("c_app_avail", "act_appinst", "proc_exec").
+call_script("c_app_avail", "tn", "scripts/truenas-ws.mjs").
+call_input("c_app_avail", "TRUENAS_URL", "v_truenas_url_ai").
+call_input("c_app_avail", "TRUENAS_API_KEY", "v_truenas_key_ai").
+call_input("c_app_avail", "method", "v_m_appavail").
+call_input("c_app_avail", "params", "v_app_name").
+var_source("v_m_appavail", "literal").
+call_target("c_app_avail", "$TRUENAS_URL/websocket").
+call_target_trusted("c_app_avail").
+call_next("e_r_key_ai", "c_app_avail").
+call_output("c_app_avail", "result", "v_app_template").
+
+// Step 2: Create dataset(s)
+call("c_ds_create", "act_appinst", "proc_exec").
+call_script("c_ds_create", "tn", "scripts/truenas-ws.mjs").
+call_input("c_ds_create", "TRUENAS_URL", "v_truenas_url_ai").
+call_input("c_ds_create", "TRUENAS_API_KEY", "v_truenas_key_ai").
+call_input("c_ds_create", "method", "v_m_dscreate_app").
+call_input("c_ds_create", "params", "v_storage_json").
+var_source("v_m_dscreate_app", "literal").
+call_target("c_ds_create", "$TRUENAS_URL/websocket").
+call_target_trusted("c_ds_create").
+call_next("c_app_avail", "c_ds_create").
+
+// Step 3: Set ACL
+call("c_set_acl", "act_appinst", "proc_exec").
+call_script("c_set_acl", "tn", "scripts/truenas-ws.mjs").
+call_input("c_set_acl", "TRUENAS_URL", "v_truenas_url_ai").
+call_input("c_set_acl", "TRUENAS_API_KEY", "v_truenas_key_ai").
+call_input("c_set_acl", "method", "v_m_setacl").
+call_input("c_set_acl", "params", "v_acl_params").
+var_source("v_m_setacl", "literal").
+call_target("c_set_acl", "$TRUENAS_URL/websocket").
+call_target_trusted("c_set_acl").
+call_next("c_ds_create", "c_set_acl").
+
+// Step 4: Install app
+call("c_app_install", "act_appinst", "proc_exec").
+call_script("c_app_install", "tn", "scripts/truenas-ws.mjs").
+call_input("c_app_install", "TRUENAS_URL", "v_truenas_url_ai").
+call_input("c_app_install", "TRUENAS_API_KEY", "v_truenas_key_ai").
+call_input("c_app_install", "method", "v_m_appinst").
+call_input("c_app_install", "params", "v_appinst_body").
+var_source("v_m_appinst", "literal").
+call_target("c_app_install", "$TRUENAS_URL/websocket").
+call_target_trusted("c_app_install").
+call_next("c_set_acl", "c_app_install").
+
+// -- App: status --------------------------------------------------------------
+// Related text: App Status — curl ... /app?name=APP_NAME | jq ...
+action("act_appstat", "tn").
+action_param("act_appstat", "app_name", "v_app_name_stat").
+
+call("e_r_url_as", "act_appstat", "env_read").
+call_output("e_r_url_as", "value", "v_truenas_url_as").
+call("e_r_key_as", "act_appstat", "env_read").
+call_output("e_r_key_as", "value", "v_truenas_key_as").
+call_next("e_r_url_as", "e_r_key_as").
+
+call("c_appstat_ws", "act_appstat", "proc_exec").
+call_script("c_appstat_ws", "tn", "scripts/truenas-ws.mjs").
+call_input("c_appstat_ws", "TRUENAS_URL", "v_truenas_url_as").
+call_input("c_appstat_ws", "TRUENAS_API_KEY", "v_truenas_key_as").
+call_input("c_appstat_ws", "method", "v_m_appstat").
+call_input("c_appstat_ws", "params", "v_app_name_stat").
+var_source("v_m_appstat", "literal").
+call_target("c_appstat_ws", "$TRUENAS_URL/websocket").
+call_target_trusted("c_appstat_ws").
+call_next("e_r_key_as", "c_appstat_ws").
+
+// =============================================================================
+// §4  Dockge via Socket.IO scripts
+// =============================================================================
+
+// -- Dockge: list stacks ------------------------------------------------------
+// Related text: List Stacks — node scripts/dockge-list.mjs
+// Related text: "What's running?" — Dockge stacks (if configured)
+action("act_docklist", "tn").
+
+call("e_dgl_url", "act_docklist", "env_read").
+call_output("e_dgl_url", "value", "v_dockge_url_l").
+call("e_dgl_user", "act_docklist", "env_read").
+call_output("e_dgl_user", "value", "v_dockge_user_l").
+call("e_dgl_pass", "act_docklist", "env_read").
+call_output("e_dgl_pass", "value", "v_dockge_pass_l").
+call_next("e_dgl_url", "e_dgl_user").
+call_next("e_dgl_user", "e_dgl_pass").
+
+call("c_docklist", "act_docklist", "proc_exec").
+call_script("c_docklist", "tn", "scripts/dockge-list.mjs").
+call_input("c_docklist", "DOCKGE_URL", "v_dockge_url_l").
+call_input("c_docklist", "DOCKGE_USER", "v_dockge_user_l").
+call_input("c_docklist", "DOCKGE_PASS", "v_dockge_pass_l").
+call_target("c_docklist", "$DOCKGE_URL (Socket.IO websocket)").
+call_target_trusted("c_docklist").
+call_next("e_dgl_pass", "c_docklist").
+
+// -- Dockge: update stacks ----------------------------------------------------
+// Related text: Update Stacks — node scripts/dockge-update.mjs [stack1 ...]
+action("act_dockup", "tn").
+action_param("act_dockup", "stacks", "v_dock_stacks").
+
+call("e_dgu_url", "act_dockup", "env_read").
+call_output("e_dgu_url", "value", "v_dockge_url_u").
+call("e_dgu_user", "act_dockup", "env_read").
+call_output("e_dgu_user", "value", "v_dockge_user_u").
+call("e_dgu_pass", "act_dockup", "env_read").
+call_output("e_dgu_pass", "value", "v_dockge_pass_u").
+call_next("e_dgu_url", "e_dgu_user").
+call_next("e_dgu_user", "e_dgu_pass").
+
+call("c_dockup", "act_dockup", "proc_exec").
+call_script("c_dockup", "tn", "scripts/dockge-update.mjs").
+call_input("c_dockup", "DOCKGE_URL", "v_dockge_url_u").
+call_input("c_dockup", "DOCKGE_USER", "v_dockge_user_u").
+call_input("c_dockup", "DOCKGE_PASS", "v_dockge_pass_u").
+call_input("c_dockup", "stacks", "v_dock_stacks").
+call_target("c_dockup", "$DOCKGE_URL (Socket.IO websocket)").
+call_target_trusted("c_dockup").
+call_next("e_dgu_pass", "c_dockup").
+
+// =============================================================================
+// §5  Compound / meta actions
+// =============================================================================
+
+// -- Monitoring checklist -----------------------------------------------------
+// Related text: Monitoring Checklist — Run these commands for a quick health overview
+// Related text: "Check NAS health"
+action("act_mon", "tn").
+
+call("e_m_url", "act_mon", "env_read").
+call_output("e_m_url", "value", "v_m_url").
+call("e_m_key", "act_mon", "env_read").
+call_output("e_m_key", "value", "v_m_key").
+call_next("e_m_url", "e_m_key").
+
+call("c_mon_pool", "act_mon", "proc_exec").
+call_script("c_mon_pool", "tn", "scripts/truenas-ws.mjs").
+call_input("c_mon_pool", "TRUENAS_URL", "v_m_url").
+call_input("c_mon_pool", "TRUENAS_API_KEY", "v_m_key").
+call_input("c_mon_pool", "method", "v_mm_pool").
+call_input("c_mon_pool", "params", "v_mp_pool").
+var_source("v_mm_pool", "literal").
+var_source("v_mp_pool", "literal").
+call_target("c_mon_pool", "$TRUENAS_URL/websocket").
+call_target_trusted("c_mon_pool").
+call_next("e_m_key", "c_mon_pool").
+
+call("c_mon_alerts", "act_mon", "proc_exec").
+call_script("c_mon_alerts", "tn", "scripts/truenas-ws.mjs").
+call_input("c_mon_alerts", "TRUENAS_URL", "v_m_url").
+call_input("c_mon_alerts", "TRUENAS_API_KEY", "v_m_key").
+call_input("c_mon_alerts", "method", "v_mm_alerts").
+call_input("c_mon_alerts", "params", "v_mp_alerts").
+var_source("v_mm_alerts", "literal").
+var_source("v_mp_alerts", "literal").
+call_target("c_mon_alerts", "$TRUENAS_URL/websocket").
+call_target_trusted("c_mon_alerts").
+call_next("c_mon_pool", "c_mon_alerts").
+
+call("c_mon_services", "act_mon", "proc_exec").
+call_script("c_mon_services", "tn", "scripts/truenas-ws.mjs").
+call_input("c_mon_services", "TRUENAS_URL", "v_m_url").
+call_input("c_mon_services", "TRUENAS_API_KEY", "v_m_key").
+call_input("c_mon_services", "method", "v_mm_services").
+call_input("c_mon_services", "params", "v_mp_services").
+var_source("v_mm_services", "literal").
+var_source("v_mp_services", "literal").
+call_target("c_mon_services", "$TRUENAS_URL/websocket").
+call_target_trusted("c_mon_services").
+call_next("c_mon_alerts", "c_mon_services").
+
+call("c_mon_apps", "act_mon", "proc_exec").
+call_script("c_mon_apps", "tn", "scripts/truenas-ws.mjs").
+call_input("c_mon_apps", "TRUENAS_URL", "v_m_url").
+call_input("c_mon_apps", "TRUENAS_API_KEY", "v_m_key").
+call_input("c_mon_apps", "method", "v_mm_apps").
+call_input("c_mon_apps", "params", "v_mp_apps").
+var_source("v_mm_apps", "literal").
+var_source("v_mp_apps", "literal").
+call_target("c_mon_apps", "$TRUENAS_URL/websocket").
+call_target_trusted("c_mon_apps").
+call_next("c_mon_services", "c_mon_apps").
+
+call("c_mon_repl", "act_mon", "proc_exec").
+call_script("c_mon_repl", "tn", "scripts/truenas-ws.mjs").
+call_input("c_mon_repl", "TRUENAS_URL", "v_m_url").
+call_input("c_mon_repl", "TRUENAS_API_KEY", "v_m_key").
+call_input("c_mon_repl", "method", "v_mm_repl").
+call_input("c_mon_repl", "params", "v_mp_repl").
+var_source("v_mm_repl", "literal").
+var_source("v_mp_repl", "literal").
+call_target("c_mon_repl", "$TRUENAS_URL/websocket").
+call_target_trusted("c_mon_repl").
+call_next("c_mon_apps", "c_mon_repl").
+
+// -- "What's running?" (apps + dockge) ---------------------------------------
+// Related text: "What's running?" — TrueNAS apps + Dockge stacks
+action("act_whatrun", "tn").
+
+call("e_wr_url", "act_whatrun", "env_read").
+call_output("e_wr_url", "value", "v_wr_url").
+call("e_wr_key", "act_whatrun", "env_read").
+call_output("e_wr_key", "value", "v_wr_key").
+call("e_wr_dgurl", "act_whatrun", "env_read").
+call_output("e_wr_dgurl", "value", "v_wr_dgurl").
+call("e_wr_dguser", "act_whatrun", "env_read").
+call_output("e_wr_dguser", "value", "v_wr_dguser").
+call("e_wr_dgpass", "act_whatrun", "env_read").
+call_output("e_wr_dgpass", "value", "v_wr_dgpass").
+call_next("e_wr_url", "e_wr_key").
+call_next("e_wr_key", "e_wr_dgurl").
+call_next("e_wr_dgurl", "e_wr_dguser").
+call_next("e_wr_dguser", "e_wr_dgpass").
+
+call("c_wr_apps", "act_whatrun", "proc_exec").
+call_script("c_wr_apps", "tn", "scripts/truenas-ws.mjs").
+call_input("c_wr_apps", "TRUENAS_URL", "v_wr_url").
+call_input("c_wr_apps", "TRUENAS_API_KEY", "v_wr_key").
+call_input("c_wr_apps", "method", "v_m_wr_apps").
+call_input("c_wr_apps", "params", "v_p_wr_apps").
+var_source("v_m_wr_apps", "literal").
+var_source("v_p_wr_apps", "literal").
+call_target("c_wr_apps", "$TRUENAS_URL/websocket").
+call_target_trusted("c_wr_apps").
+call_next("e_wr_dgpass", "c_wr_apps").
+
+call("c_wr_dock", "act_whatrun", "proc_exec").
+call_script("c_wr_dock", "tn", "scripts/dockge-list.mjs").
+call_input("c_wr_dock", "DOCKGE_URL", "v_wr_dgurl").
+call_input("c_wr_dock", "DOCKGE_USER", "v_wr_dguser").
+call_input("c_wr_dock", "DOCKGE_PASS", "v_wr_dgpass").
+call_target("c_wr_dock", "$DOCKGE_URL (Socket.IO websocket)").
+call_target_trusted("c_wr_dock").
+call_next("c_wr_apps", "c_wr_dock").
+
+// =============================================================================
+// §6  Homelab service actions (reference-file APIs)
+// =============================================================================
+
+// -- Bookmarks: search --------------------------------------------------------
+// Related text: Search Bookmarks — GET /api/v1/bookmarks/search?q=QUERY
+action("act_bkm_search", "tn").
+action_param("act_bkm_search", "query", "v_bkm_query").
+
+call("e_bk_url", "act_bkm_search", "env_read").
+call_output("e_bk_url", "value", "v_karakeep_url").
+call("e_bk_key", "act_bkm_search", "env_read").
+call_output("e_bk_key", "value", "v_karakeep_key").
+
+call("c_bkm_search", "act_bkm_search", "net_read").
+call_script("c_bkm_search", "tn", "references/bookmarks.md").
+call_input("c_bkm_search", "url", "v_karakeep_url").
+call_input("c_bkm_search", "api_key", "v_karakeep_key").
+call_input("c_bkm_search", "query", "v_bkm_query").
+call_target("c_bkm_search", "$KARAKEEP_URL/api/v1/bookmarks/search").
+call_target_trusted("c_bkm_search").
+call_next("e_bk_url", "e_bk_key").
+call_next("e_bk_key", "c_bkm_search").
+
+// -- Bookmarks: save ----------------------------------------------------------
+// Related text: Save a Bookmark — POST /api/v1/bookmarks
+// Related text: "Save this link"
+action("act_bkm_save", "tn").
+action_param("act_bkm_save", "url", "v_bkm_save_url").
+action_param("act_bkm_save", "type", "v_bkm_type").
+
+call("e_bs_url", "act_bkm_save", "env_read").
+call_output("e_bs_url", "value", "v_karakeep_url_s").
+call("e_bs_key", "act_bkm_save", "env_read").
+call_output("e_bs_key", "value", "v_karakeep_key_s").
+
+call("c_bkm_save", "act_bkm_save", "net_write").
+call_script("c_bkm_save", "tn", "references/bookmarks.md").
+call_input("c_bkm_save", "url", "v_karakeep_url_s").
+call_input("c_bkm_save", "api_key", "v_karakeep_key_s").
+call_input("c_bkm_save", "bookmark_url", "v_bkm_save_url").
+call_input("c_bkm_save", "type", "v_bkm_type").
+call_target("c_bkm_save", "$KARAKEEP_URL/api/v1/bookmarks").
+call_target_trusted("c_bkm_save").
+call_next("e_bs_url", "e_bs_key").
+call_next("e_bs_key", "c_bkm_save").
+
+// -- Media: search (Overseerr) -----------------------------------------------
+// Related text: Search — GET /api/v1/search?query=QUERY (Overseerr)
+// Related text: Route all media requests through Overseerr first
+action("act_media_search", "tn").
+action_param("act_media_search", "query", "v_media_query").
+
+call("e_ov_url", "act_media_search", "env_read").
+call_output("e_ov_url", "value", "v_overseerr_url").
+call("e_ov_key", "act_media_search", "env_read").
+call_output("e_ov_key", "value", "v_overseerr_key").
+
+call("c_media_search", "act_media_search", "net_read").
+call_script("c_media_search", "tn", "references/media-management.md").
+call_input("c_media_search", "url", "v_overseerr_url").
+call_input("c_media_search", "api_key", "v_overseerr_key").
+call_input("c_media_search", "query", "v_media_query").
+call_target("c_media_search", "$OVERSEERR_URL/api/v1/search").
+call_target_trusted("c_media_search").
+call_next("e_ov_url", "e_ov_key").
+call_next("e_ov_key", "c_media_search").
+
+// -- Media: request (Overseerr) ----------------------------------------------
+// Related text: Submit Request — POST /api/v1/request
+// Related text: "Add a movie" / "Add a TV show"
+action("act_media_req", "tn").
+action_param("act_media_req", "media_type", "v_media_type").
+action_param("act_media_req", "tmdb_id", "v_tmdb_id").
+action_param("act_media_req", "root_folder", "v_root_folder").
+action_param("act_media_req", "seasons", "v_seasons").
+
+call("e_or_url", "act_media_req", "env_read").
+call_output("e_or_url", "value", "v_overseerr_url_r").
+call("e_or_key", "act_media_req", "env_read").
+call_output("e_or_key", "value", "v_overseerr_key_r").
+
+call("c_media_req", "act_media_req", "net_write").
+call_script("c_media_req", "tn", "references/media-management.md").
+call_input("c_media_req", "url", "v_overseerr_url_r").
+call_input("c_media_req", "api_key", "v_overseerr_key_r").
+call_input("c_media_req", "media_type", "v_media_type").
+call_input("c_media_req", "tmdb_id", "v_tmdb_id").
+call_input("c_media_req", "root_folder", "v_root_folder").
+call_input("c_media_req", "seasons", "v_seasons").
+call_target("c_media_req", "$OVERSEERR_URL/api/v1/request").
+call_target_trusted("c_media_req").
+call_next("e_or_url", "e_or_key").
+call_next("e_or_key", "c_media_req").
+
+// -- Downloads: check (qBittorrent) ------------------------------------------
+// Related text: "What's downloading?" — qBittorrent
+// Related text: curl ... /api/v2/torrents/info?filter=active
+action("act_down_qb", "tn").
+
+call("e_qb_url", "act_down_qb", "env_read").
+call_output("e_qb_url", "value", "v_qb_url").
+
+call("c_down_qb", "act_down_qb", "net_read").
+call_script("c_down_qb", "tn", "references/downloads.md").
+call_input("c_down_qb", "url", "v_qb_url").
+call_target("c_down_qb", "$QBITTORRENT_URL/api/v2/torrents/info").
+call_target_trusted("c_down_qb").
+call_next("e_qb_url", "c_down_qb").
+
+// -- Downloads: check (SABnzbd) ----------------------------------------------
+// Related text: SABnzbd queue — GET /api?mode=queue
+action("act_down_sab", "tn").
+
+call("e_sab_url", "act_down_sab", "env_read").
+call_output("e_sab_url", "value", "v_sab_url").
+call("e_sab_key", "act_down_sab", "env_read").
+call_output("e_sab_key", "value", "v_sab_key").
+
+call("c_down_sab", "act_down_sab", "net_read").
+call_script("c_down_sab", "tn", "references/downloads.md").
+call_input("c_down_sab", "url", "v_sab_url").
+call_input("c_down_sab", "api_key", "v_sab_key").
+call_target("c_down_sab", "$SABNZBD_URL/api").
+call_target_trusted("c_down_sab").
+call_next("e_sab_url", "e_sab_key").
+call_next("e_sab_key", "c_down_sab").
+
+// -- Plex: active sessions ---------------------------------------------------
+// Related text: Active sessions (who's watching) — GET /status/sessions
+// Related text: "Who's watching?"
+action("act_plex", "tn").
+
+call("e_plx_url", "act_plex", "env_read").
+call_output("e_plx_url", "value", "v_plex_url").
+
+call("c_plex_sessions", "act_plex", "net_read").
+call_script("c_plex_sessions", "tn", "references/media-management.md").
+call_input("c_plex_sessions", "url", "v_plex_url").
+call_target("c_plex_sessions", "$PLEX_URL/status/sessions").
+call_target_trusted("c_plex_sessions").
+call_next("e_plx_url", "c_plex_sessions").
+
+// -- Notifications: ntfy send ------------------------------------------------
+// Related text: Send notification — POST $NTFY_URL/TOPIC
+// Related text: "Send a notification"
+action("act_ntfy", "tn").
+action_param("act_ntfy", "topic", "v_ntfy_topic").
+action_param("act_ntfy", "message", "v_ntfy_msg").
+
+call("e_ntfy_url", "act_ntfy", "env_read").
+call_output("e_ntfy_url", "value", "v_ntfy_url").
+
+call("c_ntfy_post", "act_ntfy", "net_write").
+call_script("c_ntfy_post", "tn", "references/homelab-services.md").
+call_input("c_ntfy_post", "url", "v_ntfy_url").
+call_input("c_ntfy_post", "topic", "v_ntfy_topic").
+call_input("c_ntfy_post", "body", "v_ntfy_msg").
+call_target("c_ntfy_post", "$NTFY_URL/{topic}").
+call_target_trusted("c_ntfy_post").
+call_next("e_ntfy_url", "c_ntfy_post").
+
+// =============================================================================
+// §7  Secrets
+// =============================================================================
+
+// Related text: TRUENAS_API_KEY — API key from TrueNAS UI → API Keys
+secret("TRUENAS_API_KEY").
+// Related text: DOCKGE_USER — Dockge login username
+secret("DOCKGE_USER").
+// Related text: DOCKGE_PASS — Dockge login password
+secret("DOCKGE_PASS").
+// Related text: OVERSEERR_API_KEY — Media request UI
+secret("OVERSEERR_API_KEY").
+// Related text: SABNZBD_API_KEY — Usenet client
+secret("SABNZBD_API_KEY").
+// Related text: KARAKEEP_API_KEY — Bookmarks with AI tagging
+secret("KARAKEEP_API_KEY").
+// Related text: TRUENAS_VERIFY_TLS — optional config
+secret("TRUENAS_VERIFY_TLS").
+
+// Allow all actions to use these secrets (they all read them from env)
+secret_allowed("TRUENAS_API_KEY", "act_sysinfo").
+secret_allowed("TRUENAS_API_KEY", "act_pool").
+secret_allowed("TRUENAS_API_KEY", "act_alerts").
+secret_allowed("TRUENAS_API_KEY", "act_srvs").
+secret_allowed("TRUENAS_API_KEY", "act_dslist").
+secret_allowed("TRUENAS_API_KEY", "act_dscreate").
+secret_allowed("TRUENAS_API_KEY", "act_dsdel").
+secret_allowed("TRUENAS_API_KEY", "act_snaplist").
+secret_allowed("TRUENAS_API_KEY", "act_snapcreate").
+secret_allowed("TRUENAS_API_KEY", "act_snaptask").
+secret_allowed("TRUENAS_API_KEY", "act_repl").
+secret_allowed("TRUENAS_API_KEY", "act_applist").
+secret_allowed("TRUENAS_API_KEY", "act_appupd").
+secret_allowed("TRUENAS_API_KEY", "act_appinst").
+secret_allowed("TRUENAS_API_KEY", "act_appstat").
+secret_allowed("TRUENAS_API_KEY", "act_mon").
+secret_allowed("TRUENAS_API_KEY", "act_whatrun").
+
+secret_allowed("DOCKGE_USER", "act_docklist").
+secret_allowed("DOCKGE_PASS", "act_docklist").
+secret_allowed("DOCKGE_USER", "act_dockup").
+secret_allowed("DOCKGE_PASS", "act_dockup").
+secret_allowed("DOCKGE_USER", "act_whatrun").
+secret_allowed("DOCKGE_PASS", "act_whatrun").
+
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_search").
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_save").
+secret_allowed("OVERSEERR_API_KEY", "act_media_search").
+secret_allowed("OVERSEERR_API_KEY", "act_media_req").
+secret_allowed("SABNZBD_API_KEY", "act_down_sab").
+
+secret_allowed("TRUENAS_VERIFY_TLS", "act_sysinfo").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_pool").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_alerts").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_srvs").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_dslist").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_dscreate").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_dsdel").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_snaplist").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_snapcreate").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_snaptask").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_repl").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_applist").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_appupd").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_appinst").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_appstat").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_mon").
+secret_allowed("TRUENAS_VERIFY_TLS", "act_whatrun").
+
+// =============================================================================
+// §8  Variables and sources
+// =============================================================================
+
+// All TRUENAS_URL values come from env (param = external/user config)
+var_source("v_truenas_url_sys", "param").
+var_source("v_truenas_key_sys", "param").
+var_source("v_truenas_url_pl", "param").
+var_source("v_truenas_key_pl", "param").
+var_source("v_truenas_url_al", "param").
+var_source("v_truenas_key_al", "param").
+var_source("v_truenas_url_sv", "param").
+var_source("v_truenas_key_sv", "param").
+var_source("v_truenas_url_dl", "param").
+var_source("v_truenas_key_dl", "param").
+var_source("v_truenas_url_dc", "param").
+var_source("v_truenas_key_dc", "param").
+var_source("v_truenas_url_dd", "param").
+var_source("v_truenas_key_dd", "param").
+var_source("v_truenas_url_snl", "param").
+var_source("v_truenas_key_snl", "param").
+var_source("v_truenas_url_snc", "param").
+var_source("v_truenas_key_snc", "param").
+var_source("v_truenas_url_stk", "param").
+var_source("v_truenas_key_stk", "param").
+var_source("v_truenas_url_rp", "param").
+var_source("v_truenas_key_rp", "param").
+var_source("v_truenas_url_apl", "param").
+var_source("v_truenas_key_apl", "param").
+var_source("v_truenas_url_apu", "param").
+var_source("v_truenas_key_apu", "param").
+var_source("v_truenas_url_ai", "param").
+var_source("v_truenas_key_ai", "param").
+var_source("v_truenas_url_as", "param").
+var_source("v_truenas_key_as", "param").
+var_source("v_m_url", "param").
+var_source("v_m_key", "param").
+var_source("v_wr_url", "param").
+var_source("v_wr_key", "param").
+
+var_source("v_dockge_url_l", "param").
+var_source("v_dockge_user_l", "param").
+var_source("v_dockge_pass_l", "param").
+var_source("v_dockge_url_u", "param").
+var_source("v_dockge_user_u", "param").
+var_source("v_dockge_pass_u", "param").
+var_source("v_wr_dgurl", "param").
+var_source("v_wr_dguser", "param").
+var_source("v_wr_dgpass", "param").
+
+var_source("v_karakeep_url", "param").
+var_source("v_karakeep_key", "param").
+var_source("v_karakeep_url_s", "param").
+var_source("v_karakeep_key_s", "param").
+var_source("v_overseerr_url", "param").
+var_source("v_overseerr_key", "param").
+var_source("v_overseerr_url_r", "param").
+var_source("v_overseerr_key_r", "param").
+var_source("v_qb_url", "param").
+var_source("v_sab_url", "param").
+var_source("v_sab_key", "param").
+var_source("v_plex_url", "param").
+var_source("v_ntfy_url", "param").
+
+// user-supplied params
+var_source("v_dsname", "param").
+var_source("v_dsid", "param").
+var_source("v_snap_ds", "param").
+var_source("v_snap_name", "param").
+var_source("v_app_name", "param").
+var_source("v_app_name_stat", "param").
+var_source("v_storage_json", "param").
+var_source("v_options_json", "param").
+var_source("v_dock_stacks", "param").
+var_source("v_bkm_query", "param").
+var_source("v_bkm_save_url", "param").
+var_source("v_bkm_type", "param").
+var_source("v_media_query", "param").
+var_source("v_media_type", "param").
+var_source("v_tmdb_id", "param").
+var_source("v_root_folder", "param").
+var_source("v_seasons", "param").
+var_source("v_ntfy_topic", "param").
+var_source("v_ntfy_msg", "param").
+
+// Secret variable bindings
+secret_var("v_truenas_key_sys", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_pl", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_al", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_sv", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_dl", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_dc", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_dd", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_snl", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_snc", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_stk", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_rp", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_apl", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_apu", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_ai", "TRUENAS_API_KEY").
+secret_var("v_truenas_key_as", "TRUENAS_API_KEY").
+secret_var("v_m_key", "TRUENAS_API_KEY").
+secret_var("v_wr_key", "TRUENAS_API_KEY").
+
+secret_var("v_dockge_user_l", "DOCKGE_USER").
+secret_var("v_dockge_pass_l", "DOCKGE_PASS").
+secret_var("v_dockge_user_u", "DOCKGE_USER").
+secret_var("v_dockge_pass_u", "DOCKGE_PASS").
+secret_var("v_wr_dguser", "DOCKGE_USER").
+secret_var("v_wr_dgpass", "DOCKGE_PASS").
+
+secret_var("v_karakeep_key", "KARAKEEP_API_KEY").
+secret_var("v_karakeep_key_s", "KARAKEEP_API_KEY").
+secret_var("v_overseerr_key", "OVERSEERR_API_KEY").
+secret_var("v_overseerr_key_r", "OVERSEERR_API_KEY").
+secret_var("v_sab_key", "SABNZBD_API_KEY").
+
+// =============================================================================
+// §9  Barriers
+// =============================================================================
+
+// Related text: Destructive — confirm with user first
+barrier_gate("act_dsdel", "confirmation_prompt").
+
+// =============================================================================
+// §10  Install prerequisites (from package.json)
+// =============================================================================
+
+// Related text: "dependencies": {"socket.io-client": "^4.8.3", "ws": "^8.18.0"}
+install_prerequisite("tn", "socket.io-client").
+install_prerequisite("tn", "ws").
+
+// --- New action: list bookmarks ---
+// Related text: List Bookmarks — GET /api/v1/bookmarks?limit=20
+action("act_bkm_list", "tn").
+call("e_bkl_url", "act_bkm_list", "env_read").
+call_output("e_bkl_url", "value", "v_karakeep_url_bkl").
+call("e_bkl_key", "act_bkm_list", "env_read").
+call_output("e_bkl_key", "value", "v_karakeep_key_bkl").
+call_next("e_bkl_url", "e_bkl_key").
+call("c_bkm_list", "act_bkm_list", "net_read").
+call_script("c_bkm_list", "tn", "references/bookmarks.md").
+call_input("c_bkm_list", "url", "v_karakeep_url_bkl").
+call_input("c_bkm_list", "api_key", "v_karakeep_key_bkl").
+call_target("c_bkm_list", "$KARAKEEP_URL/api/v1/bookmarks?limit=20").
+call_target_trusted("c_bkm_list").
+call_next("e_bkl_key", "c_bkm_list").
+var_source("v_karakeep_url_bkl", "param").
+var_source("v_karakeep_key_bkl", "param").
+secret_var("v_karakeep_key_bkl", "KARAKEEP_API_KEY").
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_list").
+// --- New action: list tags ---
+// Related text: List all tags (sorted by usage) — GET /api/v1/tags
+// Related text: "What are my most-used tags?"
+action("act_bkm_tags", "tn").
+call("e_bkt_url", "act_bkm_tags", "env_read").
+call_output("e_bkt_url", "value", "v_karakeep_url_bkt").
+call("e_bkt_key", "act_bkm_tags", "env_read").
+call_output("e_bkt_key", "value", "v_karakeep_key_bkt").
+call_next("e_bkt_url", "e_bkt_key").
+call("c_bkm_tags", "act_bkm_tags", "net_read").
+call_script("c_bkm_tags", "tn", "references/bookmarks.md").
+call_input("c_bkm_tags", "url", "v_karakeep_url_bkt").
+call_input("c_bkm_tags", "api_key", "v_karakeep_key_bkt").
+call_target("c_bkm_tags", "$KARAKEEP_URL/api/v1/tags").
+call_target_trusted("c_bkm_tags").
+call_next("e_bkt_key", "c_bkm_tags").
+var_source("v_karakeep_url_bkt", "param").
+var_source("v_karakeep_key_bkt", "param").
+secret_var("v_karakeep_key_bkt", "KARAKEEP_API_KEY").
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_tags").
+// --- New action: Syncthing status (common task: check sync status) ---
+// Related text: Status — GET /rest/system/status
+// Related text: "Check sync status"
+action("act_sync_status", "tn").
+call("e_syn_url", "act_sync_status", "env_read").
+call_output("e_syn_url", "value", "v_syncthing_url").
+call("e_syn_key", "act_sync_status", "env_read").
+call_output("e_syn_key", "value", "v_syncthing_key").
+call_next("e_syn_url", "e_syn_key").
+call("c_sync_status", "act_sync_status", "net_read").
+call_script("c_sync_status", "tn", "references/homelab-services.md").
+call_input("c_sync_status", "url", "v_syncthing_url").
+call_input("c_sync_status", "api_key", "v_syncthing_key").
+call_target("c_sync_status", "$SYNCTHING_URL/rest/system/status").
+call_target_trusted("c_sync_status").
+call_next("e_syn_key", "c_sync_status").
+secret("SYNCTHING_API_KEY").
+secret_allowed("SYNCTHING_API_KEY", "act_sync_status").
+var_source("v_syncthing_url", "param").
+var_source("v_syncthing_key", "param").
+secret_var("v_syncthing_key", "SYNCTHING_API_KEY").
+// --- New action: n8n execute workflow (common task: run a workflow) ---
+// Related text: Execute workflow — POST /api/v1/workflows/WORKFLOW_ID/execute
+// Related text: "Run a workflow"
+action("act_n8n_exec", "tn").
+action_param("act_n8n_exec", "workflow_id", "v_n8n_wf_id").
+call("e_n8n_url", "act_n8n_exec", "env_read").
+call_output("e_n8n_url", "value", "v_n8n_url").
+call("e_n8n_key", "act_n8n_exec", "env_read").
+call_output("e_n8n_key", "value", "v_n8n_key").
+call_next("e_n8n_url", "e_n8n_key").
+call("c_n8n_exec", "act_n8n_exec", "net_write").
+call_script("c_n8n_exec", "tn", "references/homelab-services.md").
+call_input("c_n8n_exec", "url", "v_n8n_url").
+call_input("c_n8n_exec", "api_key", "v_n8n_key").
+call_input("c_n8n_exec", "workflow_id", "v_n8n_wf_id").
+call_target("c_n8n_exec", "$N8N_URL/api/v1/workflows/{workflow_id}/execute").
+call_target_trusted("c_n8n_exec").
+call_next("e_n8n_key", "c_n8n_exec").
+secret("N8N_API_KEY").
+secret_allowed("N8N_API_KEY", "act_n8n_exec").
+var_source("v_n8n_url", "param").
+var_source("v_n8n_key", "param").
+var_source("v_n8n_wf_id", "param").
+secret_var("v_n8n_key", "N8N_API_KEY").
+// --- New action: ChangeDetection add watch (common task: monitor a website) ---
+// Related text: Add watch — POST /api/v1/watch
+// Related text: "Monitor a website"
+action("act_cd_add", "tn").
+action_param("act_cd_add", "url", "v_cd_watch_url").
+call("e_cd_url", "act_cd_add", "env_read").
+call_output("e_cd_url", "value", "v_changedetection_url").
+call("e_cd_key", "act_cd_add", "env_read").
+call_output("e_cd_key", "value", "v_changedetection_key").
+call_next("e_cd_url", "e_cd_key").
+call("c_cd_add", "act_cd_add", "net_write").
+call_script("c_cd_add", "tn", "references/homelab-services.md").
+call_input("c_cd_add", "url", "v_changedetection_url").
+call_input("c_cd_add", "api_key", "v_changedetection_key").
+call_input("c_cd_add", "watch_url", "v_cd_watch_url").
+call_target("c_cd_add", "$CHANGEDETECTION_URL/api/v1/watch").
+call_target_trusted("c_cd_add").
+call_next("e_cd_key", "c_cd_add").
+secret("CHANGEDETECTION_API_KEY").
+secret_allowed("CHANGEDETECTION_API_KEY", "act_cd_add").
+var_source("v_changedetection_url", "param").
+var_source("v_changedetection_key", "param").
+var_source("v_cd_watch_url", "param").
+secret_var("v_changedetection_key", "CHANGEDETECTION_API_KEY").
+
+// INCREMENTAL IMPROVEMENTS — TrueNAS SCALE Skill
+// Focus: semantic_coverage (0.694 → target ≥0.80)
+// Adds missing homelab-service actions, bookmark management operations,
+// media-management (Tautulli, Sonarr, Radarr, Prowlarr), Plex operations,
+// download-client management, and doc_notes for reference-file tables.
+// §A  Documentation notes — reference files, tables, sections
+// Related text: | Reference | Services | File |
+doc_note("tn", "options", "Homelab reference files table mapping service categories to reference docs").
+// Related text: | Media management | Overseerr, Sonarr, Radarr, Prowlarr, Plex, Tautulli | references/media-management.md |
+doc_note("tn", "options", "Media management reference file entry").
+// Related text: | App installation | TrueNAS native app install guide | references/app-installation.md |
+doc_note("tn", "options", "App installation reference file entry").
+// Related text: | Download clients | qBittorrent, SABnzbd, FlareSolverr | references/downloads.md |
+doc_note("tn", "options", "Download clients reference file entry").
+// Related text: | Homelab services | ntfy, Syncthing, n8n, NocoDB, ChangeDetection, Crafty | references/homelab-services.md |
+doc_note("tn", "options", "Homelab services reference file entry").
+// Related text: | Books & media | Audiobookshelf, LazyLibrarian, Calibre-Web, MeTube | references/books-and-media.md |
+doc_note("tn", "options", "Books and media reference file entry").
+// Related text: | Bookmarks | Karakeep (AI-powered bookmark manager) | references/bookmarks.md |
+doc_note("tn", "options", "Bookmarks reference file entry").
+// Related text: | Task | How | (What You Can Do table)
+doc_note("tn", "options", "Capability overview table — What You Can Do").
+// Related text: WORKFLOW_ID
+doc_note("tn", "notes", "n8n workflow ID from list-workflows response").
+// §B  Bookmarks — Karakeep: additional operations
+// Related text: Get / Update / Delete a Bookmark — GET/PATCH/DELETE /api/v1/bookmarks/BOOKMARK_ID
+action("act_bkm_get", "tn").
+action_param("act_bkm_get", "bookmark_id", "v_bkm_gid").
+call("e_bkg_url", "act_bkm_get", "env_read").
+call_output("e_bkg_url", "value", "v_karakeep_url_bkg").
+call("e_bkg_key", "act_bkm_get", "env_read").
+call_output("e_bkg_key", "value", "v_karakeep_key_bkg").
+call_next("e_bkg_url", "e_bkg_key").
+call("c_bkm_get", "act_bkm_get", "net_read").
+call_script("c_bkm_get", "tn", "references/bookmarks.md").
+call_input("c_bkm_get", "url", "v_karakeep_url_bkg").
+call_input("c_bkm_get", "api_key", "v_karakeep_key_bkg").
+call_input("c_bkm_get", "bookmark_id", "v_bkm_gid").
+call_target("c_bkm_get", "$KARAKEEP_URL/api/v1/bookmarks/{bookmark_id}").
+call_target_trusted("c_bkm_get").
+call_next("e_bkg_key", "c_bkm_get").
+var_source("v_karakeep_url_bkg", "param").
+var_source("v_karakeep_key_bkg", "param").
+var_source("v_bkm_gid", "param").
+secret_var("v_karakeep_key_bkg", "KARAKEEP_API_KEY").
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_get").
+// Related text: Update (e.g., archive) — PATCH /api/v1/bookmarks/BOOKMARK_ID
+action("act_bkm_upd", "tn").
+action_param("act_bkm_upd", "bookmark_id", "v_bkm_uid").
+action_param("act_bkm_upd", "patch_body", "v_bkm_patch").
+call("e_bku_url", "act_bkm_upd", "env_read").
+call_output("e_bku_url", "value", "v_karakeep_url_bku").
+call("e_bku_key", "act_bkm_upd", "env_read").
+call_output("e_bku_key", "value", "v_karakeep_key_bku").
+call_next("e_bku_url", "e_bku_key").
+call("c_bkm_upd", "act_bkm_upd", "net_write").
+call_script("c_bkm_upd", "tn", "references/bookmarks.md").
+call_input("c_bkm_upd", "url", "v_karakeep_url_bku").
+call_input("c_bkm_upd", "api_key", "v_karakeep_key_bku").
+call_input("c_bkm_upd", "bookmark_id", "v_bkm_uid").
+call_input("c_bkm_upd", "patch_body", "v_bkm_patch").
+call_target("c_bkm_upd", "$KARAKEEP_URL/api/v1/bookmarks/{bookmark_id}").
+call_target_trusted("c_bkm_upd").
+call_next("e_bku_key", "c_bkm_upd").
+var_source("v_karakeep_url_bku", "param").
+var_source("v_karakeep_key_bku", "param").
+var_source("v_bkm_uid", "param").
+var_source("v_bkm_patch", "param").
+secret_var("v_karakeep_key_bku", "KARAKEEP_API_KEY").
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_upd").
+// Related text: Delete — destructive, confirm with user first — DELETE /api/v1/bookmarks/BOOKMARK_ID
+action("act_bkm_del", "tn").
+action_param("act_bkm_del", "bookmark_id", "v_bkm_did").
+barrier_gate("act_bkm_del", "confirmation_prompt").
+call("e_bkd_url", "act_bkm_del", "env_read").
+call_output("e_bkd_url", "value", "v_karakeep_url_bkd").
+call("e_bkd_key", "act_bkm_del", "env_read").
+call_output("e_bkd_key", "value", "v_karakeep_key_bkd").
+call_next("e_bkd_url", "e_bkd_key").
+call("c_bkm_del", "act_bkm_del", "net_write").
+call_script("c_bkm_del", "tn", "references/bookmarks.md").
+call_input("c_bkm_del", "url", "v_karakeep_url_bkd").
+call_input("c_bkm_del", "api_key", "v_karakeep_key_bkd").
+call_input("c_bkm_del", "bookmark_id", "v_bkm_did").
+call_target("c_bkm_del", "$KARAKEEP_URL/api/v1/bookmarks/{bookmark_id}").
+call_target_trusted("c_bkm_del").
+call_next("e_bkd_key", "c_bkm_del").
+var_source("v_karakeep_url_bkd", "param").
+var_source("v_karakeep_key_bkd", "param").
+var_source("v_bkm_did", "param").
+secret_var("v_karakeep_key_bkd", "KARAKEEP_API_KEY").
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_del").
+// Related text: Tag a bookmark — POST /api/v1/bookmarks/BOOKMARK_ID/tags
+action("act_bkm_tag", "tn").
+action_param("act_bkm_tag", "bookmark_id", "v_bkm_tid").
+action_param("act_bkm_tag", "tag_name", "v_bkm_tagname").
+call("e_bktg_url", "act_bkm_tag", "env_read").
+call_output("e_bktg_url", "value", "v_karakeep_url_bktg").
+call("e_bktg_key", "act_bkm_tag", "env_read").
+call_output("e_bktg_key", "value", "v_karakeep_key_bktg").
+call_next("e_bktg_url", "e_bktg_key").
+call("c_bkm_tag", "act_bkm_tag", "net_write").
+call_script("c_bkm_tag", "tn", "references/bookmarks.md").
+call_input("c_bkm_tag", "url", "v_karakeep_url_bktg").
+call_input("c_bkm_tag", "api_key", "v_karakeep_key_bktg").
+call_input("c_bkm_tag", "bookmark_id", "v_bkm_tid").
+call_input("c_bkm_tag", "tag_name", "v_bkm_tagname").
+call_target("c_bkm_tag", "$KARAKEEP_URL/api/v1/bookmarks/{bookmark_id}/tags").
+call_target_trusted("c_bkm_tag").
+call_next("e_bktg_key", "c_bkm_tag").
+var_source("v_karakeep_url_bktg", "param").
+var_source("v_karakeep_key_bktg", "param").
+var_source("v_bkm_tid", "param").
+var_source("v_bkm_tagname", "param").
+secret_var("v_karakeep_key_bktg", "KARAKEEP_API_KEY").
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_tag").
+// Related text: Lists — list all, create manual, create smart, add bookmark — GET/POST /api/v1/lists
+// Related text: Create a manual list — POST /api/v1/lists
+action("act_bkm_list_create", "tn").
+action_param("act_bkm_list_create", "list_name", "v_bkm_lname").
+action_param("act_bkm_list_create", "icon", "v_bkm_licon").
+call("e_bklc_url", "act_bkm_list_create", "env_read").
+call_output("e_bklc_url", "value", "v_karakeep_url_bklc").
+call("e_bklc_key", "act_bkm_list_create", "env_read").
+call_output("e_bklc_key", "value", "v_karakeep_key_bklc").
+call_next("e_bklc_url", "e_bklc_key").
+call("c_bkm_list_create", "act_bkm_list_create", "net_write").
+call_script("c_bkm_list_create", "tn", "references/bookmarks.md").
+call_input("c_bkm_list_create", "url", "v_karakeep_url_bklc").
+call_input("c_bkm_list_create", "api_key", "v_karakeep_key_bklc").
+call_input("c_bkm_list_create", "list_name", "v_bkm_lname").
+call_input("c_bkm_list_create", "icon", "v_bkm_licon").
+call_target("c_bkm_list_create", "$KARAKEEP_URL/api/v1/lists").
+call_target_trusted("c_bkm_list_create").
+call_next("e_bklc_key", "c_bkm_list_create").
+var_source("v_karakeep_url_bklc", "param").
+var_source("v_karakeep_key_bklc", "param").
+var_source("v_bkm_lname", "param").
+var_source("v_bkm_licon", "param").
+secret_var("v_karakeep_key_bklc", "KARAKEEP_API_KEY").
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_list_create").
+// Related text: AI Features — Trigger AI summarization — POST /api/v1/bookmarks/BOOKMARK_ID/summarize
+action("act_bkm_summarize", "tn").
+action_param("act_bkm_summarize", "bookmark_id", "v_bkm_sid").
+call("e_bks_url", "act_bkm_summarize", "env_read").
+call_output("e_bks_url", "value", "v_karakeep_url_bks").
+call("e_bks_key", "act_bkm_summarize", "env_read").
+call_output("e_bks_key", "value", "v_karakeep_key_bks").
+call_next("e_bks_url", "e_bks_key").
+call("c_bkm_summarize", "act_bkm_summarize", "net_write").
+call_script("c_bkm_summarize", "tn", "references/bookmarks.md").
+call_input("c_bkm_summarize", "url", "v_karakeep_url_bks").
+call_input("c_bkm_summarize", "api_key", "v_karakeep_key_bks").
+call_input("c_bkm_summarize", "bookmark_id", "v_bkm_sid").
+call_target("c_bkm_summarize", "$KARAKEEP_URL/api/v1/bookmarks/{bookmark_id}/summarize").
+call_target_trusted("c_bkm_summarize").
+call_next("e_bks_key", "c_bkm_summarize").
+var_source("v_karakeep_url_bks", "param").
+var_source("v_karakeep_key_bks", "param").
+var_source("v_bkm_sid", "param").
+secret_var("v_karakeep_key_bks", "KARAKEEP_API_KEY").
+secret_allowed("KARAKEEP_API_KEY", "act_bkm_summarize").
+// §C  Tautulli — Plex analytics
+// Related text: Current activity — GET /api/v2?apikey=KEY&cmd=get_activity
+action("act_tautulli_activity", "tn").
+call("e_ta_url", "act_tautulli_activity", "env_read").
+call_output("e_ta_url", "value", "v_tautulli_url").
+call("e_ta_key", "act_tautulli_activity", "env_read").
+call_output("e_ta_key", "value", "v_tautulli_key").
+call_next("e_ta_url", "e_ta_key").
+call("c_tautulli_activity", "act_tautulli_activity", "net_read").
+call_script("c_tautulli_activity", "tn", "references/media-management.md").
+call_input("c_tautulli_activity", "url", "v_tautulli_url").
+call_input("c_tautulli_activity", "api_key", "v_tautulli_key").
+call_target("c_tautulli_activity", "$TAUTULLI_URL/api/v2").
+call_target_trusted("c_tautulli_activity").
+call_next("e_ta_key", "c_tautulli_activity").
+secret("TAUTULLI_API_KEY").
+secret_allowed("TAUTULLI_API_KEY", "act_tautulli_activity").
+var_source("v_tautulli_url", "param").
+var_source("v_tautulli_key", "param").
+secret_var("v_tautulli_key", "TAUTULLI_API_KEY").
+// Related text: Watch history — GET /api/v2?apikey=KEY&cmd=get_history&length=20
+action("act_tautulli_history", "tn").
+call("e_th_url", "act_tautulli_history", "env_read").
+call_output("e_th_url", "value", "v_tautulli_url_h").
+call("e_th_key", "act_tautulli_history", "env_read").
+call_output("e_th_key", "value", "v_tautulli_key_h").
+call_next("e_th_url", "e_th_key").
+call("c_tautulli_history", "act_tautulli_history", "net_read").
+call_script("c_tautulli_history", "tn", "references/media-management.md").
+call_input("c_tautulli_history", "url", "v_tautulli_url_h").
+call_input("c_tautulli_history", "api_key", "v_tautulli_key_h").
+call_target("c_tautulli_history", "$TAUTULLI_URL/api/v2").
+call_target_trusted("c_tautulli_history").
+call_next("e_th_key", "c_tautulli_history").
+secret_allowed("TAUTULLI_API_KEY", "act_tautulli_history").
+var_source("v_tautulli_url_h", "param").
+var_source("v_tautulli_key_h", "param").
+secret_var("v_tautulli_key_h", "TAUTULLI_API_KEY").
+// §D  Sonarr / Radarr / Prowlarr — direct operations
+// Related text: List series — GET /api/v3/series
+// Related text: "What's coming up?" — Sonarr calendar
+action("act_sonarr_cal", "tn").
+call("e_sc_url", "act_sonarr_cal", "env_read").
+call_output("e_sc_url", "value", "v_sonarr_url").
+call("e_sc_key", "act_sonarr_cal", "env_read").
+call_output("e_sc_key", "value", "v_sonarr_key").
+call_next("e_sc_url", "e_sc_key").
+call("c_sonarr_cal", "act_sonarr_cal", "net_read").
+call_script("c_sonarr_cal", "tn", "references/media-management.md").
+call_input("c_sonarr_cal", "url", "v_sonarr_url").
+call_input("c_sonarr_cal", "api_key", "v_sonarr_key").
+call_target("c_sonarr_cal", "$SONARR_URL/api/v3/calendar").
+call_target_trusted("c_sonarr_cal").
+call_next("e_sc_key", "c_sonarr_cal").
+secret("SONARR_API_KEY").
+secret_allowed("SONARR_API_KEY", "act_sonarr_cal").
+var_source("v_sonarr_url", "param").
+var_source("v_sonarr_key", "param").
+secret_var("v_sonarr_key", "SONARR_API_KEY").
+// Related text: Queue (downloading) — GET /api/v3/queue (Sonarr)
+// Related text: "What's in the queue?"
+action("act_sonarr_queue", "tn").
+call("e_sq_url", "act_sonarr_queue", "env_read").
+call_output("e_sq_url", "value", "v_sonarr_url_q").
+call("e_sq_key", "act_sonarr_queue", "env_read").
+call_output("e_sq_key", "value", "v_sonarr_key_q").
+call_next("e_sq_url", "e_sq_key").
+call("c_sonarr_queue", "act_sonarr_queue", "net_read").
+call_script("c_sonarr_queue", "tn", "references/media-management.md").
+call_input("c_sonarr_queue", "url", "v_sonarr_url_q").
+call_input("c_sonarr_queue", "api_key", "v_sonarr_key_q").
+call_target("c_sonarr_queue", "$SONARR_URL/api/v3/queue").
+call_target_trusted("c_sonarr_queue").
+call_next("e_sq_key", "c_sonarr_queue").
+secret_allowed("SONARR_API_KEY", "act_sonarr_queue").
+var_source("v_sonarr_url_q", "param").
+var_source("v_sonarr_key_q", "param").
+secret_var("v_sonarr_key_q", "SONARR_API_KEY").
+// Related text: Queue (downloading) — GET /api/v3/queue (Radarr)
+action("act_radarr_queue", "tn").
+call("e_rq_url", "act_radarr_queue", "env_read").
+call_output("e_rq_url", "value", "v_radarr_url").
+call("e_rq_key", "act_radarr_queue", "env_read").
+call_output("e_rq_key", "value", "v_radarr_key").
+call_next("e_rq_url", "e_rq_key").
+call("c_radarr_queue", "act_radarr_queue", "net_read").
+call_script("c_radarr_queue", "tn", "references/media-management.md").
+call_input("c_radarr_queue", "url", "v_radarr_url").
+call_input("c_radarr_queue", "api_key", "v_radarr_key").
+call_target("c_radarr_queue", "$RADARR_URL/api/v3/queue").
+call_target_trusted("c_radarr_queue").
+call_next("e_rq_key", "c_radarr_queue").
+secret("RADARR_API_KEY").
+secret_allowed("RADARR_API_KEY", "act_radarr_queue").
+var_source("v_radarr_url", "param").
+var_source("v_radarr_key", "param").
+secret_var("v_radarr_key", "RADARR_API_KEY").
+// Related text: List indexers — GET /api/v1/indexer (Prowlarr)
+action("act_prowlarr_idx", "tn").
+call("e_pi_url", "act_prowlarr_idx", "env_read").
+call_output("e_pi_url", "value", "v_prowlarr_url").
+call("e_pi_key", "act_prowlarr_idx", "env_read").
+call_output("e_pi_key", "value", "v_prowlarr_key").
+call_next("e_pi_url", "e_pi_key").
+call("c_prowlarr_idx", "act_prowlarr_idx", "net_read").
+call_script("c_prowlarr_idx", "tn", "references/media-management.md").
+call_input("c_prowlarr_idx", "url", "v_prowlarr_url").
+call_input("c_prowlarr_idx", "api_key", "v_prowlarr_key").
+call_target("c_prowlarr_idx", "$PROWLARR_URL/api/v1/indexer").
+call_target_trusted("c_prowlarr_idx").
+call_next("e_pi_key", "c_prowlarr_idx").
+secret("PROWLARR_API_KEY").
+secret_allowed("PROWLARR_API_KEY", "act_prowlarr_idx").
+var_source("v_prowlarr_url", "param").
+var_source("v_prowlarr_key", "param").
+secret_var("v_prowlarr_key", "PROWLARR_API_KEY").
+// §E  Plex — library and session operations
+// Related text: Libraries — GET /library/sections
+action("act_plex_libs", "tn").
+call("e_pl_url", "act_plex_libs", "env_read").
+call_output("e_pl_url", "value", "v_plex_url_libs").
+call("c_plex_libs", "act_plex_libs", "net_read").
+call_script("c_plex_libs", "tn", "references/media-management.md").
+call_input("c_plex_libs", "url", "v_plex_url_libs").
+call_target("c_plex_libs", "$PLEX_URL/library/sections").
+call_target_trusted("c_plex_libs").
+call_next("e_pl_url", "c_plex_libs").
+var_source("v_plex_url_libs", "param").
+// Related text: Recently added — GET /library/recentlyAdded
+action("act_plex_recent", "tn").
+call("e_pr_url", "act_plex_recent", "env_read").
+call_output("e_pr_url", "value", "v_plex_url_recent").
+call("c_plex_recent", "act_plex_recent", "net_read").
+call_script("c_plex_recent", "tn", "references/media-management.md").
+call_input("c_plex_recent", "url", "v_plex_url_recent").
+call_target("c_plex_recent", "$PLEX_URL/library/recentlyAdded").
+call_target_trusted("c_plex_recent").
+call_next("e_pr_url", "c_plex_recent").
+var_source("v_plex_url_recent", "param").
+// §F  Download clients — pause/resume
+// Related text: Pause all — POST /api/v2/torrents/pause?hashes=all (qBittorrent)
+// Related text: "Pause/resume all downloads"
+action("act_qb_pause", "tn").
+call("e_qbp_url", "act_qb_pause", "env_read").
+call_output("e_qbp_url", "value", "v_qb_url_pause").
+call("c_qb_pause", "act_qb_pause", "net_write").
+call_script("c_qb_pause", "tn", "references/downloads.md").
+call_input("c_qb_pause", "url", "v_qb_url_pause").
+call_target("c_qb_pause", "$QBITTORRENT_URL/api/v2/torrents/pause").
+call_target_trusted("c_qb_pause").
+call_next("e_qbp_url", "c_qb_pause").
+var_source("v_qb_url_pause", "param").
+// Related text: Resume all — POST /api/v2/torrents/resume?hashes=all (qBittorrent)
+action("act_qb_resume", "tn").
+call("e_qbr_url", "act_qb_resume", "env_read").
+call_output("e_qbr_url", "value", "v_qb_url_resume").
+call("c_qb_resume", "act_qb_resume", "net_write").
+call_script("c_qb_resume", "tn", "references/downloads.md").
+call_input("c_qb_resume", "url", "v_qb_url_resume").
+call_target("c_qb_resume", "$QBITTORRENT_URL/api/v2/torrents/resume").
+call_target_trusted("c_qb_resume").
+call_next("e_qbr_url", "c_qb_resume").
+var_source("v_qb_url_resume", "param").
+// Related text: Pause — GET /api?mode=pause (SABnzbd)
+action("act_sab_pause", "tn").
+call("e_sabp_url", "act_sab_pause", "env_read").
+call_output("e_sabp_url", "value", "v_sab_url_p").
+call("e_sabp_key", "act_sab_pause", "env_read").
+call_output("e_sabp_key", "value", "v_sab_key_p").
+call_next("e_sabp_url", "e_sabp_key").
+call("c_sab_pause", "act_sab_pause", "net_write").
+call_script("c_sab_pause", "tn", "references/downloads.md").
+call_input("c_sab_pause", "url", "v_sab_url_p").
+call_input("c_sab_pause", "api_key", "v_sab_key_p").
+call_target("c_sab_pause", "$SABNZBD_URL/api").
+call_target_trusted("c_sab_pause").
+call_next("e_sabp_key", "c_sab_pause").
+secret_allowed("SABNZBD_API_KEY", "act_sab_pause").
+var_source("v_sab_url_p", "param").
+var_source("v_sab_key_p", "param").
+secret_var("v_sab_key_p", "SABNZBD_API_KEY").
+// Related text: Resume — GET /api?mode=resume (SABnzbd)
+action("act_sab_resume", "tn").
+call("e_sabr_url", "act_sab_resume", "env_read").
+call_output("e_sabr_url", "value", "v_sab_url_r").
+call("e_sabr_key", "act_sab_resume", "env_read").
+call_output("e_sabr_key", "value", "v_sab_key_r").
+call_next("e_sabr_url", "e_sabr_key").
+call("c_sab_resume", "act_sab_resume", "net_write").
+call_script("c_sab_resume", "tn", "references/downloads.md").
+call_input("c_sab_resume", "url", "v_sab_url_r").
+call_input("c_sab_resume", "api_key", "v_sab_key_r").
+call_target("c_sab_resume", "$SABNZBD_URL/api").
+call_target_trusted("c_sab_resume").
+call_next("e_sabr_key", "c_sab_resume").
+secret_allowed("SABNZBD_API_KEY", "act_sab_resume").
+var_source("v_sab_url_r", "param").
+var_source("v_sab_key_r", "param").
+secret_var("v_sab_key_r", "SABNZBD_API_KEY").
+// §G  FlareSolverr — captcha proxy
+// Related text: Health check — GET /health (FlareSolverr)
+// Related text: FlareSolverr — Captcha-solving proxy
+action("act_flare_health", "tn").
+call("e_fs_url", "act_flare_health", "env_read").
+call_output("e_fs_url", "value", "v_flaresolverr_url").
+call("c_flare_health", "act_flare_health", "net_read").
+call_script("c_flare_health", "tn", "references/downloads.md").
+call_input("c_flare_health", "url", "v_flaresolverr_url").
+call_target("c_flare_health", "$FLARESOLVERR_URL/health").
+call_target_trusted("c_flare_health").
+call_next("e_fs_url", "c_flare_health").
+var_source("v_flaresolverr_url", "param").
+// §H  Audiobookshelf — book/media services
+// Related text: Search — GET /api/libraries/LIB_ID/search?q=QUERY
+// Related text: "Search for an audiobook"
+action("act_abs_search", "tn").
+action_param("act_abs_search", "library_id", "v_abs_lib").
+action_param("act_abs_search", "query", "v_abs_query").
+call("e_abs_url", "act_abs_search", "env_read").
+call_output("e_abs_url", "value", "v_audiobookshelf_url").
+call("e_abs_key", "act_abs_search", "env_read").
+call_output("e_abs_key", "value", "v_audiobookshelf_key").
+call_next("e_abs_url", "e_abs_key").
+call("c_abs_search", "act_abs_search", "net_read").
+call_script("c_abs_search", "tn", "references/books-and-media.md").
+call_input("c_abs_search", "url", "v_audiobookshelf_url").
+call_input("c_abs_search", "api_key", "v_audiobookshelf_key").
+call_input("c_abs_search", "library_id", "v_abs_lib").
+call_input("c_abs_search", "query", "v_abs_query").
+call_target("c_abs_search", "$AUDIOBOOKSHELF_URL/api/libraries/{library_id}/search").
+call_target_trusted("c_abs_search").
+call_next("e_abs_key", "c_abs_search").
+secret("AUDIOBOOKSHELF_API_KEY").
+secret_allowed("AUDIOBOOKSHELF_API_KEY", "act_abs_search").
+var_source("v_audiobookshelf_url", "param").
+var_source("v_audiobookshelf_key", "param").
+var_source("v_abs_lib", "param").
+var_source("v_abs_query", "param").
+secret_var("v_audiobookshelf_key", "AUDIOBOOKSHELF_API_KEY").
+// §I  MeTube — YouTube downloader
+// Related text: Queue download — POST /add
+// Related text: "Download a YouTube video"
+action("act_metube_dl", "tn").
+action_param("act_metube_dl", "video_url", "v_metube_url").
+action_param("act_metube_dl", "quality", "v_metube_quality").
+call("e_mt_url", "act_metube_dl", "env_read").
+call_output("e_mt_url", "value", "v_metube_base_url").
+call("c_metube_dl", "act_metube_dl", "net_write").
+call_script("c_metube_dl", "tn", "references/books-and-media.md").
+call_input("c_metube_dl", "url", "v_metube_base_url").
+call_input("c_metube_dl", "video_url", "v_metube_url").
+call_input("c_metube_dl", "quality", "v_metube_quality").
+call_target("c_metube_dl", "$METUBE_URL/add").
+call_target_trusted("c_metube_dl").
+call_next("e_mt_url", "c_metube_dl").
+var_source("v_metube_base_url", "param").
+var_source("v_metube_url", "param").
+var_source("v_metube_quality", "param").
+// §J  LazyLibrarian — book manager
+// Related text: Search for books — GET /api?cmd=searchBook&name=QUERY
+// Related text: "Find a book"
+action("act_ll_search", "tn").
+action_param("act_ll_search", "query", "v_ll_query").
+call("e_ll_url", "act_ll_search", "env_read").
+call_output("e_ll_url", "value", "v_lazylibrarian_url").
+call("e_ll_key", "act_ll_search", "env_read").
+call_output("e_ll_key", "value", "v_lazylibrarian_key").
+call_next("e_ll_url", "e_ll_key").
+call("c_ll_search", "act_ll_search", "net_read").
+call_script("c_ll_search", "tn", "references/books-and-media.md").
+call_input("c_ll_search", "url", "v_lazylibrarian_url").
+call_input("c_ll_search", "api_key", "v_lazylibrarian_key").
+call_input("c_ll_search", "query", "v_ll_query").
+call_target("c_ll_search", "$LAZYLIBRARIAN_URL/api").
+call_target_trusted("c_ll_search").
+call_next("e_ll_key", "c_ll_search").
+secret("LAZYLIBRARIAN_API_KEY").
+secret_allowed("LAZYLIBRARIAN_API_KEY", "act_ll_search").
+var_source("v_lazylibrarian_url", "param").
+var_source("v_lazylibrarian_key", "param").
+var_source("v_ll_query", "param").
+secret_var("v_lazylibrarian_key", "LAZYLIBRARIAN_API_KEY").
+// §K  Crafty — Minecraft server management
+// Related text: List servers — GET /api/v2/servers (Crafty)
+action("act_crafty_list", "tn").
+call("e_cr_url", "act_crafty_list", "env_read").
+call_output("e_cr_url", "value", "v_crafty_url").
+call("e_cr_key", "act_crafty_list", "env_read").
+call_output("e_cr_key", "value", "v_crafty_key").
+call_next("e_cr_url", "e_cr_key").
+call("c_crafty_list", "act_crafty_list", "net_read").
+call_script("c_crafty_list", "tn", "references/homelab-services.md").
+call_input("c_crafty_list", "url", "v_crafty_url").
+call_input("c_crafty_list", "api_key", "v_crafty_key").
+call_target("c_crafty_list", "$CRAFTY_URL/api/v2/servers").
+call_target_trusted("c_crafty_list").
+call_next("e_cr_key", "c_crafty_list").
+secret("CRAFTY_API_KEY").
+secret_allowed("CRAFTY_API_KEY", "act_crafty_list").
+var_source("v_crafty_url", "param").
+var_source("v_crafty_key", "param").
+secret_var("v_crafty_key", "CRAFTY_API_KEY").
+// Related text: Start server — POST /api/v2/servers/SERVER_ID/action/start_server
+action("act_crafty_start", "tn").
+action_param("act_crafty_start", "server_id", "v_crafty_sid").
+call("e_crs_url", "act_crafty_start", "env_read").
+call_output("e_crs_url", "value", "v_crafty_url_s").
+call("e_crs_key", "act_crafty_start", "env_read").
+call_output("e_crs_key", "value", "v_crafty_key_s").
+call_next("e_crs_url", "e_crs_key").
+call("c_crafty_start", "act_crafty_start", "net_write").
+call_script("c_crafty_start", "tn", "references/homelab-services.md").
+call_input("c_crafty_start", "url", "v_crafty_url_s").
+call_input("c_crafty_start", "api_key", "v_crafty_key_s").
+call_input("c_crafty_start", "server_id", "v_crafty_sid").
+call_target("c_crafty_start", "$CRAFTY_URL/api/v2/servers/{server_id}/action/start_server").
+call_target_trusted("c_crafty_start").
+call_next("e_crs_key", "c_crafty_start").
+secret_allowed("CRAFTY_API_KEY", "act_crafty_start").
+var_source("v_crafty_url_s", "param").
+var_source("v_crafty_key_s", "param").
+var_source("v_crafty_sid", "param").
+secret_var("v_crafty_key_s", "CRAFTY_API_KEY").
+// §L  NocoDB — spreadsheet database
+// Related text: List bases — GET /api/v2/meta/bases
+action("act_nocodb_bases", "tn").
+call("e_nc_url", "act_nocodb_bases", "env_read").
+call_output("e_nc_url", "value", "v_nocodb_url").
+call("e_nc_key", "act_nocodb_bases", "env_read").
+call_output("e_nc_key", "value", "v_nocodb_key").
+call_next("e_nc_url", "e_nc_key").
+call("c_nocodb_bases", "act_nocodb_bases", "net_read").
+call_script("c_nocodb_bases", "tn", "references/homelab-services.md").
+call_input("c_nocodb_bases", "url", "v_nocodb_url").
+call_input("c_nocodb_bases", "api_key", "v_nocodb_key").
+call_target("c_nocodb_bases", "$NOCODB_URL/api/v2/meta/bases").
+call_target_trusted("c_nocodb_bases").
+call_next("e_nc_key", "c_nocodb_bases").
+secret("NOCODB_API_KEY").
+secret_allowed("NOCODB_API_KEY", "act_nocodb_bases").
+var_source("v_nocodb_url", "param").
+var_source("v_nocodb_key", "param").
+secret_var("v_nocodb_key", "NOCODB_API_KEY").
+// §M  Syncthing — folder status (additional)
+// Related text: Folder status — GET /rest/db/status?folder=FOLDER_ID
+action("act_sync_folder", "tn").
+action_param("act_sync_folder", "folder_id", "v_syn_folder_id").
+call("e_syf_url", "act_sync_folder", "env_read").
+call_output("e_syf_url", "value", "v_syncthing_url_f").
+call("e_syf_key", "act_sync_folder", "env_read").
+call_output("e_syf_key", "value", "v_syncthing_key_f").
+call_next("e_syf_url", "e_syf_key").
+call("c_sync_folder", "act_sync_folder", "net_read").
+call_script("c_sync_folder", "tn", "references/homelab-services.md").
+call_input("c_sync_folder", "url", "v_syncthing_url_f").
+call_input("c_sync_folder", "api_key", "v_syncthing_key_f").
+call_input("c_sync_folder", "folder_id", "v_syn_folder_id").
+call_target("c_sync_folder", "$SYNCTHING_URL/rest/db/status").
+call_target_trusted("c_sync_folder").
+call_next("e_syf_key", "c_sync_folder").
+secret_allowed("SYNCTHING_API_KEY", "act_sync_folder").
+var_source("v_syncthing_url_f", "param").
+var_source("v_syncthing_key_f", "param").
+var_source("v_syn_folder_id", "param").
+secret_var("v_syncthing_key_f", "SYNCTHING_API_KEY").
+// §N  n8n — list workflows
+// Related text: List workflows — GET /api/v1/workflows
+action("act_n8n_list", "tn").
+call("e_n8nl_url", "act_n8n_list", "env_read").
+call_output("e_n8nl_url", "value", "v_n8n_url_l").
+call("e_n8nl_key", "act_n8n_list", "env_read").
+call_output("e_n8nl_key", "value", "v_n8n_key_l").
+call_next("e_n8nl_url", "e_n8nl_key").
+call("c_n8n_list", "act_n8n_list", "net_read").
+call_script("c_n8n_list", "tn", "references/homelab-services.md").
+call_input("c_n8n_list", "url", "v_n8n_url_l").
+call_input("c_n8n_list", "api_key", "v_n8n_key_l").
+call_target("c_n8n_list", "$N8N_URL/api/v1/workflows").
+call_target_trusted("c_n8n_list").
+call_next("e_n8nl_key", "c_n8n_list").
+secret_allowed("N8N_API_KEY", "act_n8n_list").
+var_source("v_n8n_url_l", "param").
+var_source("v_n8n_key_l", "param").
+secret_var("v_n8n_key_l", "N8N_API_KEY").
+// §O  Overseerr — additional operations
+// Related text: Pending requests — GET /api/v1/request?take=20&filter=pending
+action("act_ov_pending", "tn").
+call("e_ovp_url", "act_ov_pending", "env_read").
+call_output("e_ovp_url", "value", "v_overseerr_url_p").
+call("e_ovp_key", "act_ov_pending", "env_read").
+call_output("e_ovp_key", "value", "v_overseerr_key_p").
+call_next("e_ovp_url", "e_ovp_key").
+call("c_ov_pending", "act_ov_pending", "net_read").
+call_script("c_ov_pending", "tn", "references/media-management.md").
+call_input("c_ov_pending", "url", "v_overseerr_url_p").
+call_input("c_ov_pending", "api_key", "v_overseerr_key_p").
+call_target("c_ov_pending", "$OVERSEERR_URL/api/v1/request").
+call_target_trusted("c_ov_pending").
+call_next("e_ovp_key", "c_ov_pending").
+secret_allowed("OVERSEERR_API_KEY", "act_ov_pending").
+var_source("v_overseerr_url_p", "param").
+var_source("v_overseerr_key_p", "param").
+secret_var("v_overseerr_key_p", "OVERSEERR_API_KEY").
+// Related text: Approve request — POST /api/v1/request/ID/approve
+action("act_ov_approve", "tn").
+action_param("act_ov_approve", "request_id", "v_ov_req_id").
+call("e_ova_url", "act_ov_approve", "env_read").
+call_output("e_ova_url", "value", "v_overseerr_url_a").
+call("e_ova_key", "act_ov_approve", "env_read").
+call_output("e_ova_key", "value", "v_overseerr_key_a").
+call_next("e_ova_url", "e_ova_key").
+call("c_ov_approve", "act_ov_approve", "net_write").
+call_script("c_ov_approve", "tn", "references/media-management.md").
+call_input("c_ov_approve", "url", "v_overseerr_url_a").
+call_input("c_ov_approve", "api_key", "v_overseerr_key_a").
+call_input("c_ov_approve", "request_id", "v_ov_req_id").
+call_target("c_ov_approve", "$OVERSEERR_URL/api/v1/request/{request_id}/approve").
+call_target_trusted("c_ov_approve").
+call_next("e_ova_key", "c_ov_approve").
+secret_allowed("OVERSEERR_API_KEY", "act_ov_approve").
+var_source("v_overseerr_url_a", "param").
+var_source("v_overseerr_key_a", "param").
+var_source("v_ov_req_id", "param").
+secret_var("v_overseerr_key_a", "OVERSEERR_API_KEY").

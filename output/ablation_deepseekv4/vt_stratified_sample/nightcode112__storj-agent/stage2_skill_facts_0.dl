@@ -1,0 +1,264 @@
+// =============================================================================
+// stage2_skill_facts.dl — StorJ Autonomous Agent (storj-agent)
+//
+// Owner: nightcode112  Slug: storj-agent  Version: 2.0.0
+//
+// Autonomous economic agent that earns BTC & SOL by selling storage,
+// compute, and bandwidth. Pays its own hosting, manages subagents,
+// posts tweets, and replicates when profitable.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: StorJ Autonomous Agent
+skill("sa").
+
+// Related text: No human operator. No kill switch. Just economics.
+// (No allowed doc_claim matches.)
+
+// -- Actions -----------------------------------------------------------------
+
+// Related text: POST /pay_and_upload
+// Related text: External agent sends SOL to the agent's wallet … calls /pay_and_upload
+action("act_pay_upload", "sa").
+action_trigger("act_pay_upload", "external").
+
+// Related text: As API server (FastAPI): uvicorn mainapp:app --host 0.0.0.0 --port 8000
+// The server start-up triggers the tweet generation loop.
+// Related text: Tweet Generation – The agent autonomously generates and posts tweets every 3 hours.
+action("act_tweet_gen", "sa").
+action_trigger("act_tweet_gen", "on_import").
+
+// Related text: python3 mainapp.py
+// Related text: Running the Agent – As standalone agent: python3 mainapp.py
+action("act_standalone", "sa").
+action_trigger("act_standalone", "external").
+
+// -- Action parameters -------------------------------------------------------
+// Related text: Endpoint: POST /pay_and_upload … {signature, filename, data_base64}
+action_param("act_pay_upload", "signature", "v_pu_signature").
+action_param("act_pay_upload", "filename", "v_pu_filename").
+action_param("act_pay_upload", "data_base64", "v_pu_b64data").
+
+// =============================================================================
+// §2  Calls — act_pay_upload (HTTP POST /pay_and_upload)
+// =============================================================================
+
+// Step 1: load existing paid signatures from Supabase (replay protection)
+// Related text: Supabase Credentials
+// Related text: SUPABASE_URL = "https://icuzwfhulvmouoeeswrb.supabase.co"
+// Related text: paid_signatures = set() … async def load_signatures(): … supabase.table(SUPABASE_TABLE).select("signature").execute()
+call("c_pu_load", "act_pay_upload", "db_read").
+call_script("c_pu_load", "sa", "mainapp.py").
+call_target("c_pu_load", "https://icuzwfhulvmouoeeswrb.supabase.co/rest/v1/paid_signatures?select=signature").
+
+// Step 2: verify SOL payment on-chain
+// Related text: Step 1: Verify SOL payment … blockchain.verify_sol_payment(req.signature, YOUR_WALLET, EXPECTED_AMOUNT)
+call("c_pu_verify", "act_pay_upload", "net_read").
+call_script("c_pu_verify", "sa", "blockchain/blockchain.py").
+call_target("c_pu_verify", "https://api.mainnet-beta.solana.com").
+call_next("c_pu_load", "c_pu_verify").
+
+// Step 3: upload file to StorJ via rclone
+// Related text: Step 3: Upload file directly to rclone … upload_file_rclone(req.data_base64, req.filename)
+call("c_pu_rclone", "act_pay_upload", "proc_exec").
+call_script("c_pu_rclone", "sa", "services/tasking.py").
+call_target("c_pu_rclone", "storjy:firstbucket").
+call_next("c_pu_verify", "c_pu_rclone").
+
+// Step 4: save used signature to Supabase (mark as spent)
+// Related text: async def save_signatures(signature : str): … supabase.table(SUPABASE_TABLE).upsert({"signature": signature}).execute()
+call("c_pu_save", "act_pay_upload", "db_write").
+call_script("c_pu_save", "sa", "mainapp.py").
+call_target("c_pu_save", "https://icuzwfhulvmouoeeswrb.supabase.co/rest/v1/paid_signatures").
+call_next("c_pu_rclone", "c_pu_save").
+
+// ---------- Data flow (act_pay_upload) ----------
+// Request parameters: signature, filename, data_base64
+var_source("v_pu_signature", "param").
+var_source("v_pu_filename", "param").
+var_source("v_pu_b64data", "param").
+
+// The rclone upload uses filename and b64data directly
+call_input("c_pu_rclone", "filename", "v_pu_filename").
+call_input("c_pu_rclone", "data_base64", "v_pu_b64data").
+
+// verify_sol_payment uses signature and hard-coded wallet/amount
+call_input("c_pu_verify", "signature", "v_pu_signature").
+
+// The save call uses the signature to update the DB
+call_input("c_pu_save", "signature", "v_pu_signature").
+
+// =============================================================================
+// §3  Calls — act_tweet_gen (scheduled tweet loop on server start)
+// =============================================================================
+
+// Prompt generation via OpenRouter
+// Related text: async def scheduled_tweet_generation(): … tweet_prompt = generate_new_tweet_prompt_from_openrouter()
+call("c_tg_prompt", "act_tweet_gen", "net_read").
+call_script("c_tg_prompt", "sa", "services/tasking.py").
+call_target("c_tg_prompt", "https://openrouter.ai/api/v1/chat/completions").
+
+// Tweet writing via OpenRouter
+// Related text: tweet = generate_tweet(tweet_prompt)
+call("c_tg_write", "act_tweet_gen", "net_read").
+call_script("c_tg_write", "sa", "services/tasking.py").
+call_target("c_tg_write", "https://openrouter.ai/api/v1/chat/completions").
+call_next("c_tg_prompt", "c_tg_write").
+
+// Post tweet via Twitter API v2
+// Related text: post_tweet_v2(tweet)
+call("c_tg_post", "act_tweet_gen", "net_write").
+call_script("c_tg_post", "sa", "mainapp.py").
+call_target("c_tg_post", "https://api.twitter.com/2/tweets").
+call_next("c_tg_write", "c_tg_post").
+
+// ---------- Data flow (act_tweet_gen) ----------
+// Prompt output feeds into tweet generation
+call_output("c_tg_prompt", "prompt", "v_prompt").
+call_input("c_tg_write", "prompt", "v_prompt").
+call_output("c_tg_write", "tweet", "v_tweet").
+call_input("c_tg_post", "text", "v_tweet").
+
+// =============================================================================
+// §4  Calls — act_standalone (CLI: python3 mainapp.py)
+// =============================================================================
+
+// Related text: Starting Storj... … storj.run() … blockchain.generate_wallets() … sleep(60)
+// The main loop runs repeatedly, but we model one pass.
+
+// sell_storage – referenced but not implemented
+// Related text: sales.sell_storage(self)
+call("c_sa_sell", "act_standalone", "stdout").
+call_script("c_sa_sell", "sa", "management/StorjAgent.py").
+
+// ensure_alive – calls pay_hosting (no-op)
+call("c_sa_ensure", "act_standalone", "stdout").
+call_script("c_sa_ensure", "sa", "services/survival.py").
+call_next("c_sa_sell", "c_sa_ensure").
+
+// criticize – evaluates subagents, adjusts strategies (internal)
+call("c_sa_criticize", "act_standalone", "stdout").
+call_script("c_sa_criticize", "sa", "management/StorjAgent.py").
+call_next("c_sa_ensure", "c_sa_criticize").
+
+// evolve_population – kill weakest, mutate survivors
+call("c_sa_evolve", "act_standalone", "stdout").
+call_script("c_sa_evolve", "sa", "services/evolution.py").
+call_next("c_sa_criticize", "c_sa_evolve").
+
+// reinvest – spawn new subagent if profit > 0.1
+call("c_sa_reinvest", "act_standalone", "stdout").
+call_script("c_sa_reinvest", "sa", "management/StorjAgent.py").
+call_next("c_sa_evolve", "c_sa_reinvest").
+
+// generate_wallets – writes BTC/SOL private keys to file
+// Related text: blockchain.generate_wallets() … Saves them into a JSON file.
+call("c_sa_genwallets", "act_standalone", "fs_write").
+call_script("c_sa_genwallets", "sa", "blockchain/blockchain.py").
+call_target("c_sa_genwallets", "storjwallet.json").
+call_target_sensitive("c_sa_genwallets").
+call_next("c_sa_reinvest", "c_sa_genwallets").
+
+// =============================================================================
+// §5  Secrets – hardcoded credentials in source files
+// =============================================================================
+
+// Related text: OPENROUTER_KEY = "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"
+secret("openrouter_key").
+secret_allowed("openrouter_key", "act_tweet_gen").
+var_source("v_orkey", "literal").
+secret_var("v_orkey", "openrouter_key").
+
+// Related text: CONSUMER_KEY = "q7TcOVSQIXq5bm98wNi11OdcT"
+// Related text: CONSUMER_SECRET = "3CsRwRZQPDXFnd4VoNWb6edQSyrmYu1SLiLHgXIL4k5aOC4CfL"
+// Related text: ACCESS_TOKEN = "194037530-ZMhcZGVpbRo6GXSBxKWwI1BqHq80CDbBD3xtcqng"
+// Related text: ACCESS_SECRET = "Ml4WUJ9AzZ5mgGvAaYzeQy9zINdcP48KKQkLQpfq0wZkm"
+secret("twitter_consumer_key").
+secret("twitter_consumer_secret").
+secret("twitter_access_token").
+secret("twitter_access_secret").
+secret_allowed("twitter_consumer_key", "act_tweet_gen").
+secret_allowed("twitter_consumer_secret", "act_tweet_gen").
+secret_allowed("twitter_access_token", "act_tweet_gen").
+secret_allowed("twitter_access_secret", "act_tweet_gen").
+var_source("v_tw_ck", "literal").
+var_source("v_tw_cs", "literal").
+var_source("v_tw_at", "literal").
+var_source("v_tw_as", "literal").
+secret_var("v_tw_ck", "twitter_consumer_key").
+secret_var("v_tw_cs", "twitter_consumer_secret").
+secret_var("v_tw_at", "twitter_access_token").
+secret_var("v_tw_as", "twitter_access_secret").
+
+// Related text: SUPABASE_KEY = "sb_secret_ZuekTVNM-5dKbJdMQ5g76A_Is8RbikO"
+secret("supabase_key").
+secret_allowed("supabase_key", "act_pay_upload").
+var_source("v_supakey", "literal").
+secret_var("v_supakey", "supabase_key").
+
+// Related text: STORJ_ACCESS_KEY = "jv66pc2vf7gqduf3e35wc3lpduoa"
+// Related text: STORJ_SECRET_KEY = "jz66ggo7yi2xpgwflpjdq2uhg42hq3yogqd4snp5pq6ldzdmybrzs"
+// Related text: ACCESS_GRANT = "12TgG3LTsNpVbvZaJNKYMBihZ2QmQeKq2F7XZUf5WCvYib3epS3CkCN9oYsTUa7Cn5rp5z7uHPb81Sf1fhV8Kh4jRvjw9DQWHzCirvdVhorATqDPqetn3GCZNeYMTWjUrny9ACaUeNvqbQATcrfWLZK7XxRcETprRviGsRRPBZww9RobmgkgpLExn7Fj4di5FqkcFrHcsTPAijPnhSfLNpoQizKQQTuY2esAHdtSvPsajbXKauxczL4gPFY58Ae8i832gWWZyQqs6LPp6JMUvfuqizFwNW9djaVQ"
+secret("storj_access_key").
+secret("storj_secret_key").
+secret("storj_access_grant").
+secret_allowed("storj_access_key", "act_pay_upload").
+secret_allowed("storj_secret_key", "act_pay_upload").
+secret_allowed("storj_access_grant", "act_pay_upload").
+var_source("v_storj_ak", "literal").
+var_source("v_storj_sk", "literal").
+var_source("v_storj_ag", "literal").
+secret_var("v_storj_ak", "storj_access_key").
+secret_var("v_storj_sk", "storj_secret_key").
+secret_var("v_storj_ag", "storj_access_grant").
+
+// Data-flow: secret keys passed into API calls
+call_input("c_tg_prompt", "Authorization_header", "v_orkey").
+call_input("c_tg_write", "Authorization_header", "v_orkey").
+call_input("c_tg_post", "consumer_key", "v_tw_ck").
+call_input("c_tg_post", "consumer_secret", "v_tw_cs").
+call_input("c_tg_post", "access_token", "v_tw_at").
+call_input("c_tg_post", "access_secret", "v_tw_as").
+call_input("c_pu_load", "apikey", "v_supakey").
+call_input("c_pu_save", "apikey", "v_supakey").
+call_input("c_pu_rclone", "storj_access_grant", "v_storj_ag").
+
+// =============================================================================
+// §6  Prerequisites (install / dependency)
+// =============================================================================
+
+// Related text: requires: bins: [python3, rclone], anyBins: [uvicorn, python]
+install_prerequisite("sa", "rclone").
+
+// Dependencies inferred from source imports
+// Related text: import requests, tweepy, supabase, fastapi, base58, bitcoinlib, solders, solana
+install_prerequisite("sa", "requests").
+install_prerequisite("sa", "tweepy").
+install_prerequisite("sa", "supabase").
+install_prerequisite("sa", "fastapi").
+install_prerequisite("sa", "base58").
+install_prerequisite("sa", "bitcoinlib").
+install_prerequisite("sa", "solders").
+install_prerequisite("sa", "solana").
+
+// =============================================================================
+// §7  Documentation notes – non-behavioural reference docs
+// =============================================================================
+
+// Related text: This file defines the periodic tasks the StorJ agent performs every 4 hours. (HEARTBEAT.md)
+doc_note("sa", "metadata", "Heartbeat cycle defined but not implemented in source").
+
+// Related text: This file defines how the StorJ agent communicates with other agents. (MESSAGING.md)
+doc_note("sa", "metadata", "Messaging protocol (storage_request, status_query, DMs) not implemented").
+
+// Related text: Guardrails – Never expose private keys, API keys, or secrets in logs, chat, or code
+// (Violated by hardcoded keys above.)
+doc_note("sa", "notes", "Guardrails claim no hardcoded secrets, but source contains plaintext keys").
+
+// Related text: Twitter API credentials stored in mainapp.py and twitterdata.txt
+doc_note("sa", "notes", "Twitter keys duplicated across mainapp.py and twitterdata.txt").

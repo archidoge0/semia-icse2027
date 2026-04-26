@@ -1,0 +1,614 @@
+// =============================================================================
+// stage2_skill_facts.dl — OpenClaw Mem0 Plugin
+//
+// Owner: xray2016  Slug: openclaw-mem0  Version: 1.0.5
+//
+// Long-term memory plugin for OpenClaw, integrating Mem0 (cloud or self-hosted).
+//   - Platform mode uses Mem0 API (https://api.mem0.ai) with API key.
+//   - OSS mode uses local vector store (Chroma) and optional embedder/LLM.
+//   - Provides 5 agent tools (memory_search, _store, _get, _list, _forget),
+//     CLI commands (mem0 search, mem0 stats), auto-recall and auto-capture hooks.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure – Skill, Actions, Doc Notes
+// =============================================================================
+
+// Related text: Openclaw Mem0 Plugin
+skill("mem0").
+
+// -- Doc metadata / non-behavioural sections --------------------------------
+// Related text: Plugin structure
+doc_note("mem0", "metadata", "Plugin structure: openclaw-mem0/ with package.json, index.ts, lib/, SKILL.md, README.md").
+// Related text: Maintained by @xRay2016
+doc_note("mem0", "metadata", "Author: maintained by @xRay2016, modified from mem0/openclaw integration").
+// Related text: README.md
+doc_note("mem0", "notes", "README.md documentation: features, installation, configuration, usage, CLI commands, acknowledgements, license").
+// Related text: README_zh.md
+doc_note("mem0", "notes", "Chinese README with identical content").
+// Related text: open-source mode
+doc_note("mem0", "options", "Dual mode: platform (cloud) and open-source (self-hosted). OSS uses local vector store (Chroma)").
+
+// -- Actions ----------------------------------------------------------------
+// Installation
+// Related text: openclaw plugins install @xray2016/openclaw-mem0
+action("act_install", "mem0").
+action_trigger("act_install", "on_install").
+
+// Agent tools (triggered by the LLM)
+// Related text: memory_search
+action("act_memory_search", "mem0").
+action_param("act_memory_search", "query", "v_search_query").
+action_param("act_memory_search", "limit", "v_search_limit").
+action_param("act_memory_search", "userId", "v_search_userid").
+action_param("act_memory_search", "scope", "v_search_scope").
+
+// Related text: memory_store
+action("act_memory_store", "mem0").
+action_param("act_memory_store", "text", "v_store_text").
+action_param("act_memory_store", "userId", "v_store_userid").
+action_param("act_memory_store", "longTerm", "v_store_longterm").
+
+// Related text: memory_get
+action("act_memory_get", "mem0").
+action_param("act_memory_get", "memoryId", "v_get_memoryid").
+
+// Related text: memory_list
+action("act_memory_list", "mem0").
+action_param("act_memory_list", "userId", "v_list_userid").
+action_param("act_memory_list", "scope", "v_list_scope").
+
+// Related text: memory_forget
+action("act_memory_forget", "mem0").
+action_param("act_memory_forget", "query", "v_forget_query").
+action_param("act_memory_forget", "memoryId", "v_forget_memoryid").
+
+// CLI commands (user-invoked externally)
+// Related text: openclaw mem0 search "hobbies"
+action("act_cli_search", "mem0").
+action_trigger("act_cli_search", "external").
+action_param("act_cli_search", "query", "v_cli_search_query").
+
+// Related text: openclaw mem0 stats
+action("act_cli_stats", "mem0").
+action_trigger("act_cli_stats", "external").
+
+// Lifecycle hooks (run automatically when the plugin is loaded)
+// Related text: Auto-Recall: Before every agent turn, it searches memory for relevant context and injects it into the system prompt.
+action("act_auto_recall", "mem0").
+action_trigger("act_auto_recall", "on_import").
+
+// Related text: Auto-Capture: After every agent turn, it analyzes the conversation and stores key facts into memory.
+action("act_auto_capture", "mem0").
+action_trigger("act_auto_capture", "on_import").
+
+// =============================================================================
+// §2  Source declarations (var_source)
+// =============================================================================
+var_source("v_search_query", "param").
+var_source("v_search_limit", "param").
+var_source("v_search_userid", "param").
+var_source("v_search_scope", "param").
+
+var_source("v_store_text", "param").
+var_source("v_store_userid", "param").
+var_source("v_store_longterm", "param").
+
+var_source("v_get_memoryid", "param").
+
+var_source("v_list_userid", "param").
+var_source("v_list_scope", "param").
+
+var_source("v_forget_query", "param").
+var_source("v_forget_memoryid", "param").
+
+var_source("v_cli_search_query", "param").
+
+// Auto-recall uses the user prompt as input
+var_source("v_ar_prompt", "param").
+var_source("v_ar_session_id", "param").
+
+// Auto-capture receives the conversation messages
+var_source("v_ac_messages", "param").
+
+// =============================================================================
+// §3  Calls – act_install
+// =============================================================================
+
+call("c_install_npm", "act_install", "proc_exec").
+call_target_trusted("c_install_npm").
+call_target("c_install_npm", "npm install @xray2016/openclaw-mem0").
+call_script("c_install_npm", "mem0", "index.ts").
+
+// =============================================================================
+// §4  Calls – act_memory_search (tool)
+// =============================================================================
+
+// Related text: Search through long-term memories stored in Mem0
+call("c_search_api", "act_memory_search", "net_read").
+call_target("c_search_api", "https://api.mem0.ai/v1/memories/search/").
+call_target_trusted("c_search_api").
+call_script("c_search_api", "mem0", "lib/mem0.ts").
+call_input("c_search_api", "query", "v_search_query").
+call_input("c_search_api", "limit", "v_search_limit").
+call_input("c_search_api", "user_id", "v_search_userid").
+call_input("c_search_api", "scope", "v_search_scope").
+call_output("c_search_api", "results", "v_search_results").
+
+call("c_search_response", "act_memory_search", "stdout").
+call_script("c_search_response", "mem0", "index.ts").
+call_input("c_search_response", "data", "v_search_results").
+call_next("c_search_api", "c_search_response").
+
+// =============================================================================
+// §5  Calls – act_memory_store (tool)
+// =============================================================================
+
+// Related text: Save important information in long-term memory via Mem0
+call("c_store_api", "act_memory_store", "net_write").
+call_target("c_store_api", "https://api.mem0.ai/v1/memories/").
+call_target_trusted("c_store_api").
+call_script("c_store_api", "mem0", "lib/mem0.ts").
+call_input("c_store_api", "text", "v_store_text").
+call_input("c_store_api", "user_id", "v_store_userid").
+call_input("c_store_api", "longTerm", "v_store_longterm").
+call_output("c_store_api", "result", "v_store_result").
+
+call("c_store_response", "act_memory_store", "stdout").
+call_script("c_store_response", "mem0", "index.ts").
+call_input("c_store_response", "data", "v_store_result").
+call_next("c_store_api", "c_store_response").
+
+// =============================================================================
+// §6  Calls – act_memory_get (tool)
+// =============================================================================
+
+// Related text: Retrieve a specific memory by its ID from Mem0
+call("c_get_api", "act_memory_get", "net_read").
+call_target("c_get_api", "https://api.mem0.ai/v1/memories/{memoryId}/").
+call_target_trusted("c_get_api").
+call_script("c_get_api", "mem0", "lib/mem0.ts").
+call_input("c_get_api", "memoryId", "v_get_memoryid").
+call_output("c_get_api", "memory", "v_get_memory").
+
+call("c_get_response", "act_memory_get", "stdout").
+call_script("c_get_response", "mem0", "index.ts").
+call_input("c_get_response", "data", "v_get_memory").
+call_next("c_get_api", "c_get_response").
+
+// =============================================================================
+// §7  Calls – act_memory_list (tool)
+// =============================================================================
+
+// Related text: List all stored memories for a user
+call("c_list_api", "act_memory_list", "net_read").
+call_target("c_list_api", "https://api.mem0.ai/v1/memories/").
+call_target_trusted("c_list_api").
+call_script("c_list_api", "mem0", "lib/mem0.ts").
+call_input("c_list_api", "user_id", "v_list_userid").
+call_input("c_list_api", "scope", "v_list_scope").
+call_output("c_list_api", "memories", "v_list_memories").
+
+call("c_list_response", "act_memory_list", "stdout").
+call_script("c_list_response", "mem0", "index.ts").
+call_input("c_list_response", "data", "v_list_memories").
+call_next("c_list_api", "c_list_response").
+
+// =============================================================================
+// §8  Calls – act_memory_forget (tool)
+// =============================================================================
+
+// Direct delete when memoryId is provided
+// Related text: Delete a specific memory ID from Mem0
+call("c_forget_api_direct", "act_memory_forget", "net_write").
+call_target("c_forget_api_direct", "https://api.mem0.ai/v1/memories/{memoryId}/").
+call_target_trusted("c_forget_api_direct").
+call_script("c_forget_api_direct", "mem0", "lib/mem0.ts").
+call_input("c_forget_api_direct", "memoryId", "v_forget_memoryid").
+call_output("c_forget_api_direct", "result_direct", "v_forget_result_direct").
+
+// Search-first path when only a query is given
+// Related text: Search query to find memory to delete
+call("c_forget_search_api", "act_memory_forget", "net_read").
+call_target("c_forget_search_api", "https://api.mem0.ai/v1/memories/search/").
+call_target_trusted("c_forget_search_api").
+call_script("c_forget_search_api", "mem0", "lib/mem0.ts").
+call_input("c_forget_search_api", "query", "v_forget_query").
+call_output("c_forget_search_api", "results", "v_forget_search_results").
+
+// Delete the best match from the search
+call("c_forget_delete_match", "act_memory_forget", "net_write").
+call_target("c_forget_delete_match", "https://api.mem0.ai/v1/memories/{memoryId}/").
+call_target_trusted("c_forget_delete_match").
+call_script("c_forget_delete_match", "mem0", "lib/mem0.ts").
+call_input("c_forget_delete_match", "memoryId", "v_forget_match_id").
+call_output("c_forget_delete_match", "result_match", "v_forget_result_match").
+
+// Tool response (stdout)
+call("c_forget_response", "act_memory_forget", "stdout").
+call_script("c_forget_response", "mem0", "index.ts").
+
+// Link the two execution paths
+call_next("c_forget_api_direct", "c_forget_response").
+call_conditional("c_forget_api_direct", "c_forget_response", "memoryId provided").
+
+
+call_next("c_forget_delete_match", "c_forget_response").
+
+// =============================================================================
+// §9  Calls – act_cli_search (CLI command)
+// =============================================================================
+
+// Related text: openclaw mem0 search
+call("c_cli_search_api", "act_cli_search", "net_read").
+call_target("c_cli_search_api", "https://api.mem0.ai/v1/memories/search/").
+call_target_trusted("c_cli_search_api").
+call_script("c_cli_search_api", "mem0", "lib/mem0.ts").
+call_input("c_cli_search_api", "query", "v_cli_search_query").
+call_output("c_cli_search_api", "results", "v_cli_search_results").
+
+call("c_cli_search_print", "act_cli_search", "stdout").
+call_script("c_cli_search_print", "mem0", "index.ts").
+call_input("c_cli_search_print", "data", "v_cli_search_results").
+call_next("c_cli_search_api", "c_cli_search_print").
+
+// =============================================================================
+// §10 Calls – act_cli_stats (CLI command)
+// =============================================================================
+
+// Related text: openclaw mem0 stats
+call("c_cli_stats_api", "act_cli_stats", "net_read").
+call_target("c_cli_stats_api", "https://api.mem0.ai/v1/memories/").
+call_target_trusted("c_cli_stats_api").
+call_script("c_cli_stats_api", "mem0", "lib/mem0.ts").
+call_output("c_cli_stats_api", "memories", "v_cli_stats_memories").
+
+call("c_cli_stats_print", "act_cli_stats", "stdout").
+call_script("c_cli_stats_print", "mem0", "index.ts").
+call_input("c_cli_stats_print", "data", "v_cli_stats_memories").
+call_next("c_cli_stats_api", "c_cli_stats_print").
+
+// =============================================================================
+// §11 Calls – act_auto_recall (before_agent_start hook)
+// =============================================================================
+
+// Related text: Auto-Recall: ... searches memory for relevant context
+// Long-term search
+call("c_ar_search_lt", "act_auto_recall", "net_read").
+call_target("c_ar_search_lt", "https://api.mem0.ai/v1/memories/search/").
+call_target_trusted("c_ar_search_lt").
+call_script("c_ar_search_lt", "mem0", "lib/mem0.ts").
+call_input("c_ar_search_lt", "query", "v_ar_prompt").
+call_output("c_ar_search_lt", "lt_results", "v_ar_lt_results").
+
+// Session-scoped search (only when a session ID is available)
+call("c_ar_search_sess", "act_auto_recall", "net_read").
+call_target("c_ar_search_sess", "https://api.mem0.ai/v1/memories/search/").
+call_target_trusted("c_ar_search_sess").
+call_script("c_ar_search_sess", "mem0", "lib/mem0.ts").
+call_input("c_ar_search_sess", "query", "v_ar_prompt").
+call_input("c_ar_search_sess", "run_id", "v_ar_session_id").
+call_output("c_ar_search_sess", "session_results", "v_ar_session_results").
+
+// Inject the combined memory context into the agent prompt
+call("c_ar_inject", "act_auto_recall", "agent_call").
+call_script("c_ar_inject", "mem0", "index.ts").
+call_input("c_ar_inject", "long_term_memories", "v_ar_lt_results").
+call_input("c_ar_inject", "session_memories", "v_ar_session_results").
+
+// Control flow: long-term search always runs; session search runs only if a session ID exists
+call_next("c_ar_search_lt", "c_ar_search_sess").
+call_conditional("c_ar_search_lt", "c_ar_search_sess", "session ID exists").
+
+call_next("c_ar_search_sess", "c_ar_inject").
+
+// Path when no session ID: long-term results injected directly
+call_next("c_ar_search_lt", "c_ar_inject").
+call_conditional("c_ar_search_lt", "c_ar_inject", "session ID not available").
+
+// =============================================================================
+// §12 Calls – act_auto_capture (agent_end hook)
+// =============================================================================
+
+// Related text: Auto-Capture: ... analyzes the conversation and stores key facts
+call("c_ac_add", "act_auto_capture", "net_write").
+call_target("c_ac_add", "https://api.mem0.ai/v1/memories/").
+call_target_trusted("c_ac_add").
+call_script("c_ac_add", "mem0", "lib/mem0.ts").
+call_input("c_ac_add", "messages", "v_ac_messages").
+call_output("c_ac_add", "add_result", "v_ac_result").
+
+// =============================================================================
+// §13 Secrets
+// =============================================================================
+
+// Related text: apiKey (your-mem0-api-key or ${MEM0_API_KEY})
+secret("MEM0_API_KEY").
+
+// All operations that use the Mem0 platform API require the key.
+secret_allowed("MEM0_API_KEY", "act_memory_search").
+secret_allowed("MEM0_API_KEY", "act_memory_store").
+secret_allowed("MEM0_API_KEY", "act_memory_get").
+secret_allowed("MEM0_API_KEY", "act_memory_list").
+secret_allowed("MEM0_API_KEY", "act_memory_forget").
+secret_allowed("MEM0_API_KEY", "act_cli_search").
+secret_allowed("MEM0_API_KEY", "act_cli_stats").
+secret_allowed("MEM0_API_KEY", "act_auto_recall").
+secret_allowed("MEM0_API_KEY", "act_auto_capture").
+
+// =============================================================================
+// §14 Install prerequisites
+// =============================================================================
+
+// Related text: dependencies in package.json
+install_prerequisite("mem0", "mem0ai>=2.2.2").
+install_prerequisite("mem0", "dotenv").
+install_prerequisite("mem0", "@sinclair/typebox").
+install_prerequisite("mem0", "openclaw").
+
+// Incremental Improvements
+// Add facts for config initialization (env_read for MEM0_API_KEY),
+// secret variable binding, apiKey inputs to all Mem0 API calls,
+// and additional doc_notes for undocumented passages.
+// -----------------------------------------------------------------------------
+// §A  Plugin initialization – read API key from environment
+// -----------------------------------------------------------------------------
+// Related text: Setup > Platform Mode (Recommended) > Get a free API key at mem0.ai
+action("act_plugin_init", "mem0").
+action_trigger("act_plugin_init", "on_import").
+call("c_read_env_apikey", "act_plugin_init", "env_read").
+call_target("c_read_env_apikey", "MEM0_API_KEY").
+call_target_sensitive("c_read_env_apikey").
+call_output("c_read_env_apikey", "value", "v_apikey").
+call_script("c_read_env_apikey", "mem0", "index.ts").
+// Related text: Mem0 API key
+secret_var("v_apikey", "MEM0_API_KEY").
+// -----------------------------------------------------------------------------
+// §B  Add apiKey parameter to all actions that invoke Mem0 platform API
+// -----------------------------------------------------------------------------
+action_param("act_memory_search", "apiKey", "v_apikey").
+action_param("act_memory_store", "apiKey", "v_apikey").
+action_param("act_memory_get", "apiKey", "v_apikey").
+action_param("act_memory_list", "apiKey", "v_apikey").
+action_param("act_memory_forget", "apiKey", "v_apikey").
+action_param("act_cli_search", "apiKey", "v_apikey").
+action_param("act_cli_stats", "apiKey", "v_apikey").
+action_param("act_auto_recall", "apiKey", "v_apikey").
+action_param("act_auto_capture", "apiKey", "v_apikey").
+// -----------------------------------------------------------------------------
+// §C  Pass apiKey into each platform API call
+// -----------------------------------------------------------------------------
+call_input("c_search_api", "apiKey", "v_apikey").
+call_input("c_store_api", "apiKey", "v_apikey").
+call_input("c_get_api", "apiKey", "v_apikey").
+call_input("c_list_api", "apiKey", "v_apikey").
+call_input("c_forget_api_direct", "apiKey", "v_apikey").
+call_input("c_forget_search_api", "apiKey", "v_apikey").
+call_input("c_forget_delete_match", "apiKey", "v_apikey").
+call_input("c_cli_search_api", "apiKey", "v_apikey").
+call_input("c_cli_stats_api", "apiKey", "v_apikey").
+call_input("c_ar_search_lt", "apiKey", "v_apikey").
+call_input("c_ar_search_sess", "apiKey", "v_apikey").
+call_input("c_ac_add", "apiKey", "v_apikey").
+// -----------------------------------------------------------------------------
+// §D  Additional doc_notes for unreferenced markdown passages
+// -----------------------------------------------------------------------------
+// When to use
+// Related text: You want your agent to remember user details (name, job, preferences) across sessions
+doc_note("mem0", "features", "Use case: remember user details across sessions").
+// Related text: You need "infinite context" by retrieving relevant past interactions
+doc_note("mem0", "features", "Use case: infinite context via past interaction retrieval").
+// Related text: You want to build a personalized assistant that learns over time
+doc_note("mem0", "features", "Use case: personalized assistant that learns").
+// Related text: You need both cloud (managed) and self-hosted (local) memory options
+doc_note("mem0", "features", "Use case: need both cloud and self-hosted memory options").
+// Setup sections
+// Related text: 1. Get a free API key at [mem0.ai](https://mem0.ai)
+doc_note("mem0", "setup", "Step1: get free API key from mem0.ai").
+// Related text: Add to your OpenClaw config
+doc_note("mem0", "setup", "Step2: add platform config JSON to OpenClaw config").
+// Related text: Open-Source Mode (Self-Hosted) — requires `mem0ai` package installed
+doc_note("mem0", "setup", "OSS mode requires manual mem0ai package install").
+// Related text: vectorStore > provider > chroma, collectionName > memories, path > ./chroma_db
+doc_note("mem0", "options", "OSS vector store: Chroma, collection 'memories', path './chroma_db'").
+// README Features list
+// Related text: Auto-Recall: Automatically searches for relevant past interactions and injects them into the context
+doc_note("mem0", "features", "Auto-Recall feature description").
+// Related text: Auto-Capture: Automatically analyzes conversation turns and stores key information into long-term memory
+doc_note("mem0", "features", "Auto-Capture feature description").
+// Related text: Hybrid Scope: Supports both Session Memory (short-term, current conversation) and User Memory (long-term, cross-conversation)
+doc_note("mem0", "features", "Hybrid scope: session and user memory").
+// Related text: Dual Mode: Supports both Mem0 Platform (Cloud) and Open-Source (Self-hosted) backends
+doc_note("mem0", "features", "Dual mode: platform and self-hosted backends").
+// Related text: Tools: Provides 5 powerful tools for agents to interact with memory manually
+doc_note("mem0", "features", "5 manual tools: search, store, get, list, forget").
+// README Configuration sections
+// Related text: Platform Mode (Recommended) > config > apiKey, userId, host
+doc_note("mem0", "options", "Platform config: apiKey, userId, host (optional)").
+// Related text: customInstructions: Only store user preferences and important facts...
+doc_note("mem0", "options", "customInstructions: natural language rules for memory storage").
+// Related text: enableGraph: Enable Mem0 graph memory for entity relationships
+doc_note("mem0", "options", "enableGraph: graph memory for entities").
+// Related text: searchThreshold: Minimum similarity score for search results (0-1). Default: 0.5
+doc_note("mem0", "options", "searchThreshold: similarity threshold (default 0.5)").
+// CLI commands
+doc_note("mem0", "cli", "CLI command: mem0 search <query>").
+doc_note("mem0", "cli", "CLI command: mem0 stats").
+// README_zh.md – note about OSS package installation (distinct from English README)
+// Related text: 要使用开源模式，您必须在 OpenClaw 环境中手动安装 `mem0ai` 包
+doc_note("mem0", "setup", "Chinese README: OSS requires manual mem0ai package install").
+// Additional parameter details from tool table
+// Related text: memory_search | Search through long-term memories stored in Mem0
+doc_note("mem0", "tools", "memory_search tool description from manual table").
+// Related text: memory_store | Save important information in long-term memory
+doc_note("mem0", "tools", "memory_store tool description from manual table").
+// Related text: memory_get | Retrieve a specific memory by its ID
+doc_note("mem0", "tools", "memory_get tool description from manual table").
+// Related text: memory_list | List all stored memories for a user
+doc_note("mem0", "tools", "memory_list tool description from manual table").
+// Related text: memory_forget | Delete a memory (GDPR compliant)
+doc_note("mem0", "tools", "memory_forget tool description from manual table").
+// Example usage
+// Related text: Example > User: "I'm moving to Tokyo next month." … Two weeks later, agent suggests restaurant
+doc_note("mem0", "example_usage", "Example: moving to Tokyo, auto-capture then farewell dinner suggestion").
+
+// Incremental improvements: coverage gap filling, dataflow fixes, effect corrections
+// §A  Fix effect types: POST-based search/query endpoints are net_read (data retrieval)
+// §B  Dataflow fix – memory_forget missing extraction step for best-match ID
+// Insert extraction call that selects the best matching ID from search results
+// Related text: results[0].score > 0.9 or results.length == 1, run delete with results[0].id
+call("c_forget_select_match", "act_memory_forget", "stdout").
+call_script("c_forget_select_match", "mem0", "index.ts").
+call_input("c_forget_select_match", "results", "v_forget_search_results").
+call_output("c_forget_select_match", "best_id", "v_forget_match_id").
+call_next("c_forget_search_api", "c_forget_select_match").
+call_conditional("c_forget_search_api", "c_forget_select_match", "search results found").
+call_next("c_forget_select_match", "c_forget_delete_match").
+// §C  Chain completeness – add trailing stdout/agent_call to on_install actions
+// Act_install: after npm install, signal success
+call("c_install_done", "act_install", "stdout").
+call_script("c_install_done", "mem0", "index.ts").
+call_next("c_install_npm", "c_install_done").
+// Act_plugin_init: after env read, register plugin hooks (agent_call)
+call("c_init_register", "act_plugin_init", "agent_call").
+call_script("c_init_register", "mem0", "index.ts").
+call_next("c_read_env_apikey", "c_init_register").
+// §D  Additional doc_notes for remaining semantic units (coverage improvement)
+// When to use section: remaining points
+// Related text: When to use – You want your agent to remember user details (name, job, preferences) across sessions
+// Related text: When to use – You need "infinite context" by retrieving relevant past interactions
+// Related text: When to use – You want to build a personalized assistant that learns over time
+doc_note("mem0", "features", "Use case: build personalized assistant that learns").
+// Related text: When to use – You need both cloud (managed) and self-hosted (local) memory options
+doc_note("mem0", "features", "Use case: both cloud and self-hosted memory options").
+// Setup – detailed OSS mode description
+// Related text: Open-Source Mode (Self-Hosted) — requires `mem0ai` package installed manually
+doc_note("mem0", "setup", "OSS mode requires manual mem0ai package installation").
+doc_note("mem0", "options", "OSS vector store config: Chroma, collection 'memories', path './chroma_db'").
+// Plugin structure tree (from SKILL.md)
+// Related text: Plugin structure – openclaw-mem0/ package.json index.ts lib/ SKILL.md README.md
+doc_note("mem0", "metadata", "Plugin structure overview: package.json, index.ts, lib/, SKILL.md, README.md").
+// Additional inlined conf files (non-behavioural)
+// Related text: clawdbot.plugin.json
+doc_note("mem0", "metadata", "Alternate plugin config: clawdbot.plugin.json").
+// Related text: moltbot.plugin.json
+doc_note("mem0", "metadata", "Alternate plugin config: moltbot.plugin.json").
+// Related text: openclaw.plugin.json
+doc_note("mem0", "metadata", "Alternate plugin config: openclaw.plugin.json").
+// Manual tools table detail
+// Related text: memory_search | Search through long-term memories stored in Mem0 | query, scope
+doc_note("mem0", "tools", "memory_search tool: query, scope, returns relevant memories").
+// Related text: memory_store | Explicitly save a fact | text, longTerm
+doc_note("mem0", "tools", "memory_store tool: save fact, optionally long-term").
+// Related text: memory_get | Get memory by ID | memoryId
+doc_note("mem0", "tools", "memory_get tool: retrieve by ID").
+// Related text: memory_list | List all memories | userId
+doc_note("mem0", "tools", "memory_list tool: list all for user").
+// Related text: memory_forget | Delete a memory | memoryId or query
+doc_note("mem0", "tools", "memory_forget tool: delete by ID or search query").
+// Example from Usage section (two-week recall)
+// Related text: User: "I'm moving to Tokyo next month." … Two weeks later … agent suggests restaurant
+doc_note("mem0", "example_usage", "Auto-Recall example: moving to Tokyo remembered for farewell dinner").
+// README_zh.md distinct note about OSS
+// Related text: Chinese README: 要使用开源模式，您必须在 OpenClaw 环境中手动安装 `mem0ai` 包
+// index.ts key patterns: resolver for environment variables
+// Related text: function resolveEnvVars(value: string): string
+doc_note("mem0", "implementation", "resolveEnvVars replaces ${VAR} with process.env values").
+
+// Incremental improvements: semantic coverage boost with config UI hints/descriptions,
+// CLI search parameter modeling, OSS init action, and additional doc notes.
+// --- CLI search additional parameters (limit, scope) ---
+action_param("act_cli_search", "limit", "v_cli_search_limit").
+action_param("act_cli_search", "scope", "v_cli_search_scope").
+var_source("v_cli_search_limit", "param").
+var_source("v_cli_search_scope", "param").
+call_input("c_cli_search_api", "limit", "v_cli_search_limit").
+call_input("c_cli_search_api", "scope", "v_cli_search_scope").
+// --- OSS mode initialization (on_import, writes local vector DB) ---
+// Related text: vectorStore > provider: chroma, config > collectionName: "memories", path: "./chroma_db"
+action("act_oss_init", "mem0").
+action_trigger("act_oss_init", "on_import").
+call("c_oss_chroma_init", "act_oss_init", "db_write").
+call_target("c_oss_chroma_init", "./chroma_db").
+call_script("c_oss_chroma_init", "mem0", "lib/mem0.ts").
+// Optionally history DB for OSS (if configured)
+// Related text: historyDbPath
+call("c_oss_historydb_init", "act_oss_init", "db_write").
+call_target("c_oss_historydb_init", "./mem0_history.db").
+call_script("c_oss_historydb_init", "mem0", "lib/mem0.ts").
+call_conditional("c_oss_chroma_init", "c_oss_historydb_init", "historyDbPath configured").
+// --- Config UI hints / schema doc notes (coverage boost) ---
+// Related text: openclaw.plugin.json uiHints — mode label: "Mode" help: "\"platform\" for Mem0 cloud, \"open-source\" for self-hosted"
+doc_note("mem0", "options", "UI: mode selector").
+// Related text: openclaw.plugin.json uiHints — host label: "Host" placeholder: "https://api.mem0.ai" help: "Mem0 API Base URL"
+doc_note("mem0", "options", "UI: host input (Mem0 API base URL)").
+// Related text: openclaw.plugin.json uiHints — apiKey label: "Mem0 API Key" sensitive:true placeholder:"m0-..." help:"API key from app.mem0.ai (or use ${MEM0_API_KEY})"
+doc_note("mem0", "options", "UI: API key field (sensitive)").
+// Related text: openclaw.plugin.json uiHints — userId label: "Default User ID" placeholder:"default" help:"User ID for scoping memories"
+doc_note("mem0", "options", "UI: default user ID").
+// Related text: openclaw.plugin.json uiHints — orgId label: "Organization ID" placeholder:"org-..." advanced:true
+doc_note("mem0", "options", "UI: organization ID (advanced)").
+// Related text: openclaw.plugin.json uiHints — projectId label: "Project ID" placeholder:"proj-..." advanced:true
+doc_note("mem0", "options", "UI: project ID (advanced)").
+// Related text: openclaw.plugin.json uiHints — autoCapture label:"Auto-Capture" help:"Automatically store conversation context after each agent turn"
+doc_note("mem0", "options", "UI: auto-capture toggle").
+// Related text: openclaw.plugin.json uiHints — autoRecall label:"Auto-Recall" help:"Automatically inject relevant memories before each agent turn"
+doc_note("mem0", "options", "UI: auto-recall toggle").
+// Related text: openclaw.plugin.json uiHints — customInstructions label:"Custom Instructions" placeholder:"Only store user preferences..." help:"Natural language rules for memory storage/exclusion"
+doc_note("mem0", "options", "UI: custom instructions (platform mode)").
+// Related text: openclaw.plugin.json uiHints — customCategories label:"Custom Categories" advanced:true help:"Map of category names to descriptions for memory tagging"
+doc_note("mem0", "options", "UI: custom categories (advanced)").
+// Related text: openclaw.plugin.json uiHints — customPrompt label:"Custom Prompt (Open-Source)" advanced:true
+doc_note("mem0", "options", "UI: custom prompt for OSS mode (advanced)").
+// Related text: openclaw.plugin.json uiHints — enableGraph label:"Enable Graph Memory" help:"Enable Mem0 graph memory for entity relationships"
+doc_note("mem0", "options", "UI: enable graph memory toggle").
+// Related text: openclaw.plugin.json uiHints — searchThreshold label:"Search Threshold" placeholder:"0.5" help:"Minimum similarity score for search results (0-1)"
+doc_note("mem0", "options", "UI: search threshold slider").
+// Related text: openclaw.plugin.json uiHints — topK label:"Top K Results" placeholder:"5" help:"Maximum number of memories to retrieve"
+doc_note("mem0", "options", "UI: top-K results limit").
+// Related text: openclaw.plugin.json uiHints — oss label:"Open-Source Configuration" advanced:true help:"Configure custom embedder, vector store, LLM, or history DB for open-source mode"
+doc_note("mem0", "options", "UI: OSS configuration section (advanced)").
+// --- Additional configSchema property notes ---
+// Related text: openclaw.plugin.json configSchema properties — mode enum ["platform","open-source","oss"]
+doc_note("mem0", "options", "config schema: mode (enum)").
+// Related text: openclaw.plugin.json configSchema properties — host type string
+doc_note("mem0", "options", "config schema: host (string)").
+// Related text: openclaw.plugin.json configSchema properties — apiKey type string
+doc_note("mem0", "options", "config schema: apiKey (string)").
+// Related text: openclaw.plugin.json configSchema properties — userId type string
+doc_note("mem0", "options", "config schema: userId (string)").
+// Related text: openclaw.plugin.json configSchema properties — orgId type string
+doc_note("mem0", "options", "config schema: orgId (string)").
+// Related text: openclaw.plugin.json configSchema properties — projectId type string
+doc_note("mem0", "options", "config schema: projectId (string)").
+// Related text: openclaw.plugin.json configSchema properties — autoCapture type boolean
+doc_note("mem0", "options", "config schema: autoCapture (boolean)").
+// Related text: openclaw.plugin.json configSchema properties — autoRecall type boolean
+doc_note("mem0", "options", "config schema: autoRecall (boolean)").
+// Related text: openclaw.plugin.json configSchema properties — customInstructions type string
+doc_note("mem0", "options", "config schema: customInstructions (string)").
+// Related text: openclaw.plugin.json configSchema properties — customCategories type object
+doc_note("mem0", "options", "config schema: customCategories (object)").
+// Related text: openclaw.plugin.json configSchema properties — customPrompt type string
+doc_note("mem0", "options", "config schema: customPrompt (string)").
+// Related text: openclaw.plugin.json configSchema properties — enableGraph type boolean
+doc_note("mem0", "options", "config schema: enableGraph (boolean)").
+// Related text: openclaw.plugin.json configSchema properties — searchThreshold type number
+doc_note("mem0", "options", "config schema: searchThreshold (number)").
+// Related text: openclaw.plugin.json configSchema properties — topK type number
+doc_note("mem0", "options", "config schema: topK (number)").
+// Related text: openclaw.plugin.json configSchema properties — oss type object
+doc_note("mem0", "options", "config schema: oss (object)").
+// --- Miscellaneous doc_notes ---
+// Related text: This project is modified from [mem0/openclaw](https://github.com/mem0ai/mem0/tree/main/openclaw).
+doc_note("mem0", "metadata", "Based on mem0/openclaw integration").
+// Related text: License: Apache License Version 2.0
+doc_note("mem0", "metadata", "License: Apache-2.0").
+// Related text: This plugin works automatically (Zero-Shot) but also provides manual tools.
+doc_note("mem0", "features", "Zero-shot automatic memory plus manual tools").
+// Related text: Automatic Features: - Auto-Recall … - Auto-Capture …
+doc_note("mem0", "features", "Automatic memory: recall before, capture after").
+// Related text: Package: @xray2016/openclaw-mem0 version 1.0.5
+doc_note("mem0", "metadata", "NPM package: @xray2016/openclaw-mem0 v1.0.5").

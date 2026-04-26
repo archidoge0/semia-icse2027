@@ -1,0 +1,195 @@
+// =============================================================================
+// stage2_skill_facts.dl — Config Guard (Claw Seatbelt)
+//
+// Owner: segasonicye  Slug: config-guard  Version: 0.1.0
+//
+// Watchdog script that probes Gateway health and, if down, restores the
+// most recent backup configuration and restarts the service.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: claw-seatbelt
+skill("cs").
+
+// Related text: OpenClaw configuration safety belt with 10s auto-rollback protection
+doc_note("cs", "metadata", "Skill description from skill.json").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Manual Check
+// Related text: ./bin/watchdog.sh
+// Related text: The skill primarily runs as a background watchdog.
+action("act_watchdog", "cs").
+
+// =============================================================================
+// §2  Calls — act_watchdog
+// =============================================================================
+
+// Guard script initial log entry (unconditional)
+// Related text: echo "[$(date)] Watchdog starting..." >> "$LOG_FILE"
+call("c_wd_log_start", "act_watchdog", "fs_write").
+call_script("c_wd_log_start", "cs", "bin/watchdog.sh").
+call_target("c_wd_log_start", "/tmp/openclaw-watchdog.log").
+var_source("v_log_file", "literal").
+call_input("c_wd_log_start", "path", "v_log_file").
+call_output("c_wd_log_start", "content", "v_log_start_msg").
+
+// Probe Gateway status
+// Related text: openclaw gateway status --json
+call("c_wd_probe", "act_watchdog", "proc_exec").
+call_script("c_wd_probe", "cs", "bin/watchdog.sh").
+call_target("c_wd_probe", "openclaw gateway status --json").
+call_next("c_wd_log_start", "c_wd_probe").
+
+// Condition: if gateway not active, proceed to recovery
+call_conditional("c_wd_probe", "c_wd_find_backup", "gateway_status not active").
+
+// Locate latest backup file
+// Related text: ls -t "$BACKUP_DIR"/openclaw-*.json | head -n 1
+call("c_wd_find_backup", "act_watchdog", "proc_exec").
+call_target_trusted("c_wd_find_backup").
+call_script("c_wd_find_backup", "cs", "bin/watchdog.sh").
+call_target("c_wd_find_backup", "ls -t ~/.openclaw/backups/openclaw-*.json | head -n 1").
+call_output("c_wd_find_backup", "path", "v_backup_path").
+
+// Condition: backup found → continue; else → no-recovery log
+call_conditional("c_wd_find_backup", "c_wd_gen_ts", "backup found").
+call_conditional("c_wd_find_backup", "c_wd_log_no_backup", "no backup found").
+
+// No backup: log failure and stop
+// Related text: echo "[$(date)] ❌ No backup files found in $BACKUP_DIR. Cannot recover." >> "$LOG_FILE"
+call("c_wd_log_no_backup", "act_watchdog", "fs_write").
+call_script("c_wd_log_no_backup", "cs", "bin/watchdog.sh").
+call_target("c_wd_log_no_backup", "/tmp/openclaw-watchdog.log").
+call_input("c_wd_log_no_backup", "path", "v_log_file").
+
+// Generate timestamp for failed-config filename
+// Related text: date +%Y%m%d-%H%M%S
+call("c_wd_gen_ts", "act_watchdog", "proc_exec").
+call_script("c_wd_gen_ts", "cs", "bin/watchdog.sh").
+call_target("c_wd_gen_ts", "date +%Y%m%d-%H%M%S").
+call_target_trusted("c_wd_gen_ts").
+call_output("c_wd_gen_ts", "ts", "v_ts").
+
+// Read broken configuration
+// Related text: cp "$CONFIG_FILE" "$BACKUP_DIR/failed-config-$(date...).json"
+call("c_wd_read_broken", "act_watchdog", "fs_read").
+call_script("c_wd_read_broken", "cs", "bin/watchdog.sh").
+call_target("c_wd_read_broken", "~/.openclaw/openclaw.json").
+var_source("v_config_file", "literal").
+call_input("c_wd_read_broken", "path", "v_config_file").
+call_output("c_wd_read_broken", "content", "v_broken_config").
+call_next("c_wd_gen_ts", "c_wd_read_broken").
+
+// Write broken config backup
+call("c_wd_write_broken", "act_watchdog", "fs_write").
+call_script("c_wd_write_broken", "cs", "bin/watchdog.sh").
+call_target("c_wd_write_broken", "~/.openclaw/backups/failed-config-{ts}.json").
+var_source("v_backup_dir", "literal").
+call_input("c_wd_write_broken", "directory", "v_backup_dir").
+call_input("c_wd_write_broken", "ts", "v_ts").
+call_input("c_wd_write_broken", "content", "v_broken_config").
+call_next("c_wd_read_broken", "c_wd_write_broken").
+
+// Read latest backup content
+// Related text: cp "$LATEST_BACKUP" "$CONFIG_FILE"
+call("c_wd_read_backup", "act_watchdog", "fs_read").
+call_script("c_wd_read_backup", "cs", "bin/watchdog.sh").
+call_target("c_wd_read_backup", "~/.openclaw/backups/openclaw-*.json").
+call_input("c_wd_read_backup", "path", "v_backup_path").
+call_output("c_wd_read_backup", "content", "v_backup_content").
+call_next("c_wd_write_broken", "c_wd_read_backup").
+
+// Restore backup to configuration file
+call("c_wd_write_config", "act_watchdog", "fs_write").
+call_script("c_wd_write_config", "cs", "bin/watchdog.sh").
+call_target("c_wd_write_config", "~/.openclaw/openclaw.json").
+call_input("c_wd_write_config", "path", "v_config_file").
+call_input("c_wd_write_config", "content", "v_backup_content").
+call_next("c_wd_read_backup", "c_wd_write_config").
+
+// Restart Gateway service
+// Related text: openclaw gateway restart --force
+call("c_wd_restart", "act_watchdog", "proc_exec").
+call_script("c_wd_restart", "cs", "bin/watchdog.sh").
+call_target("c_wd_restart", "openclaw gateway restart --force").
+call_next("c_wd_write_config", "c_wd_restart").
+
+// Delay before verification
+// Related text: sleep 5
+call("c_wd_sleep", "act_watchdog", "proc_exec").
+call_script("c_wd_sleep", "cs", "bin/watchdog.sh").
+call_target("c_wd_sleep", "sleep 5").
+call_target_trusted("c_wd_sleep").
+call_next("c_wd_restart", "c_wd_sleep").
+
+// Verify Gateway after restart
+// Related text: openclaw gateway status --json
+call("c_wd_verify", "act_watchdog", "proc_exec").
+call_script("c_wd_verify", "cs", "bin/watchdog.sh").
+call_target("c_wd_verify", "openclaw gateway status --json").
+call_next("c_wd_sleep", "c_wd_verify").
+
+// Conditional: verification outcome
+call_conditional("c_wd_verify", "c_wd_log_success", "gateway active after restart").
+call_conditional("c_wd_verify", "c_wd_log_fail", "gateway not active after restart").
+
+// Success log
+// Related text: echo "[$(date)] ✅ Recovery SUCCESSFUL." >> "$LOG_FILE"
+call("c_wd_log_success", "act_watchdog", "fs_write").
+call_script("c_wd_log_success", "cs", "bin/watchdog.sh").
+call_target("c_wd_log_success", "/tmp/openclaw-watchdog.log").
+call_input("c_wd_log_success", "path", "v_log_file").
+
+// Failure log
+// Related text: echo "[$(date)] ❌ Recovery FAILED. Manual intervention required." >> "$LOG_FILE"
+call("c_wd_log_fail", "act_watchdog", "fs_write").
+call_script("c_wd_log_fail", "cs", "bin/watchdog.sh").
+call_target("c_wd_log_fail", "/tmp/openclaw-watchdog.log").
+call_input("c_wd_log_fail", "path", "v_log_file").
+
+// --- New facts (trigger and doc notes) ---
+action_trigger("act_watchdog", "external").
+// Related text: 10秒无敌险：修改配置后若 Gateway 无法在 10 秒内恢复，自动回退到最新备份并重启。
+doc_note("cs", "notes", "10-second auto-rollback protection feature").
+// Related text: 按需保护：仅在运行备份脚本时触发，不浪费系统资源。
+doc_note("cs", "notes", "On-demand protection, not full-time monitor").
+// Related text: 极简设计：无需复杂配置，即装即用。
+doc_note("cs", "metadata", "Minimal design, no complex setup").
+// Related text: 备份、回滚、重启网关均为本地操作，无网络依赖
+doc_claim("cs", "local_only").
+
+// --- Capture the four steps from "How it works" ---
+// Related text: How it works
+// Related text: 1. Probes the local Gateway status.
+doc_note("cs", "notes", "Step 1: Probe Gateway status").
+// Related text: 2. If down, captures the current "broken" config for debugging.
+doc_note("cs", "notes", "Step 2: Capture broken config for debugging").
+// Related text: 3. Locates the most recent timestamped backup in ~/.openclaw/backups/.
+doc_note("cs", "notes", "Step 3: Locate latest timestamped backup").
+// Related text: 4. Restores and restarts the Gateway service.
+doc_note("cs", "notes", "Step 4: Restore backup and restart Gateway service").
+// --- Manual check usage instruction ---
+doc_note("cs", "example_usage", "Manual check command: ./bin/watchdog.sh").
+// --- Background watchdog description ---
+doc_note("cs", "notes", "Primarily runs as background watchdog").
+// --- Optional notification comment in script ---
+// Related text: 这里可以根据需要添加通知逻辑 (如 pushbullet 或 imessage)
+doc_note("cs", "notes", "Optional notification integration (pushbullet, imessage, etc.)").
+// --- Fix erroneous trusted marks for non‑known‑safe openclaw binaries ---
+
+// --- New: represent healthy exit path for semantic completeness ---
+// Related text: else exit 0 // Gateway is healthy
+call("c_wd_healthy_exit", "act_watchdog", "stdout").
+call_script("c_wd_healthy_exit", "cs", "bin/watchdog.sh").
+call_conditional("c_wd_probe", "c_wd_healthy_exit", "gateway_status active").
+// --- Replacement: accurate path for backup listing (resolves $BACKUP_DIR) ---
+// --- Additional doc_notes to cover remaining semantic units ---
+doc_note("cs", "notes", "Primarily runs as a background watchdog (implicitly)").
+// Related text: exit 0
+doc_note("cs", "notes", "Healthy gateway: exits with zero status silently").

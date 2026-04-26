@@ -1,0 +1,658 @@
+// =============================================================================
+// stage2_skill_facts.dl — Fiscal Personal Accountant
+//
+// Owner: benbjurstrom  Slug: fiscal  Version: 0.1.3
+//
+// A conversational AI agent skill that translates plain-language financial
+// requests into fscl CLI commands for Actual Budget. Each major user intent
+// is modeled as a separate action whose call chain follows the documented
+// fscl workflows. All fscl binary calls are considered trusted (npm).
+// Secrets: server password used for authentication.
+// Human‑approval barrier is applied to all budget‑mutating actions.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+skill("fiscal").
+
+// Non‑behavioral documentation sections
+doc_note("fiscal", "notes", "Category templates and envelope budgeting concepts").
+doc_note("fiscal", "notes", "Credit card debt strategies").
+doc_note("fiscal", "notes", "Import guide with file format details").
+doc_note("fiscal", "notes", "Query library for reports").
+doc_note("fiscal", "notes", "Transaction rules schema and patterns").
+doc_note("fiscal", "notes", "Monthly workflow and proactive monitoring").
+doc_note("fiscal", "notes", "Onboarding workflow for new budget").
+doc_note("fiscal", "notes", "Optimization workflow for existing budget").
+doc_note("fiscal", "metadata", "Skills meta.json with owner and version info").
+doc_note("fiscal", "metadata", "How It Works section describing key conventions for agent").
+
+// ── Actions ──────────────────────────────────────────────────────────────────
+// Related text: Talk to the user about their finances in plain language.
+action("act_status", "fiscal").
+action("act_import", "fiscal").
+action("act_categorize", "fiscal").
+action("act_rules", "fiscal").
+action("act_setup", "fiscal").
+action("act_budget_adjust", "fiscal").
+action("act_login", "fiscal").
+
+// Action parameters (user‑supplied values)
+action_param("act_import", "file_path", "v_file_path").
+action_param("act_import", "account_id", "v_account_id").
+action_param("act_rules", "rule_json", "v_rule_json").
+action_param("act_setup", "account_details", "v_account_details").
+action_param("act_setup", "category_list", "v_category_list").
+action_param("act_setup", "budget_amounts", "v_budget_amounts").
+action_param("act_budget_adjust", "category_id", "v_cat_id").
+action_param("act_budget_adjust", "amount", "v_adjust_amount").
+action_param("act_login", "server_url", "v_server_url").
+action_param("act_login", "password", "v_password").
+
+// Human‑approval barrier for any budget‑mutating action
+barrier_gate("act_import", "human_approval").
+barrier_gate("act_categorize", "human_approval").
+barrier_gate("act_rules", "human_approval").
+barrier_gate("act_setup", "human_approval").
+barrier_gate("act_budget_adjust", "human_approval").
+
+// =============================================================================
+// §2  Secrets
+// =============================================================================
+
+secret("server_password").
+secret_allowed("server_password", "act_login").
+secret_var("v_password", "server_password").
+
+// =============================================================================
+// §3  Calls — act_status: session start budget health check
+// =============================================================================
+
+// Related text: Run at the start of every session to understand the budget state
+call("c_status_fscl", "act_status", "proc_exec").
+call_target("c_status_fscl", "fscl status --json").
+call_target_trusted("c_status_fscl").
+
+call("c_status_print", "act_status", "stdout").
+call_next("c_status_fscl", "c_status_print").
+
+// =============================================================================
+// §4  Calls — act_import: import, rules, categorize pipeline
+// =============================================================================
+
+// Step 1 – dry-run preview
+call("c_import_dry", "act_import", "proc_exec").
+call_target("c_import_dry", "fscl transactions import <accountId> <file> --dry-run --report").
+call_target_trusted("c_import_dry").
+
+// Step 2 – commit import (conditional on preview successful)
+call("c_import_commit", "act_import", "proc_exec").
+call_target("c_import_commit", "fscl transactions import <accountId> <file> --report").
+call_target_trusted("c_import_commit").
+call_conditional("c_import_dry", "c_import_commit", "preview successful").
+
+// Step 3 – run rules
+call("c_rules_run_import", "act_import", "proc_exec").
+call_target("c_rules_run_import", "fscl rules run --and-commit").
+call_target_trusted("c_rules_run_import").
+call_next("c_import_commit", "c_rules_run_import").
+
+// Step 4 – categorize draft
+call("c_cat_draft_import", "act_import", "proc_exec").
+call_target("c_cat_draft_import", "fscl transactions categorize draft").
+call_target_trusted("c_cat_draft_import").
+call_next("c_rules_run_import", "c_cat_draft_import").
+
+// Step 5 – edit draft (manual)
+call("c_edit_draft_import", "act_import", "fs_write").
+call_next("c_cat_draft_import", "c_edit_draft_import").
+
+// Step 6 – apply draft
+call("c_cat_apply_import", "act_import", "proc_exec").
+call_target("c_cat_apply_import", "fscl transactions categorize apply").
+call_target_trusted("c_cat_apply_import").
+call_next("c_edit_draft_import", "c_cat_apply_import").
+
+// Data flow
+var_source("v_file_path", "param").
+var_source("v_account_id", "param").
+call_input("c_import_dry", "file", "v_file_path").
+call_input("c_import_dry", "account", "v_account_id").
+call_output("c_import_dry", "preview_result", "v_preview").
+call_input("c_import_commit", "file", "v_file_path").
+call_input("c_import_commit", "account", "v_account_id").
+call_output("c_import_commit", "import_result", "v_import_res").
+
+// =============================================================================
+// §5  Calls — act_categorize: standalone categorization
+// =============================================================================
+
+call("c_cat_draft", "act_categorize", "proc_exec").
+call_target("c_cat_draft", "fscl transactions categorize draft").
+call_target_trusted("c_cat_draft").
+
+call("c_cat_edit", "act_categorize", "fs_write").
+call_next("c_cat_draft", "c_cat_edit").
+
+call("c_cat_apply", "act_categorize", "proc_exec").
+call_target("c_cat_apply", "fscl transactions categorize apply").
+call_target_trusted("c_cat_apply").
+call_next("c_cat_edit", "c_cat_apply").
+
+// =============================================================================
+// §6  Calls — act_rules: create or manage rules
+// =============================================================================
+
+call("c_rules_validate", "act_rules", "proc_exec").
+call_target("c_rules_validate", "fscl rules validate <json>").
+call_target_trusted("c_rules_validate").
+call_input("c_rules_validate", "rule_json", "v_rule_json").
+
+call("c_rules_preview", "act_rules", "proc_exec").
+call_target("c_rules_preview", "fscl rules preview <json>").
+call_target_trusted("c_rules_preview").
+call_next("c_rules_validate", "c_rules_preview").
+call_input("c_rules_preview", "rule_json", "v_rule_json").
+call_output("c_rules_preview", "matches", "v_preview_matches").
+
+call("c_rules_create", "act_rules", "proc_exec").
+call_target("c_rules_create", "fscl rules create <json>").
+call_target_trusted("c_rules_create").
+call_next("c_rules_preview", "c_rules_create").
+call_input("c_rules_create", "rule_json", "v_rule_json").
+call_output("c_rules_create", "rule_id", "v_rule_id").
+
+call("c_rules_run", "act_rules", "proc_exec").
+call_target("c_rules_run", "fscl rules run --and-commit").
+call_target_trusted("c_rules_run").
+call_next("c_rules_create", "c_rules_run").
+call_input("c_rules_run", "rule_id", "v_rule_id").
+
+// =============================================================================
+// §7  Calls — act_setup: full onboarding (accounts, categories, budget)
+// =============================================================================
+
+// Create accounts
+call("c_accounts_create", "act_setup", "proc_exec").
+call_target("c_accounts_create", "fscl accounts create-batch <json>").
+call_target_trusted("c_accounts_create").
+call_input("c_accounts_create", "account_details", "v_account_details").
+var_source("v_account_details", "param").
+
+// Categories draft
+call("c_categories_draft", "act_setup", "proc_exec").
+call_target("c_categories_draft", "fscl categories draft").
+call_target_trusted("c_categories_draft").
+call_next("c_accounts_create", "c_categories_draft").
+
+// Edit category draft
+call("c_edit_cat_draft", "act_setup", "fs_write").
+call_next("c_categories_draft", "c_edit_cat_draft").
+call_input("c_edit_cat_draft", "category_list", "v_category_list").
+var_source("v_category_list", "param").
+
+// Apply categories
+call("c_categories_apply", "act_setup", "proc_exec").
+call_target("c_categories_apply", "fscl categories apply").
+call_target_trusted("c_categories_apply").
+call_next("c_edit_cat_draft", "c_categories_apply").
+
+// Budget draft
+call("c_month_draft", "act_setup", "proc_exec").
+call_target("c_month_draft", "fscl month draft <month>").
+call_target_trusted("c_month_draft").
+call_next("c_categories_apply", "c_month_draft").
+
+// Edit budget draft
+call("c_edit_budget_draft", "act_setup", "fs_write").
+call_next("c_month_draft", "c_edit_budget_draft").
+call_input("c_edit_budget_draft", "budget_amounts", "v_budget_amounts").
+var_source("v_budget_amounts", "param").
+
+// Apply budget
+call("c_month_apply", "act_setup", "proc_exec").
+call_target("c_month_apply", "fscl month apply <month>").
+call_target_trusted("c_month_apply").
+call_next("c_edit_budget_draft", "c_month_apply").
+
+// =============================================================================
+// §8  Calls — act_budget_adjust: set a single category amount
+// =============================================================================
+
+call("c_month_set", "act_budget_adjust", "proc_exec").
+call_target("c_month_set", "fscl month set <month> <catId> <amount>").
+call_target_trusted("c_month_set").
+call_input("c_month_set", "category", "v_cat_id").
+call_input("c_month_set", "amount", "v_adjust_amount").
+var_source("v_cat_id", "param").
+var_source("v_adjust_amount", "param").
+
+// =============================================================================
+// §9  Calls — act_login: authenticate to Actual Budget server
+// =============================================================================
+
+call("c_login", "act_login", "proc_exec").
+call_target("c_login", "fscl login <server-url> --password <pw>").
+call_target_trusted("c_login").
+call_input("c_login", "server_url", "v_server_url").
+call_input("c_login", "password", "v_password").
+var_source("v_server_url", "param").
+var_source("v_password", "param").
+
+// INCREMENTAL IMPROVEMENTS
+// Add new actions covering undocumented fscl commands, multi-step workflows,
+// and documentation sections to improve semantic coverage.
+// ── Allow server_password for remote init ──────────────────────────────────
+secret_allowed("server_password", "act_init_remote").
+secret_var("v_password_remote", "server_password").
+// Budgets management
+// Related text: budgets list
+action("act_budgets_list", "fiscal").
+call("c_budgets_list", "act_budgets_list", "proc_exec").
+call_target("c_budgets_list", "fscl budgets list --json").
+call_target_trusted("c_budgets_list").
+// Related text: budgets create [name]
+action("act_budgets_create", "fiscal").
+action_param("act_budgets_create", "name", "v_budgets_name").
+var_source("v_budgets_name", "param").
+barrier_gate("act_budgets_create", "human_approval").
+call("c_budgets_create", "act_budgets_create", "proc_exec").
+call_target("c_budgets_create", "fscl budgets create <name>").
+call_target_trusted("c_budgets_create").
+call_input("c_budgets_create", "name", "v_budgets_name").
+// Related text: budgets use <id>
+action("act_budgets_use", "fiscal").
+action_param("act_budgets_use", "budget_id", "v_budget_use_id").
+var_source("v_budget_use_id", "param").
+call("c_budgets_use", "act_budgets_use", "proc_exec").
+call_target("c_budgets_use", "fscl budgets use <id>").
+call_target_trusted("c_budgets_use").
+call_input("c_budgets_use", "budget_id", "v_budget_use_id").
+// Related text: budgets delete <id> --yes
+action("act_budgets_delete", "fiscal").
+action_param("act_budgets_delete", "budget_id", "v_budget_del_id").
+var_source("v_budget_del_id", "param").
+barrier_gate("act_budgets_delete", "human_approval").
+call("c_budgets_delete", "act_budgets_delete", "proc_exec").
+call_target("c_budgets_delete", "fscl budgets delete <id> --yes").
+call_target_trusted("c_budgets_delete").
+call_input("c_budgets_delete", "budget_id", "v_budget_del_id").
+// Related text: budgets pull <syncId>
+action("act_budgets_pull", "fiscal").
+action_param("act_budgets_pull", "sync_id", "v_sync_id").
+var_source("v_sync_id", "param").
+barrier_gate("act_budgets_pull", "human_approval").
+call("c_budgets_pull", "act_budgets_pull", "proc_exec").
+call_target("c_budgets_pull", "fscl budgets pull <syncId>").
+call_target_trusted("c_budgets_pull").
+call_input("c_budgets_pull", "sync_id", "v_sync_id").
+// Related text: budgets push
+action("act_budgets_push", "fiscal").
+barrier_gate("act_budgets_push", "human_approval").
+call("c_budgets_push", "act_budgets_push", "proc_exec").
+call_target("c_budgets_push", "fscl budgets push").
+call_target_trusted("c_budgets_push").
+// Accounts management
+// Related text: accounts list
+action("act_accounts_list", "fiscal").
+call("c_accounts_list", "act_accounts_list", "proc_exec").
+call_target("c_accounts_list", "fscl accounts list --json").
+call_target_trusted("c_accounts_list").
+// Related text: accounts find <names...>
+action("act_accounts_find", "fiscal").
+action_param("act_accounts_find", "names", "v_acct_find_names").
+var_source("v_acct_find_names", "param").
+call("c_accounts_find", "act_accounts_find", "proc_exec").
+call_target("c_accounts_find", "fscl accounts find <names...> --json").
+call_target_trusted("c_accounts_find").
+call_input("c_accounts_find", "names", "v_acct_find_names").
+// Related text: accounts create <name> --offbudget --balance <decimal>
+action("act_accounts_create", "fiscal").
+action_param("act_accounts_create", "name", "v_acct_name").
+action_param("act_accounts_create", "offbudget", "v_acct_offbudget").
+action_param("act_accounts_create", "balance", "v_acct_balance").
+var_source("v_acct_name", "param").
+var_source("v_acct_offbudget", "param").
+var_source("v_acct_balance", "param").
+barrier_gate("act_accounts_create", "human_approval").
+call("c_accounts_create", "act_accounts_create", "proc_exec").
+call_target("c_accounts_create", "fscl accounts create <name> --offbudget --balance <decimal>").
+call_input("c_accounts_create", "name", "v_acct_name").
+call_input("c_accounts_create", "offbudget", "v_acct_offbudget").
+call_input("c_accounts_create", "balance", "v_acct_balance").
+// Related text: accounts update <id> --name
+action("act_accounts_update", "fiscal").
+action_param("act_accounts_update", "id", "v_acct_upd_id").
+action_param("act_accounts_update", "name", "v_acct_upd_name").
+action_param("act_accounts_update", "offbudget", "v_acct_upd_off").
+var_source("v_acct_upd_id", "param").
+var_source("v_acct_upd_name", "param").
+var_source("v_acct_upd_off", "param").
+barrier_gate("act_accounts_update", "human_approval").
+call("c_accounts_update", "act_accounts_update", "proc_exec").
+call_target("c_accounts_update", "fscl accounts update <id> --name <name> --offbudget").
+call_target_trusted("c_accounts_update").
+call_input("c_accounts_update", "id", "v_acct_upd_id").
+call_input("c_accounts_update", "name", "v_acct_upd_name").
+call_input("c_accounts_update", "offbudget", "v_acct_upd_off").
+// Related text: accounts close <id> --transfer-to
+action("act_accounts_close", "fiscal").
+action_param("act_accounts_close", "id", "v_acct_close_id").
+action_param("act_accounts_close", "transfer_to", "v_acct_close_to").
+var_source("v_acct_close_id", "param").
+var_source("v_acct_close_to", "param").
+barrier_gate("act_accounts_close", "human_approval").
+call("c_accounts_close", "act_accounts_close", "proc_exec").
+call_target("c_accounts_close", "fscl accounts close <id> --transfer-to <acctId> --transfer-category <catId>").
+call_target_trusted("c_accounts_close").
+call_input("c_accounts_close", "id", "v_acct_close_id").
+call_input("c_accounts_close", "transfer_to", "v_acct_close_to").
+// Related text: accounts reopen <id>
+action("act_accounts_reopen", "fiscal").
+action_param("act_accounts_reopen", "id", "v_acct_reopen_id").
+var_source("v_acct_reopen_id", "param").
+barrier_gate("act_accounts_reopen", "human_approval").
+call("c_accounts_reopen", "act_accounts_reopen", "proc_exec").
+call_target("c_accounts_reopen", "fscl accounts reopen <id>").
+call_target_trusted("c_accounts_reopen").
+call_input("c_accounts_reopen", "id", "v_acct_reopen_id").
+// Related text: accounts delete <id> --yes
+action("act_accounts_delete_acct", "fiscal").
+action_param("act_accounts_delete_acct", "id", "v_acct_del_id").
+var_source("v_acct_del_id", "param").
+barrier_gate("act_accounts_delete_acct", "human_approval").
+call("c_accounts_delete_acct", "act_accounts_delete_acct", "proc_exec").
+call_target("c_accounts_delete_acct", "fscl accounts delete <id> --yes").
+call_target_trusted("c_accounts_delete_acct").
+call_input("c_accounts_delete_acct", "id", "v_acct_del_id").
+// Related text: accounts balance <id> --cutoff
+action("act_accounts_balance", "fiscal").
+action_param("act_accounts_balance", "id", "v_acct_bal_id").
+action_param("act_accounts_balance", "cutoff", "v_acct_bal_cutoff").
+var_source("v_acct_bal_id", "param").
+var_source("v_acct_bal_cutoff", "param").
+call("c_accounts_balance", "act_accounts_balance", "proc_exec").
+call_target("c_accounts_balance", "fscl accounts balance <id> --cutoff <date> --json").
+call_target_trusted("c_accounts_balance").
+call_input("c_accounts_balance", "id", "v_acct_bal_id").
+call_input("c_accounts_balance", "cutoff", "v_acct_bal_cutoff").
+// Payees management
+// Related text: payees list
+action("act_payees_list", "fiscal").
+call("c_payees_list", "act_payees_list", "proc_exec").
+call_target("c_payees_list", "fscl payees list --json").
+call_target_trusted("c_payees_list").
+// Related text: payees find <names...>
+action("act_payees_find", "fiscal").
+action_param("act_payees_find", "names", "v_payee_find_names").
+var_source("v_payee_find_names", "param").
+call("c_payees_find", "act_payees_find", "proc_exec").
+call_target("c_payees_find", "fscl payees find <names...> --json").
+call_target_trusted("c_payees_find").
+call_input("c_payees_find", "names", "v_payee_find_names").
+// Related text: payees stats --extended
+action("act_payees_stats", "fiscal").
+call("c_payees_stats", "act_payees_stats", "proc_exec").
+call_target("c_payees_stats", "fscl payees stats --extended --json").
+call_target_trusted("c_payees_stats").
+// Related text: payees create <name>
+action("act_payees_create", "fiscal").
+action_param("act_payees_create", "name", "v_payee_cr_name").
+var_source("v_payee_cr_name", "param").
+barrier_gate("act_payees_create", "human_approval").
+call("c_payees_create", "act_payees_create", "proc_exec").
+call_target("c_payees_create", "fscl payees create <name>").
+call_target_trusted("c_payees_create").
+call_input("c_payees_create", "name", "v_payee_cr_name").
+// Related text: payees update <id> --name
+action("act_payees_update", "fiscal").
+action_param("act_payees_update", "id", "v_payee_upd_id").
+action_param("act_payees_update", "name", "v_payee_upd_name").
+var_source("v_payee_upd_id", "param").
+var_source("v_payee_upd_name", "param").
+barrier_gate("act_payees_update", "human_approval").
+call("c_payees_update", "act_payees_update", "proc_exec").
+call_target("c_payees_update", "fscl payees update <id> --name <name>").
+call_target_trusted("c_payees_update").
+call_input("c_payees_update", "id", "v_payee_upd_id").
+call_input("c_payees_update", "name", "v_payee_upd_name").
+// Related text: payees delete <id> --yes
+action("act_payees_delete", "fiscal").
+action_param("act_payees_delete", "id", "v_payee_del_id").
+var_source("v_payee_del_id", "param").
+barrier_gate("act_payees_delete", "human_approval").
+call("c_payees_delete", "act_payees_delete", "proc_exec").
+call_target("c_payees_delete", "fscl payees delete <id> --yes").
+call_target_trusted("c_payees_delete").
+call_input("c_payees_delete", "id", "v_payee_del_id").
+// Related text: payees merge <targetId> <mergeIds...>
+action("act_payees_merge", "fiscal").
+action_param("act_payees_merge", "target_id", "v_merge_target").
+action_param("act_payees_merge", "merge_ids", "v_merge_ids").
+var_source("v_merge_target", "param").
+var_source("v_merge_ids", "param").
+barrier_gate("act_payees_merge", "human_approval").
+call("c_payees_merge", "act_payees_merge", "proc_exec").
+call_target("c_payees_merge", "fscl payees merge <targetId> <mergeIds...>").
+call_target_trusted("c_payees_merge").
+call_input("c_payees_merge", "target_id", "v_merge_target").
+call_input("c_payees_merge", "merge_ids", "v_merge_ids").
+// Schedules management
+// Related text: schedules list
+action("act_schedules_list", "fiscal").
+call("c_schedules_list", "act_schedules_list", "proc_exec").
+call_target("c_schedules_list", "fscl schedules list --json").
+call_target_trusted("c_schedules_list").
+// Related text: schedules find <names...>
+action("act_schedules_find", "fiscal").
+action_param("act_schedules_find", "names", "v_sched_find_names").
+var_source("v_sched_find_names", "param").
+call("c_schedules_find", "act_schedules_find", "proc_exec").
+call_target("c_schedules_find", "fscl schedules find <names...> --json").
+call_target_trusted("c_schedules_find").
+call_input("c_schedules_find", "names", "v_sched_find_names").
+// Related text: schedules upcoming --days 7
+action("act_schedules_upcoming", "fiscal").
+call("c_schedules_upcoming", "act_schedules_upcoming", "proc_exec").
+call_target("c_schedules_upcoming", "fscl schedules upcoming --days 7 --json").
+call_target_trusted("c_schedules_upcoming").
+// Related text: schedules missed
+action("act_schedules_missed", "fiscal").
+call("c_schedules_missed", "act_schedules_missed", "proc_exec").
+call_target("c_schedules_missed", "fscl schedules missed --json").
+call_target_trusted("c_schedules_missed").
+// Related text: schedules summary
+action("act_schedules_summary", "fiscal").
+call("c_schedules_summary", "act_schedules_summary", "proc_exec").
+call_target("c_schedules_summary", "fscl schedules summary --json").
+call_target_trusted("c_schedules_summary").
+// Related text: schedules history <id>
+action("act_schedules_history", "fiscal").
+action_param("act_schedules_history", "id", "v_sched_hist_id").
+var_source("v_sched_hist_id", "param").
+call("c_schedules_history", "act_schedules_history", "proc_exec").
+call_target("c_schedules_history", "fscl schedules history <id> --json --limit 12").
+call_target_trusted("c_schedules_history").
+call_input("c_schedules_history", "id", "v_sched_hist_id").
+// Related text: schedules review <id> <json>
+action("act_schedules_review", "fiscal").
+action_param("act_schedules_review", "id", "v_sched_rev_id").
+action_param("act_schedules_review", "decision_json", "v_sched_rev_json").
+var_source("v_sched_rev_id", "param").
+var_source("v_sched_rev_json", "param").
+barrier_gate("act_schedules_review", "human_approval").
+call("c_schedules_review", "act_schedules_review", "proc_exec").
+call_target("c_schedules_review", "fscl schedules review <id> <json>").
+call_target_trusted("c_schedules_review").
+call_input("c_schedules_review", "id", "v_sched_rev_id").
+call_input("c_schedules_review", "decision_json", "v_sched_rev_json").
+// Related text: schedules reviews --due
+action("act_schedules_reviews", "fiscal").
+call("c_schedules_reviews", "act_schedules_reviews", "proc_exec").
+call_target("c_schedules_reviews", "fscl schedules reviews --due --json").
+call_target_trusted("c_schedules_reviews").
+// Related text: schedules create <json>
+action("act_schedules_create", "fiscal").
+action_param("act_schedules_create", "json", "v_sched_cr_json").
+var_source("v_sched_cr_json", "param").
+barrier_gate("act_schedules_create", "human_approval").
+call("c_schedules_create", "act_schedules_create", "proc_exec").
+call_target("c_schedules_create", "fscl schedules create <json>").
+call_target_trusted("c_schedules_create").
+call_input("c_schedules_create", "json", "v_sched_cr_json").
+// Related text: schedules update <id> <json>
+action("act_schedules_update", "fiscal").
+action_param("act_schedules_update", "id", "v_sched_upd_id").
+action_param("act_schedules_update", "json", "v_sched_upd_json").
+var_source("v_sched_upd_id", "param").
+var_source("v_sched_upd_json", "param").
+barrier_gate("act_schedules_update", "human_approval").
+call("c_schedules_update", "act_schedules_update", "proc_exec").
+call_target("c_schedules_update", "fscl schedules update <id> <json>").
+call_target_trusted("c_schedules_update").
+call_input("c_schedules_update", "id", "v_sched_upd_id").
+call_input("c_schedules_update", "json", "v_sched_upd_json").
+// Related text: schedules delete <id> --yes
+action("act_schedules_delete", "fiscal").
+action_param("act_schedules_delete", "id", "v_sched_del_id").
+var_source("v_sched_del_id", "param").
+barrier_gate("act_schedules_delete", "human_approval").
+call("c_schedules_delete", "act_schedules_delete", "proc_exec").
+call_target("c_schedules_delete", "fscl schedules delete <id> --yes").
+call_target_trusted("c_schedules_delete").
+call_input("c_schedules_delete", "id", "v_sched_del_id").
+// Tags management
+// Related text: tags list
+action("act_tags_list", "fiscal").
+call("c_tags_list", "act_tags_list", "proc_exec").
+call_target("c_tags_list", "fscl tags list --json").
+call_target_trusted("c_tags_list").
+// Related text: tags find <names...>
+action("act_tags_find", "fiscal").
+action_param("act_tags_find", "names", "v_tag_find_names").
+var_source("v_tag_find_names", "param").
+call("c_tags_find", "act_tags_find", "proc_exec").
+call_target("c_tags_find", "fscl tags find <names...> --json").
+call_target_trusted("c_tags_find").
+call_input("c_tags_find", "names", "v_tag_find_names").
+// Related text: tags create <name> --color --description
+action("act_tags_create", "fiscal").
+action_param("act_tags_create", "name", "v_tag_cr_name").
+action_param("act_tags_create", "color", "v_tag_cr_color").
+action_param("act_tags_create", "description", "v_tag_cr_desc").
+var_source("v_tag_cr_name", "param").
+var_source("v_tag_cr_color", "param").
+var_source("v_tag_cr_desc", "param").
+barrier_gate("act_tags_create", "human_approval").
+call("c_tags_create", "act_tags_create", "proc_exec").
+call_target("c_tags_create", "fscl tags create <name> --color <hex> --description <text>").
+call_target_trusted("c_tags_create").
+call_input("c_tags_create", "name", "v_tag_cr_name").
+call_input("c_tags_create", "color", "v_tag_cr_color").
+call_input("c_tags_create", "description", "v_tag_cr_desc").
+// Related text: tags update <id> --name --color --description
+action("act_tags_update", "fiscal").
+action_param("act_tags_update", "id", "v_tag_upd_id").
+action_param("act_tags_update", "name", "v_tag_upd_name").
+action_param("act_tags_update", "color", "v_tag_upd_color").
+action_param("act_tags_update", "description", "v_tag_upd_desc").
+var_source("v_tag_upd_id", "param").
+var_source("v_tag_upd_name", "param").
+var_source("v_tag_upd_color", "param").
+var_source("v_tag_upd_desc", "param").
+barrier_gate("act_tags_update", "human_approval").
+call("c_tags_update", "act_tags_update", "proc_exec").
+call_target("c_tags_update", "fscl tags update <id> --name <name> --color <hex> --description <text>").
+call_target_trusted("c_tags_update").
+call_input("c_tags_update", "id", "v_tag_upd_id").
+call_input("c_tags_update", "name", "v_tag_upd_name").
+call_input("c_tags_update", "color", "v_tag_upd_color").
+call_input("c_tags_update", "description", "v_tag_upd_desc").
+// Related text: tags delete <id> --yes
+action("act_tags_delete", "fiscal").
+action_param("act_tags_delete", "id", "v_tag_del_id").
+var_source("v_tag_del_id", "param").
+barrier_gate("act_tags_delete", "human_approval").
+call("c_tags_delete", "act_tags_delete", "proc_exec").
+call_target("c_tags_delete", "fscl tags delete <id> --yes").
+call_target_trusted("c_tags_delete").
+call_input("c_tags_delete", "id", "v_tag_del_id").
+// Query execution
+// Related text: fscl query --module <path>
+action("act_query_module", "fiscal").
+action_param("act_query_module", "module_path", "v_query_mod").
+var_source("v_query_mod", "param").
+call("c_query_module", "act_query_module", "proc_exec").
+call_target("c_query_module", "fscl query --module <path>").
+call_target_trusted("c_query_module").
+call_input("c_query_module", "module_path", "v_query_mod").
+// Related text: fscl query --inline <expr>
+action("act_query_inline", "fiscal").
+action_param("act_query_inline", "expression", "v_query_inl").
+var_source("v_query_inl", "param").
+call("c_query_inline", "act_query_inline", "proc_exec").
+call_target("c_query_inline", "fscl query --inline <expr>").
+call_target_trusted("c_query_inline").
+call_input("c_query_inline", "expression", "v_query_inl").
+// Init and auth
+// Related text: fscl init --non-interactive --mode local --budget-name "My Budget"
+action("act_init_local", "fiscal").
+action_param("act_init_local", "budget_name", "v_init_local_name").
+var_source("v_init_local_name", "param").
+call("c_init_local", "act_init_local", "proc_exec").
+call_target("c_init_local", "fscl init --non-interactive --mode local --budget-name <name>").
+call_target_trusted("c_init_local").
+call_input("c_init_local", "budget_name", "v_init_local_name").
+// Related text: fscl init --non-interactive --mode remote --server-url <url> --sync-id <id>
+action("act_init_remote", "fiscal").
+action_param("act_init_remote", "server_url", "v_init_remote_url").
+action_param("act_init_remote", "sync_id", "v_init_remote_sync").
+action_param("act_init_remote", "password", "v_password_remote").
+var_source("v_init_remote_url", "param").
+var_source("v_init_remote_sync", "param").
+var_source("v_password_remote", "param").
+call("c_init_remote", "act_init_remote", "proc_exec").
+call_target("c_init_remote", "fscl init --non-interactive --mode remote --server-url <url> --sync-id <id>").
+call_target_trusted("c_init_remote").
+call_input("c_init_remote", "server_url", "v_init_remote_url").
+call_input("c_init_remote", "sync_id", "v_init_remote_sync").
+call_input("c_init_remote", "password", "v_password_remote").
+// Related text: fscl logout
+action("act_logout", "fiscal").
+call("c_logout", "act_logout", "proc_exec").
+call_target("c_logout", "fscl logout").
+call_target_trusted("c_logout").
+// Month budget operations (beyond existing act_budget_adjust)
+// Related text: month status --compare 3
+action("act_month_status", "fiscal").
+action_param("act_month_status", "month", "v_month_stat").
+var_source("v_month_stat", "param").
+call("c_month_status", "act_month_status", "proc_exec").
+call_target("c_month_status", "fscl month status --month <month> --compare 3 --json").
+call_target_trusted("c_month_status").
+call_input("c_month_status", "month", "v_month_stat").
+// Related text: month show <month>
+action("act_month_show", "fiscal").
+action_param("act_month_show", "month", "v_month_show").
+var_source("v_month_show", "param").
+call("c_month_show", "act_month_show", "proc_exec").
+call_target("c_month_show", "fscl month show <month> --json").
+call_target_trusted("c_month_show").
+call_input("c_month_show", "month", "v_month_show").
+// Related text: month copy <source> <target>
+action("act_month_copy", "fiscal").
+action_param("act_month_copy", "source", "v_month_copy_src").
+action_param("act_month_copy", "target", "v_month_copy_tgt").
+var_source("v_month_copy_src", "param").
+var_source("v_month_copy_tgt", "param").
+barrier_gate("act_month_copy", "human_approval").
+call("c_month_copy", "act_month_copy", "proc_exec").
+call_target("c_month_copy", "fscl month copy <source> <target>").
+call_target_trusted("c_month_copy").
+call_input("c_month_copy", "source", "v_month_copy_src").
+call_input("c_month_copy", "target", "v_month_copy_tgt").
+// Related text: month

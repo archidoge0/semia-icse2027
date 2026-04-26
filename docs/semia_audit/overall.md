@@ -221,6 +221,8 @@ Credentials and endpoints:
 | --- | --- |
 | `SEMIA_AUDIT_ANTHROPIC_API_KEY` | empty |
 | `SEMIA_AUDIT_ANTHROPIC_ENDPOINT` | empty |
+| `SEMIA_AUDIT_DEEPSEEKV4_API_KEY` | empty |
+| `SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT` | empty |
 | `SEMIA_AUDIT_OPENAI_API_KEY` | empty |
 | `SEMIA_AUDIT_OPENAI_ENDPOINT` | empty |
 
@@ -237,6 +239,12 @@ Provider/model selection lives in `Makefile`:
 | `ABLATION_GPT53_MODEL` | `gpt-5.3-codex` | Model for `make ablation-gpt53-stage2` |
 | `ABLATION_GPT54_PROVIDER` | `openai-responses` | Provider for `make ablation-gpt54-stage2` |
 | `ABLATION_GPT54_MODEL` | `gpt-5.4` | Model for `make ablation-gpt54-stage2` |
+| `ABLATION_DEEPSEEKV4_PROVIDER` | `anthropic` | Provider for `make ablation-deepseekv4-stage2` |
+| `ABLATION_DEEPSEEKV4_MODEL` | `deepseek-v4-pro` | Model for `make ablation-deepseekv4-stage2` |
+
+`make ablation-deepseekv4-*` still routes through the Anthropic-compatible
+client path, but when enabled it prefers `SEMIA_AUDIT_DEEPSEEKV4_API_KEY` and
+`SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT` from `.env`.
 
 Shared settings:
 

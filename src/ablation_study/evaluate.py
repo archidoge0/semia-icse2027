@@ -316,6 +316,7 @@ def build_matrix(
     kimi: Dict[str, Set[str]],
     sonnet: Dict[str, Set[str]],
     gpt54: Dict[str, Set[str]],
+    deepseekv4: Dict[str, Set[str]],
     compare_labels: frozenset[str],
 ) -> List[Dict[str, str]]:
     """Build a per-skill comparison matrix across all available systems."""
@@ -329,6 +330,7 @@ def build_matrix(
         kimi_labels = kimi.get(sid, set()) & compare_labels
         sonnet_labels = sonnet.get(sid, set()) & compare_labels
         gpt54_labels = gpt54.get(sid, set()) & compare_labels
+        deepseekv4_labels = deepseekv4.get(sid, set()) & compare_labels
         in_vt = sid in vt_scanned_ids
 
         rows.append({
@@ -351,6 +353,8 @@ def build_matrix(
             "sonnet_labels": _labels_str(sonnet_labels),
             "gpt54": "1" if gpt54_labels else "0",
             "gpt54_labels": _labels_str(gpt54_labels),
+            "deepseekv4": "1" if deepseekv4_labels else "0",
+            "deepseekv4_labels": _labels_str(deepseekv4_labels),
         })
 
     return rows
@@ -459,6 +463,10 @@ def main():
         help="Path to GPT-5.4 pipeline ablation stage3 output directory"
     )
     parser.add_argument(
+        "--deepseekv4-dir", type=Path, default=None,
+        help="Path to DeepSeek V4 Pro pipeline ablation stage3 output directory"
+    )
+    parser.add_argument(
         "--vt-csv", type=Path, default=None,
         help="VT benchmark CSV with skill_id/is_malicious columns"
     )
@@ -535,10 +543,21 @@ def main():
     kimi: Dict[str, Set[str]] = {}
     sonnet: Dict[str, Set[str]] = {}
     gpt54: Dict[str, Set[str]] = {}
+    deepseekv4: Dict[str, Set[str]] = {}
 
-    if not any([args.pipeline_dir, args.iteration_dir, args.gpt53_dir, args.semia_dir, args.kimi_dir, args.sonnet_dir, args.gpt54_dir, args.vt_csv]):
+    if not any([
+        args.pipeline_dir,
+        args.iteration_dir,
+        args.gpt53_dir,
+        args.semia_dir,
+        args.kimi_dir,
+        args.sonnet_dir,
+        args.gpt54_dir,
+        args.deepseekv4_dir,
+        args.vt_csv,
+    ]):
         parser.error(
-            "at least one of --pipeline-dir, --iteration-dir, --gpt53-dir, --kimi-dir, --sonnet-dir, --gpt54-dir, --semia-dir, or --vt-csv is required"
+            "at least one of --pipeline-dir, --iteration-dir, --gpt53-dir, --kimi-dir, --sonnet-dir, --gpt54-dir, --deepseekv4-dir, --semia-dir, or --vt-csv is required"
         )
 
     if args.vt_csv:
@@ -653,6 +672,19 @@ def main():
             g54_metrics = compute_metrics(skill_ids, gt_positive_ids, gpt54, "gpt54", compare_labels)
         metrics_list.append(g54_metrics)
 
+    if args.deepseekv4_dir:
+        deepseekv4_dir = REPO_ROOT / args.deepseekv4_dir if not args.deepseekv4_dir.is_absolute() else args.deepseekv4_dir
+        deepseekv4 = load_stage3_labels(deepseekv4_dir, compare_labels)
+        deepseekv4 = {k: v for k, v in deepseekv4.items() if k in set(skill_ids)}
+        ds_pos = sum(1 for sid in skill_ids if _has_detection(deepseekv4.get(sid, set()), compare_labels))
+        print(f"DeepSeekV4 ablation: {ds_pos} positive predictions")
+
+        if args.metric_level == "label":
+            ds_metrics = compute_label_metrics(skill_ids, gt_label_map, deepseekv4, "deepseekv4", compare_labels)
+        else:
+            ds_metrics = compute_metrics(skill_ids, gt_positive_ids, deepseekv4, "deepseekv4", compare_labels)
+        metrics_list.append(ds_metrics)
+
     # Print comparison
     print_comparison_with_level(metrics_list, args.metric_level)
 
@@ -688,6 +720,7 @@ def main():
             kimi,
             sonnet,
             gpt54,
+            deepseekv4,
             compare_labels,
         )
         matrix_cols = [
@@ -710,6 +743,8 @@ def main():
             "sonnet_labels",
             "gpt54",
             "gpt54_labels",
+            "deepseekv4",
+            "deepseekv4_labels",
         ]
         with open(matrix_output_path, "w", encoding="utf-8", newline="") as fh:
             writer = csv.DictWriter(fh, fieldnames=matrix_cols)

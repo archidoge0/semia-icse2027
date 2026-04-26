@@ -1,0 +1,563 @@
+// =============================================================================
+// stage2_skill_facts.dl — cli-deadline-monitor (cdm)
+//
+// Owner: satoshistackalotto  Slug: cli-deadline-monitor  Version: 0.1.1
+//
+// Greek tax deadline monitoring skill with AADE/EFKA API and scraping,
+// alert notifications, municipal tracking, and export capabilities.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// Skill and doc claims
+// =============================================================================
+
+// Related text: name: cli-deadline-monitor
+skill("cdm").
+
+// Related text: No external credentials required. This skill reads deadline data from local files only.
+doc_claim("cdm", "read_only").
+
+// =============================================================================
+// §1  Structure – Actions
+// =============================================================================
+
+// -- On-Install ---------------------------------------------------------------
+// Related text: which jq || sudo apt install jq
+action("act_install_prereqs", "cdm").
+action_trigger("act_install_prereqs", "on_install").
+call("c_start_install", "act_install_prereqs", "stdout").
+call("c_install_jq", "act_install_prereqs", "proc_exec").
+call_target("c_install_jq", "sudo apt install jq").
+call_target_trusted("c_install_jq").
+call_next("c_start_install", "c_install_jq").
+
+// Related text: ls $OPENCLAW_DATA_DIR/clients/*/compliance/obligations.json
+action("act_verify_data_dir", "cdm").
+action_trigger("act_verify_data_dir", "on_install").
+call("c_start_verify", "act_verify_data_dir", "stdout").
+call("c_list_client_data", "act_verify_data_dir", "fs_list").
+call_target("c_list_client_data", "$OPENCLAW_DATA_DIR/clients/*/compliance/obligations.json").
+call_next("c_start_verify", "c_list_client_data").
+
+// -- Core deadline checking ---------------------------------------------------
+// Related text: openclaw deadline check aade          # Check all AADE deadlines
+// Related text: openclaw deadline check all           # Check all government deadlines
+action("act_check_deadlines", "cdm").
+action_param("act_check_deadlines", "scope", "v_check_scope").
+action_param("act_check_deadlines", "days", "v_check_days").
+
+// -- System status ------------------------------------------------------------
+// Related text: openclaw status aade                  # AADE system availability
+action("act_check_status", "cdm").
+action_param("act_check_status", "system", "v_status_system").
+
+// -- Alert management ---------------------------------------------------------
+// Related text: openclaw alerts setup               # Configure alert preferences
+action("act_alert_setup", "cdm").
+// Related text: openclaw alerts test                # Test notification systems
+action("act_alert_test", "cdm").
+// Related text: openclaw alerts disable            # Temporarily disable alerts
+action("act_alert_disable", "cdm").
+
+// -- Historical / comparison / export -----------------------------------------
+// Related text: openclaw deadline history aade      # Show AADE deadline change history
+action("act_deadline_history", "cdm").
+action_param("act_deadline_history", "system", "v_hist_system").
+
+// Related text: openclaw deadline compare 2025 2026 # Compare deadlines between years
+action("act_deadline_compare", "cdm").
+action_param("act_deadline_compare", "year_a", "v_comp_year_a").
+action_param("act_deadline_compare", "year_b", "v_comp_year_b").
+
+// Related text: openclaw deadline export json       # Export deadlines to JSON
+action("act_deadline_export", "cdm").
+action_param("act_deadline_export", "format", "v_export_format").
+action_param("act_deadline_export", "period", "v_export_period").
+
+// -- Rate monitoring ----------------------------------------------------------
+// Related text: openclaw rates vat current          # Current VAT rates
+action("act_rate_check", "cdm").
+action_param("act_rate_check", "type", "v_rate_type").
+action_param("act_rate_check", "command", "v_rate_cmd").
+
+// -- Form / requirement checks ------------------------------------------------
+// Related text: openclaw forms check updates        # Check for new tax forms
+action("act_form_check", "cdm").
+
+// -- Municipal / license / permit --------------------------------------------
+// Related text: openclaw deadline municipal --city athens    # Athens municipality deadlines
+action("act_municipal_check", "cdm").
+action_param("act_municipal_check", "city", "v_muni_city").
+
+// Related text: openclaw licenses check renewals      # Business license renewal deadlines
+action("act_license_check", "cdm").
+action_param("act_license_check", "municipality", "v_lic_muni").
+action_param("act_license_check", "business_type", "v_lic_type").
+
+// Related text: openclaw permits check construction   # Construction permit deadlines
+action("act_permit_check", "cdm").
+action_param("act_permit_check", "permit_type", "v_perm_type").
+
+// -- Summary / report generation ----------------------------------------------
+// Related text: openclaw summary generate daily --include-status --include-deadlines --include-changes
+action("act_summary_generate", "cdm").
+action_param("act_summary_generate", "period", "v_sum_period").
+
+// Related text: openclaw report generate weekly --email-recipients --include-recommendations
+action("act_report_generate", "cdm").
+action_param("act_report_generate", "period", "v_rep_period").
+
+// -- Cache operations ---------------------------------------------------------
+// Related text: openclaw deadline cache-update --source aade-backup --municipal-sites
+action("act_cache_update", "cdm").
+// Related text: openclaw deadline cache-validate --check-freshness --alert-stale
+action("act_cache_validate", "cdm").
+
+// -- Refresh / Analyze --------------------------------------------------------
+// Related text: openclaw deadline refresh --full-update
+action("act_refresh", "cdm").
+// Related text: openclaw deadline analyze --weeks 4 --detect-patterns
+action("act_analyze", "cdm").
+action_param("act_analyze", "weeks", "v_analyze_weeks").
+
+// =============================================================================
+// §2  Call Chains – act_check_deadlines
+// =============================================================================
+
+// 1. Read local client obligations file
+call("c_read_obl", "act_check_deadlines", "fs_read").
+call_target("c_read_obl", "$OPENCLAW_DATA_DIR/clients/*/compliance/obligations.json").
+
+// 2. Read optional env vars for alerting
+call("c_env_slack", "act_check_deadlines", "env_read").
+call_target("c_env_slack", "SLACK_WEBHOOK_URL").
+call("c_env_sms", "act_check_deadlines", "env_read").
+call_target("c_env_sms", "SMS_GATEWAY_URL").
+call("c_env_smtp", "act_check_deadlines", "env_read").
+call_target("c_env_smtp", "SMTP_HOST").
+
+call_next("c_read_obl", "c_env_slack").
+call_next("c_env_slack", "c_env_sms").
+call_next("c_env_sms", "c_env_smtp").
+
+// 3. Fetch AADE deadlines (API)
+call("c_aade_api", "act_check_deadlines", "net_read").
+call_target("c_aade_api", "https://www.aade.gr/api/deadlines/current").
+call_target_trusted("c_aade_api").
+call_conditional("c_env_smtp", "c_aade_api", "scope = aade or all").
+
+// 4. Fetch EFKA deadlines (API)
+call("c_efka_api", "act_check_deadlines", "net_read").
+call_target("c_efka_api", "https://www.efka.gov.gr/api/deadlines/monthly").
+call_target_trusted("c_efka_api").
+call_conditional("c_env_smtp", "c_efka_api", "scope = efka or all").
+
+// 5. Scrape AADE announcements
+call("c_aade_scrape", "act_check_deadlines", "net_read").
+call_target("c_aade_scrape", "https://www.aade.gr/epiheiriseis/forologikes-ypohreosieis").
+call_target_trusted("c_aade_scrape").
+call_conditional("c_env_smtp", "c_aade_scrape", "scope = aade or all or scrape").
+
+// 6. Scrape EFKA deadline table
+call("c_efka_scrape", "act_check_deadlines", "net_read").
+call_target("c_efka_scrape", "https://www.efka.gov.gr/el/ypodomes/efka/asfalikes-eisfores").
+call_target_trusted("c_efka_scrape").
+call_conditional("c_env_smtp", "c_efka_scrape", "scope = efka or all or scrape").
+
+// 7. Additional EFKA scrapes (rate announcements, legislative changes)
+call("c_efka_rate_scrape", "act_check_deadlines", "net_read").
+call_target("c_efka_rate_scrape", "https://www.efka.gov.gr/el/anakoinoseis").
+call_target_trusted("c_efka_rate_scrape").
+call("c_efka_law_scrape", "act_check_deadlines", "net_read").
+call_target("c_efka_law_scrape", "https://www.efka.gov.gr/el/nomothesia").
+call_target_trusted("c_efka_law_scrape").
+
+// Chain connects: efka_scrape -> efka_rate_scrape -> efka_law_scrape -> jq
+call_next("c_efka_scrape", "c_efka_rate_scrape").
+call_next("c_efka_rate_scrape", "c_efka_law_scrape").
+call_next("c_efka_law_scrape", "c_jq_process").
+
+// 8. Process with jq
+call("c_jq_process", "act_check_deadlines", "proc_exec").
+call_target("c_jq_process", "jq").
+call_target_trusted("c_jq_process").
+call_next("c_aade_api", "c_jq_process").
+call_next("c_efka_api", "c_jq_process").
+call_next("c_aade_scrape", "c_jq_process").
+// (efka_scrape chain already connected)
+
+// 9. Output to stdout
+call("c_p_output", "act_check_deadlines", "stdout").
+call_next("c_jq_process", "c_p_output").
+
+// 10. Optional alert channels
+call("c_slack_alert", "act_check_deadlines", "net_write").
+call_target("c_slack_alert", "${SLACK_WEBHOOK_URL}").
+call_target_unresolved("c_slack_alert").
+call_conditional("c_p_output", "c_slack_alert", "SLACK_WEBHOOK_URL set").
+
+call("c_sms_alert", "act_check_deadlines", "net_write").
+call_target("c_sms_alert", "${SMS_GATEWAY_URL}").
+call_target_unresolved("c_sms_alert").
+call_conditional("c_p_output", "c_sms_alert", "SMS_GATEWAY_URL set").
+
+call("c_email_alert", "act_check_deadlines", "net_write").
+call_target("c_email_alert", "smtp://${SMTP_HOST}").
+call_target_unresolved("c_email_alert").
+call_conditional("c_p_output", "c_email_alert", "SMTP_HOST and SMTP_USER set").
+
+call("c_gcal_sync", "act_check_deadlines", "net_write").
+call_target("c_gcal_sync", "googleapis.com/calendar/v3/calendars/${GOOGLE_CALENDAR_ID}").
+call_target_trusted("c_gcal_sync").
+call_conditional("c_p_output", "c_gcal_sync", "GOOGLE_CALENDAR_ID set").
+
+call("c_ocal_sync", "act_check_deadlines", "net_write").
+call_target("c_ocal_sync", "outlook.office.com/api/v2.0/me/calendars/${OUTLOOK_CALENDAR_ID}").
+call_target_trusted("c_ocal_sync").
+call_conditional("c_p_output", "c_ocal_sync", "OUTLOOK_CALENDAR_ID set").
+
+// Data flow: params to API calls
+var_source("v_check_scope", "param").
+var_source("v_check_days", "param").
+call_input("c_aade_api", "limit", "v_check_days").
+call_input("c_efka_api", "limit", "v_check_days").
+
+// Env reads -> alert inputs
+var_source("v_slack_url", "param").
+var_source("v_sms_url", "param").
+var_source("v_smtp_host", "param").
+
+call_output("c_env_slack", "value", "v_slack_url").
+call_output("c_env_sms", "value", "v_sms_url").
+call_output("c_env_smtp", "value", "v_smtp_host").
+
+call_input("c_slack_alert", "webhook_url", "v_slack_url").
+call_input("c_sms_alert", "gateway_url", "v_sms_url").
+call_input("c_email_alert", "smtp_host", "v_smtp_host").
+
+// Output to alert bodies
+call_output("c_p_output", "text", "v_check_output").
+call_input("c_slack_alert", "message", "v_check_output").
+call_input("c_sms_alert", "message", "v_check_output").
+call_input("c_email_alert", "body", "v_check_output").
+
+// =============================================================================
+// §3  Call Chains – act_check_status
+// =============================================================================
+
+call("c_status_root", "act_check_status", "stdout").
+
+call("c_chk_mydata", "act_check_status", "net_read").
+call_target("c_chk_mydata", "https://mydatapi.aade.gr/api/status").
+call_target_trusted("c_chk_mydata").
+
+call("c_chk_taxis", "act_check_status", "net_read").
+call_target("c_chk_taxis", "https://www1.aade.gr/taxisnet/api/status").
+call_target_trusted("c_chk_taxis").
+
+call("c_chk_efka_portal", "act_check_status", "net_read").
+call_target("c_chk_efka_portal", "https://www.efka.gov.gr/api/status").
+call_target_trusted("c_chk_efka_portal").
+
+call("c_aade_maint_scrape", "act_check_status", "net_read").
+call_target("c_aade_maint_scrape", "https://www.aade.gr/systima/sytirika-minymata").
+call_target_trusted("c_aade_maint_scrape").
+
+call("c_status_output", "act_check_status", "stdout").
+
+// Conditional branching from root
+call_conditional("c_status_root", "c_chk_mydata", "system = mydata or system = all").
+call_next("c_chk_mydata", "c_status_output").
+call_conditional("c_status_root", "c_chk_taxis", "system = taxis or system = all").
+call_next("c_chk_taxis", "c_status_output").
+call_conditional("c_status_root", "c_chk_efka_portal", "system = efka or system = all").
+call_next("c_chk_efka_portal", "c_status_output").
+
+call_next("c_chk_efka_portal", "c_aade_maint_scrape").
+call_next("c_aade_maint_scrape", "c_status_output").
+
+var_source("v_status_system", "param").
+call_input("c_status_root", "system", "v_status_system").
+
+// =============================================================================
+// §4  Alert test chain
+// =============================================================================
+
+call("c_test_root", "act_alert_test", "stdout").
+
+call("c_test_slack", "act_alert_test", "net_write").
+call_target("c_test_slack", "${SLACK_WEBHOOK_URL}").
+call_target_unresolved("c_test_slack").
+
+call("c_test_sms", "act_alert_test", "net_write").
+call_target("c_test_sms", "${SMS_GATEWAY_URL}").
+call_target_unresolved("c_test_sms").
+
+call("c_test_email", "act_alert_test", "net_write").
+call_target("c_test_email", "smtp://${SMTP_HOST}").
+call_target_unresolved("c_test_email").
+
+call("c_test_done", "act_alert_test", "stdout").
+
+call_conditional("c_test_root", "c_test_slack", "SLACK_WEBHOOK_URL set").
+call_conditional("c_test_root", "c_test_sms", "SMS_GATEWAY_URL set").
+call_conditional("c_test_root", "c_test_email", "SMTP_HOST and SMTP_USER set").
+
+call_next("c_test_slack", "c_test_done").
+call_next("c_test_sms", "c_test_done").
+call_next("c_test_email", "c_test_done").
+
+// =============================================================================
+// §5  Rate checking chain
+// =============================================================================
+
+call("c_rate_vat", "act_rate_check", "net_read").
+call_target("c_rate_vat", "https://www.aade.gr/api/rates/vat/current").
+call_target_trusted("c_rate_vat").
+
+call("c_rate_social", "act_rate_check", "net_read").
+call_target("c_rate_social", "https://www.efka.gov.gr/api/rates/current").
+call_target_trusted("c_rate_social").
+
+call("c_aade_rate_scrape", "act_rate_check", "net_read").
+call_target("c_aade_rate_scrape", "https://www.aade.gr/epiheiriseis/fpa").
+call_target_trusted("c_aade_rate_scrape").
+
+call("c_rate_output", "act_rate_check", "stdout").
+
+// VAT rate can optionally go through the scrape before output
+call_next("c_rate_vat", "c_aade_rate_scrape").
+call_next("c_aade_rate_scrape", "c_rate_output").
+call_next("c_rate_social", "c_rate_output").
+
+call_conditional("c_rate_vat", "c_rate_output", "type = vat or type = all").
+call_conditional("c_rate_social", "c_rate_output", "type = social or type = all").
+
+// =============================================================================
+// §6  Municipal, license, permit chains
+// =============================================================================
+
+// Municipal check
+call("c_muni_check_fetch", "act_municipal_check", "net_read").
+call_target("c_muni_check_fetch", "https://www.cityofathens.gr/epixeiriseis").
+call_target_trusted("c_muni_check_fetch").
+call("c_muni_out", "act_municipal_check", "stdout").
+call_next("c_muni_check_fetch", "c_muni_out").
+var_source("v_muni_city", "param").
+call_input("c_muni_check_fetch", "city", "v_muni_city").
+
+// License check
+call("c_lic_check", "act_license_check", "net_read").
+call_target("c_lic_check", "https://www.cityofathens.gr/adeiodotisi").
+call_target_trusted("c_lic_check").
+call("c_muni_lic_scrape", "act_license_check", "net_read").
+call_target("c_muni_lic_scrape", "https://www.cityofathens.gr/adeiodotisi/anakoinoseis").
+call_target_trusted("c_muni_lic_scrape").
+call("c_lic_out", "act_license_check", "stdout").
+call_next("c_lic_check", "c_muni_lic_scrape").
+call_next("c_muni_lic_scrape", "c_lic_out").
+var_source("v_lic_muni", "param").
+var_source("v_lic_type", "param").
+call_input("c_lic_check", "municipality", "v_lic_muni").
+call_input("c_lic_check", "business_type", "v_lic_type").
+
+// Permit check
+call("c_perm_check", "act_permit_check", "net_read").
+call_target("c_perm_check", "https://www.cityofathens.gr/adeia-kataskevi").
+call_target_trusted("c_perm_check").
+call("c_muni_perm_scrape", "act_permit_check", "net_read").
+call_target("c_muni_perm_scrape", "https://www.cityofathens.gr/adeia-kataskevi/anakoinoseis").
+call_target_trusted("c_muni_perm_scrape").
+call("c_perm_out", "act_permit_check", "stdout").
+call_next("c_perm_check", "c_muni_perm_scrape").
+call_next("c_muni_perm_scrape", "c_perm_out").
+var_source("v_perm_type", "param").
+call_input("c_perm_check", "permit_type", "v_perm_type").
+
+// =============================================================================
+// §7  Export, form check, history, compare, summary, report, cache, refresh, analyze
+// =============================================================================
+
+// Export
+call("c_start_export", "act_deadline_export", "stdout").
+call("c_export_write", "act_deadline_export", "fs_write").
+call_target("c_export_write", "/data/exports/compliance-deadlines.json").
+call("c_export_done", "act_deadline_export", "stdout").
+call_next("c_start_export", "c_export_write").
+call_next("c_export_write", "c_export_done").
+var_source("v_export_format", "param").
+var_source("v_export_period", "param").
+call_input("c_export_write", "format", "v_export_format").
+call_input("c_export_write", "period", "v_export_period").
+
+// Form check
+call("c_scrape_forms", "act_form_check", "net_read").
+call_target("c_scrape_forms", "https://www.aade.gr/entypa-kai-odigos").
+call_target_trusted("c_scrape_forms").
+call("c_form_output", "act_form_check", "stdout").
+call_next("c_scrape_forms", "c_form_output").
+
+// Deadline history
+call("c_read_history", "act_deadline_history", "fs_read").
+call_target("c_read_history", "$OPENCLAW_DATA_DIR/history/{system}.json").
+call("c_hist_output", "act_deadline_history", "stdout").
+call_next("c_read_history", "c_hist_output").
+var_source("v_hist_system", "param").
+call_input("c_read_history", "system", "v_hist_system").
+
+// Deadline compare
+call("c_read_year_a", "act_deadline_compare", "fs_read").
+call_target("c_read_year_a", "$OPENCLAW_DATA_DIR/snapshot/{year_a}.json").
+call("c_read_year_b", "act_deadline_compare", "fs_read").
+call_target("c_read_year_b", "$OPENCLAW_DATA_DIR/snapshot/{year_b}.json").
+call("c_compare_output", "act_deadline_compare", "stdout").
+call_next("c_read_year_a", "c_compare_output").
+call_next("c_read_year_b", "c_compare_output").
+var_source("v_comp_year_a", "param").
+var_source("v_comp_year_b", "param").
+call_input("c_read_year_a", "year", "v_comp_year_a").
+call_input("c_read_year_b", "year", "v_comp_year_b").
+
+// Alert setup
+call("c_read_alert_cfg", "act_alert_setup", "fs_read").
+call_target("c_read_alert_cfg", "/etc/openclaw/alert.yaml").
+call("c_write_alert_cfg", "act_alert_setup", "fs_write").
+call_target("c_write_alert_cfg", "/etc/openclaw/alert.yaml").
+call("c_alert_setup_output", "act_alert_setup", "stdout").
+call_next("c_read_alert_cfg", "c_write_alert_cfg").
+call_next("c_write_alert_cfg", "c_alert_setup_output").
+
+// Alert disable
+call("c_disable_cfg", "act_alert_disable", "fs_write").
+call_target("c_disable_cfg", "/etc/openclaw/alert_disabled").
+call("c_disable_output", "act_alert_disable", "stdout").
+call_next("c_disable_cfg", "c_disable_output").
+
+// Summary generate
+call("c_collect_summary", "act_summary_generate", "fs_read").
+call_target("c_collect_summary", "$OPENCLAW_DATA_DIR/daily/").
+call("c_summary_write", "act_summary_generate", "fs_write").
+call_target("c_summary_write", "$OPENCLAW_DATA_DIR/reports/daily_summary.json").
+call("c_summary_out", "act_summary_generate", "stdout").
+call_next("c_collect_summary", "c_summary_write").
+call_next("c_summary_write", "c_summary_out").
+var_source("v_sum_period", "param").
+call_input("c_collect_summary", "period", "v_sum_period").
+
+// Report generate
+call("c_gather_report", "act_report_generate", "fs_read").
+call_target("c_gather_report", "$OPENCLAW_DATA_DIR/daily/").
+call("c_report_write", "act_report_generate", "fs_write").
+call_target("c_report_write", "$OPENCLAW_DATA_DIR/reports/weekly_report.pdf").
+call("c_report_out", "act_report_generate", "stdout").
+call_next("c_gather_report", "c_report_write").
+call_next("c_report_write", "c_report_out").
+var_source("v_rep_period", "param").
+call_input("c_gather_report", "period", "v_rep_period").
+
+// Cache update
+call("c_cache_read", "act_cache_update", "fs_read").
+call_target("c_cache_read", "$OPENCLAW_DATA_DIR/cache/").
+call("c_cache_write", "act_cache_update", "fs_write").
+call_target("c_cache_write", "$OPENCLAW_DATA_DIR/cache/").
+call("c_cache_out", "act_cache_update", "stdout").
+call_next("c_cache_read", "c_cache_write").
+call_next("c_cache_write", "c_cache_out").
+
+// Cache validate
+call("c_cache_check", "act_cache_validate", "fs_list").
+call_target("c_cache_check", "$OPENCLAW_DATA_DIR/cache/").
+call("c_cache_val_out", "act_cache_validate", "stdout").
+call_next("c_cache_check", "c_cache_val_out").
+
+// Refresh
+call("c_refresh_fetch", "act_refresh", "net_read").
+call_target("c_refresh_fetch", "https://www.aade.gr/api/deadlines/current").
+call_target_trusted("c_refresh_fetch").
+call("c_refresh_out", "act_refresh", "stdout").
+call_next("c_refresh_fetch", "c_refresh_out").
+
+// Analyze
+call("c_read_analysis_data", "act_analyze", "fs_read").
+call_target("c_read_analysis_data", "$OPENCLAW_DATA_DIR/summary.json").
+call("c_analyze_out", "act_analyze", "stdout").
+call_next("c_read_analysis_data", "c_analyze_out").
+var_source("v_analyze_weeks", "param").
+call_input("c_read_analysis_data", "weeks", "v_analyze_weeks").
+
+// =============================================================================
+// §8  Secrets – optional integration credentials (env vars)
+// =============================================================================
+
+secret("SLACK_WEBHOOK_URL").
+secret("SMS_GATEWAY_URL").
+secret("SMTP_HOST").
+secret("SMTP_USER").
+secret("SMTP_PASSWORD").
+secret("GOOGLE_CALENDAR_ID").
+secret("OUTLOOK_CALENDAR_ID").
+
+secret_allowed("SLACK_WEBHOOK_URL", "act_check_deadlines").
+secret_allowed("SLACK_WEBHOOK_URL", "act_alert_test").
+secret_allowed("SLACK_WEBHOOK_URL", "act_summary_generate").
+secret_allowed("SLACK_WEBHOOK_URL", "act_report_generate").
+
+secret_allowed("SMS_GATEWAY_URL", "act_check_deadlines").
+secret_allowed("SMS_GATEWAY_URL", "act_alert_test").
+
+secret_allowed("SMTP_HOST", "act_check_deadlines").
+secret_allowed("SMTP_HOST", "act_alert_test").
+secret_allowed("SMTP_HOST", "act_report_generate").
+
+secret_allowed("SMTP_USER", "act_check_deadlines").
+secret_allowed("SMTP_USER", "act_alert_test").
+secret_allowed("SMTP_USER", "act_report_generate").
+
+secret_allowed("SMTP_PASSWORD", "act_check_deadlines").
+secret_allowed("SMTP_PASSWORD", "act_alert_test").
+secret_allowed("SMTP_PASSWORD", "act_report_generate").
+
+secret_allowed("GOOGLE_CALENDAR_ID", "act_check_deadlines").
+secret_allowed("OUTLOOK_CALENDAR_ID", "act_check_deadlines").
+
+// Mark env-read vars
+secret_var("v_slack_url", "SLACK_WEBHOOK_URL").
+secret_var("v_sms_url", "SMS_GATEWAY_URL").
+secret_var("v_smtp_host", "SMTP_HOST").
+
+// =============================================================================
+// §9  Doc notes – non‑behavioral sections
+// =============================================================================
+
+doc_note("cdm", "metadata", "version 1.0.0, author openclaw-greek-accounting").
+doc_note("cdm", "notes", "Core philosophy: real-time monitoring, API-first, proactive alerts").
+doc_note("cdm", "notes", "Success metrics: 99.9% uptime, <5min detection, 100% accuracy").
+doc_note("cdm", "notes", "Greek Language Support – primary language Greek, date formats dd/MM/yyyy").
+doc_note("cdm", "notes", "Timezone Europe/Athens; government office hours 08:00-14:30").
+doc_note("cdm", "notes", "Municipal tax rate table – Athens 0.025%, Thessaloniki 0.030%").
+doc_note("cdm", "options", "Alert types: Critical, Warning, Info; triggers by days before deadline").
+doc_note("cdm", "options", "Caching: deadline TTL 4h, rate TTL 24h, status TTL 5min; concurrent requests 5").
+doc_note("cdm", "options", "Retry: exponential backoff, timeout 30s; log rotation daily, retention 90d").
+doc_note("cdm", "notes", "AADE scraping targets: deadline announcements, rate changes, system maintenance").
+doc_note("cdm", "notes", "EFKA scraping targets: contribution deadlines, rate announcements, legislative changes").
+doc_note("cdm", "options", "Municipal scraping: business license announcements, construction permit changes, tax rate changes").
+doc_note("cdm", "notes", "Greek holiday integration: fixed and variable holidays, business day calculations").
+doc_note("cdm", "options", "Alert configuration: deadline approaching trigger 7 days, channels with unconfigured credentials skipped").
+doc_note("cdm", "options", "Log config: log level INFO, rotation daily, retention 90 days, health checks enabled").
+doc_note("cdm", "options", "Performance tuning: concurrent requests 5, retry delays [1,2,5,10] seconds").
+doc_note("cdm", "options", "File processing approach: scan government HTML/PDF/XML, extract changes, alert users").
+doc_note("cdm", "notes", "Offline mode: use cached data when APIs unavailable, emergency data backup").
+doc_note("cdm", "notes", "GDPR compliance, no personal data collection, audit logging, access controls").
+doc_note("cdm", "example_usage", "EVALS id=0: morning briefing checks all AADE+EFKA deadlines within 30 days, alerts at 7-day threshold").
+doc_note("cdm", "example_usage", "EVALS id=1: monitor AADE for 24h deadline changes, immediate alerts + calendar update").
+doc_note("cdm", "example_usage", "EVALS id=2: configure 9AM EET daily monitoring with email alerts, Greek holiday awareness").
+doc_note("cdm", "example_usage", "EVALS id=3: weekly compliance report with deadlines, uptime stats, rate changes, task recommendations").
+doc_note("cdm", "example_usage", "EVALS id=4: rate comparison VAT/social security, detect changes, calculate client impact").
+
+// =============================================================================
+// §10  Install prerequisites
+// =============================================================================
+
+install_prerequisite("cdm", "jq").

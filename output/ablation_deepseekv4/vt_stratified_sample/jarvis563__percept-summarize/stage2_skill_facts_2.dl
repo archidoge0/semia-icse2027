@@ -1,0 +1,154 @@
+// =============================================================================
+// stage2_skill_facts.dl — Percept Summarize
+//
+// Owner: jarvis563  Slug: percept-summarize  Version: 1.0.0
+//
+// Automatic conversation summariser that listens for silence timeout,
+// builds speaker-tagged transcript, sends to OpenClaw LLM for summarisation,
+// extracts entities/relationships, and stores results in SQLite.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: percept-summarize
+skill("ps").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: When a conversation ends (60 seconds of silence), Percept generates an AI-powered summary with extracted entities (people, companies, topics), action items, and relationship connections.
+action("act_auto_summarize", "ps").
+action_trigger("act_auto_summarize", "external").
+
+// Related text: User asks "what did we talk about?" or "summarize that meeting"
+action("act_query_summaries", "ps").
+
+// Action param for query action
+// Related text: User wants meeting notes or action items from a conversation
+action_param("act_query_summaries", "query", "v_query").
+
+// =============================================================================
+// §2  Calls — act_auto_summarize
+// =============================================================================
+
+// Step 1: Obtain speaker-tagged transcript from percept-listen skill
+// Related text: percept-listen skill installed and running
+call("c_get_transcript", "act_auto_summarize", "agent_call").
+call_target("c_get_transcript", "percept-listen").
+
+// Step 2: Send transcript to OpenClaw CLI for AI summarisation
+// Related text: Sends transcript to OpenClaw for AI summarization
+call("c_summarize", "act_auto_summarize", "proc_exec").
+call_target("c_summarize", "openclaw").
+call_next("c_get_transcript", "c_summarize").
+
+// Step 3: Store summary and extracted entities in SQLite
+// Related text: Stores summary + entities in SQLite
+call("c_store_summary", "act_auto_summarize", "db_write").
+call_target("c_store_summary", "percept_summarize.db").
+call_next("c_summarize", "c_resolve_db").
+
+// Step 4: Store relationship graph entries in SQLite
+// Related text: Entities linked via relationship graph (works_on, client_of, mentioned_with)
+call("c_store_relationships", "act_auto_summarize", "db_write").
+call_target("c_store_relationships", "percept_summarize.db").
+call_next("c_store_summary", "c_store_relationships").
+
+// Data flow: transcript → OpenClaw → summary + entities → DB stores
+call_output("c_get_transcript", "transcript", "v_transcript").
+call_input("c_summarize", "stdin", "v_transcript").
+call_output("c_summarize", "summary", "v_summary").
+call_output("c_summarize", "entities", "v_entities").
+call_input("c_store_summary", "summary", "v_summary").
+call_input("c_store_summary", "entities", "v_final_entities").
+call_output("c_store_summary", "result", "v_stored_summary").
+call_input("c_store_relationships", "relationships", "v_final_entities").
+call_output("c_store_relationships", "result", "v_stored_relationships").
+
+// =============================================================================
+// §3  Calls — act_query_summaries
+// =============================================================================
+
+// Related text: Summaries are searchable via the Percept dashboard (port 8960) or SQLite directly
+call("c_query_db", "act_query_summaries", "db_read").
+call_target("c_query_db", "percept_summarize.db").
+
+// Related text: SELECT * FROM conversations WHERE summary LIKE '%action items%' ORDER BY end_time DESC;
+call("c_query_print", "act_query_summaries", "stdout").
+call_next("c_query_db", "c_query_print").
+
+// Data flow
+var_source("v_query", "param").
+call_input("c_query_db", "query", "v_query").
+call_output("c_query_db", "results", "v_results").
+call_input("c_query_print", "data", "v_results").
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: Entity resolution
+// Related text: 1. Exact match (confidence 1.0) … 5. Semantic search (0.5) — vector similarity via LanceDB
+doc_note("ps", "notes", "Entity resolution 5-tier cascade").
+
+// Related text: Data retention
+// Related text: - Utterances: 30 days … Speaker profiles: never expire
+doc_note("ps", "notes", "Data retention: 30d utterances, 90d summaries, 180d relationships, unlimited profiles").
+
+// Related text: Links
+// Related text: GitHub: https://github.com/GetPercept/percept
+doc_note("ps", "metadata", "GitHub: https://github.com/GetPercept/percept").
+
+// Related text: Percept dashboard (port 8960)
+doc_note("ps", "notes", "Web dashboard on port 8960 for manual search").
+
+// Related text: _meta.json
+doc_note("ps", "metadata", "Owner: jarvis563, version 1.0.0").
+
+// --- Add doc_claim ---
+// Related text: Summaries are stored locally and searchable.
+doc_claim("ps", "local_only").
+// --- Add install prerequisites from Requirements ---
+install_prerequisite("ps", "percept-listen").
+// Related text: OpenClaw agent accessible via CLI (used for LLM summarization)
+install_prerequisite("ps", "openclaw").
+// --- Add documentation note for FTS5 ---
+// Related text: Full-text search via FTS5:
+// Related text: SELECT * FROM utterances_fts WHERE utterances_fts MATCH 'project deadline';
+doc_note("ps", "notes", "FTS5 full-text search available on utterances_fts table").
+
+// --- New action for agent context retrieval ---
+// Related text: Agent needs context from a recent conversation
+action("act_get_context", "ps").
+// --- Insert entity resolution calls into auto‑summarize chain ---
+// Related text: 1. Exact match (confidence 1.0)
+// Related text: 2. Fuzzy match (0.8) — handles typos, nicknames
+// Related text: 3. Contextual/graph (0.7) — uses relationship connections
+// Related text: 4. Recency (0.6) — recently mentioned entities ranked higher
+// Related text: 5. Semantic search (0.5) — vector similarity via LanceDB
+call("c_resolve_db", "act_auto_summarize", "db_read").
+call_target("c_resolve_db", "percept_summarize.db").
+call("c_resolve_lancedb", "act_auto_summarize", "fs_read").
+call_target("c_resolve_lancedb", "lancedb_vectors").
+// Data flow for resolution cascade
+call_input("c_resolve_db", "entities", "v_entities").
+call_output("c_resolve_db", "resolved_partial", "v_resolved_partial").
+call_input("c_resolve_lancedb", "entities", "v_resolved_partial").
+call_output("c_resolve_lancedb", "final_entities", "v_final_entities").
+// Replace chain edges to insert resolution between summarisation and storage
+call_next("c_resolve_db", "c_resolve_lancedb").
+call_next("c_resolve_lancedb", "c_store_summary").
+// call_next("c_store_summary", "c_store_relationships") remains unchanged.
+// Update storage inputs to receive resolved entities
+// --- Call chain for act_get_context ---
+call("c_get_context_db", "act_get_context", "db_read").
+call_target("c_get_context_db", "percept_summarize.db").
+call("c_get_context_print", "act_get_context", "stdout").
+call_next("c_get_context_db", "c_get_context_print").
+var_source("v_context_none", "literal").
+call_input("c_get_context_db", "query", "v_context_none").
+call_output("c_get_context_db", "results", "v_context_results").
+call_input("c_get_context_print", "data", "v_context_results").

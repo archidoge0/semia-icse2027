@@ -15,6 +15,8 @@ Per-provider configuration:
   - SEMIA_AUDIT_ANTHROPIC_API_KEY   — API key (for direct or custom endpoint)
   - SEMIA_AUDIT_ANTHROPIC_ENDPOINT  — custom Anthropic-compatible endpoint
   - SEMIA_AUDIT_ANTHROPIC_MODEL     — required when provider=anthropic
+  - SEMIA_AUDIT_DEEPSEEKV4_API_KEY  — optional DeepSeekV4 key for Anthropic-compatible runs
+  - SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT — optional DeepSeekV4 endpoint for Anthropic-compatible runs
   - SEMIA_AUDIT_OPENAI_API_KEY      — API key (for direct or custom endpoint)
   - SEMIA_AUDIT_OPENAI_ENDPOINT     — custom OpenAI-compatible endpoint
   - SEMIA_AUDIT_OPENAI_MODEL        — required when provider=openai/openai-responses
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import contextmanager
 from typing import Any
 
 _PREFIX = "SEMIA_AUDIT_"
@@ -56,17 +59,41 @@ def _require_env(name: str) -> str:
 _anthropic_client: Any = None
 
 
+def _use_deepseekv4_anthropic_overrides() -> bool:
+    model = os.environ.get(f"{_PREFIX}ANTHROPIC_MODEL", "")
+    return model.startswith("deepseek-v4")
+
+
+def _get_anthropic_endpoint() -> str | None:
+    if _use_deepseekv4_anthropic_overrides():
+        return (
+            os.environ.get(f"{_PREFIX}DEEPSEEKV4_ENDPOINT")
+            or os.environ.get(f"{_PREFIX}ANTHROPIC_ENDPOINT")
+        )
+    return os.environ.get(f"{_PREFIX}ANTHROPIC_ENDPOINT")
+
+
+def _get_anthropic_api_key() -> str | None:
+    if _use_deepseekv4_anthropic_overrides():
+        return (
+            os.environ.get(f"{_PREFIX}DEEPSEEKV4_API_KEY")
+            or os.environ.get(f"{_PREFIX}ANTHROPIC_API_KEY")
+        )
+    return os.environ.get(f"{_PREFIX}ANTHROPIC_API_KEY")
+
+
 def _get_anthropic_client() -> Any:
     global _anthropic_client
     if _anthropic_client is None:
         import anthropic
         kwargs: dict[str, Any] = {}
-        endpoint = os.environ.get(f"{_PREFIX}ANTHROPIC_ENDPOINT")
+        use_deepseekv4_overrides = _use_deepseekv4_anthropic_overrides()
+        endpoint = _get_anthropic_endpoint()
         if endpoint:
             kwargs["base_url"] = endpoint
-        api_key = os.environ.get(f"{_PREFIX}ANTHROPIC_API_KEY")
+        api_key = _get_anthropic_api_key()
         if api_key:
-            if endpoint:
+            if endpoint and not use_deepseekv4_overrides:
                 # Custom endpoint: pass as auth_token (Bearer), clear api_key
                 kwargs["auth_token"] = api_key
                 kwargs["api_key"] = ""
@@ -75,7 +102,12 @@ def _get_anthropic_client() -> Any:
         timeout = int(os.environ.get(f"{_PREFIX}LLM_TIMEOUT", "600"))
         kwargs["timeout"] = timeout
         kwargs["max_retries"] = int(os.environ.get(f"{_PREFIX}LLM_MAX_RETRIES", "5"))
-        _anthropic_client = anthropic.Anthropic(**kwargs)
+        # The Anthropic SDK falls back to ANTHROPIC_AUTH_TOKEN /
+        # ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL from the ambient shell when
+        # constructor args are omitted. Semia-Audit should resolve credentials
+        # only from its own SEMIA_AUDIT_* settings.
+        with _without_env_vars("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"):
+            _anthropic_client = anthropic.Anthropic(**kwargs)
     return _anthropic_client
 
 
@@ -94,6 +126,27 @@ def _get_thinking_budget() -> int:
     return int(os.environ.get(f"{_PREFIX}LLM_THINKING_BUDGET", str(_DEFAULT_THINKING_BUDGET)))
 
 
+def _mask_secret_suffix(value: str | None) -> str:
+    if not value:
+        return "empty"
+    if len(value) <= 4:
+        return "*" * len(value)
+    return f"...{value[-4:]}"
+
+
+@contextmanager
+def _without_env_vars(*names: str):
+    removed: dict[str, str] = {}
+    try:
+        for name in names:
+            if name in os.environ:
+                removed[name] = os.environ.pop(name)
+        yield
+    finally:
+        for name, value in removed.items():
+            os.environ[name] = value
+
+
 def _chat_anthropic(
     messages: list[dict[str, Any]],
     *,
@@ -104,6 +157,8 @@ def _chat_anthropic(
     model = _get_anthropic_model()
     thinking_enabled = _is_thinking_enabled()
     thinking_budget = _get_thinking_budget() if thinking_enabled else 0
+    endpoint = _get_anthropic_endpoint() or "https://api.anthropic.com"
+    api_key_suffix = _mask_secret_suffix(_get_anthropic_api_key())
 
     system_text: str | None = None
     api_messages: list[dict[str, Any]] = []
@@ -116,7 +171,11 @@ def _chat_anthropic(
     msg_sizes = ", ".join(f"{m['role']}={len(m['content'])}ch" for m in messages)
     if verbose:
         thinking_str = f"thinking={thinking_budget}" if thinking_enabled else "thinking=off"
-        print(f"      LLM request: provider=anthropic  model={model}  {thinking_str}  messages=[{msg_sizes}]")
+        print(
+            "      LLM request: "
+            f"provider=anthropic  model={model}  endpoint={endpoint}  api_key={api_key_suffix}  "
+            f"{thinking_str}  messages=[{msg_sizes}]"
+        )
 
     t0 = time.monotonic()
     create_kwargs: dict[str, Any] = {

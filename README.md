@@ -81,6 +81,8 @@ Provider/model selection lives in `Makefile`, not `.env`. The main knobs are:
 - `AUDIT_LLM_PROVIDER` / `AUDIT_LLM_MODEL`
 - `ABLATION_PIPELINE_PROVIDER` / `ABLATION_PIPELINE_MODEL`
 - `ABLATION_GPT53_PROVIDER` / `ABLATION_GPT53_MODEL`
+- `ABLATION_GPT54_PROVIDER` / `ABLATION_GPT54_MODEL`
+- `ABLATION_DEEPSEEKV4_PROVIDER` / `ABLATION_DEEPSEEKV4_MODEL`
 
 Override them per run, for example:
 
@@ -91,6 +93,11 @@ make audit-all SKILL=4ormund/clawnads AUDIT_LLM_PROVIDER=openai-responses AUDIT_
 For GPT-5 family models on OpenAI-compatible gateways, prefer
 `openai-responses` over `openai`. In this repo, `make ablation-gpt54-run`
 defaults to `openai-responses` for that reason.
+
+`make ablation-deepseekv4-run` still uses the `anthropic` provider path, but
+it can read `SEMIA_AUDIT_DEEPSEEKV4_API_KEY` and
+`SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT` from `.env` for a dedicated DeepSeekV4
+gateway.
 
 `.env.example` is the source of truth for credentials/endpoints. `Makefile` is
 the source of truth for provider/model defaults.
@@ -218,6 +225,8 @@ Credentials and endpoints from `.env`:
 | -------------------------------------------- | --------------------------------------- |
 | `SEMIA_AUDIT_ANTHROPIC_API_KEY`              | Anthropic API key                       |
 | `SEMIA_AUDIT_ANTHROPIC_ENDPOINT`             | Optional Anthropic-compatible endpoint  |
+| `SEMIA_AUDIT_DEEPSEEKV4_API_KEY`             | DeepSeekV4 API key for Anthropic-compatible ablation runs |
+| `SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT`            | DeepSeekV4 endpoint for Anthropic-compatible ablation runs |
 | `SEMIA_AUDIT_OPENAI_API_KEY`                 | OpenAI-compatible API key               |
 | `SEMIA_AUDIT_OPENAI_ENDPOINT`                | Optional OpenAI-compatible endpoint     |
 
@@ -248,6 +257,10 @@ Provider/model defaults from `Makefile`:
 | `ABLATION_PIPELINE_MAX_WORKERS`    | Max workers for `make ablation-pipeline-run` |
 | `ABLATION_GPT53_PROVIDER`          | Provider for `make ablation-gpt53-stage2` |
 | `ABLATION_GPT53_MODEL`             | Model for `make ablation-gpt53-stage2`    |
+| `ABLATION_GPT54_PROVIDER`          | Provider for `make ablation-gpt54-stage2` |
+| `ABLATION_GPT54_MODEL`             | Model for `make ablation-gpt54-stage2`    |
+| `ABLATION_DEEPSEEKV4_PROVIDER`     | Provider for `make ablation-deepseekv4-stage2` |
+| `ABLATION_DEEPSEEKV4_MODEL`        | Model for `make ablation-deepseekv4-stage2` |
 
 For exact defaults, use `.env.example`, `Makefile`, and the Stage 2 source in
 `src/semia_audit/stage2_facts/__init__.py`.

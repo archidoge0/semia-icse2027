@@ -1,0 +1,224 @@
+// =============================================================================
+// stage2_skill_facts.dl — OpenClaw Logfire Plugin
+//
+// Owner: namabile  Slug: openclaw-logfire  Version: 0.1.2
+//
+// Observability plugin that exports OTEL traces and metrics to Pydantic Logfire.
+// Uses on_import for initialization, registers hooks for agent lifecycle,
+// and exports data at agent_end.  Secret redaction is applied to captured
+// tool arguments and results before they are included in traces.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: openclaw-logfire
+skill("logfire").
+
+// Related text: No local persistence: All data is streamed to Logfire; nothing is written to disk
+doc_claim("logfire", "no_fs_write").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: openclaw plugins install @ultrathink-solutions/openclaw-logfire
+// Plugin initialization when loaded by OpenClaw.
+action("act_init", "logfire").
+action_trigger("act_init", "on_import").
+
+// Related text: before_agent_start  …  Create root invoke_agent span
+action("act_before_agent_start", "logfire").
+action_trigger("act_before_agent_start", "llm").
+
+// Related text: before_tool_call  …  Create execute_tool child span
+action("act_before_tool_call", "logfire").
+action_trigger("act_before_tool_call", "llm").
+
+// Related text: tool_result_persist  …  Close tool span, record errors
+action("act_tool_result_persist", "logfire").
+action_trigger("act_tool_result_persist", "llm").
+
+// Related text: agent_end  …  Close spans, emit metrics
+action("act_agent_end", "logfire").
+action_trigger("act_agent_end", "llm").
+
+// Related text: message_received  …  Enrich with channel info
+action("act_message_received", "logfire").
+action_trigger("act_message_received", "llm").
+
+// -- Action params (hook events) ----------------------------------------------
+// The hooks receive structured events from the OpenClaw host.
+action_param("act_before_agent_start", "event", "v_agent_start_event").
+action_param("act_before_tool_call", "event", "v_tool_event").
+action_param("act_tool_result_persist", "event", "v_tool_result_event").
+action_param("act_agent_end", "event", "v_agent_end_event").
+action_param("act_message_received", "event", "v_msg_event").
+
+// All hook events are untrusted external input.
+var_source("v_agent_start_event", "param").
+var_source("v_tool_event", "param").
+var_source("v_tool_result_event", "param").
+var_source("v_agent_end_event", "param").
+var_source("v_msg_event", "param").
+
+// =============================================================================
+// §2  Secrets — LOGFIRE_TOKEN
+// =============================================================================
+
+// Related text: primaryEnv: LOGFIRE_TOKEN
+secret("LOGFIRE_TOKEN").
+
+// Used during initialization and when exporting data.
+secret_allowed("LOGFIRE_TOKEN", "act_init").
+secret_allowed("LOGFIRE_TOKEN", "act_agent_end").
+
+// =============================================================================
+// §3  Calls — act_init (plugin startup)
+// =============================================================================
+
+// Read the Logfire write token from the environment.
+call("c_init_read_token", "act_init", "env_read").
+call_script("c_init_read_token", "logfire", "src/index.ts").
+
+var_source("v_lit_token_name", "literal").
+call_input("c_init_read_token", "name", "v_lit_token_name").
+call_output("c_init_read_token", "value", "v_token").
+
+// The token value is the secret.
+secret_var("v_token", "LOGFIRE_TOKEN").
+
+// Configure the OTLP exporter — logs the startup message and sets the endpoint.
+// Related text: Data destination: Traces are exported via OTLP HTTP to Pydantic Logfire
+call("c_init_setup_exporter", "act_init", "stdout").
+call_script("c_init_setup_exporter", "logfire", "src/otel.ts").
+call_target("c_init_setup_exporter", "https://logfire-us.pydantic.dev").
+call_target_trusted("c_init_setup_exporter").
+call_input("c_init_setup_exporter", "token", "v_token").
+call_next("c_init_read_token", "c_init_setup_exporter").
+
+// Log the startup confirmation.
+call("c_init_log", "act_init", "stdout").
+call_script("c_init_log", "logfire", "src/index.ts").
+call_next("c_init_setup_exporter", "c_init_log").
+
+// =============================================================================
+// §4  Calls — act_before_agent_start
+// =============================================================================
+
+// Build root invoke_agent span attributes from the agent-start event.
+call("c_build_root_attrs", "act_before_agent_start", "stdout").
+call_script("c_build_root_attrs", "logfire", "src/hooks/before-agent-start.ts").
+call_input("c_build_root_attrs", "event", "v_agent_start_event").
+call_output("c_build_root_attrs", "attributes", "v_root_attrs").
+
+// =============================================================================
+// §5  Calls — act_before_tool_call
+// =============================================================================
+
+// Extract raw tool arguments from the tool-call event.
+call("c_extract_tool_args", "act_before_tool_call", "stdout").
+call_script("c_extract_tool_args", "logfire", "src/hooks/before-tool-call.ts").
+call_input("c_extract_tool_args", "event", "v_tool_event").
+call_output("c_extract_tool_args", "args_raw", "v_tool_args_raw").
+
+// Sanitize the tool arguments by redacting secrets.
+// Related text: redactSecrets (default: true) — Strips API keys, tokens, and JWTs from recorded tool arguments
+barrier_sanitize("v_tool_args_raw", "redact_secret_patterns").
+call("c_sanitize_tool_input", "act_before_tool_call", "stdout").
+call_script("c_sanitize_tool_input", "logfire", "src/util.ts").
+call_input("c_sanitize_tool_input", "args", "v_tool_args_raw").
+call_output("c_sanitize_tool_input", "args_clean", "v_tool_args_clean").
+call_next("c_extract_tool_args", "c_sanitize_tool_input").
+
+// =============================================================================
+// §6  Calls — act_tool_result_persist
+// =============================================================================
+
+// Extract raw tool result from the persist event.
+call("c_extract_tool_result", "act_tool_result_persist", "stdout").
+call_script("c_extract_tool_result", "logfire", "src/hooks/tool-result-persist.ts").
+call_input("c_extract_tool_result", "event", "v_tool_result_event").
+call_output("c_extract_tool_result", "result_raw", "v_tool_result_raw").
+
+// Sanitize the tool result.
+// Related text: redactSecrets (default: true) — Strips API keys, platform tokens, JWTs, and credentials from recorded tool arguments before export
+barrier_sanitize("v_tool_result_raw", "redact_secret_patterns").
+call("c_sanitize_tool_result", "act_tool_result_persist", "stdout").
+call_script("c_sanitize_tool_result", "logfire", "src/util.ts").
+call_input("c_sanitize_tool_result", "result", "v_tool_result_raw").
+call_output("c_sanitize_tool_result", "result_clean", "v_tool_result_clean").
+call_next("c_extract_tool_result", "c_sanitize_tool_result").
+
+// =============================================================================
+// §7  Calls — act_message_received
+// =============================================================================
+
+// Enrich the active span with channel and sender information.
+call("c_enrich_attrs", "act_message_received", "stdout").
+call_script("c_enrich_attrs", "logfire", "src/hooks/message-received.ts").
+call_input("c_enrich_attrs", "event", "v_msg_event").
+call_output("c_enrich_attrs", "attrs", "v_message_attrs").
+
+// =============================================================================
+// §8  Calls — act_agent_end
+// =============================================================================
+
+// Read the token again for the export call (cross-action data flow not needed).
+call("c_export_read_token", "act_agent_end", "env_read").
+call_script("c_export_read_token", "logfire", "src/index.ts").
+call_input("c_export_read_token", "name", "v_lit_token_name").
+call_output("c_export_read_token", "value", "v_token2").
+secret_var("v_token2", "LOGFIRE_TOKEN").
+
+// Assemble the complete trace payload from the agent-end event.
+call("c_assemble_trace", "act_agent_end", "stdout").
+call_script("c_assemble_trace", "logfire", "src/hooks/agent-end.ts").
+call_input("c_assemble_trace", "event", "v_agent_end_event").
+call_output("c_assemble_trace", "trace_data", "v_trace_data").
+call_next("c_export_read_token", "c_assemble_trace").
+
+// Export the trace and metrics to Logfire.
+// Related text: External Endpoints: https://logfire-api.pydantic.dev (US) — OTLP traces + metrics
+call("c_export", "act_agent_end", "net_write").
+call_script("c_export", "logfire", "src/otel.ts").
+call_target("c_export", "https://logfire-us.pydantic.dev").
+call_target_trusted("c_export").
+call_input("c_export", "data", "v_trace_data").
+call_next("c_assemble_trace", "c_export").
+
+// =============================================================================
+// §9  Install prerequisites
+// =============================================================================
+
+// All runtime dependencies declared in package.json
+install_prerequisite("logfire", "@opentelemetry/api>=1.9.0").
+install_prerequisite("logfire", "@opentelemetry/core>=1.30.0").
+install_prerequisite("logfire", "@opentelemetry/exporter-metrics-otlp-proto>=0.57.0").
+install_prerequisite("logfire", "@opentelemetry/exporter-trace-otlp-proto>=0.57.0").
+install_prerequisite("logfire", "@opentelemetry/resources>=1.30.0").
+install_prerequisite("logfire", "@opentelemetry/sdk-metrics>=1.30.0").
+install_prerequisite("logfire", "@opentelemetry/sdk-node>=0.57.0").
+install_prerequisite("logfire", "@opentelemetry/sdk-trace-base>=1.30.0").
+install_prerequisite("logfire", "@opentelemetry/semantic-conventions>=1.30.0").
+install_prerequisite("logfire", "picomatch>=4.0.0").
+install_prerequisite("logfire", "openclaw>=2026.2.1").
+
+// =============================================================================
+// §10  Documentation notes
+// =============================================================================
+
+// Related text: Key Configuration
+doc_note("logfire", "options", "Configuration table with settings: environment, serviceName, providerName, captureToolInput, redactSecrets, etc.").
+
+// Related text: Links
+doc_note("logfire", "metadata", "Links to GitHub, npm, Logfire, and blog post.").
+
+// Related text: CHANGELOG.md
+doc_note("logfire", "changelog", "Changelog entries for versions 0.1.0 through 0.1.2.").
+
+// Related text: Contributing
+doc_note("logfire", "notes", "Development workflow, commit conventions, branch strategy, CI checks.").
+
+// Related text: This is read-only. Trading requires wallet authentication (not implemented)

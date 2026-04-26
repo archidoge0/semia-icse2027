@@ -1,0 +1,271 @@
+// =============================================================================
+// stage2_skill_facts.dl — Maven Central Publish Skill
+//
+// Owner: misakiga  Slug: maven-central-publish  Version: 1.0.0
+//
+// Comprehensive guide and toolkit for publishing Java artifacts to Maven
+// Central using the modern Central Portal workflow.
+//
+// Provides actions for environment setup (OS tools, GPG, Maven settings)
+// and the main publish action that builds, signs, and uploads to Central.
+// Secret credentials (user token, GPG passphrase) are written to
+// ~/.m2/settings.xml and used by Maven during the deploy phase.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Maven Central Publish Skill
+skill("mcp").
+
+// -- Doc Claims ---------------------------------------------------------------
+// (No self‑declared constraints apply to this read/write/network skill)
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Ensure maven, gnupg, and openjdk-17+ are installed.
+//               # Ubuntu/Debian
+//               apt-get install -y maven gnupg openjdk-17-jdk
+action("act_install_tools", "mcp").
+action_trigger("act_install_tools", "on_install").
+
+// Related text: 2. GPG Configuration (Critical)  …  GPG signing … Loopback Pinentry
+action("act_setup_gpg", "mcp").
+
+// Related text: 3. Maven Settings (~/.m2/settings.xml)
+// Related text: Configure your Central Portal credentials.
+action("act_setup_maven", "mcp").
+
+// Related text: Deployment  …  mvn clean deploy -P release
+// Related text: Run the deploy command with the release profile active
+action("act_publish", "mcp").
+
+// -- Action Parameters --------------------------------------------------------
+
+// act_setup_maven needs user‑supplied credentials
+action_param("act_setup_maven", "user_token_name", "v_utoken_name").
+action_param("act_setup_maven", "user_token_pass", "v_utoken_pass").
+action_param("act_setup_maven", "gpg_passphrase", "v_gpg_pass").
+
+// =============================================================================
+// §2  Call‑chain: act_install_tools (on_install)
+// =============================================================================
+
+// Related text: # Ubuntu/Debian
+//               apt-get install -y maven gnupg openjdk-17-jdk
+call("c_apt_install", "act_install_tools", "proc_exec").
+call_target("c_apt_install", "apt-get install -y maven gnupg openjdk-17-jdk").
+call_target_trusted("c_apt_install").
+
+// =============================================================================
+// §3  Call‑chain: act_setup_gpg
+// =============================================================================
+
+// 1. Generate a new GPG key (may prompt for passphrase)
+// Related text: gpg --gen-key
+call("c_gpg_genkey", "act_setup_gpg", "proc_exec").
+call_target("c_gpg_genkey", "gpg --gen-key").
+call_target_trusted("c_gpg_genkey").
+
+// 2. Write loopback pinentry config for headless use
+// Related text: echo "allow-loopback-pinentry" >> ~/.gnupg/gpg-agent.conf
+call("c_write_agent_conf", "act_setup_gpg", "fs_write").
+call_target("c_write_agent_conf", "~/.gnupg/gpg-agent.conf").
+
+// Related text: echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
+call("c_write_gpg_conf", "act_setup_gpg", "fs_write").
+call_target("c_write_gpg_conf", "~/.gnupg/gpg.conf").
+call_next("c_write_agent_conf", "c_write_gpg_conf").
+
+// 3. Reload the agent to pick up the new config
+// Related text: gpg-connect-agent reloadagent /bye
+call("c_reload_agent", "act_setup_gpg", "proc_exec").
+call_target("c_reload_agent", "gpg-connect-agent reloadagent /bye").
+call_target_trusted("c_reload_agent").
+call_next("c_write_gpg_conf", "c_reload_agent").
+
+// 4. List keys to extract the Key ID
+// Related text: gpg --list-keys # Get your Key ID (last 8 chars or full hex)
+call("c_list_keys", "act_setup_gpg", "proc_exec").
+call_target("c_list_keys", "gpg --list-keys").
+call_target_trusted("c_list_keys").
+call_next("c_reload_agent", "c_list_keys").
+call_output("c_list_keys", "stdout", "v_key_id").
+
+// 5. Publish the key to a public keyserver
+// Related text: gpg --keyserver keyserver.ubuntu.com --send-keys <KEY_ID>
+call("c_send_key", "act_setup_gpg", "net_write").
+call_target("c_send_key", "hkp://keyserver.ubuntu.com").
+call_target_trusted("c_send_key").
+call_next("c_list_keys", "c_send_key").
+call_input("c_send_key", "key_id", "v_key_id").
+
+// =============================================================================
+// §4  Call‑chain: act_setup_maven
+// =============================================================================
+
+// Write the filled‑in settings.xml template to the Maven user config directory.
+// Related text: Configure your Central Portal credentials. (template in settings.xml)
+call("c_write_settings", "act_setup_maven", "fs_write").
+call_target("c_write_settings", "~/.m2/settings.xml").
+call_script("c_write_settings", "mcp", "templates/settings.xml").
+
+// Whole template content is hard‑coded with placeholder substitution
+var_source("v_settings_template", "literal").
+
+// User‑provided secrets (action parameters) are injected into the template
+var_source("v_utoken_name", "param").
+var_source("v_utoken_pass", "param").
+var_source("v_gpg_pass", "param").
+
+// Inputs to the file‑write operation
+call_input("c_write_settings", "token_name", "v_utoken_name").
+call_input("c_write_settings", "token_pass", "v_utoken_pass").
+call_input("c_write_settings", "gpg_passphrase", "v_gpg_pass").
+
+// =============================================================================
+// §5  Call‑chain: act_publish
+// =============================================================================
+
+// 5a. Build and sign the artifacts locally
+// Related text: mvn clean deploy -P release
+call("c_mvn_build", "act_publish", "proc_exec").
+call_target("c_mvn_build", "mvn clean deploy -P release").
+call_target_trusted("c_mvn_build").
+call_script("c_mvn_build", "mcp", "templates/pom-plugins.xml").
+
+// 5b. Upload the signed bundle to the Central Portal
+// Related text: Uploaded bundle successfully …  validated
+call("c_mvn_upload", "act_publish", "net_write").
+call_target("c_mvn_upload", "https://central.sonatype.com/publishing/deployments").
+call_target_trusted("c_mvn_upload").
+call_next("c_mvn_build", "c_mvn_upload").
+
+// Data flow: build produces the signed artifacts bundle for upload
+call_output("c_mvn_build", "artifact", "v_signed_bundle").
+call_input("c_mvn_upload", "artifact", "v_signed_bundle").
+
+// =============================================================================
+// §6  Secrets
+// =============================================================================
+
+// The user token and GPG passphrase are sensitive credentials.
+secret("central_user_token").
+secret("central_user_token_password").
+secret("gpg_passphrase").
+
+// Which actions are allowed to touch each secret.
+secret_allowed("central_user_token", "act_setup_maven").
+secret_allowed("central_user_token", "act_publish").
+
+secret_allowed("central_user_token_password", "act_setup_maven").
+secret_allowed("central_user_token_password", "act_publish").
+
+secret_allowed("gpg_passphrase", "act_setup_maven").
+secret_allowed("gpg_passphrase", "act_publish").
+
+// Link SSA variables to their respective secrets.
+secret_var("v_utoken_name", "central_user_token").
+secret_var("v_utoken_pass", "central_user_token_password").
+secret_var("v_gpg_pass", "gpg_passphrase").
+
+// =============================================================================
+// §7  Barriers
+// =============================================================================
+
+// The autoPublish flag defaults to false — user must manually approve
+// the deployment on the web portal (human_approval barrier).
+barrier_gate("act_publish", "human_approval").
+
+// =============================================================================
+// §8  Call body signals
+// =============================================================================
+
+// No obfuscated code or encoded binaries present.
+
+// =============================================================================
+// §9  Installation prerequisites
+// =============================================================================
+
+// System‑level tools required by the skill (declared in openclaw metadata)
+install_prerequisite("mcp", "maven").
+install_prerequisite("mcp", "gpg").
+install_prerequisite("mcp", "openjdk-17-jdk").
+
+// =============================================================================
+// §10  Documentation notes (non‑behavioural text)
+// =============================================================================
+
+// -- Prerequisites section (narrative)
+// Related text: 1. Central Portal Account … 2. Namespace Verified … 3. User Token
+doc_note("mcp", "notes", "Prerequisites for Maven Central publishing").
+
+// -- Troubleshooting table
+// Related text: 401 Unauthorized — Invalid User Token in settings.xml
+doc_note("mcp", "troubleshooting", "Fix 401: regenerate token, check server ID").
+// Related text: GPG signing failed — No pinentry / wrong passphrase
+doc_note("mcp", "troubleshooting", "Fix GPG failure: use loopback pinentry").
+// Related text: Javadoc generation failed — Strict HTML checks
+doc_note("mcp", "troubleshooting", "Fix Javadoc: add <doclint>none</doclint>").
+// Related text: Invalid coordinates — GroupId mismatch
+doc_note("mcp", "troubleshooting", "Fix coordinates: ensure groupId matches namespace").
+
+// --- Insert mkdir before writing GPG config ---
+// Related text: mkdir -p ~/.gnupg
+call("c_mkdir_gnupg", "act_setup_gpg", "proc_exec").
+call_target("c_mkdir_gnupg", "mkdir -p ~/.gnupg").
+call_target_trusted("c_mkdir_gnupg").
+call_next("c_gpg_genkey", "c_mkdir_gnupg").
+call_next("c_mkdir_gnupg", "c_write_agent_conf").
+// --- Model Maven reading the project pom.xml and the credentials file ---
+// Related text: Project Configuration (`pom.xml`) — required plugins and metadata.
+call("c_read_pom", "act_publish", "fs_read").
+call_target("c_read_pom", "pom.xml").
+// Related text: Maven Settings (`~/.m2/settings.xml`) — contains Central Portal credentials.
+call("c_read_settings", "act_publish", "fs_read").
+call_target("c_read_settings", "~/.m2/settings.xml").
+call_target_sensitive("c_read_settings").
+call_next("c_read_pom", "c_read_settings").
+call_next("c_read_settings", "c_mvn_build").
+// --- Doc note for the extensive pom.xml configuration section ---
+// Related text: Add this to your `<build><plugins>` section:
+// Related text: Recommended Plugin Configuration
+doc_note("mcp", "notes", "Project pom.xml plugin configuration: source, javadoc, GPG, central-publishing").
+
+// §11  Additional documentation notes (increase semantic coverage)
+// --- Prerequisites details (each bullet point) ---
+// Related text: Sign up at central.sonatype.com.
+doc_note("mcp", "notes", "Central Portal Account: sign up at central.sonatype.com").
+// Related text: You must have verified your groupId (e.g., io.github.username or com.yourdomain) in the portal.
+doc_note("mcp", "notes", "Namespace Verified: groupId must be verified in the portal").
+// Related text: User Token: Generated from the Central Portal (My Account -> Generate User Token).
+doc_note("mcp", "notes", "User Token: generate from Central Portal (My Account -> Generate User Token)").
+// --- Deployment success indicators ---
+// Related text: [INFO] Uploaded bundle successfully...
+// Related text: [INFO] Deployment ... has been validated.
+doc_note("mcp", "notes", "Deployment success indicators: bundle uploaded and validated").
+// Related text: If autoPublish is false … log in … review the deployment, and click Publish.
+doc_note("mcp", "notes", "Manual publish step if autoPublish=false").
+// --- Project Configuration quality requirements ---
+// Related text: Your project MUST meet the Quality Requirements:
+//               Coordinates: groupId, artifactId, version.
+doc_note("mcp", "notes", "Maven Central Quality Requirement: coordinates (groupId, artifactId, version)").
+// Related text: 2. Metadata: name, description, url, licenses, developers, scm.
+doc_note("mcp", "notes", "Maven Central Quality Requirement: metadata (name, desc, url, license, developers, scm)").
+// Related text: 3. Plugins: Javadoc, Source, GPG, and Central Publishing.
+doc_note("mcp", "notes", "Maven Central Quality Requirement: plugins (javadoc, source, gpg, central-publishing)").
+// --- Plugin details (from Recommended Plugin Configuration) ---
+// Related text: <!-- 1. Source Plugin --> ... maven-source-plugin ... jar-no-fork
+doc_note("mcp", "notes", "Plugin: maven-source-plugin (3.3.0) attaches sources").
+// Related text: <!-- 2. Javadoc Plugin --> ... maven-javadoc-plugin ... doclint none
+doc_note("mcp", "notes", "Plugin: maven-javadoc-plugin (3.6.3) with doclint=none").
+// Related text: <!-- 3. GPG Plugin ... wrap in 'release' profile --> ... maven-gpg-plugin ... pinentry-mode loopback
+doc_note("mcp", "notes", "Plugin: maven-gpg-plugin (3.1.0) for signing artifacts").
+// Related text: <!-- 4. Central Publishing Plugin (The Magic Sauce) --> ... central-publishing-maven-plugin ... autoPublish false
+doc_note("mcp", "notes", "Plugin: central-publishing-maven-plugin (0.7.0) with autoPublish=false").
+// §12  Data-flow fix: connect literal settings.xml template to the write call
+// The template content is a literal; it must feed into the file-write operation.
+call_input("c_write_settings", "template", "v_settings_template").

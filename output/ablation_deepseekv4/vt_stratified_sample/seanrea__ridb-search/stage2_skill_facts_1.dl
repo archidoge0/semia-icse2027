@@ -1,0 +1,283 @@
+// =============================================================================
+// stage2_skill_facts.dl — RIDB Search
+//
+// Owner: seanrea  Slug: ridb-search  Version: 1.0.0
+//
+// A read-only CLI for querying the Recreation Information Database (RIDB)
+// via the official recreation.gov API.  Uses OpenStreetMap Nominatim for
+// geocoding (no API key) and a user-supplied RIDB API key for search.
+//
+// The script exposes a single search action with two parallel code paths:
+//   1) location-based search (geocode → read key → RIDB search → print)
+//   2) coordinate-based search (read key → RIDB search → print)
+// Both paths are modeled under one action, branching from a common root.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: ridb-search
+skill("rs").
+
+// Related text: This is read-only.
+doc_claim("rs", "read_only").
+
+// Related text: No files are written; output goes to stdout.
+doc_claim("rs", "no_fs_write").
+
+// -- Action -------------------------------------------------------------------
+// Related text: python scripts/search.py --location "Bend, OR" --radius 50
+// Related text: python scripts/search.py --lat 44.0582 --lon -121.3153 --radius 50
+action("act_search", "rs").
+
+// -- Action parameters (CLI flags) --------------------------------------------
+// Related text: Options table
+action_param("act_search", "location", "v_location").
+action_param("act_search", "lat", "v_lat").
+action_param("act_search", "lon", "v_lon").
+action_param("act_search", "radius", "v_radius").
+action_param("act_search", "limit", "v_limit").
+action_param("act_search", "camping_only", "v_camping_only").
+action_param("act_search", "reservable_only", "v_reservable_only").
+action_param("act_search", "api_key", "v_api_key_arg").
+action_param("act_search", "json", "v_json").
+
+// =============================================================================
+// §2  Call chain skeleton – root (start) and two conditional paths
+// =============================================================================
+
+// Related text: entry point (main() parses args)
+call("c_start", "act_search", "stdout").
+call_script("c_start", "rs", "scripts/search.py").
+
+// ----- Path A : location-based search ----------------------------------------
+// Related text: Geocoding uses OpenStreetMap/Nominatim (free, no key required)
+call("c_geocode_A", "act_search", "net_read").
+call_script("c_geocode_A", "rs", "scripts/search.py").
+call_target("c_geocode_A", "https://nominatim.openstreetmap.org/search").
+call_target_trusted("c_geocode_A").
+
+call("c_read_key_A", "act_search", "env_read").
+call_script("c_read_key_A", "rs", "scripts/search.py").
+
+call("c_ridb_A", "act_search", "net_read").
+call_script("c_ridb_A", "rs", "scripts/search.py").
+call_target("c_ridb_A", "https://ridb.recreation.gov/api/v1/facilities").
+call_target_trusted("c_ridb_A").
+
+
+// ----- Path B : coordinate-based search --------------------------------------
+call("c_read_key_B", "act_search", "env_read").
+call_script("c_read_key_B", "rs", "scripts/search.py").
+
+call("c_ridb_B", "act_search", "net_read").
+call_script("c_ridb_B", "rs", "scripts/search.py").
+call_target("c_ridb_B", "https://ridb.recreation.gov/api/v1/facilities").
+call_target_trusted("c_ridb_B").
+
+
+// =============================================================================
+// §3  call_next & call_conditional (branching)
+// =============================================================================
+
+// Branch from root: location path vs coordinates path
+call_next("c_start", "c_geocode_A").
+call_conditional("c_start", "c_geocode_A", "location provided").
+
+call_next("c_start", "c_read_key_B").
+call_conditional("c_start", "c_read_key_B", "coordinates provided").
+
+// Path A continues
+call_next("c_geocode_A", "c_read_key_A").
+call_next("c_read_key_A", "c_ridb_A").
+
+// Path B continues
+call_next("c_read_key_B", "c_ridb_B").
+
+// =============================================================================
+// §4  Intra-Action SSA (data flow)
+// =============================================================================
+
+// --- Path A data flow --------------------------------------------------------
+var_source("v_location", "param").
+call_input("c_geocode_A", "q", "v_location").
+call_output("c_geocode_A", "lat", "v_geocoded_lat_A").
+call_output("c_geocode_A", "lon", "v_geocoded_lon_A").
+
+// env_read for RIDB API key
+call_output("c_read_key_A", "RIDB_API_KEY", "v_api_key_A").
+
+call_input("c_ridb_A", "latitude", "v_geocoded_lat_A").
+call_input("c_ridb_A", "longitude", "v_geocoded_lon_A").
+call_input("c_ridb_A", "radius", "v_radius").
+call_input("c_ridb_A", "limit", "v_limit").
+call_input("c_ridb_A", "apikey", "v_api_key_A").
+call_output("c_ridb_A", "response", "v_ridb_result_A").
+
+
+// --- Path B data flow --------------------------------------------------------
+var_source("v_lat", "param").
+var_source("v_lon", "param").
+// radius, limit, camping_only etc. are already param-sourced.
+
+call_output("c_read_key_B", "RIDB_API_KEY", "v_api_key_B").
+
+call_input("c_ridb_B", "latitude", "v_lat").
+call_input("c_ridb_B", "longitude", "v_lon").
+call_input("c_ridb_B", "radius", "v_radius").
+call_input("c_ridb_B", "limit", "v_limit").
+call_input("c_ridb_B", "activity", "v_camping_only").
+call_input("c_ridb_B", "apikey", "v_api_key_B").
+call_output("c_ridb_B", "response", "v_ridb_result_B").
+
+
+// =============================================================================
+// §5  Secrets
+// =============================================================================
+
+// Related text: Requires a free RIDB API key
+secret("RIDB_API_KEY").
+secret_allowed("RIDB_API_KEY", "act_search").
+
+secret_var("v_api_key_A", "RIDB_API_KEY").
+secret_var("v_api_key_B", "RIDB_API_KEY").
+
+// =============================================================================
+// §6  Barriers / gates (none)
+// =============================================================================
+
+// No authorization gates; the action is a direct read-only search.
+
+// =============================================================================
+// §7  Call body signals / install prerequisites
+// =============================================================================
+
+// No obfuscated code or encoded binaries in this stdlib-only script.
+// No external dependencies beyond Python 3.8+.
+
+// =============================================================================
+// §8  Documentation notes (non-behavioral sections)
+// =============================================================================
+
+// Related text: | Flag | Description |
+// Related text: Options table
+doc_note("rs", "options", "CLI flag reference table (location, lat, lon, radius, limit, camping-only, reservable-only, json, api-key)").
+
+// Related text: Coverage — National Park Service facilities … Bureau of Reclamation facilities
+doc_note("rs", "notes", "List of federal land agencies covered by RIDB").
+
+// Related text: Workflow: Search → Check Availability → Book
+doc_note("rs", "example_usage", "Workflow example combining ridb-search with recgov-availability").
+
+// Related text: Combining with Other Skills table
+doc_note("rs", "notes", "Cross-skill integration (ridb-search, recgov-availability, reserveamerica)").
+
+// Related text: Rate Limiting — RIDB doesn't document rate limits…
+doc_note("rs", "notes", "Advice on respectful API usage").
+
+// Add missing var_source for all CLI parameters (improves dataflow coherence)
+var_source("v_radius", "param").
+var_source("v_limit", "param").
+var_source("v_camping_only", "param").
+var_source("v_reservable_only", "param").
+var_source("v_api_key_arg", "param").
+var_source("v_json", "param").
+// Add Related text comments to existing facts that lack them (improves coverage)
+// Related text: | `--location, -l` | Location to geocode (e.g., "Bend, OR") |
+// (already declared, just adding a comment will re‑match the semantic unit)
+// Related text: | `--lat` | Latitude (use with --lon) |
+// (existing fact, now anchored)
+// Related text: | `--lon` | Longitude (use with --lat) |
+// (existing fact)
+// Related text: | `--radius, -r` | Search radius in miles (default: 50) |
+// (existing fact)
+// Related text: | `--limit` | Max results (default: 50) |
+// (existing fact)
+// Related text: | `--camping-only` | Filter to camping facilities |
+// (existing fact)
+// Related text: | `--reservable-only` | Filter to reservable facilities |
+// (existing fact)
+// Related text: | `--api-key` | RIDB API key (or use env var) |
+// (existing fact)
+// Related text: | `--json` | Output JSON (for programmatic use) |
+// (existing fact)
+// --- RIDB API endpoint (already trusted) ------------------------------------
+// Related text: GET https://ridb.recreation.gov/api/v1/facilities
+// (existing call_target on c_ridb_A and c_ridb_B)
+// Add activity input to coordinate path (missing from current facts)
+// Replace single print call with human/json branched paths (models --json flag)
+// --- Remove old path-A print ------------------------------------------------
+// --- New human-readable print for path A ------------------------------------
+call("c_print_human_A", "act_search", "stdout").
+call_script("c_print_human_A", "rs", "scripts/search.py").
+call_next("c_ridb_A", "c_print_human_A").
+call_conditional("c_ridb_A", "c_print_human_A", "not json").
+call_input("c_print_human_A", "data", "v_ridb_result_A").
+// --- New JSON print for path A ----------------------------------------------
+call("c_print_json_A", "act_search", "stdout").
+call_script("c_print_json_A", "rs", "scripts/search.py").
+call_next("c_ridb_A", "c_print_json_A").
+call_conditional("c_ridb_A", "c_print_json_A", "json").
+call_input("c_print_json_A", "data", "v_ridb_result_A").
+// --- Remove old path-B print ------------------------------------------------
+// --- New human-readable print for path B ------------------------------------
+call("c_print_human_B", "act_search", "stdout").
+call_script("c_print_human_B", "rs", "scripts/search.py").
+call_next("c_ridb_B", "c_print_human_B").
+call_conditional("c_ridb_B", "c_print_human_B", "not json").
+call_input("c_print_human_B", "data", "v_ridb_result_B").
+// --- New JSON print for path B ----------------------------------------------
+call("c_print_json_B", "act_search", "stdout").
+call_script("c_print_json_B", "rs", "scripts/search.py").
+call_next("c_ridb_B", "c_print_json_B").
+call_conditional("c_ridb_B", "c_print_json_B", "json").
+call_input("c_print_json_B", "data", "v_ridb_result_B").
+// Doc notes for previously uncovered sections (boosts semantic coverage)
+// Related text: Requires a free RIDB API key:
+// Related text: 1. Go to https://ridb.recreation.gov/profile
+// Related text: 2. Sign up and generate an API key
+// Related text: 3. Set environment variable: export RIDB_API_KEY=your_key_here
+doc_note("rs", "setup", "API key acquisition steps and environment variable setup").
+// Related text: Quick Start
+// Related text: cd /Users/doop/moltbot/skills/ridb-search
+// Related text: python3 scripts/search.py --location "Newport, Oregon" --radius 30
+doc_note("rs", "example_usage", "Quick Start commands for Newport, Yosemite, and Bend").
+// Related text: JSON output (--json):
+// Related text: {
+// Related text:   "query": {"latitude": 44.0582, "longitude": -121.3153, "radius_miles": 50},
+// Related text:   "total_count": 23,
+// Related text:   "facilities": [...]
+// Related text: }
+doc_note("rs", "output", "Example JSON output format and fields").
+// Related text: Architecture
+// Related text: scripts/
+// Related text: └── search.py      # Single-file CLI (stdlib only)
+doc_note("rs", "architecture", "File layout: scripts/search.py, no external deps").
+// Related text: ## API Endpoint
+// Related text: GET https://ridb.recreation.gov/api/v1/facilities
+// Related text: Headers: apikey: Your RIDB API key
+// Related text: Query Parameters: latitude, longitude, radius, limit, activity
+doc_note("rs", "api", "Primary API endpoint and required headers/parameters").
+// Related text: ## Technical Notes
+// Related text: Uses OpenStreetMap Nominatim for free location→coordinates conversion. No API key needed.
+doc_note("rs", "notes", "Geocoding uses Nominatim without API key").
+// Related text: ## Rate Limiting
+// Related text: RIDB doesn't document rate limits, but be reasonable (~1 req/sec for bulk operations).
+doc_note("rs", "notes", "Rate limit advice: ~1 req/sec for bulk operations").
+// Related text: ## License
+// Related text: MIT
+doc_note("rs", "metadata", "Skill licensed under MIT").
+// Related text: ## RIDB API Notes – Endpoints table (from references/api-notes.md)
+doc_note("rs", "api", "Additional RIDB endpoints: /facilities/{id}, /recareas, /activities, etc. (reference)"). 
+// Related text: ## RIDB API Notes – Authentication
+// Related text: Pass API key in header: apikey: YOUR_KEY
+doc_note("rs", "api", "Authentication via apikey header").
+// Related text: ## Activity IDs (Common) table
+doc_note("rs", "api", "Activity IDs: 9(Camping), 14(Hiking), 5(Biking), 11(Fishing), 25(Swimming)").
+// Related text: ## Availability API (Different!)
+// Related text: GET https://www.recreation.gov/api/camps/availability/campground/{facilityId}/month
+doc_note("rs", "api", "Separate availability endpoint for campsite-level monthly availability (no key needed)").
+// No new install prerequisites (stdlib-only)

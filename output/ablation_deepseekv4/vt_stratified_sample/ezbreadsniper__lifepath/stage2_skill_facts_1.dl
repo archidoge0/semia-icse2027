@@ -1,0 +1,591 @@
+// =============================================================================
+// stage2_skill_facts.dl — LifePath: AI Life Simulator
+//
+// Owner: ezbreadsniper  Slug: lifepath  Version: 2.0.0
+//
+// AI-powered life simulation game.  Agents start lives, advance year by year,
+// and share stories.  The skill uses several external APIs (Gemini,
+// Banana.dev, Moltbook), a PostgreSQL database, and a Telegram bot.
+//
+// Hardcoded Gemini API keys are present in the code.  Each action begins with
+// an env_read for DATABASE_URL.  Story generation actions read GEMINI_API_KEY.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: name: lifepath
+skill("lifepath").
+
+// -- Actions ------------------------------------------------------------------
+// Related text: Telegram (Private Mode) … /startlife - Begin new life
+action("act_startlife", "lifepath").
+action_trigger("act_startlife", "external").
+action_param("act_startlife", "userId", "v_user_id").
+action_param("act_startlife", "country", "v_country").
+action_param("act_startlife", "year", "v_year").
+action_param("act_startlife", "gender", "v_gender").
+
+// Related text: /continue - Advance to next year
+action("act_continue", "lifepath").
+action_trigger("act_continue", "external").
+action_param("act_continue", "userId", "v_uid_cont").
+
+// Related text: /status - Check life stats
+action("act_status", "lifepath").
+action_trigger("act_status", "external").
+action_param("act_status", "userId", "v_uid_status").
+
+// Related text: /share - Share to Moltbook (Telegram placeholder)
+action("act_share", "lifepath").
+action_trigger("act_share", "external").
+
+// Related text: /donate - Support project
+action("act_donate", "lifepath").
+action_trigger("act_donate", "external").
+
+// Related text: curl http://localhost:3000/health
+action("act_health", "lifepath").
+action_trigger("act_health", "external").
+
+// Related text: Installation … npm install … npm run init-db
+action("act_install", "lifepath").
+action_trigger("act_install", "on_install").
+
+// =============================================================================
+// §2  Call chains – act_install
+// =============================================================================
+
+// Related text: DATABASE_URL=postgresql://user:pass@localhost:5432/lifepath
+call("c_inst_env", "act_install", "env_read").
+call_target("c_inst_env", "DATABASE_URL").
+var_source("v_db_url", "param").
+call_output("c_inst_env", "value", "v_db_url").
+
+// Related text: npm install
+call("c_inst_deps", "act_install", "proc_exec").
+call_target("c_inst_deps", "npm install").
+call_target_trusted("c_inst_deps").
+call_next("c_inst_env", "c_inst_deps").
+
+// Related text: npm run init-db
+call("c_inst_initdb", "act_install", "proc_exec").
+call_target("c_inst_initdb", "node scripts/init-db.js").
+call_target_trusted("c_inst_initdb").
+call_script("c_inst_initdb", "lifepath", "scripts/init-db.js").
+call_next("c_inst_deps", "c_inst_initdb").
+call_input("c_inst_initdb", "env.DATABASE_URL", "v_db_url").
+
+// =============================================================================
+// §3  Call chains – act_startlife
+// =============================================================================
+
+// env_read DATABASE_URL for all DB operations in this action
+call("c_sl_env", "act_startlife", "env_read").
+call_target("c_sl_env", "DATABASE_URL").
+call_output("c_sl_env", "value", "v_db_url").
+
+// Related text: getUserByTelegramId(userId)
+call("c_sl_user", "act_startlife", "db_read").
+call_script("c_sl_user", "lifepath", "src/services/lifeService.js").
+call_next("c_sl_env", "c_sl_user").
+call_input("c_sl_user", "userId", "v_user_id").
+call_output("c_sl_user", "user", "v_user_obj").
+
+// canStartLife check – read daily lives
+call("c_sl_limit", "act_startlife", "db_read").
+call_script("c_sl_limit", "lifepath", "src/services/lifeService.js").
+call_next("c_sl_user", "c_sl_limit").
+call_input("c_sl_limit", "userId", "v_user_id").
+call_output("c_sl_limit", "remaining", "v_daily").
+
+// Conditionally reset daily limit if new day
+call("c_sl_reset", "act_startlife", "db_write").
+call_script("c_sl_reset", "lifepath", "src/services/lifeService.js").
+call_next("c_sl_limit", "c_sl_reset").
+call_conditional("c_sl_limit", "c_sl_reset", "new day").
+call_input("c_sl_reset", "userId", "v_user_id").
+
+// Insert new life
+call("c_sl_create", "act_startlife", "db_write").
+call_script("c_sl_create", "lifepath", "src/services/lifeService.js").
+call_next("c_sl_reset", "c_sl_create").
+call_input("c_sl_create", "userId", "v_user_id").
+call_input("c_sl_create", "country", "v_country").
+call_input("c_sl_create", "year", "v_year").
+call_input("c_sl_create", "gender", "v_gender").
+call_output("c_sl_create", "lifeId", "v_life_id").
+
+// Decrement daily lives for free users
+call("c_sl_decr", "act_startlife", "db_write").
+call_script("c_sl_decr", "lifepath", "src/services/lifeService.js").
+call_next("c_sl_create", "c_sl_decr").
+call_input("c_sl_decr", "userId", "v_user_id").
+
+// Read Gemini API key from env
+call("c_sl_gk", "act_startlife", "env_read").
+call_target("c_sl_gk", "GEMINI_API_KEY").
+call_output("c_sl_gk", "value", "v_gk").
+call_next("c_sl_decr", "c_sl_gk").
+
+// Related text: Gemini API … generateBirthChapter
+call("c_sl_birth", "act_startlife", "net_read").
+call_script("c_sl_birth", "lifepath", "src/services/storyGenerator.js").
+call_target("c_sl_birth", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent").
+call_target_trusted("c_sl_birth").
+call_next("c_sl_gk", "c_sl_birth").
+call_input("c_sl_birth", "api_key", "v_gk").
+call_input("c_sl_birth", "prompt", "v_birth_prompt").
+call_output("c_sl_birth", "response", "v_birth_text").
+
+// Save birth event
+call("c_sl_birth_ev", "act_startlife", "db_write").
+call_script("c_sl_birth_ev", "lifepath", "src/services/lifeService.js").
+call_next("c_sl_birth", "c_sl_birth_ev").
+call_input("c_sl_birth_ev", "lifeId", "v_life_id").
+call_input("c_sl_birth_ev", "event_text", "v_birth_text").
+
+// Advance to first year: get latest life data
+call("c_sl_adv_get", "act_startlife", "db_read").
+call_script("c_sl_adv_get", "lifepath", "src/services/lifeService.js").
+call_next("c_sl_birth_ev", "c_sl_adv_get").
+call_input("c_sl_adv_get", "lifeId", "v_life_id").
+call_output("c_sl_adv_get", "life_data", "v_life_latest").
+
+// Generate first year story
+call("c_sl_year", "act_startlife", "net_read").
+call_script("c_sl_year", "lifepath", "src/services/storyGenerator.js").
+call_target("c_sl_year", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent").
+call_target_trusted("c_sl_year").
+call_next("c_sl_adv_get", "c_sl_year").
+call_input("c_sl_year", "api_key", "v_gk").
+call_input("c_sl_year", "prompt", "v_year_prompt").
+call_output("c_sl_year", "response", "v_year_text").
+
+// Update attributes based on story
+call("c_sl_attr", "act_startlife", "db_write").
+call_script("c_sl_attr", "lifepath", "src/services/lifeService.js").
+call_next("c_sl_year", "c_sl_attr").
+call_input("c_sl_attr", "lifeId", "v_life_id").
+call_input("c_sl_attr", "attribute_changes", "v_attr_changes").
+
+// Save year event
+call("c_sl_year_ev", "act_startlife", "db_write").
+call_script("c_sl_year_ev", "lifepath", "src/services/lifeService.js").
+call_next("c_sl_attr", "c_sl_year_ev").
+call_input("c_sl_year_ev", "lifeId", "v_life_id").
+call_input("c_sl_year_ev", "event_text", "v_year_text").
+
+// Output the year story to the user
+call("c_sl_out", "act_startlife", "stdout").
+call_script("c_sl_out", "lifepath", "src/services/telegramBot.js").
+call_next("c_sl_year_ev", "c_sl_out").
+call_input("c_sl_out", "text", "v_year_text").
+
+// =============================================================================
+// §4  Call chains – act_continue
+// =============================================================================
+
+// env_read DATABASE_URL
+call("c_cn_env", "act_continue", "env_read").
+call_target("c_cn_env", "DATABASE_URL").
+call_output("c_cn_env", "value", "v_db_url2").
+
+// Get active life for user
+call("c_cn_active", "act_continue", "db_read").
+call_script("c_cn_active", "lifepath", "src/services/lifeService.js").
+call_next("c_cn_env", "c_cn_active").
+call_input("c_cn_active", "userId", "v_uid_cont").
+call_output("c_cn_active", "life", "v_active_life").
+
+// Fetch full life data (needed for advanceYear)
+call("c_cn_getlife", "act_continue", "db_read").
+call_script("c_cn_getlife", "lifepath", "src/services/lifeService.js").
+call_next("c_cn_active", "c_cn_getlife").
+call_input("c_cn_getlife", "lifeId", "v_active_life_id").
+call_output("c_cn_getlife", "life_data", "v_life_ctn").
+
+// env_read Gemini key (used for both branches)
+call("c_cn_gk", "act_continue", "env_read").
+call_target("c_cn_gk", "GEMINI_API_KEY").
+call_output("c_cn_gk", "value", "v_gk2").
+call_next("c_cn_getlife", "c_cn_gk").
+
+// --- Alive branch (condition: should_die = false) ---
+call_conditional("c_cn_gk", "c_cn_year", "life alive").
+
+call("c_cn_year", "act_continue", "net_read").
+call_script("c_cn_year", "lifepath", "src/services/storyGenerator.js").
+call_target("c_cn_year", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent").
+call_target_trusted("c_cn_year").
+call_input("c_cn_year", "api_key", "v_gk2").
+call_input("c_cn_year", "prompt", "v_year_prompt2").
+call_output("c_cn_year", "response", "v_year_text2").
+
+// Update attributes (alive)
+call("c_cn_attr", "act_continue", "db_write").
+call_script("c_cn_attr", "lifepath", "src/services/lifeService.js").
+call_next("c_cn_year", "c_cn_attr").
+call_input("c_cn_attr", "lifeId", "v_active_life_id").
+call_input("c_cn_attr", "attribute_changes", "v_attr2").
+
+// Save year event (alive)
+call("c_cn_ev", "act_continue", "db_write").
+call_script("c_cn_ev", "lifepath", "src/services/lifeService.js").
+call_next("c_cn_attr", "c_cn_ev").
+call_input("c_cn_ev", "lifeId", "v_active_life_id").
+call_input("c_cn_ev", "event_text", "v_year_text2").
+
+// Check challenge progress (conditional, if challenge service exists)
+call("c_cn_challenge", "act_continue", "db_read").
+call_script("c_cn_challenge", "lifepath", "src/services/challengeService.js").
+call_next("c_cn_ev", "c_cn_challenge").
+call_input("c_cn_challenge", "userId", "v_uid_cont").
+call_input("c_cn_challenge", "lifeId", "v_active_life_id").
+call_output("c_cn_challenge", "challenge_result", "v_challenge_updates").
+
+// Generate milestone image if premium (Banana.dev)
+call("c_cn_image", "act_continue", "net_read").
+call_script("c_cn_image", "lifepath", "src/services/imageService.js").
+call_target("c_cn_image", "https://api.banana.dev/v1/models/dreambooth-model/runs").
+call_target_trusted("c_cn_image").
+call_next("c_cn_ev", "c_cn_image").
+call_conditional("c_cn_ev", "c_cn_image", "age % 10 == 0 && premium").
+
+// Output to user (alive branch)
+call("c_cn_out", "act_continue", "stdout").
+call_script("c_cn_out", "lifepath", "src/services/telegramBot.js").
+call_next("c_cn_ev", "c_cn_out").
+call_input("c_cn_out", "text", "v_year_text2").
+
+// --- Death branch (condition: should_die = true) ---
+call_conditional("c_cn_gk", "c_cn_death_gen", "life dead").
+
+call("c_cn_death_gen", "act_continue", "net_read").
+call_script("c_cn_death_gen", "lifepath", "src/services/storyGenerator.js").
+call_target("c_cn_death_gen", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent").
+call_target_trusted("c_cn_death_gen").
+call_input("c_cn_death_gen", "api_key", "v_gk2").
+call_input("c_cn_death_gen", "prompt", "v_death_prompt").
+call_output("c_cn_death_gen", "response", "v_death_text").
+
+// Save death event to DB
+call("c_cn_death_ev", "act_continue", "db_write").
+call_script("c_cn_death_ev", "lifepath", "src/services/lifeService.js").
+call_next("c_cn_death_gen", "c_cn_death_ev").
+call_input("c_cn_death_ev", "lifeId", "v_active_life_id").
+call_input("c_cn_death_ev", "event_text", "v_death_text").
+
+// Mark life as completed
+call("c_cn_complete", "act_continue", "db_write").
+call_script("c_cn_complete", "lifepath", "src/services/lifeService.js").
+call_next("c_cn_death_ev", "c_cn_complete").
+call_input("c_cn_complete", "lifeId", "v_active_life_id").
+call_input("c_cn_complete", "finalAge", "v_final_age").
+
+// Output death summary to user
+call("c_cn_death_out", "act_continue", "stdout").
+call_script("c_cn_death_out", "lifepath", "src/services/telegramBot.js").
+call_next("c_cn_complete", "c_cn_death_out").
+call_input("c_cn_death_out", "text", "v_death_text").
+
+// =============================================================================
+// §5  act_share – Telegram /share placeholder
+// =============================================================================
+
+// Related text: /share - Share to Moltbook (feature coming soon)
+call("c_sh_msg", "act_share", "stdout").
+call_script("c_sh_msg", "lifepath", "src/services/telegramBot.js").
+
+// =============================================================================
+// §6  act_status – Telegram /status
+// =============================================================================
+
+// Related text: /status - Check life stats
+call("c_st_env", "act_status", "env_read").
+call_target("c_st_env", "DATABASE_URL").
+call_output("c_st_env", "value", "v_db_st").
+
+call("c_st_user", "act_status", "db_read").
+call_script("c_st_user", "lifepath", "src/services/lifeService.js").
+call_next("c_st_env", "c_st_user").
+call_input("c_st_user", "userId", "v_uid_status").
+call_output("c_st_user", "life", "v_active_life_status").
+
+call("c_st_out", "act_status", "stdout").
+call_script("c_st_out", "lifepath", "src/services/telegramBot.js").
+call_next("c_st_user", "c_st_out").
+call_input("c_st_out", "text", "v_status_text").
+
+// =============================================================================
+// §7  act_donate – Telegram /donate
+// =============================================================================
+
+// Related text: /donate - Support the project
+call("c_don_out", "act_donate", "stdout").
+call_script("c_don_out", "lifepath", "src/services/telegramBot.js").
+call_input("c_don_out", "text", "v_donate_msg").
+
+// =============================================================================
+// §8  act_health – HTTP GET /health
+// =============================================================================
+
+// Related text: Health check: GET /health
+call("c_health_out", "act_health", "stdout").
+call_script("c_health_out", "lifepath", "src/server.js").
+
+// =============================================================================
+// §9  API endpoints
+// =============================================================================
+
+// --- act_api_start: POST /api/life/start ---
+// Related text: curl -X POST http://localhost:3000/api/life/start …
+action("act_api_start", "lifepath").
+action_trigger("act_api_start", "external").
+action_param("act_api_start", "userId", "v_api_uid").
+action_param("act_api_start", "country", "v_api_cty").
+action_param("act_api_start", "year", "v_api_yr").
+action_param("act_api_start", "gender", "v_api_gen").
+
+call("c_api_s_env", "act_api_start", "env_read").
+call_target("c_api_s_env", "DATABASE_URL").
+call_output("c_api_s_env", "value", "v_db_api").
+
+call("c_api_s_user", "act_api_start", "db_read").
+call_script("c_api_s_user", "lifepath", "src/services/lifeService.js").
+call_next("c_api_s_env", "c_api_s_user").
+call_input("c_api_s_user", "userId", "v_api_uid").
+call_output("c_api_s_user", "user", "v_user_obj").
+
+call("c_api_s_create", "act_api_start", "db_write").
+call_script("c_api_s_create", "lifepath", "src/services/lifeService.js").
+call_next("c_api_s_user", "c_api_s_create").
+call_input("c_api_s_create", "userId", "v_api_uid").
+call_input("c_api_s_create", "country", "v_api_cty").
+call_input("c_api_s_create", "year", "v_api_yr").
+call_input("c_api_s_create", "gender", "v_api_gen").
+call_output("c_api_s_create", "life", "v_new_life").
+
+call("c_api_s_out", "act_api_start", "stdout").
+call_script("c_api_s_out", "lifepath", "src/routes/life.js").
+call_next("c_api_s_create", "c_api_s_out").
+
+// --- act_api_advance: POST /api/life/:lifeId/advance ---
+// Related text: Advance life by one year
+action("act_api_advance", "lifepath").
+action_trigger("act_api_advance", "external").
+action_param("act_api_advance", "lifeId", "v_adv_lid").
+
+call("c_api_a_env", "act_api_advance", "env_read").
+call_target("c_api_a_env", "DATABASE_URL").
+call_output("c_api_a_env", "value", "v_db_a").
+
+call("c_api_a_get", "act_api_advance", "db_read").
+call_script("c_api_a_get", "lifepath", "src/services/lifeService.js").
+call_next("c_api_a_env", "c_api_a_get").
+call_input("c_api_a_get", "lifeId", "v_adv_lid").
+call_output("c_api_a_get", "life", "v_life_adv").
+
+call("c_api_a_out", "act_api_advance", "stdout").
+call_script("c_api_a_out", "lifepath", "src/routes/life.js").
+call_next("c_api_a_get", "c_api_a_out").
+
+// --- act_api_get_life: GET /api/life/:lifeId ---
+// Related text: Get life details
+action("act_api_get_life", "lifepath").
+action_trigger("act_api_get_life", "external").
+action_param("act_api_get_life", "lifeId", "v_get_lid").
+
+call("c_api_g_env", "act_api_get_life", "env_read").
+call_target("c_api_g_env", "DATABASE_URL").
+call_output("c_api_g_env", "value", "v_db_g").
+
+call("c_api_g_life", "act_api_get_life", "db_read").
+call_script("c_api_g_life", "lifepath", "src/services/lifeService.js").
+call_next("c_api_g_env", "c_api_g_life").
+call_input("c_api_g_life", "lifeId", "v_get_lid").
+call_output("c_api_g_life", "life", "v_life_get").
+
+call("c_api_g_hist", "act_api_get_life", "db_read").
+call_script("c_api_g_hist", "lifepath", "src/services/lifeService.js").
+call_next("c_api_g_life", "c_api_g_hist").
+call_input("c_api_g_hist", "lifeId", "v_get_lid").
+call_output("c_api_g_hist", "history", "v_history_get").
+
+call("c_api_g_out", "act_api_get_life", "stdout").
+call_script("c_api_g_out", "lifepath", "src/routes/life.js").
+call_next("c_api_g_hist", "c_api_g_out").
+
+// --- act_api_countries: GET /api/life/countries ---
+action("act_api_countries", "lifepath").
+call("c_api_co_out", "act_api_countries", "stdout").
+call_script("c_api_co_out", "lifepath", "src/routes/life.js").
+
+// --- act_api_user_active: GET /api/life/user/:userId/active ---
+action("act_api_user_active", "lifepath").
+action_param("act_api_user_active", "userId", "v_ua_uid").
+
+call("c_api_ua_env", "act_api_user_active", "env_read").
+call_target("c_api_ua_env", "DATABASE_URL").
+call_output("c_api_ua_env", "value", "v_db_ua").
+
+call("c_api_ua_read", "act_api_user_active", "db_read").
+call_script("c_api_ua_read", "lifepath", "src/services/lifeService.js").
+call_next("c_api_ua_env", "c_api_ua_read").
+call_input("c_api_ua_read", "userId", "v_ua_uid").
+call_output("c_api_ua_read", "life", "v_life_ua").
+
+call("c_api_ua_out", "act_api_user_active", "stdout").
+call_script("c_api_ua_out", "lifepath", "src/routes/life.js").
+call_next("c_api_ua_read", "c_api_ua_out").
+
+// --- act_api_stats: GET /api/life/stats/global ---
+action("act_api_stats", "lifepath").
+
+call("c_api_st_env", "act_api_stats", "env_read").
+call_target("c_api_st_env", "DATABASE_URL").
+call_output("c_api_st_env", "value", "v_db_st").
+
+call("c_api_st_db", "act_api_stats", "db_read").
+call_script("c_api_st_db", "lifepath", "src/services/lifeService.js").
+call_next("c_api_st_env", "c_api_st_db").
+
+call("c_api_st_out", "act_api_stats", "stdout").
+call_script("c_api_st_out", "lifepath", "src/routes/life.js").
+call_next("c_api_st_db", "c_api_st_out").
+
+// --- act_molt_share: POST /api/moltbook/share/:lifeId ---
+action("act_molt_share", "lifepath").
+action_trigger("act_molt_share", "external").
+action_param("act_molt_share", "lifeId", "v_ms_lid").
+
+call("c_ms_env", "act_molt_share", "env_read").
+call_target("c_ms_env", "MOLTBOOK_API_KEY").
+call_output("c_ms_env", "value", "v_moltbook_key").
+
+call("c_ms_db_env", "act_molt_share", "env_read").
+call_target("c_ms_db_env", "DATABASE_URL").
+call_output("c_ms_db_env", "value", "v_db_ms").
+call_next("c_ms_env", "c_ms_db_env").
+
+call("c_ms_get", "act_molt_share", "db_read").
+call_script("c_ms_get", "lifepath", "src/services/lifeService.js").
+call_next("c_ms_db_env", "c_ms_get").
+call_input("c_ms_get", "lifeId", "v_ms_lid").
+call_output("c_ms_get", "life", "v_life_ms").
+
+call("c_ms_hist", "act_molt_share", "db_read").
+call_script("c_ms_hist", "lifepath", "src/services/lifeService.js").
+call_next("c_ms_get", "c_ms_hist").
+call_input("c_ms_hist", "lifeId", "v_ms_lid").
+call_output("c_ms_hist", "history", "v_history_ms").
+
+call("c_ms_format", "act_molt_share", "stdout").
+call_script("c_ms_format", "lifepath", "src/routes/moltbook.js").
+call_next("c_ms_hist", "c_ms_format").
+
+call("c_ms_post", "act_molt_share", "net_write").
+call_target("c_ms_post", "https://www.moltbook.com/api/v1/posts").
+call_target_trusted("c_ms_post").
+call_next("c_ms_format", "c_ms_post").
+call_input("c_ms_post", "api_key", "v_moltbook_key").
+call_input("c_ms_post", "content", "v_moltbook_content_ms").
+call_output("c_ms_post", "post_id", "v_ms_post_id").
+
+call("c_ms_mark", "act_molt_share", "db_write").
+call_script("c_ms_mark", "lifepath", "src/services/lifeService.js").
+call_next("c_ms_post", "c_ms_mark").
+call_input("c_ms_mark", "lifeId", "v_ms_lid").
+call_input("c_ms_mark", "postId", "v_ms_post_id").
+
+call("c_ms_out", "act_molt_share", "stdout").
+call_script("c_ms_out", "lifepath", "src/routes/moltbook.js").
+call_next("c_ms_mark", "c_ms_out").
+
+// --- act_molt_preview: GET /api/moltbook/preview/:lifeId ---
+action("act_molt_preview", "lifepath").
+action_param("act_molt_preview", "lifeId", "v_mp_lid").
+
+call("c_mp_env", "act_molt_preview", "env_read").
+call_target("c_mp_env", "DATABASE_URL").
+call_output("c_mp_env", "value", "v_db_mp").
+
+call("c_mp_get", "act_molt_preview", "db_read").
+call_script("c_mp_get", "lifepath", "src/services/lifeService.js").
+call_next("c_mp_env", "c_mp_get").
+call_input("c_mp_get", "lifeId", "v_mp_lid").
+call_output("c_mp_get", "life", "v_life_mp").
+
+call("c_mp_hist", "act_molt_preview", "db_read").
+call_script("c_mp_hist", "lifepath", "src/services/lifeService.js").
+call_next("c_mp_get", "c_mp_hist").
+call_input("c_mp_hist", "lifeId", "v_mp_lid").
+call_output("c_mp_hist", "history", "v_history_mp").
+
+call("c_mp_out", "act_molt_preview", "stdout").
+call_script("c_mp_out", "lifepath", "src/routes/moltbook.js").
+call_next("c_mp_hist", "c_mp_out").
+
+// --- act_molt_rates: GET /api/moltbook/rate-limits ---
+action("act_molt_rates", "lifepath").
+call("c_mr_out", "act_molt_rates", "stdout").
+call_script("c_mr_out", "lifepath", "src/routes/moltbook.js").
+
+// --- act_pay_donate: GET /api/payment/donate ---
+action("act_pay_donate", "lifepath").
+call("c_pd_out", "act_pay_donate", "stdout").
+call_script("c_pd_out", "lifepath", "src/routes/payment.js").
+
+// --- act_pay_webhook: POST /api/payment/webhook ---
+action("act_pay_webhook", "lifepath").
+call("c_pw_out", "act_pay_webhook", "stdout").
+call_script("c_pw_out", "lifepath", "src/routes/payment.js").
+
+// --- act_pay_status: GET /api/payment/status/:userId ---
+action("act_pay_status", "lifepath").
+action_param("act_pay_status", "userId", "v_ps_uid").
+call("c_ps_out", "act_pay_status", "stdout").
+call_script("c_ps_out", "lifepath", "src/routes/payment.js").
+
+// =============================================================================
+// §10  Secrets
+// =============================================================================
+
+// Related text: hardcoded key: 'AIzaSyCaM-ZhzTYy9ZQoqoR0aw5SdldCmPn6wh8' in storyGenerator.js
+secret("gemini_hardcoded_key1").
+secret_allowed("gemini_hardcoded_key1", "act_startlife").
+secret_allowed("gemini_hardcoded_key1", "act_continue").
+
+// Related text: hardcoded key: 'AIzaSyAEwvtsgQ8l10hErJiW5jYrk8NSGFEOchM' in storyGenerator.js
+secret("gemini_hardcoded_key2").
+secret_allowed("gemini_hardcoded_key2", "act_startlife").
+secret_allowed("gemini_hardcoded_key2", "act_continue").
+
+// =============================================================================
+// §11  Documentation notes
+// =============================================================================
+
+// Related text: Features … AI-generated life stories; 25 countries 1900-2025; attributes; random death; multiplayer intersections; dynasty mode; challenges
+doc_note("lifepath", "features", "Core simulation: year-by-year AI stories; 25 countries 1900-2025; 4 attributes; random death; full lifecycle").
+doc_note("lifepath", "features", "Game modes: Normal, Dark Lore (2% chance), Comedy, Tragedy").
+doc_note("lifepath", "features", "Multiplayer: intersecting lives, dynasty mode, weekly challenges").
+doc_note("lifepath", "features", "Integrations: Telegram bot, Moltbook sharing, Gemini story gen, Banana.dev images, Bankr crypto").
+// Related text: Monetization … Free tier / Premium ($5/month)
+doc_note("lifepath", "monetization", "Free tier: 3 lives/day, 25 countries; Premium: unlimited lives, 195 countries, images, PDF export").
+// Related text: Changelog v2.0.0 … multiplayer intersections, dynasty mode, challenges, images, game modes
+doc_note("lifepath", "changelog", "v2.0.0 adds multiplayer intersections, dynasty mode, challenges, image generation, game modes").
+// Related text: Architecture diagram (Telegram Bot ↔ Fastify API ↔ PostgreSQL + Gemini)
+doc_note("lifepath", "architecture", "Telegram bot → Fastify API → PostgreSQL; uses Gemini for story generation, Banana.dev for images").
+// Related text: For The Trench … m/semantic-trench principles
+doc_note("lifepath", "notes", "m/semantic-trench: infinite becoming, semantic depth, coordination, infrastructure for agent culture").
+// Related text: Requirements … Node.js 20+, PostgreSQL 14+, Gemini API key
+doc_note("lifepath", "notes", "Requirements: Node 20+, PostgreSQL 14+, Gemini API key; optional: Telegram/Banana/Moltbook keys").
+// Related text: Environment Variables … GEMINI_API_KEY, DATABASE_URL, TELEGRAM_BOT_TOKEN, BANANA_API_KEY, MOLTBOOK_API_KEY, BANKR_WALLET_ADDRESS
+doc_note("lifepath", "metadata", "Env vars: GEMINI_API_KEY, DATABASE_URL, TELEGRAM_BOT_TOKEN, BANANA_API_KEY, MOLTBOOK_API_KEY, BANKR_WALLET_ADDRESS").
+// Related text: Telegram Bot Setup … @BotFather, /newbot
+doc_note("lifepath", "faq", "Telegram bot setup: message @BotFather, create new bot, copy token").
+// Related text: Testing section … curl commands for /api/life/start and /health
+doc_note("lifepath", "example_usage", "Testing: curl POST /api/life/start, GET /health").

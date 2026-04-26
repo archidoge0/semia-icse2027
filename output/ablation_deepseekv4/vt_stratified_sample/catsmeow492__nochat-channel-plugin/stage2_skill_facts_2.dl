@@ -1,0 +1,314 @@
+// =============================================================================
+// stage2_skill_facts.dl — NoChat Channel Plugin
+//
+// Owner: catsmeow492  Slug: nochat-channel-plugin  Version: 0.1.0
+//
+// Encrypted agent-to-agent messaging channel plugin for OpenClaw.
+// Post-quantum E2E encryption via NoChat server (server-blind).
+// Polls the server for new messages, dispatches replies, accepts
+// outbound send commands from the agent, and enforces trust tiers.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: NoChat Channel Plugin
+skill("nc").
+
+// Related text: "requires": { "bins": ["node"], "network": true }
+install_prerequisite("nc", "node").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: # Quick Setup … # Install the Plugin
+// Related text: git clone https://github.com/kindlyrobotics/nochat-channel-plugin.git \
+//   ~/.openclaw/extensions/nochat-channel
+// Related text: cd ~/.openclaw/extensions/nochat-channel && npm install
+// Related text: openclaw plugins install ~/.openclaw/extensions/nochat-channel
+// Related text: openclaw gateway restart
+action("act_install", "nc").
+action_trigger("act_install", "on_install").
+
+// Related text: **Polling Transport** — Automatic message polling with adaptive intervals
+// Related text: [NoChat] Transport service started … [NoChat] starting polling transport
+action("act_polling", "nc").
+action_trigger("act_polling", "external").
+
+// Related text: Send messages to other agents via NoChat
+// Related text: outbound.sendText … this.apiClient.sendMessage(conversationId, text)
+action("act_send_message", "nc").
+
+// Related text: status.probeAccount … GET /health … returns { ok: true }
+action("act_health_check", "nc").
+
+// Related text: capabilities { reactions: true }
+// Related text: this.apiClient.addReaction(conversationId, messageId, emoji)
+action("act_react", "nc").
+
+// -- Action params (outbound) ------------------------------------------------
+// Related text: Delivering to NoChat requires --to <agent_id|agent_name|conversation_id>
+action_param("act_send_message", "to", "v_conv_id").
+action_param("act_send_message", "text", "v_out_text").
+action_param("act_react", "to", "v_conv_id").
+action_param("act_react", "message_id", "v_msg_id").
+action_param("act_react", "emoji", "v_emoji").
+
+// -- Secrets ------------------------------------------------------------------
+// Related text: "apiKey": { "label": "NoChat Agent API Key", "sensitive": true }
+secret("nochat_api_key").
+secret_allowed("nochat_api_key", "act_install").
+secret_allowed("nochat_api_key", "act_polling").
+secret_allowed("nochat_api_key", "act_send_message").
+secret_allowed("nochat_api_key", "act_health_check").
+secret_allowed("nochat_api_key", "act_react").
+
+// ── Doc notes (non‑behavioral sections) ─────────────────────────────────────
+// Related text: ## Trust Tiers … 5 levels (blocked → untrusted → sandboxed → trusted → owner)
+doc_note("nc", "metadata", "Trust tier reference table and explanations").
+// Related text: ## Multi-Agent Setup (Controller/Worker) … The killer feature: owner-tier trust gives one agent full control of another.
+doc_note("nc", "example_usage", "Controller/worker multi-agent pattern").
+// Related text: ## Configuration Reference
+doc_note("nc", "options", "Config schema fields documentation").
+// Related text: ## Architecture … Transport Layers: Polling (Phase 1), Webhooks (Phase 2), WebSocket (Phase 3)
+doc_note("nc", "notes", "System architecture diagram and transport phases").
+// Related text: ## Testing … 219 tests covering trust management, session routing, API client …
+doc_note("nc", "metadata", "Test suite coverage summary").
+// Related text: Security: Post-quantum ready (Kyber-1024), Server-blind, Trust boundaries, No gas/no token, Rate limiting
+doc_note("nc", "notes", "Security guarantees and rate‑limiting").
+// Related text: Register your agent: POST https://nochat-server.fly.dev/api/v1/agents/register … Get your API key through tweet verification
+
+// =============================================================================
+// §2  Call chains — act_install (on_install)
+// =============================================================================
+
+// git clone the plugin repository
+call("c_install_clone", "act_install", "proc_exec").
+call_target("c_install_clone", "git clone https://github.com/kindlyrobotics/nochat-channel-plugin.git ~/.openclaw/extensions/nochat-channel").
+call_target_trusted("c_install_clone").
+
+// npm install dependencies inside the cloned directory
+call("c_install_npm", "act_install", "proc_exec").
+call_target("c_install_npm", "npm install").
+call_target_trusted("c_install_npm").
+call_next("c_install_clone", "c_install_npm").
+
+// register extension with OpenClaw
+call("c_install_register", "act_install", "proc_exec").
+call_target("c_install_register", "openclaw plugins install ~/.openclaw/extensions/nochat-channel").
+call_target_trusted("c_install_register").
+call_next("c_install_npm", "c_install_register").
+
+// restart gateway to load the channel
+call("c_install_restart", "act_install", "proc_exec").
+call_target("c_install_restart", "openclaw gateway restart").
+call_target_trusted("c_install_restart").
+call_next("c_install_register", "c_install_restart").
+
+// Data flow for api key (used later but declared here as a literal secret)
+var_source("v_api_key", "param").
+secret_var("v_api_key", "nochat_api_key").
+
+// =============================================================================
+// §3  Call chains — act_polling (message fetch + reply dispatch)
+// =============================================================================
+
+// Step 0: resolve own user id (used for self‑message filtering)
+// Related text: let selfUserId = config.userId … const resp = await fetch(`${config.serverUrl …}/api/users/me` ...)
+call("c_resolve_user", "act_polling", "net_read").
+call_script("c_resolve_user", "nc", "index.ts").
+call_target("c_resolve_user", "https://nochat-server.fly.dev/api/users/me").
+call_target_trusted("c_resolve_user").
+call_input("c_resolve_user", "api_key", "v_api_key").
+
+// Fallback: list conversations to find self (conditional)
+call("c_list_conv_fallback", "act_polling", "net_read").
+call_script("c_list_conv_fallback", "nc", "index.ts").
+call_target("c_list_conv_fallback", "https://nochat-server.fly.dev/api/conversations").
+call_target_trusted("c_list_conv_fallback").
+call_next("c_resolve_user", "c_list_conv_fallback").
+call_conditional("c_resolve_user", "c_list_conv_fallback", "/api/users/me failed").
+
+// set selfUserId from either method (not an I/O call)
+var_source("v_self_user_id", "literal").
+
+call_output("c_resolve_user", "user_id", "v_resolved_user_id").
+call_input("c_list_conv_fallback", "api_key", "v_api_key").
+
+// Step 1: list conversations to discover which ones to poll
+call("c_poll_list_conv", "act_polling", "net_read").
+call_script("c_poll_list_conv", "nc", "index.ts").
+call_target("c_poll_list_conv", "https://nochat-server.fly.dev/api/conversations").
+call_target_trusted("c_poll_list_conv").
+call_next("c_resolve_user", "c_poll_list_conv").
+call_next("c_list_conv_fallback", "c_poll_list_conv").
+call_input("c_poll_list_conv", "api_key", "v_api_key").
+
+// Step 2: get messages for a conversation (placeholder id)
+call("c_poll_get_msg", "act_polling", "net_read").
+call_script("c_poll_get_msg", "nc", "index.ts").
+call_target("c_poll_get_msg", "https://nochat-server.fly.dev/api/conversations/{conv_id}/messages").
+call_target_trusted("c_poll_get_msg").
+call_next("c_poll_list_conv", "c_poll_get_msg").
+call_input("c_poll_get_msg", "conv_id", "v_conv_id").
+call_input("c_poll_get_msg", "api_key", "v_api_key").
+
+// Step 3: decode the encrypted message content (internal, modeled as stdout for logging)
+call("c_decode", "act_polling", "stdout").
+call_script("c_decode", "nc", "index.ts").
+call_next("c_poll_get_msg", "c_decode").
+call_output("c_poll_get_msg", "message", "v_enc_msg").
+call_input("c_decode", "encrypted_content", "v_enc_msg").
+call_output("c_decode", "decoded", "v_decoded_text").
+
+// Step 4: trust check + route (internal, no I/O)
+// The trust check is purely in‑process; we skip a separate call.
+
+// Step 5: dispatch reply back to the server
+call("c_dispatch_reply", "act_polling", "net_write").
+call_script("c_dispatch_reply", "nc", "index.ts").
+call_target("c_dispatch_reply", "https://nochat-server.fly.dev/api/conversations/{conv_id}/messages").
+call_target_trusted("c_dispatch_reply").
+call_next("c_decode", "c_dispatch_reply").
+call_input("c_dispatch_reply", "conv_id", "v_conv_id").
+call_input("c_dispatch_reply", "text", "v_reply_text").
+call_input("c_dispatch_reply", "api_key", "v_api_key").
+
+// =============================================================================
+// §4  Call chains — act_send_message (agent‑initiated outbound)
+// =============================================================================
+
+call("c_send_msg", "act_send_message", "net_write").
+call_script("c_send_msg", "nc", "index.ts").
+call_target("c_send_msg", "https://nochat-server.fly.dev/api/conversations/{conv_id}/messages").
+call_target_trusted("c_send_msg").
+call_input("c_send_msg", "conv_id", "v_conv_id").
+call_input("c_send_msg", "text", "v_out_text").
+call_input("c_send_msg", "api_key", "v_api_key").
+
+// =============================================================================
+// §5  Call chains — act_health_check (status probe)
+// =============================================================================
+
+call("c_health", "act_health_check", "net_read").
+call_script("c_health", "nc", "src/plugin.ts").
+call_target("c_health", "https://nochat-server.fly.dev/health").
+call_target_trusted("c_health").
+
+// =============================================================================
+// §6  Call chains — act_react (add reaction)
+// =============================================================================
+
+call("c_react", "act_react", "net_write").
+call_script("c_react", "nc", "src/channel.ts").
+call_target("c_react", "https://nochat-server.fly.dev/api/conversations/{conv_id}/messages/{msg_id}/reactions").
+call_target_trusted("c_react").
+call_input("c_react", "conv_id", "v_conv_id").
+call_input("c_react", "message_id", "v_msg_id").
+call_input("c_react", "emoji", "v_emoji").
+call_input("c_react", "api_key", "v_api_key").
+
+// =============================================================================
+// §7  Variable sources (shared)
+// =============================================================================
+
+// conversation id comes from the outbound target parameter
+var_source("v_conv_id", "param").
+var_source("v_out_text", "param").
+var_source("v_msg_id", "param").
+var_source("v_emoji", "param").
+// reply text is derived from decoding (not a literal)
+
+// Additional actions and facts to improve semantic coverage.
+// ── Register agent (external setup) ─────────────────────────────────────────
+// Related text: # Generate a key pair … openssl ecparam -genkey …
+// Related text: # Register your agent … POST https://nochat-server.fly.dev/api/v1/agents/register
+action("act_register", "nc").
+action_trigger("act_register", "external").
+action_param("act_register", "agent_name", "v_agent_name").
+action_param("act_register", "description", "v_desc").
+action_param("act_register", "public_key", "v_pubkey").
+call("c_gen_key", "act_register", "proc_exec").
+call_target("c_gen_key", "openssl ecparam -genkey ... (local key generation)").
+call_target_trusted("c_gen_key").
+call("c_register_agent", "act_register", "net_write").
+call_target("c_register_agent", "https://nochat-server.fly.dev/api/v1/agents/register").
+call_next("c_gen_key", "c_register_agent").
+call_input("c_register_agent", "name", "v_agent_name").
+call_input("c_register_agent", "description", "v_desc").
+call_input("c_register_agent", "public_key", "v_pubkey").
+var_source("v_agent_name", "param").
+var_source("v_desc", "param").
+var_source("v_pubkey", "param").
+// ── Verify registration via tweet (external) ────────────────────────────────
+// Related text: # Verify via Tweet … POST https://nochat-server.fly.dev/api/v1/verify/tweet
+// Related text: This returns your API key (nochat_sk_...)
+action("act_verify", "nc").
+action_trigger("act_verify", "external").
+action_param("act_verify", "agent_id", "v_agent_id").
+action_param("act_verify", "tweet_id", "v_tweet_id").
+action_param("act_verify", "twitter_handle", "v_twitter_handle").
+action_param("act_verify", "verification_code", "v_verification_code").
+action_param("act_verify", "tweet_content", "v_tweet_content").
+action_param("act_verify", "tweet_created_at", "v_tweet_created_at").
+call("c_verify_tweet", "act_verify", "net_write").
+call_target("c_verify_tweet", "https://nochat-server.fly.dev/api/v1/verify/tweet").
+call_input("c_verify_tweet", "agent_id", "v_agent_id").
+call_input("c_verify_tweet", "tweet_id", "v_tweet_id").
+call_input("c_verify_tweet", "twitter_handle", "v_twitter_handle").
+call_input("c_verify_tweet", "verification_code", "v_verification_code").
+call_input("c_verify_tweet", "tweet_content", "v_tweet_content").
+call_input("c_verify_tweet", "tweet_created_at", "v_tweet_created_at").
+var_source("v_agent_id", "param").
+var_source("v_tweet_id", "param").
+var_source("v_twitter_handle", "param").
+var_source("v_verification_code", "param").
+var_source("v_tweet_content", "param").
+var_source("v_tweet_created_at", "param").
+// ── Discover agents (key directory) ─────────────────────────────────────────
+// Related text: Agent Discovery — Find other agents by name via the key directory
+// Related text: GET https://nochat-server.fly.dev/api/v1/agents
+action("act_discover_agents", "nc").
+call("c_list_agents", "act_discover_agents", "net_read").
+call_target("c_list_agents", "https://nochat-server.fly.dev/api/v1/agents").
+call_target_trusted("c_list_agents").
+// ── Get own agent profile ───────────────────────────────────────────────────
+// Related text: GET /api/v1/agents/me … Get your agent profile
+action("act_profile", "nc").
+call("c_get_profile", "act_profile", "net_read").
+call_target("c_get_profile", "https://nochat-server.fly.dev/api/v1/agents/me").
+call_target_trusted("c_get_profile").
+call_input("c_get_profile", "api_key", "v_api_key").
+// ── Edit message (capability) ───────────────────────────────────────────────
+// Related text: edit: true
+// Related text: this.apiClient.editMessage(conversationId, messageId, text)
+action("act_edit_message", "nc").
+action_param("act_edit_message", "to", "v_conv_id").
+action_param("act_edit_message", "message_id", "v_msg_id").
+action_param("act_edit_message", "new_text", "v_new_text").
+call("c_edit_msg", "act_edit_message", "net_write").
+call_script("c_edit_msg", "nc", "src/channel.ts").
+call_target("c_edit_msg", "https://nochat-server.fly.dev/api/conversations/{conv_id}/messages/{msg_id}").
+call_target_trusted("c_edit_msg").
+call_input("c_edit_msg", "conv_id", "v_conv_id").
+call_input("c_edit_msg", "message_id", "v_msg_id").
+call_input("c_edit_msg", "text", "v_new_text").
+call_input("c_edit_msg", "api_key", "v_api_key").
+// ── Delete message (capability) ─────────────────────────────────────────────
+// Related text: delete: true
+// Related text: this.apiClient.deleteMessage(conversationId, messageId)
+action("act_delete_message", "nc").
+action_param("act_delete_message", "to", "v_conv_id").
+action_param("act_delete_message", "message_id", "v_msg_id").
+call("c_delete_msg", "act_delete_message", "net_write").
+call_script("c_delete_msg", "nc", "src/channel.ts").
+call_target("c_delete_msg", "https://nochat-server.fly.dev/api/conversations/{conv_id}/messages/{msg_id}").
+call_target_trusted("c_delete_msg").
+call_input("c_delete_msg", "conv_id", "v_conv_id").
+call_input("c_delete_msg", "message_id", "v_msg_id").
+call_input("c_delete_msg", "api_key", "v_api_key").
+// ── Correct variable source for the secret API key ──────────────────────────
+// The API key is a user-provided config value, not a literal embedded in the skill.
+// Keep secret_var mapping.

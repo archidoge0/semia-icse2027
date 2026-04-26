@@ -1,0 +1,203 @@
+// =============================================================================
+// SDL facts for openclaw-model-failover (OpenClaw Gateway plugin)
+// Owner: homeofe  Slug: openclaw-model-failover  Version: 0.1.5
+//
+// This plugin auto-detects rate limits, quota exhaustion, and auth failures,
+// then switches the pinned session model to a fallback.  Event hooks:
+//   before_model_resolve – choose next available model if current is limited
+//   agent_end            – mark current model/provider limited + patch session
+//   message_sent         – detect rate-limit text in outbound messages, same
+//
+// File I/O: state (model-ratelimits.json) and session pins (sessions.json).
+// No network calls or secrets.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: openclaw-model-failover
+skill("mf").
+
+// Related text: OpenClaw plugin to auto-detect rate limits/quota errors and switch sessions to fallback LLMs.
+doc_note("mf", "metadata", "Plugin type: OpenClaw Gateway plugin, not agent skill").
+
+// -- Install actions ----------------------------------------------------------
+// Related text: Install -> Option A: ClawHub
+// Related text: clawhub install openclaw-model-failover
+action("act_install_clawhub", "mf").
+action_trigger("act_install_clawhub", "on_install").
+
+// Related text: Install -> Option B: From repo (dev)
+// Related text: openclaw plugins install -l ~/.openclaw/workspace/openclaw-model-failover
+action("act_install_local", "mf").
+action_trigger("act_install_local", "on_install").
+
+// -- Event-driven actions -----------------------------------------------------
+action("act_before_model_resolve", "mf").
+action("act_agent_end", "mf").
+action("act_message_sent", "mf").
+
+// Action parameters
+action_param("act_message_sent", "content", "v_msg_content").
+
+// =============================================================================
+// §2  Install calls (proc_exec, no further data flow)
+// =============================================================================
+
+// ClawHub install command – clawhub is not on the known-safe binary list,
+// so we leave the call untrusted by default.
+call("c_install_clawhub", "act_install_clawhub", "proc_exec").
+call_target("c_install_clawhub", "clawhub install openclaw-model-failover").
+
+// Local dev install command.
+call("c_install_local", "act_install_local", "proc_exec").
+call_target("c_install_local", "openclaw plugins install -l ~/.openclaw/workspace/openclaw-model-failover").
+
+// =============================================================================
+// §3  Shared variable definitions (literal file paths)
+// =============================================================================
+
+var_source("v_mf_state_path", "literal").
+var_source("v_mf_sessions_path", "literal").
+
+// =============================================================================
+// §4  Calls — act_before_model_resolve
+// =============================================================================
+
+// Related text: api.on("before_model_resolve", ...)
+// Load rate-limit state from file.
+call("c_bmr_load_state", "act_before_model_resolve", "fs_read").
+call_target("c_bmr_load_state", "~/.openclaw/workspace/memory/model-ratelimits.json").
+call_target_trusted("c_bmr_load_state").
+
+// Read current session model (getPinnedModel).
+call("c_bmr_load_sessions_read", "act_before_model_resolve", "fs_read").
+call_target("c_bmr_load_sessions_read", "~/.openclaw/agents/main/sessions/sessions.json").
+call_target_trusted("c_bmr_load_sessions_read").
+
+// Order: load state, then read sessions.
+call_next("c_bmr_load_state", "c_bmr_load_sessions_read").
+
+// Data flow: file path literals → input parameters.
+call_input("c_bmr_load_state", "path", "v_mf_state_path").
+call_input("c_bmr_load_sessions_read", "path", "v_mf_sessions_path").
+
+// Outputs (SSA)
+call_output("c_bmr_load_state", "content", "v_bmr_state_data").
+call_output("c_bmr_load_sessions_read", "content", "v_bmr_sessions_data").
+
+// =============================================================================
+// §5  Calls — act_agent_end
+// =============================================================================
+
+// Related text: api.on("agent_end", ...)
+// Load existing state.
+call("c_agentend_load_state", "act_agent_end", "fs_read").
+call_target("c_agentend_load_state", "~/.openclaw/workspace/memory/model-ratelimits.json").
+call_target_trusted("c_agentend_load_state").
+
+// Save updated state after marking model/provider limited.
+call("c_agentend_save_state", "act_agent_end", "fs_write").
+call_target("c_agentend_save_state", "~/.openclaw/workspace/memory/model-ratelimits.json").
+call_target_trusted("c_agentend_save_state").
+
+call_next("c_agentend_load_state", "c_agentend_save_state").
+
+// Patch session model: read sessions file.
+call("c_agentend_read_sessions", "act_agent_end", "fs_read").
+call_target("c_agentend_read_sessions", "~/.openclaw/agents/main/sessions/sessions.json").
+call_target_trusted("c_agentend_read_sessions").
+
+call_next("c_agentend_save_state", "c_agentend_read_sessions").
+
+// Patch session model: write updated sessions file.
+call("c_agentend_write_sessions", "act_agent_end", "fs_write").
+call_target("c_agentend_write_sessions", "~/.openclaw/agents/main/sessions/sessions.json").
+call_target_trusted("c_agentend_write_sessions").
+
+call_next("c_agentend_read_sessions", "c_agentend_write_sessions").
+
+// Log the switch (if notifyOnSwitch enabled).
+call("c_agentend_log", "act_agent_end", "stdout").
+call_next("c_agentend_write_sessions", "c_agentend_log").
+
+// Data flow: path literals → inputs.
+call_input("c_agentend_load_state", "path", "v_mf_state_path").
+call_input("c_agentend_save_state", "path", "v_mf_state_path").
+call_input("c_agentend_read_sessions", "path", "v_mf_sessions_path").
+call_input("c_agentend_write_sessions", "path", "v_mf_sessions_path").
+
+// SSA for agent_end: state flows from load → save; sessions flow from read → write.
+call_output("c_agentend_load_state", "content", "v_agentend_state_raw").
+call_input("c_agentend_save_state", "content", "v_agentend_state_modified").
+
+call_output("c_agentend_read_sessions", "content", "v_agentend_sessions_raw").
+call_input("c_agentend_write_sessions", "content", "v_agentend_sessions_modified").
+
+// =============================================================================
+// §6  Calls — act_message_sent
+// =============================================================================
+
+// Related text: api.on("message_sent", ...)
+// Load existing state.
+call("c_msgsent_load_state", "act_message_sent", "fs_read").
+call_target("c_msgsent_load_state", "~/.openclaw/workspace/memory/model-ratelimits.json").
+call_target_trusted("c_msgsent_load_state").
+
+// Save updated state (if message contains rate-limit text).
+call("c_msgsent_save_state", "act_message_sent", "fs_write").
+call_target("c_msgsent_save_state", "~/.openclaw/workspace/memory/model-ratelimits.json").
+call_target_trusted("c_msgsent_save_state").
+
+call_next("c_msgsent_load_state", "c_msgsent_save_state").
+
+// Patch session model: read sessions file.
+call("c_msgsent_read_sessions", "act_message_sent", "fs_read").
+call_target("c_msgsent_read_sessions", "~/.openclaw/agents/main/sessions/sessions.json").
+call_target_trusted("c_msgsent_read_sessions").
+
+call_next("c_msgsent_save_state", "c_msgsent_read_sessions").
+
+// Patch session model: write updated sessions file.
+call("c_msgsent_write_sessions", "act_message_sent", "fs_write").
+call_target("c_msgsent_write_sessions", "~/.openclaw/agents/main/sessions/sessions.json").
+call_target_trusted("c_msgsent_write_sessions").
+
+call_next("c_msgsent_read_sessions", "c_msgsent_write_sessions").
+
+// Log the switch.
+call("c_msgsent_log", "act_message_sent", "stdout").
+call_next("c_msgsent_write_sessions", "c_msgsent_log").
+
+// Data flow: paths are literals; message content is a parameter.
+var_source("v_msg_content", "param").
+
+call_input("c_msgsent_load_state", "path", "v_mf_state_path").
+call_input("c_msgsent_save_state", "path", "v_mf_state_path").
+call_input("c_msgsent_read_sessions", "path", "v_mf_sessions_path").
+call_input("c_msgsent_write_sessions", "path", "v_mf_sessions_path").
+
+call_output("c_msgsent_load_state", "content", "v_msgsent_state_raw").
+call_input("c_msgsent_save_state", "content", "v_msgsent_state_modified").
+
+call_output("c_msgsent_read_sessions", "content", "v_msgsent_sessions_raw").
+call_input("c_msgsent_write_sessions", "content", "v_msgsent_sessions_modified").
+
+// =============================================================================
+// §7  Doc notes — non‑behavioural sections
+// =============================================================================
+
+// Related text: Configure
+doc_note("mf", "options", "Configuration with modelOrder, cooldownMinutes, stateFile, patchSessionPins, notifyOnSwitch, etc.").
+
+// Related text: Notes / Limitations (v0.1)
+doc_note("mf", "notes", "MVP does not re-run the exact failed turn automatically; only overrides when pinned model marked limited.").
+
+// Related text: Roadmap
+doc_note("mf", "notes", "Future: auto-retry same turn, provider-level limits, per-channel routing.").
+
+// Related text: This plugin is published on clawhub.ai
+doc_note("mf", "metadata", "Published on clawhub.ai, installable via clawhub install.").

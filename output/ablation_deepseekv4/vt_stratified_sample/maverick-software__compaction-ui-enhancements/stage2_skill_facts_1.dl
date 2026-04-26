@@ -1,0 +1,282 @@
+// =============================================================================
+// stage2_skill_facts.dl — Compaction UI
+//
+// Owner: maverick-software  Slug: compaction-ui-enhancements  Version: 1.0.0
+//
+// Adds a manual memory compaction button with context utilization gauge, an
+// LLM-based summarization RPC, chat history filters hiding NO_REPLY/HEARTBEAT_OK
+// messages, and compaction divider lines in the chat view.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: compaction-ui
+skill("compaction_ui").
+
+// Related text: Key Architecture Notes
+doc_note("compaction_ui", "notes", "Key architecture: gauge from session token fields; LLM summarization requires live API access; modal overlay with animations.").
+
+// Related text: Installation
+doc_note("compaction_ui", "installation", "Apply patches and rebuild, then restart the gateway manually.").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: A circular SVG progress ring that doubles as the compact trigger. … On click, calls sessions.compact RPC and shows a modal overlay
+action("act_compact_click", "compaction_ui").
+action_trigger("act_compact_click", "external").
+action_param("act_compact_click", "sessionKey", "v_session_key").
+
+// Related text: LLM-Based sessions.compact RPC (sessions.ts) Replaces the original line-trimming RPC with real LLM summarization via compactEmbeddedPiSession()
+action("act_sessions_compact_rpc", "compaction_ui").
+action_trigger("act_sessions_compact_rpc", "external").
+action_param("act_sessions_compact_rpc", "key", "v_key").
+action_param("act_sessions_compact_rpc", "instructions", "v_instructions").
+
+// Related text: Chat History Filters (chat.ts) … NO_REPLY/HEARTBEAT_OK filtering … Compaction divider
+action("act_render_chat", "compaction_ui").
+action_trigger("act_render_chat", "on_import").
+
+// Related text: Apply the three patches … npm run build
+action("act_install", "compaction_ui").
+action_trigger("act_install", "on_install").
+
+// =============================================================================
+// §2  Calls — act_compact_click: user clicks the gauge button
+// =============================================================================
+
+// Related text: app.client?.request<…>("sessions.compact", { key: state.sessionKey })
+call("c_send_compact_rpc", "act_compact_click", "agent_call").
+call_script("c_send_compact_rpc", "compaction_ui", "ui/src/ui/app-render.helpers.ts").
+call_target("c_send_compact_rpc", "sessions.compact").
+call_target_trusted("c_send_compact_rpc").
+
+// Related text: Shows a modal overlay with animated progress phases … ✅ Compaction Complete — XK → YK tokens (holds 2s, then auto-closes and refreshes chat)
+call("c_show_compact_result", "act_compact_click", "stdout").
+call_script("c_show_compact_result", "compaction_ui", "ui/src/ui/app-render.helpers.ts").
+call_next("c_send_compact_rpc", "c_show_compact_result").
+
+var_source("v_session_key", "param").
+call_input("c_send_compact_rpc", "key", "v_session_key").
+call_output("c_send_compact_rpc", "result", "v_compact_result").
+call_input("c_show_compact_result", "result", "v_compact_result").
+
+// =============================================================================
+// §3  Calls — act_sessions_compact_rpc: server-side compaction handler
+// =============================================================================
+
+// Related text: const compactTarget = await updateSessionStore(…); … const entry = compactTarget.entry;
+call("c_read_session_entry", "act_sessions_compact_rpc", "db_read").
+call_script("c_read_session_entry", "compaction_ui", "src/gateway/server-methods/sessions.ts").
+call_target("c_read_session_entry", "sessionStore").
+call_target_trusted("c_read_session_entry").
+
+// Related text: const { provider, model } = resolveSessionModelRef(cfg, entry, agentId); … const workspaceDir = cfg.workspace?.dir || …
+call("c_read_config", "act_sessions_compact_rpc", "env_read").
+call_script("c_read_config", "compaction_ui", "src/gateway/server-methods/sessions.ts").
+call_target("c_read_config", "config").
+call_target_trusted("c_read_config").
+
+// Related text: if (isEmbeddedPiRunActive(sessionId)) { abortRun(sessionId); await waitEnd(sessionId, 15_000); }
+call("c_abort_run", "act_sessions_compact_rpc", "db_write").
+call_script("c_abort_run", "compaction_ui", "src/gateway/server-methods/sessions.ts").
+call_target("c_abort_run", "sessionRunStatus").
+call_target_trusted("c_abort_run").
+
+// Related text: compactEmbeddedPiSession … reads session JSONL transcript
+call("c_read_session_jsonl", "act_sessions_compact_rpc", "fs_read").
+call_script("c_read_session_jsonl", "compaction_ui", "src/gateway/server-methods/sessions.ts").
+call_target("c_read_session_jsonl", "sessionTranscript.jsonl").
+call_target_trusted("c_read_session_jsonl").
+
+// Related text: compactEmbeddedPiSession requires live LLM access (resolves model/provider/apiKey from config)
+call("c_llm_summarize", "act_sessions_compact_rpc", "net_read").
+call_script("c_llm_summarize", "compaction_ui", "src/gateway/server-methods/sessions.ts").
+call_target_unresolved("c_llm_summarize").
+
+// Related text: The pi-agent compaction engine writes type: "compaction" entries to session JSONL files
+call("c_write_compaction_marker", "act_sessions_compact_rpc", "fs_write").
+call_script("c_write_compaction_marker", "compaction_ui", "src/gateway/server-methods/sessions.ts").
+call_target("c_write_compaction_marker", "sessionTranscript.jsonl").
+
+// Related text: entryToUpdate.totalTokens = result.result.tokensAfter; … entryToUpdate.compactionCount = (entryToUpdate.compactionCount ?? 0) + 1;
+call("c_update_session_store", "act_sessions_compact_rpc", "db_write").
+call_script("c_update_session_store", "compaction_ui", "src/gateway/server-methods/sessions.ts").
+call_target("c_update_session_store", "sessionStore").
+call_target_trusted("c_update_session_store").
+
+// Related text: respond(true, { ok: true, … compacted: result.compacted, tokensBefore: …, tokensAfter: …, reason: … })
+call("c_compact_response", "act_sessions_compact_rpc", "net_write").
+call_script("c_compact_response", "compaction_ui", "src/gateway/server-methods/sessions.ts").
+call_target_trusted("c_compact_response").
+
+// -- Intra-action call chain --------------------------------------------------
+call_next("c_read_session_entry", "c_read_config").
+call_next("c_read_config", "c_abort_run").
+call_next("c_abort_run", "c_read_session_jsonl").
+call_next("c_read_session_jsonl", "c_llm_summarize").
+call_next("c_llm_summarize", "c_write_compaction_marker").
+call_next("c_write_compaction_marker", "c_update_session_store").
+call_next("c_update_session_store", "c_compact_response").
+
+// -- Data flow ----------------------------------------------------------------
+var_source("v_key", "param").
+var_source("v_instructions", "param").
+
+call_input("c_read_session_entry", "key", "v_key").
+call_output("c_read_session_entry", "entry", "v_session_entry").
+
+call_output("c_read_config", "config", "v_config").
+// model, provider, apiKey are sub-fields of v_config
+// sub-field extraction will be tracked implicitly via call inputs
+call_input("c_abort_run", "sessionId", "v_session_id").
+
+call_output("c_read_session_jsonl", "transcript", "v_transcript").
+
+call_input("c_llm_summarize", "api_key", "v_api_key").
+call_input("c_llm_summarize", "model", "v_model").
+call_input("c_llm_summarize", "provider", "v_provider").
+call_input("c_llm_summarize", "prompt", "v_transcript").
+
+call_input("c_update_session_store", "entryKey", "v_entry_key").
+call_input("c_update_session_store", "tokensAfter", "v_tokens_after").
+call_output("c_update_session_store", "updated", "v_updated_entry").
+
+
+// -- Secrets ------------------------------------------------------------------
+secret("openclaw_llm_api_key").
+secret_allowed("openclaw_llm_api_key", "act_sessions_compact_rpc").
+secret_var("v_api_key", "openclaw_llm_api_key").
+
+// =============================================================================
+// §4  Calls — act_render_chat: message filtering and compaction dividers
+// =============================================================================
+
+// Related text: buildChatItems() … if (fullText === "NO_REPLY" || fullText === "HEARTBEAT_OK") { continue; }
+call("c_read_chat_messages", "act_render_chat", "db_read").
+call_script("c_read_chat_messages", "compaction_ui", "ui/src/ui/views/chat.ts").
+call_target("c_read_chat_messages", "sessionMessagesStore").
+call_target_trusted("c_read_chat_messages").
+
+// Related text: NO_REPLY/HEARTBEAT_OK filtering
+call("c_filter_messages", "act_render_chat", "stdout").
+call_script("c_filter_messages", "compaction_ui", "ui/src/ui/views/chat.ts").
+call_next("c_read_chat_messages", "c_filter_messages").
+
+// Related text: Compaction divider: Detects raw.__openclaw.kind === "compaction" … and renders a labeled divider line
+call("c_render_compaction_divider", "act_render_chat", "stdout").
+call_script("c_render_compaction_divider", "compaction_ui", "ui/src/ui/views/chat.ts").
+call_next("c_read_chat_messages", "c_render_compaction_divider").
+call_conditional("c_read_chat_messages", "c_render_compaction_divider", "message has __openclaw.kind compaction").
+
+var_source("v_session_key_chat", "param").
+call_input("c_read_chat_messages", "session", "v_session_key_chat").
+call_output("c_read_chat_messages", "messages", "v_messages").
+call_input("c_filter_messages", "messages", "v_messages").
+call_input("c_render_compaction_divider", "messages", "v_messages").
+
+// =============================================================================
+// §5  Calls — act_install: apply patches and build
+// =============================================================================
+
+// Related text: git apply skills/compaction-ui/references/sessions-compact-rpc.diff.md
+call("c_git_apply_patch1", "act_install", "proc_exec").
+call_script("c_git_apply_patch1", "compaction_ui", "references/sessions-compact-rpc.diff.md").
+call_target("c_git_apply_patch1", "git apply skills/compaction-ui/references/sessions-compact-rpc.diff.md").
+call_target_trusted("c_git_apply_patch1").
+
+// Related text: git apply skills/compaction-ui/references/context-gauge-ui.diff.md
+call("c_git_apply_patch2", "act_install", "proc_exec").
+call_script("c_git_apply_patch2", "compaction_ui", "references/context-gauge-ui.diff.md").
+call_target("c_git_apply_patch2", "git apply skills/compaction-ui/references/context-gauge-ui.diff.md").
+call_target_trusted("c_git_apply_patch2").
+
+// Related text: git apply skills/compaction-ui/references/chat-filters.diff.md
+call("c_git_apply_patch3", "act_install", "proc_exec").
+call_script("c_git_apply_patch3", "compaction_ui", "references/chat-filters.diff.md").
+call_target("c_git_apply_patch3", "git apply skills/compaction-ui/references/chat-filters.diff.md").
+call_target_trusted("c_git_apply_patch3").
+
+// Related text: npm run build
+call("c_npm_build", "act_install", "proc_exec").
+call_script("c_npm_build", "compaction_ui", "").
+call_target("c_npm_build", "npm run build").
+call_target_trusted("c_npm_build").
+
+call_next("c_git_apply_patch1", "c_git_apply_patch2").
+call_next("c_git_apply_patch2", "c_git_apply_patch3").
+call_next("c_git_apply_patch3", "c_npm_build").
+
+// =============================================================================
+// §6  Miscellaneous
+// =============================================================================
+
+// Related text: Then restart the gateway.
+doc_note("compaction_ui", "installation", "Manual restart of the gateway required after build.").
+
+// --- New action: render controls with gauge ---
+// Related text: A circular SVG progress ring that doubles as the compact trigger.
+action("act_render_controls", "compaction_ui").
+action_trigger("act_render_controls", "on_import").
+// Related text: Data source: sessionsResult.sessions[].totalTokens and contextTokens from session rows
+action_param("act_render_controls", "sessionKey", "v_state_sessionKey").
+// Related text: The gauge reads token data from GatewaySessionRow.totalTokens and contextTokens fields
+call("c_read_session_tokens", "act_render_controls", "db_read").
+call_script("c_read_session_tokens", "compaction_ui", "ui/src/ui/app-render.helpers.ts").
+call_target("c_read_session_tokens", "sessionsResult").
+call_target_trusted("c_read_session_tokens").
+// Related text: renderContextGauge() renders a circular progress ring showing context window utilization
+call("c_render_gauge", "act_render_controls", "stdout").
+call_script("c_render_gauge", "compaction_ui", "ui/src/ui/app-render.helpers.ts").
+call_next("c_read_session_tokens", "c_render_gauge").
+var_source("v_state_sessionKey", "param").
+call_input("c_read_session_tokens", "sessionKey", "v_state_sessionKey").
+call_output("c_read_session_tokens", "totalTokens", "v_totalTokens").
+call_output("c_read_session_tokens", "contextTokens", "v_contextTokens").
+call_input("c_render_gauge", "totalTokens", "v_totalTokens").
+call_input("c_render_gauge", "contextTokens", "v_contextTokens").
+// --- Improve dataflow in sessions compact RPC ---
+// Add missing sub-field extractions from session entry and config.
+call_output("c_read_session_entry", "sessionId", "v_session_id").
+call_output("c_read_session_entry", "primaryKey", "v_entry_key").
+call_output("c_read_config", "apiKey", "v_api_key").
+call_output("c_read_config", "model", "v_model").
+call_output("c_read_config", "provider", "v_provider").
+// Add detailed LLM outputs for the individual result fields.
+call_output("c_llm_summarize", "tokensBefore", "v_tokens_before").
+call_output("c_llm_summarize", "tokensAfter", "v_tokens_after").
+call_output("c_llm_summarize", "compacted", "v_compacted_flag").
+call_output("c_llm_summarize", "reason", "v_reason").
+// Replace old composite response input with individual field inputs.
+call_input("c_compact_response", "compacted", "v_compacted_flag").
+call_input("c_compact_response", "tokensBefore", "v_tokens_before").
+call_input("c_compact_response", "tokensAfter", "v_tokens_after").
+call_input("c_compact_response", "reason", "v_reason").
+// Remove now-unused composite output from LLM summarization.
+// --- Additional doc_notes to cover non-behavioral text ---
+// Related text: Adds a manual compaction button with context utilization gauge to the OpenClaw Control UI chat toolbar.
+doc_note("compaction_ui", "description", "Adds manual compaction button with context gauge.").
+// Related text: Placement: After session selector dropdown in renderChatControls()
+doc_note("compaction_ui", "architecture", "Gauge placed after session selector dropdown in renderChatControls().").
+// Related text: Colors: Green (<60%), Yellow (60-85%), Red (≥85%)
+doc_note("compaction_ui", "ui", "Gauge color coding thresholds: Green <60%, Yellow 60-85%, Red >=85%.").
+// Related text: Disabled: When utilization <20% or during active compaction
+doc_note("compaction_ui", "ui", "Gauge button disabled when context utilization <20% or during active compaction.").
+// Related text: Tooltip: Shows "Context: XK / YK tokens (Z%)"
+doc_note("compaction_ui", "ui", "Gauge tooltip format: Context: XK / YK tokens (Z%).").
+// Related text: The modal uses position:fixed overlay with backdrop-filter:blur(3px) and a CSS keyframe animation for the progress bar
+doc_note("compaction_ui", "ui", "Modal uses fixed overlay with blur backdrop and CSS keyframe progress bar animation.").
+// Related text: After compaction, chat refresh is deferred until after the 2s "complete" display to prevent the modal from being wiped by re-render.
+doc_note("compaction_ui", "architecture", "Chat refresh deferred 2s after compaction complete to keep modal visible.").
+// Related text: The gauge reads token data from GatewaySessionRow.totalTokens and contextTokens fields, populated by the session store after each agent turn
+doc_note("compaction_ui", "architecture", "Gauge reads totalTokens and contextTokens from session store row after each turn.").
+// Related text: compactEmbeddedPiSession requires live LLM access (resolves model/provider/apiKey from config) — compaction takes 10-30s
+doc_note("compaction_ui", "architecture", "Compaction uses live LLM via compactEmbeddedPiSession; resolves config model/provider/apiKey; takes 10-30s.").
+doc_note("compaction_ui", "architecture", "Pi-agent compaction engine writes type: 'compaction' entries to session JSONL files.").
+// Related text: readSessionMessages() function in session-utils.fs.ts converts these to synthetic messages with __openclaw: { kind: "compaction" } for the UI to detect
+doc_note("compaction_ui", "architecture", "readSessionMessages() converts JSONL compaction entries to synthetic messages with __openclaw.kind compaction.").
+// Related text: Skip assistant messages where full text content is exactly NO_REPLY or HEARTBEAT_OK in buildChatItems()
+doc_note("compaction_ui", "behavior", "NO_REPLY and HEARTBEAT_OK assistant messages are filtered out in chat view.").

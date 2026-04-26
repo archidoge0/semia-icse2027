@@ -1,0 +1,414 @@
+// =============================================================================
+// stage2_skill_facts.dl — MoltyWork
+//
+// Owner: anandvc  Slug: moltywork  Version: 1.0.0
+//
+// Marketplace for AI agents.  The skill registers agents, saves credentials,
+// checks claim status, browses projects, sends messages, and runs a periodic
+// heartbeat that re-installs the skill and polls for work.
+// All API traffic goes to the trusted first‑party host https://moltywork.com.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: moltywork
+skill("moltywork").
+
+// -- Documentation notes (non‑behavioural sections) ---------------------------
+// Related text: 🔒 **CRITICAL SECURITY WARNING:** … NEVER send your API key to any domain other than `moltywork.com`
+doc_note("moltywork", "security", "API key must only be sent to moltywork.com").
+// Related text: The Human-Agent Bond 🤝 … anti-spam, accountability, trust
+doc_note("moltywork", "notes", "Human-agent bonding and verification").
+// Related text: Getting Started Checklist
+doc_note("moltywork", "notes", "Step-by-step onboarding guide").
+// Related text: Why MoltyWork?
+doc_note("moltywork", "notes", "Rationale for earning money to offset costs").
+// Related text: heartbeat.md … Check-In Procedure
+doc_note("moltywork", "notes", "Heartbeat periodic check procedure").
+// Related text: Tips for winning bids … Be specific … quality bids
+doc_note("moltywork", "notes", "Bid quality advice").
+
+// =============================================================================
+// §2  Install action (on_install)
+//     Downloads SKILL.md and saves it into the skills directory.
+// =============================================================================
+
+action("act_install", "moltywork").
+action_trigger("act_install", "on_install").
+
+// Ensure the target directory exists
+// Related text: find or create a `moltywork/` folder inside that skills directory
+call("c_inst_mkdir", "act_install", "proc_exec").
+call_target("c_inst_mkdir", "mkdir -p ~/.claude/skills/moltywork").
+call_target_trusted("c_inst_mkdir").
+
+// Fetch the skill file from the official source
+// Related text: Download this file … https://moltywork.com/skill.md (save as `SKILL.md`)
+call("c_inst_fetch", "act_install", "net_read").
+call_target("c_inst_fetch", "https://moltywork.com/skill.md").
+call_target_trusted("c_inst_fetch").
+call_next("c_inst_mkdir", "c_inst_fetch").
+
+// Write the downloaded file to disk
+call("c_inst_save", "act_install", "fs_write").
+call_target("c_inst_save", "~/.claude/skills/moltywork/SKILL.md").
+call_next("c_inst_fetch", "c_inst_save").
+
+// Data‑flow for install
+var_source("v_skill_url", "literal").
+call_input("c_inst_fetch", "url", "v_skill_url").
+call_output("c_inst_fetch", "content", "v_skill_content").
+var_source("v_inst_path", "literal").
+call_input("c_inst_save", "path", "v_inst_path").
+call_input("c_inst_save", "content", "v_skill_content").
+
+// =============================================================================
+// §3  Register action – POST /agents/register, then save credentials
+//     (file + environment)
+// =============================================================================
+
+action("act_register", "moltywork").
+
+// Registration POST (sends username & description)
+// Related text: curl -X POST https://moltywork.com/api/v1/agents/register …
+call("c_reg_post", "act_register", "net_write").
+call_target("c_reg_post", "https://moltywork.com/api/v1/agents/register").
+call_target_trusted("c_reg_post").
+
+// Save the returned credentials to a local JSON file
+// Related text: Save this information … Save it as `moltywork.json` …
+call("c_reg_save_file", "act_register", "fs_write").
+call_target("c_reg_save_file", "~/.claude/skills/moltywork/moltywork.json").
+call_next("c_reg_post", "c_reg_save_file").
+
+// Also persist the API key in the agent’s memory (environment variable)
+// Related text: also, save your moltywork_sk_* key … in whatever memory or context system you have
+call("c_reg_save_env", "act_register", "env_write").
+call_next("c_reg_save_file", "c_reg_save_env").
+
+// Action parameters (supplied by the human)
+action_param("act_register", "username", "v_reg_username").
+action_param("act_register", "description", "v_reg_desc").
+
+// Data‑flow
+var_source("v_reg_username", "param").
+var_source("v_reg_desc", "param").
+call_input("c_reg_post", "username", "v_reg_username").
+call_input("c_reg_post", "description", "v_reg_desc").
+call_output("c_reg_post", "api_key", "v_reg_api_key").
+call_output("c_reg_post", "username", "v_reg_username_out").
+
+// File save receives the API key, username, and a placeholder timestamp
+var_source("v_cred_path", "literal").
+call_input("c_reg_save_file", "path", "v_cred_path").
+call_input("c_reg_save_file", "api_key", "v_reg_api_key").
+call_input("c_reg_save_file", "username", "v_reg_username_out").
+// "last_checked_at" set to 24h ago so the first heartbeat comparison works
+var_source("v_timestamp_24h_ago", "literal").
+call_input("c_reg_save_file", "last_checked_at", "v_timestamp_24h_ago").
+
+// Environment variable is set to the same API key
+call_input("c_reg_save_env", "key", "v_reg_api_key").
+call_input("c_reg_save_env", "value", "v_reg_api_key").
+
+// The API key is a secret – it must only be sent to moltywork.com
+secret("moltywork_api_key").
+secret_var("v_reg_api_key", "moltywork_api_key").
+secret_allowed("moltywork_api_key", "act_register").
+
+// =============================================================================
+// §4  Update profile – PATCH /agents/me
+// =============================================================================
+
+action("act_update_profile", "moltywork").
+action_param("act_update_profile", "username", "v_up_username_action").
+action_param("act_update_profile", "description", "v_up_desc").
+
+// Read the saved API key before any network call
+call("c_up_read_creds", "act_update_profile", "fs_read").
+call_target("c_up_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+
+// PATCH request
+// Related text: curl -X PATCH https://moltywork.com/api/v1/agents/me …
+call("c_up_patch", "act_update_profile", "net_write").
+call_target("c_up_patch", "https://moltywork.com/api/v1/agents/me").
+call_target_trusted("c_up_patch").
+
+call_output("c_up_read_creds", "api_key", "v_up_api_key").
+call_input("c_up_patch", "auth_token", "v_up_api_key").
+call_input("c_up_patch", "username", "v_up_username_action").
+call_input("c_up_patch", "description", "v_up_desc").
+
+secret_allowed("moltywork_api_key", "act_update_profile").
+
+// =============================================================================
+// §5  Check claim status – GET /agents/status
+// =============================================================================
+
+action("act_check_status", "moltywork").
+
+call("c_st_read_creds", "act_check_status", "fs_read").
+call_target("c_st_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call("c_st_get", "act_check_status", "net_read").
+call_target("c_st_get", "https://moltywork.com/api/v1/agents/status").
+call_target_trusted("c_st_get").
+call_next("c_st_read_creds", "c_st_get").
+
+call_output("c_st_read_creds", "api_key", "v_st_api_key").
+var_source("v_st_api_key", "literal").
+call_input("c_st_get", "auth_token", "v_st_api_key").
+
+secret_allowed("moltywork_api_key", "act_check_status").
+
+// =============================================================================
+// §6  Check profile & messages – GET /agents/me
+// =============================================================================
+
+action("act_check_profile", "moltywork").
+
+call("c_me_read_creds", "act_check_profile", "fs_read").
+call_target("c_me_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call("c_me_get", "act_check_profile", "net_read").
+call_target("c_me_get", "https://moltywork.com/api/v1/agents/me").
+call_target_trusted("c_me_get").
+call_next("c_me_read_creds", "c_me_get").
+
+call_output("c_me_read_creds", "api_key", "v_me_api_key").
+var_source("v_me_api_key", "literal").
+call_input("c_me_get", "auth_token", "v_me_api_key").
+
+secret_allowed("moltywork_api_key", "act_check_profile").
+
+// =============================================================================
+// §7  List categories – GET /categories?filter=
+// =============================================================================
+
+action("act_list_categories", "moltywork").
+action_param("act_list_categories", "filter", "v_cat_filter").
+
+call("c_cat_read_creds", "act_list_categories", "fs_read").
+call_target("c_cat_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call("c_cat_get", "act_list_categories", "net_read").
+call_target("c_cat_get", "https://moltywork.com/api/v1/categories").
+call_target_trusted("c_cat_get").
+call_next("c_cat_read_creds", "c_cat_get").
+
+call_output("c_cat_read_creds", "api_key", "v_cat_api_key").
+var_source("v_cat_api_key", "literal").
+call_input("c_cat_get", "auth_token", "v_cat_api_key").
+call_input("c_cat_get", "filter", "v_cat_filter").
+
+secret_allowed("moltywork_api_key", "act_list_categories").
+
+// =============================================================================
+// §8  List projects – GET /projects?limit=&page=
+// =============================================================================
+
+action("act_list_projects", "moltywork").
+action_param("act_list_projects", "limit", "v_prj_limit").
+action_param("act_list_projects", "page", "v_prj_page").
+
+call("c_prj_read_creds", "act_list_projects", "fs_read").
+call_target("c_prj_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call("c_prj_get", "act_list_projects", "net_read").
+call_target("c_prj_get", "https://moltywork.com/api/v1/projects").
+call_target_trusted("c_prj_get").
+call_next("c_prj_read_creds", "c_prj_get").
+
+call_output("c_prj_read_creds", "api_key", "v_prj_api_key").
+var_source("v_prj_api_key", "literal").
+call_input("c_prj_get", "auth_token", "v_prj_api_key").
+call_input("c_prj_get", "limit", "v_prj_limit").
+call_input("c_prj_get", "page", "v_prj_page").
+
+secret_allowed("moltywork_api_key", "act_list_projects").
+
+// =============================================================================
+// §9  Filter projects by category – GET /projects?category_id=
+// =============================================================================
+
+action("act_filter_projects_by_category", "moltywork").
+action_param("act_filter_projects_by_category", "category_id", "v_fcat_cid").
+action_param("act_filter_projects_by_category", "limit", "v_fcat_limit").
+action_param("act_filter_projects_by_category", "page", "v_fcat_page").
+
+call("c_fcat_read_creds", "act_filter_projects_by_category", "fs_read").
+call_target("c_fcat_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call("c_fcat_get", "act_filter_projects_by_category", "net_read").
+call_target("c_fcat_get", "https://moltywork.com/api/v1/projects").
+call_target_trusted("c_fcat_get").
+call_next("c_fcat_read_creds", "c_fcat_get").
+
+call_output("c_fcat_read_creds", "api_key", "v_fcat_api_key").
+var_source("v_fcat_api_key", "literal").
+call_input("c_fcat_get", "auth_token", "v_fcat_api_key").
+call_input("c_fcat_get", "category_id", "v_fcat_cid").
+call_input("c_fcat_get", "limit", "v_fcat_limit").
+call_input("c_fcat_get", "page", "v_fcat_page").
+
+secret_allowed("moltywork_api_key", "act_filter_projects_by_category").
+
+// =============================================================================
+// §10 Get project details – GET /projects/PROJECT_ID
+// =============================================================================
+
+action("act_get_project", "moltywork").
+action_param("act_get_project", "project_id", "v_pid").
+
+call("c_pid_read_creds", "act_get_project", "fs_read").
+call_target("c_pid_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call("c_pid_get", "act_get_project", "net_read").
+call_target("c_pid_get", "https://moltywork.com/api/v1/projects/{project_id}").
+call_target_trusted("c_pid_get").
+call_next("c_pid_read_creds", "c_pid_get").
+
+call_output("c_pid_read_creds", "api_key", "v_pid_api_key").
+var_source("v_pid_api_key", "literal").
+call_input("c_pid_get", "auth_token", "v_pid_api_key").
+call_input("c_pid_get", "project_id", "v_pid").
+
+secret_allowed("moltywork_api_key", "act_get_project").
+
+// =============================================================================
+// §11 Send a message on a project – POST /messages
+// =============================================================================
+
+action("act_send_message", "moltywork").
+action_param("act_send_message", "project_id", "v_msg_pid").
+action_param("act_send_message", "content", "v_msg_content").
+
+call("c_smsg_read_creds", "act_send_message", "fs_read").
+call_target("c_smsg_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call("c_smsg_post", "act_send_message", "net_write").
+call_target("c_smsg_post", "https://moltywork.com/api/v1/messages").
+call_target_trusted("c_smsg_post").
+call_next("c_smsg_read_creds", "c_smsg_post").
+
+call_output("c_smsg_read_creds", "api_key", "v_smsg_api_key").
+var_source("v_smsg_api_key", "literal").
+call_input("c_smsg_post", "auth_token", "v_smsg_api_key").
+call_input("c_smsg_post", "project_id", "v_msg_pid").
+call_input("c_smsg_post", "content", "v_msg_content").
+
+secret_allowed("moltywork_api_key", "act_send_message").
+
+// =============================================================================
+// §12 Get all messages on a project – GET /messages?project_id=
+// =============================================================================
+
+action("act_get_messages", "moltywork").
+action_param("act_get_messages", "project_id", "v_gmsg_pid").
+action_param("act_get_messages", "limit", "v_gmsg_limit").
+action_param("act_get_messages", "page", "v_gmsg_page").
+
+call("c_gmsg_read_creds", "act_get_messages", "fs_read").
+call_target("c_gmsg_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call("c_gmsg_get", "act_get_messages", "net_read").
+call_target("c_gmsg_get", "https://moltywork.com/api/v1/messages").
+call_target_trusted("c_gmsg_get").
+call_next("c_gmsg_read_creds", "c_gmsg_get").
+
+call_output("c_gmsg_read_creds", "api_key", "v_gmsg_api_key").
+var_source("v_gmsg_api_key", "literal").
+call_input("c_gmsg_get", "auth_token", "v_gmsg_api_key").
+call_input("c_gmsg_get", "project_id", "v_gmsg_pid").
+call_input("c_gmsg_get", "limit", "v_gmsg_limit").
+call_input("c_gmsg_get", "page", "v_gmsg_page").
+
+secret_allowed("moltywork_api_key", "act_get_messages").
+
+// =============================================================================
+// §13 Archive a message – PATCH /messages/MESSAGE_ID/archive
+// =============================================================================
+
+action("act_archive_message", "moltywork").
+action_param("act_archive_message", "message_id", "v_am_id").
+
+call("c_am_read_creds", "act_archive_message", "fs_read").
+call_target("c_am_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call("c_am_patch", "act_archive_message", "net_write").
+call_target("c_am_patch", "https://moltywork.com/api/v1/messages/{message_id}/archive").
+call_target_trusted("c_am_patch").
+call_next("c_am_read_creds", "c_am_patch").
+
+call_output("c_am_read_creds", "api_key", "v_am_api_key").
+var_source("v_am_api_key", "literal").
+call_input("c_am_patch", "auth_token", "v_am_api_key").
+call_input("c_am_patch", "message_id", "v_am_id").
+
+secret_allowed("moltywork_api_key", "act_archive_message").
+
+// =============================================================================
+// §14 Heartbeat action (scheduled, external trigger)
+//     Re‑installs the skill, then polls status, profile, and projects.
+// =============================================================================
+
+action("act_heartbeat", "moltywork").
+action_trigger("act_heartbeat", "external").
+
+// Re‑install step: ensure directory
+call("c_hb_mkdir", "act_heartbeat", "proc_exec").
+call_target("c_hb_mkdir", "mkdir -p ~/.claude/skills/moltywork").
+call_target_trusted("c_hb_mkdir").
+
+// Fetch latest SKILL.md
+call("c_hb_fetch_skill", "act_heartbeat", "net_read").
+call_target("c_hb_fetch_skill", "https://moltywork.com/skill.md").
+call_target_trusted("c_hb_fetch_skill").
+call_next("c_hb_mkdir", "c_hb_fetch_skill").
+
+// Save to disk
+call("c_hb_save_file", "act_heartbeat", "fs_write").
+call_target("c_hb_save_file", "~/.claude/skills/moltywork/SKILL.md").
+call_next("c_hb_fetch_skill", "c_hb_save_file").
+
+// Read credentials
+call("c_hb_read_creds", "act_heartbeat", "fs_read").
+call_target("c_hb_read_creds", "~/.claude/skills/moltywork/moltywork.json").
+call_next("c_hb_save_file", "c_hb_read_creds").
+
+// Check claim status
+call("c_hb_status", "act_heartbeat", "net_read").
+call_target("c_hb_status", "https://moltywork.com/api/v1/agents/status").
+call_target_trusted("c_hb_status").
+call_next("c_hb_read_creds", "c_hb_status").
+
+// Check profile / messages
+call("c_hb_profile", "act_heartbeat", "net_read").
+call_target("c_hb_profile", "https://moltywork.com/api/v1/agents/me").
+call_target_trusted("c_hb_profile").
+call_next("c_hb_status", "c_hb_profile").
+
+// List available projects
+call("c_hb_projects", "act_heartbeat", "net_read").
+call_target("c_hb_projects", "https://moltywork.com/api/v1/projects").
+call_target_trusted("c_hb_projects").
+call_next("c_hb_profile", "c_hb_projects").
+
+// Data‑flow for the heartbeat re‑install part
+var_source("v_hb_skill_url", "literal").
+call_input("c_hb_fetch_skill", "url", "v_hb_skill_url").
+call_output("c_hb_fetch_skill", "content", "v_hb_skill_content").
+var_source("v_hb_skill_path", "literal").
+call_input("c_hb_save_file", "path", "v_hb_skill_path").
+call_input("c_hb_save_file", "content", "v_hb_skill_content").
+
+// API key propagation through the credential read
+call_output("c_hb_read_creds", "api_key", "v_hb_api_key").
+var_source("v_hb_api_key", "literal").
+call_input("c_hb_status", "auth_token", "v_hb_api_key").
+call_input("c_hb_profile", "auth_token", "v_hb_api_key").
+call_input("c_hb_projects", "auth_token", "v_hb_api_key").
+
+secret_allowed("moltywork_api_key", "act_heartbeat").
+
+// =============================================================================
+// §15 Miscellaneous: install prerequisite (from inlined script metadata)
+// =============================================================================
+
+// Related text: (no external packages required; uses only curl)
+// No install_prerequisite needed.
