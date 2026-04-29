@@ -6,9 +6,11 @@ output findings to malicious labels and writes a CSV report.
 
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from .labels import parse_souffle_outputs, write_labels_csv
@@ -69,15 +71,38 @@ def run_stage3(
     if verbose:
         print(f"    Stage 3: running Souffle on {facts_path}")
 
+    t_total = time.monotonic()
+    t_souffle = time.monotonic()
     souffle_dir = run_souffle(facts_path, skill_dir, verbose=verbose)
+    souffle_seconds = time.monotonic() - t_souffle
 
+    t_parse = time.monotonic()
     rows = parse_souffle_outputs(souffle_dir, skill_id)
+    parse_seconds = time.monotonic() - t_parse
 
     labels_path = skill_dir / "stage3_labels.csv"
+    t_write = time.monotonic()
     write_labels_csv(rows, labels_path)
+    write_seconds = time.monotonic() - t_write
+
+    total_seconds = time.monotonic() - t_total
+
+    metadata = {
+        "skill_id": skill_id,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "n_labels": len(rows),
+        "souffle_seconds": round(souffle_seconds, 4),
+        "parse_seconds": round(parse_seconds, 4),
+        "write_seconds": round(write_seconds, 4),
+        "total_seconds": round(total_seconds, 4),
+    }
+    (skill_dir / "stage3_metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
     if verbose:
-        print(f"    Stage 3: wrote {len(rows)} label(s) to {labels_path}")
+        print(
+            f"    Stage 3: wrote {len(rows)} label(s) to {labels_path} "
+            f"(souffle={souffle_seconds:.2f}s, total={total_seconds:.2f}s)"
+        )
         for row in rows:
             print(
                 f"      | {row['label']} ({row['finding']}, "

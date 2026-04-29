@@ -5,7 +5,8 @@
        audit-stage1 audit-stage2 audit-stage3 audit-all audit-all-skills \
        mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
-       agg-benchmark-root \
+       agg-benchmark-root list-zeroday-skills \
+       agg-corpus-stats agg-iaa agg-per-category-recall agg-stage3-runtime agg-eval-report \
        init-vt-stratified-comparison agg-dev-mini-comparison agg-dev-comparison \
        ablation-pipeline-run ablation-pipeline-comparison ablation-pipeline-dev-comparison ablation-pipeline-clean \
        ablation-gpt53-init ablation-gpt53-stage2 ablation-gpt53-stage3 ablation-gpt53-run ablation-gpt53-comparison ablation-gpt53-clean \
@@ -153,6 +154,29 @@ clean-all: ## Remove all stage outputs
 
 agg-benchmark-root: ## Aggregate root benchmark results
 	uv run python scripts/aggregate/agg_benchmark_root.py
+
+list-zeroday-skills: ## Emit embargoed zero-day skill list (vt=0,github=0,semia=1,final_labels confirmed) to output/zeroday/ (gitignored)
+	uv run python scripts/aggregate/list_zeroday_skills.py
+
+agg-corpus-stats: ## Compute corpus-level dataset stats (14k/10k/541/...) -> output/corpus_stats.json
+	uv run python scripts/aggregate/agg_corpus_stats.py
+
+agg-iaa: ## Compute inter-annotator agreement (raw, kappa, Jaccard) -> output/iaa_stats.json
+	uv run python scripts/aggregate/agg_iaa.py
+
+agg-per-category-recall: ## Per-category detection recall (11 risk categories) -> output/per_category_recall.csv
+	uv run python scripts/aggregate/agg_per_category_recall.py
+
+agg-stage3-runtime: ## Aggregate Stage 3 per-skill runtime metadata -> output/stage3_runtime.json
+	uv run python scripts/aggregate/agg_stage3_runtime.py $(if $(SCOPE),--scope $(SCOPE))
+
+agg-eval-report: ## Reconcile every eval.tex number against actual outputs -> output/eval_report.md
+	make agg-corpus-stats
+	make agg-iaa
+	make agg-per-category-recall
+	make agg-vt-stratified-comparison
+	make list-zeroday-skills
+	uv run python scripts/aggregate/agg_eval_report.py
 
 init-vt-stratified-comparison: ## Init vt_stratified_sample_comparison.csv from current scope
 	uv run python scripts/aggregate/init_vt_stratified_comparison.py
