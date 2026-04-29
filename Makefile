@@ -392,8 +392,10 @@ ablation-deepseekv4-clean: ## Remove DeepSeekV4 ablation outputs for selected sc
 ABLATION_ITERATION_ROOT ?= output/ablation_iteration
 ABLATION_FULL_SCOPE ?= scope/vt_stratified_sample.scope
 ABLATION_FULL_DATASET ?= $(basename $(notdir $(ABLATION_FULL_SCOPE)))
-ABLATION_FULL_GROUND_TRUTH_CSV ?= resources/sample_data/vt_stratified_sample_comparison.csv
-ABLATION_FULL_GROUND_TRUTH_COLUMN ?= b_labels
+ABLATION_FULL_GROUND_TRUTH_CSV ?= resources/sample_data/vt_stratified_sample_resolved.csv
+ABLATION_FULL_GROUND_TRUTH_COLUMN ?= final_labels
+ABLATION_FULL_OUTPUT ?= output/$(ABLATION_FULL_DATASET)_ablation_full_comparison_summary.csv
+ABLATION_FULL_MATRIX_OUTPUT ?= output/$(ABLATION_FULL_DATASET)_ablation_full_comparison.csv
 
 ablation-iteration-stage2: ## Copy normal audit Stage 2 artifacts for iteration ablation
 	uv run python scripts/ablation/copy_stage2.py \
@@ -426,11 +428,12 @@ ablation-iteration-clean: ## Remove iteration ablation outputs for selected scop
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_ITERATION_ROOT)
 
-ablation-full-comparison: ## 7-way label-level comparison on vt_stratified_sample using b_labels GT
+ablation-full-comparison: ## 7-way label-level comparison on vt_stratified_sample using final_labels GT
 	uv run python -m ablation_study.evaluate \
 		--scope $(ABLATION_FULL_SCOPE) \
 		--ground-truth-csv $(ABLATION_FULL_GROUND_TRUTH_CSV) \
 		--ground-truth-column $(ABLATION_FULL_GROUND_TRUTH_COLUMN) \
+		--resolved \
 		--metric-level label \
 		--pipeline-dir $(ABLATION_PIPELINE_OUTPUT)/$(ABLATION_FULL_DATASET) \
 		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(ABLATION_FULL_DATASET) \
@@ -439,4 +442,5 @@ ablation-full-comparison: ## 7-way label-level comparison on vt_stratified_sampl
 		--sonnet-dir $(ABLATION_SONNET_ROOT)/$(ABLATION_FULL_DATASET) \
 		--gpt54-dir $(ABLATION_GPT54_ROOT)/$(ABLATION_FULL_DATASET) \
 		--deepseekv4-dir $(ABLATION_DEEPSEEKV4_ROOT)/$(ABLATION_FULL_DATASET) \
-		$(if $(OUTPUT),--output $(OUTPUT))
+		--output $(or $(OUTPUT),$(ABLATION_FULL_OUTPUT)) \
+		--matrix-output $(ABLATION_FULL_MATRIX_OUTPUT)

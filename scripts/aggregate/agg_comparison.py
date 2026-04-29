@@ -85,10 +85,42 @@ def load_sample_data_b_labels(dataset_name: str) -> set[str]:
     return result
 
 
+def load_resolved_ground_truth(dataset_name: str) -> set[str]:
+    """Return skill-level GT positives from the resolved CSV.
+
+    Resolution logic for the final_labels column:
+    - empty   → semia was correct, GT = semia_labels
+    - "N.A."  → ground truth should be empty (no labels)
+    - other   → value is the ground truth labels
+    """
+    resolved_csv = SAMPLE_DATA_DIR / f"{dataset_name}_resolved.csv"
+    if not resolved_csv.exists():
+        return load_sample_data_b_labels(dataset_name)
+    result: set[str] = set()
+    with open(resolved_csv, encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            sid = row.get("skill_id", "").strip()
+            if not sid:
+                continue
+            final = row.get("final_labels", "").strip()
+            if final == "N.A.":
+                continue
+            if final:
+                result.add(sid)
+            else:
+                semia_labels = row.get("semia_labels", "").strip()
+                if semia_labels:
+                    result.add(sid)
+    return result
+
+
 def summary_ground_truth_for(dataset_name: str) -> tuple[set[str], str]:
     """Return skill-level GT positives and a short source name for summary metrics."""
     if dataset_name in _DEV_DATASETS:
         return load_human_labels(), "github_issues"
+    resolved_csv = SAMPLE_DATA_DIR / f"{dataset_name}_resolved.csv"
+    if resolved_csv.exists():
+        return load_resolved_ground_truth(dataset_name), "final_labels"
     return load_sample_data_b_labels(dataset_name), "b_labels"
 
 

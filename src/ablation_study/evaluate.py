@@ -53,8 +53,16 @@ def load_ground_truth_label_map(
     ground_truth_csv: Path,
     label_column: str,
     compare_labels: frozenset[str],
+    *,
+    resolved: bool = False,
 ) -> Dict[str, Set[str]]:
-    """Load filtered ground-truth labels from a CSV label column."""
+    """Load filtered ground-truth labels from a CSV label column.
+
+    When *resolved* is True, the label_column uses resolved semantics:
+    - empty   → GT = semia_labels (semia was correct)
+    - "N.A."  → GT is empty (no labels)
+    - other   → value is the ground truth labels
+    """
     if not ground_truth_csv.exists():
         print(f"Warning: {ground_truth_csv} not found")
         return {}
@@ -72,9 +80,20 @@ def load_ground_truth_label_map(
             sid = row.get("skill_id", "").strip()
             if not sid:
                 continue
+
+            raw = row.get(label_column, "").strip()
+
+            if resolved:
+                if raw == "N.A.":
+                    continue
+                if not raw:
+                    raw = row.get("semia_labels", "").strip()
+                    if not raw:
+                        continue
+
             labels = {
                 label.strip()
-                for label in row.get(label_column, "").split(GT_LABEL_SEPARATOR)
+                for label in raw.split(GT_LABEL_SEPARATOR)
                 if label.strip()
             } & compare_labels
             if labels:
@@ -87,9 +106,13 @@ def load_ground_truth_csv(
     ground_truth_csv: Path,
     label_column: str,
     compare_labels: frozenset[str],
+    *,
+    resolved: bool = False,
 ) -> Set[str]:
     """Load positive ground-truth skill IDs from a CSV label column."""
-    return set(load_ground_truth_label_map(ground_truth_csv, label_column, compare_labels))
+    return set(load_ground_truth_label_map(
+        ground_truth_csv, label_column, compare_labels, resolved=resolved,
+    ))
 
 
 def load_vt_labels(vt_csv: Path = DEFAULT_VT_CSV) -> tuple[Set[str], Set[str]]:
@@ -483,6 +506,10 @@ def main():
         help="CSV column containing semicolon-delimited ground truth labels (used with --ground-truth-csv)"
     )
     parser.add_argument(
+        "--resolved", action="store_true", default=False,
+        help="Use resolved CSV semantics: empty final_labels → semia_labels, 'N.A.' → empty"
+    )
+    parser.add_argument(
         "--metric-level", choices=("skill", "label"), default="skill",
         help="Whether to compare systems at skill-level binary or label-level"
     )
@@ -518,8 +545,8 @@ def main():
     # Load ground truth
     if args.ground_truth_csv:
         gt_path = REPO_ROOT / args.ground_truth_csv if not args.ground_truth_csv.is_absolute() else args.ground_truth_csv
-        gt_label_map = load_ground_truth_label_map(gt_path, args.ground_truth_column, compare_labels)
-        gt_positive_ids = load_ground_truth_csv(gt_path, args.ground_truth_column, compare_labels)
+        gt_label_map = load_ground_truth_label_map(gt_path, args.ground_truth_column, compare_labels, resolved=args.resolved)
+        gt_positive_ids = load_ground_truth_csv(gt_path, args.ground_truth_column, compare_labels, resolved=args.resolved)
         gt_source = f"{gt_path.name}:{args.ground_truth_column}"
     else:
         gt_path = REPO_ROOT / args.ground_truth if not args.ground_truth.is_absolute() else args.ground_truth

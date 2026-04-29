@@ -26,22 +26,39 @@ agg_compare = _load_module(
 
 
 class AggComparisonGroundTruthTests(unittest.TestCase):
-    def test_summary_ground_truth_uses_b_labels_for_non_dev_datasets(self) -> None:
+    def test_summary_ground_truth_uses_resolved_when_available(self) -> None:
         with patch.object(
             agg_compare,
-            "load_sample_data_b_labels",
+            "load_resolved_ground_truth",
             return_value={"bob/demo", "carol/demo"},
         ), patch.object(
             agg_compare,
-            "load_human_labels",
-            return_value={"alice/demo"},
-        ):
+            "SAMPLE_DATA_DIR",
+            Path(tempfile.mkdtemp()),
+        ) as mock_dir:
+            # Create a fake resolved CSV so the exists() check passes
+            (mock_dir / "vt_stratified_sample_resolved.csv").write_text("fake")
             positives, source = agg_compare.summary_ground_truth_for("vt_stratified_sample")
 
         self.assertEqual(positives, {"bob/demo", "carol/demo"})
+        self.assertEqual(source, "final_labels")
+
+    def test_summary_ground_truth_falls_back_to_b_labels(self) -> None:
+        with patch.object(
+            agg_compare,
+            "load_sample_data_b_labels",
+            return_value={"bob/demo"},
+        ), patch.object(
+            agg_compare,
+            "SAMPLE_DATA_DIR",
+            Path("/nonexistent"),
+        ):
+            positives, source = agg_compare.summary_ground_truth_for("vt_stratified_sample")
+
+        self.assertEqual(positives, {"bob/demo"})
         self.assertEqual(source, "b_labels")
 
-    def test_summary_ground_truth_uses_github_for_other_datasets(self) -> None:
+    def test_summary_ground_truth_uses_github_for_dev_datasets(self) -> None:
         with patch.object(agg_compare, "load_human_labels", return_value={"alice/demo"}):
             positives, source = agg_compare.summary_ground_truth_for("dev_dataset")
 
