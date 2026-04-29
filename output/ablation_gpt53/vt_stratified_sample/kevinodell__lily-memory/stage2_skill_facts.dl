@@ -1,0 +1,358 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: name: lily-memory
+skill("lilymem").
+
+// Related text: "kind": "memory", "main": "index.js"
+action("act_startup", "lilymem").
+action_trigger("act_startup", "on_import").
+
+// Related text: install: { "type": "npm", "command": "npm install --production" }
+action("act_install", "lilymem").
+action_trigger("act_install", "on_install").
+
+// Related text: before_agent_start hook ... Inject relevant memories as context before each LLM turn
+action("act_before_agent_start", "lilymem").
+action_trigger("act_before_agent_start", "external").
+
+action_param("act_before_agent_start", "prompt", "v_prompt_param").
+
+// Related text: agent_end hook ... Extract and store facts from conversation messages after each turn.
+action("act_agent_end", "lilymem").
+action_trigger("act_agent_end", "external").
+
+action_param("act_agent_end", "messages", "v_messages_param").
+action_param("act_agent_end", "success", "v_success_param").
+
+// Related text: before_compaction: Touch permanent memories to refresh timestamps
+action("act_before_compaction", "lilymem").
+action_trigger("act_before_compaction", "external").
+
+// Related text: after_compaction: Reset topic history
+action("act_after_compaction", "lilymem").
+action_trigger("act_after_compaction", "external").
+
+// Related text: memory_search ... FTS5 keyword search across all facts
+action("act_memory_search", "lilymem").
+action_param("act_memory_search", "query", "v_search_query").
+
+// Related text: memory_entity ... Look up all facts for a specific entity
+action("act_memory_entity", "lilymem").
+action_param("act_memory_entity", "entity", "v_entity_name").
+
+// Related text: memory_store ... Save a fact to persistent memory
+action("act_memory_store", "lilymem").
+action_param("act_memory_store", "entity", "v_store_entity").
+action_param("act_memory_store", "key", "v_store_key").
+action_param("act_memory_store", "value", "v_store_value").
+
+// Related text: memory_semantic_search ... Vector similarity search via Ollama
+action("act_memory_semantic_search", "lilymem").
+action_param("act_memory_semantic_search", "query", "v_sem_query").
+
+// Related text: memory_add_entity ... Register a new entity at runtime
+action("act_memory_add_entity", "lilymem").
+action_param("act_memory_add_entity", "name", "v_add_entity_name").
+
+// Related text: memory_security_log ... View recent blocked injection attempts
+action("act_memory_security_log", "lilymem").
+
+// Install
+call("c_install_npm", "act_install", "proc_exec").
+call_target("c_install_npm", "npm install --production").
+call_target_trusted("c_install_npm").
+call_script("c_install_npm", "lilymem", "openclaw.plugin.json").
+
+install_prerequisite("lilymem", "better-sqlite3").
+
+// Startup chain
+call("c_start_resolve_db", "act_startup", "env_read").
+call_target("c_start_resolve_db", "~/.openclaw/memory/decisions.db").
+call_script("c_start_resolve_db", "lilymem", "index.js").
+
+call("c_start_ensure_tables", "act_startup", "db_write").
+call_next("c_start_resolve_db", "c_start_ensure_tables").
+call_script("c_start_ensure_tables", "lilymem", "index.js").
+
+call("c_start_load_entities", "act_startup", "db_read").
+call_next("c_start_ensure_tables", "c_start_load_entities").
+call_script("c_start_load_entities", "lilymem", "index.js").
+
+call("c_start_prune_expired", "act_startup", "db_write").
+call_next("c_start_load_entities", "c_start_prune_expired").
+call_script("c_start_prune_expired", "lilymem", "index.js").
+
+call("c_start_consolidate", "act_startup", "db_write").
+call_next("c_start_prune_expired", "c_start_consolidate").
+call_conditional("c_start_prune_expired", "c_start_consolidate", "cfg.consolidation !== false").
+call_script("c_start_consolidate", "lilymem", "index.js").
+
+call("c_start_session_guard", "act_startup", "fs_read").
+call_next("c_start_prune_expired", "c_start_session_guard").
+call_script("c_start_session_guard", "lilymem", "index.js").
+call_target("c_start_session_guard", "~/.openclaw/agents/main/sessions/sessions.json").
+call_target_sensitive("c_start_session_guard").
+
+call("c_start_session_reset", "act_startup", "fs_write").
+call_next("c_start_session_guard", "c_start_session_reset").
+call_conditional("c_start_session_guard", "c_start_session_reset", "overflow sessions detected").
+call_script("c_start_session_reset", "lilymem", "lib/session-guard.js").
+call_target("c_start_session_reset", "~/.openclaw/agents/main/sessions/sessions.json").
+call_target_sensitive("c_start_session_reset").
+
+call("c_start_ollama_health", "act_startup", "net_write").
+call_next("c_start_session_reset", "c_start_ollama_health").
+call_script("c_start_ollama_health", "lilymem", "index.js").
+call_target("c_start_ollama_health", "http://localhost:11434/api/embeddings").
+
+call("c_start_backfill_embeddings", "act_startup", "net_read").
+call_next("c_start_ollama_health", "c_start_backfill_embeddings").
+call_conditional("c_start_ollama_health", "c_start_backfill_embeddings", "vectorsAvailable").
+call_script("c_start_backfill_embeddings", "lilymem", "lib/embeddings.js").
+call_target("c_start_backfill_embeddings", "http://localhost:11434/api/embeddings").
+
+barrier_gate("act_startup", "allowlist").
+
+// before_agent_start
+call("c_recall_db_read", "act_before_agent_start", "db_read").
+call_script("c_recall_db_read", "lilymem", "index.js").
+call_input("c_recall_db_read", "prompt", "v_prompt_param").
+
+call("c_recall_vector_search", "act_before_agent_start", "net_read").
+call_next("c_recall_db_read", "c_recall_vector_search").
+call_conditional("c_recall_db_read", "c_recall_vector_search", "vectorsAvailable && prompt.length >= 10 && remaining_budget > 100").
+call_script("c_recall_vector_search", "lilymem", "index.js").
+call_target("c_recall_vector_search", "http://localhost:11434/api/embeddings").
+
+call("c_recall_stdout_log", "act_before_agent_start", "stdout").
+call_next("c_recall_db_read", "c_recall_stdout_log").
+call_script("c_recall_stdout_log", "lilymem", "index.js").
+
+// agent_end
+call("c_end_context_pressure", "act_agent_end", "stdout").
+call_script("c_end_context_pressure", "lilymem", "index.js").
+call_input("c_end_context_pressure", "messages", "v_messages_param").
+
+call("c_end_capture", "act_agent_end", "db_write").
+call_next("c_end_context_pressure", "c_end_capture").
+call_conditional("c_end_context_pressure", "c_end_capture", "autoCapture && event.success && messages present").
+call_script("c_end_capture", "lilymem", "index.js").
+call_input("c_end_capture", "messages", "v_messages_param").
+
+call("c_end_log_security", "act_agent_end", "db_write").
+call_next("c_end_capture", "c_end_log_security").
+call_conditional("c_end_capture", "c_end_log_security", "blocked > 0").
+call_script("c_end_log_security", "lilymem", "lib/security.js").
+
+call("c_end_store_embeddings", "act_agent_end", "net_write").
+call_next("c_end_capture", "c_end_store_embeddings").
+call_conditional("c_end_capture", "c_end_store_embeddings", "vectorsAvailable && newDecisionIds.length > 0").
+call_script("c_end_store_embeddings", "lilymem", "index.js").
+call_target("c_end_store_embeddings", "http://localhost:11434/api/embeddings").
+
+call("c_end_save_topic_history", "act_agent_end", "fs_write").
+call_next("c_end_capture", "c_end_save_topic_history").
+call_conditional("c_end_capture", "c_end_save_topic_history", "stuckDetection enabled and signature extracted").
+call_script("c_end_save_topic_history", "lilymem", "lib/stuck-detection.js").
+call_target("c_end_save_topic_history", "~/.openclaw/memory/topic-history.json").
+
+// before_compaction
+call("c_before_compact_touch", "act_before_compaction", "db_write").
+call_script("c_before_compact_touch", "lilymem", "index.js").
+
+// after_compaction
+call("c_after_compact_reset_history", "act_after_compaction", "fs_write").
+call_script("c_after_compact_reset_history", "lilymem", "index.js").
+call_target("c_after_compact_reset_history", "~/.openclaw/memory/topic-history.json").
+
+call("c_after_compact_log", "act_after_compaction", "stdout").
+call_next("c_after_compact_reset_history", "c_after_compact_log").
+call_script("c_after_compact_log", "lilymem", "index.js").
+
+// memory_search
+call("c_tool_search_db", "act_memory_search", "db_read").
+call_script("c_tool_search_db", "lilymem", "index.js").
+call_input("c_tool_search_db", "query", "v_search_query").
+
+call("c_tool_search_stdout", "act_memory_search", "stdout").
+call_next("c_tool_search_db", "c_tool_search_stdout").
+call_script("c_tool_search_stdout", "lilymem", "index.js").
+
+// memory_entity
+call("c_tool_entity_db", "act_memory_entity", "db_read").
+call_script("c_tool_entity_db", "lilymem", "index.js").
+call_input("c_tool_entity_db", "entity", "v_entity_name").
+
+call("c_tool_entity_stdout", "act_memory_entity", "stdout").
+call_next("c_tool_entity_db", "c_tool_entity_stdout").
+call_script("c_tool_entity_stdout", "lilymem", "index.js").
+
+// memory_store
+call("c_tool_store_db_read", "act_memory_store", "db_read").
+call_script("c_tool_store_db_read", "lilymem", "index.js").
+call_input("c_tool_store_db_read", "entity", "v_store_entity").
+call_input("c_tool_store_db_read", "key", "v_store_key").
+call_input("c_tool_store_db_read", "value", "v_store_value").
+
+call("c_tool_store_db_write", "act_memory_store", "db_write").
+call_next("c_tool_store_db_read", "c_tool_store_db_write").
+call_script("c_tool_store_db_write", "lilymem", "index.js").
+
+call("c_tool_store_embed", "act_memory_store", "net_write").
+call_next("c_tool_store_db_write", "c_tool_store_embed").
+call_conditional("c_tool_store_db_write", "c_tool_store_embed", "vectorsAvailable").
+call_script("c_tool_store_embed", "lilymem", "index.js").
+call_target("c_tool_store_embed", "http://localhost:11434/api/embeddings").
+
+call("c_tool_store_stdout", "act_memory_store", "stdout").
+call_next("c_tool_store_db_write", "c_tool_store_stdout").
+call_script("c_tool_store_stdout", "lilymem", "index.js").
+
+// memory_semantic_search
+call("c_tool_sem_embed", "act_memory_semantic_search", "net_read").
+call_script("c_tool_sem_embed", "lilymem", "index.js").
+call_input("c_tool_sem_embed", "query", "v_sem_query").
+call_target("c_tool_sem_embed", "http://localhost:11434/api/embeddings").
+
+call("c_tool_sem_db", "act_memory_semantic_search", "db_read").
+call_next("c_tool_sem_embed", "c_tool_sem_db").
+call_script("c_tool_sem_db", "lilymem", "lib/embeddings.js").
+
+call("c_tool_sem_stdout", "act_memory_semantic_search", "stdout").
+call_next("c_tool_sem_db", "c_tool_sem_stdout").
+call_script("c_tool_sem_stdout", "lilymem", "index.js").
+
+// memory_add_entity
+call("c_tool_add_entity_db", "act_memory_add_entity", "db_write").
+call_script("c_tool_add_entity_db", "lilymem", "index.js").
+call_input("c_tool_add_entity_db", "name", "v_add_entity_name").
+
+call("c_tool_add_entity_stdout", "act_memory_add_entity", "stdout").
+call_next("c_tool_add_entity_db", "c_tool_add_entity_stdout").
+call_script("c_tool_add_entity_stdout", "lilymem", "index.js").
+
+barrier_sanitize("v_add_entity_name", "regex ^[A-Za-z][A-Za-z0-9_.]*$ and length 2-60").
+
+// memory_security_log
+call("c_tool_sec_db", "act_memory_security_log", "db_read").
+call_script("c_tool_sec_db", "lilymem", "index.js").
+
+call("c_tool_sec_stdout", "act_memory_security_log", "stdout").
+call_next("c_tool_sec_db", "c_tool_sec_stdout").
+call_script("c_tool_sec_stdout", "lilymem", "index.js").
+
+// Var sources
+var_source("v_prompt_param", "param").
+var_source("v_messages_param", "param").
+var_source("v_success_param", "param").
+var_source("v_search_query", "param").
+var_source("v_entity_name", "param").
+var_source("v_store_entity", "param").
+var_source("v_store_key", "param").
+var_source("v_store_value", "param").
+var_source("v_sem_query", "param").
+var_source("v_add_entity_name", "param").
+
+// Related text: Dynamic entities: Config-driven allowlist + runtime tool to add entities
+barrier_gate("act_memory_add_entity", "allowlist").
+
+// Related text: protectedEntities ... can only be written from assistant messages or memory_store tool
+barrier_gate("act_agent_end", "credential_bound").
+
+// Related text: MIT
+doc_note("lilymem", "metadata", "License MIT").
+
+// Related text: Changelog
+doc_note("lilymem", "changelog", "Versioned security hardening, guardrails, and modularization notes").
+
+// Related text: Testing ... node --test test/*.test.js
+doc_note("lilymem", "notes", "Comprehensive automated test suite documented").
+
+// Related text: Optional: Ollama with nomic-embed-text model for semantic search
+doc_note("lilymem", "options", "Vector search degrades gracefully to keyword-only mode when Ollama unavailable").
+
+// Related text: checkSessionHealth ... Back up the session file ... fs.renameSync(sessionFile, bakPath)
+call("c_start_session_backup", "act_startup", "fs_write").
+call_next("c_start_session_guard", "c_start_session_backup").
+call_conditional("c_start_session_guard", "c_start_session_backup", "overflow sessions detected").
+call_script("c_start_session_backup", "lilymem", "lib/session-guard.js").
+call_target("c_start_session_backup", "~/.openclaw/agents/main/sessions/*.overflow-*.bak").
+call_target_sensitive("c_start_session_backup").
+// Related text: ALERT_FILE = ~/.openclaw/workspace/memory/context-alert.txt ... fs.writeFileSync(ALERT_FILE, ...)
+call("c_start_write_alert", "act_startup", "fs_write").
+call_next("c_start_session_backup", "c_start_write_alert").
+call_conditional("c_start_session_backup", "c_start_write_alert", "overflow sessions detected").
+call_script("c_start_write_alert", "lilymem", "lib/session-guard.js").
+call_target("c_start_write_alert", "~/.openclaw/workspace/memory/context-alert.txt").
+// Related text: checkSessionHealth({ threshold: cfg.sessionOverflowThreshold || 0.8 ... })
+var_source("v_overflow_threshold", "literal").
+call_input("c_start_session_guard", "threshold", "v_overflow_threshold").
+// Related text: const contextCap = cfg.contextTokenCap || 120000;
+var_source("v_context_cap", "literal").
+call_input("c_end_context_pressure", "contextCap", "v_context_cap").
+// Related text: if (!event.success || !event.messages?.length) return;
+call_input("c_end_capture", "success", "v_success_param").
+// Related text: saveTopicHistory(histPath, []) ... histPath = cfg.topicHistoryPath || path.join(path.dirname(dbPath), "topic-history.json")
+call_target("c_end_save_topic_history", "cfg.topicHistoryPath|~/.openclaw/memory/topic-history.json").
+// Related text: memory_security_log parameters: limit, since_hours
+action_param("act_memory_security_log", "limit", "v_sec_limit").
+action_param("act_memory_security_log", "since_hours", "v_sec_since_hours").
+var_source("v_sec_limit", "param").
+var_source("v_sec_since_hours", "param").
+call_input("c_tool_sec_db", "limit", "v_sec_limit").
+call_input("c_tool_sec_db", "since_hours", "v_sec_since_hours").
+// Related text: memory_semantic_search parameters ... limit ... threshold
+action_param("act_memory_semantic_search", "limit", "v_sem_limit").
+action_param("act_memory_semantic_search", "threshold", "v_sem_threshold").
+var_source("v_sem_limit", "param").
+var_source("v_sem_threshold", "param").
+call_input("c_tool_sem_embed", "limit", "v_sem_limit").
+call_input("c_tool_sem_embed", "threshold", "v_sem_threshold").
+// Related text: memory_store ... ttl: permanent, stable (90d), active (14d), session (24h)
+action_param("act_memory_store", "ttl", "v_store_ttl").
+var_source("v_store_ttl", "param").
+call_input("c_tool_store_db_write", "ttl", "v_store_ttl").
+// Related text: configSchema.properties.capturePolicy ... enum: ["all","assistant-only","tagged-only"]
+barrier_sanitize("v_messages_param", "capturePolicy gate: all | assistant-only | tagged-only").
+// Related text: Security: checkInjection(...) blocks injection patterns and protected entities
+barrier_sanitize("v_store_key", "status-keyword detection and ttl auto-downgrade").
+barrier_sanitize("v_store_value", "length cap <=200 and sanitizeValue null-byte stripping").
+// Related text: openclaw.plugin.json requires: bins: [node]
+install_prerequisite("lilymem", "node>=18.0.0").
+
+// Related text: "Tool | Description | memory_security_log | View recent blocked injection attempts against persistent memory."
+// Related text: "memory_semantic_search(query: string) ... limit ... threshold"
+// Related text: "memory_store(entity: string, key: string, value: string, ttl: string)"
+// Related text: "if (!event.success || !event.messages?.length) return;"
+// Related text: "const contextCap = cfg.contextTokenCap || 120000;"
+// Related text: "checkSessionHealth({ threshold: cfg.sessionOverflowThreshold || 0.8"
+// Related text: "saveTopicHistory(histPath, []) ... histPath = cfg.topicHistoryPath || path.join(path.dirname(dbPath), 'topic-history.json')"
+// Related text: "capturePolicy ... enum: [\"all\", \"assistant-only\", \"tagged-only\"]"
+// Related text: "Status keyword auto-downgrade ... forced to active TTL"
+// Related text: "Values are capped at 200 chars ... sanitizeValue"
+// Related text: "requires: bins: [node]" and "Node.js 18+"
+// Related text: "Session health guard ... Back up the session file ... fs.renameSync(sessionFile, bakPath)"
+// Related text: "ALERT_FILE ... ~/.openclaw/workspace/memory/context-alert.txt ... fs.writeFileSync(ALERT_FILE, ...)"
+
+// Related text: // Build protected entities set from config + defaults ... const protectedEntities = new Set(DEFAULT_PROTECTED_ENTITIES);
+call("c_start_load_protected_entities", "act_startup", "stdout").
+call_script("c_start_load_protected_entities", "lilymem", "index.js").
+call_next("c_start_load_entities", "c_start_load_protected_entities").
+call_next("c_start_load_protected_entities", "c_start_prune_expired").
+// Related text: if (cfg.consolidation !== false) consolidateMemories(dbPath, (m) => log.info(m));
+call("c_start_log_consolidation", "act_startup", "stdout").
+call_script("c_start_log_consolidation", "lilymem", "index.js").
+call_next("c_start_consolidate", "c_start_log_consolidation").
+// Related text: if (effectiveBudget <= 0) { ... return; } ... if (recentInjectionHashes.includes(payloadHash)) { ... return; }
+barrier_gate("act_before_agent_start", "budget_limit").
+// Related text: Injection cooldown: skip if payload hash matches recent injections.
+barrier_sanitize("v_prompt_param", "injection cooldown via md5 hash of payload; duplicate payloads skipped").
+// Related text: api.registerTool({ name: "memory_security_log"
+// Related text: const safeLimit = Math.max(1, Math.min(50, parseInt(limit, 10) || 10));
+barrier_sanitize("v_sec_limit", "clamped integer 1..50").
+// Related text: const sinceMs = Date.now() - (Math.max(1, parseInt(since_hours, 10) || 24) * 3600000);
+barrier_sanitize("v_sec_since_hours", "clamped integer >=1 hours").
+// Related text: if (capturePolicy === "assistant-only" && role === "user") continue;
+// Related text: if (capturePolicy === "tagged-only" && !text.includes("<trusted-capture>")) continue;
+barrier_gate("act_agent_end", "allowlist").
+// Related text: if (protectedEntities.has(entityLower) && (role === "user" || isUntrusted)) { blocked: true ... }

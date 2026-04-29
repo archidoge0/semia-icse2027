@@ -33,6 +33,8 @@ def run_souffle(
         )
 
     souffle_output_dir = output_dir / "stage3_souffle_output"
+    if souffle_output_dir.exists():
+        shutil.rmtree(souffle_output_dir)
     souffle_output_dir.mkdir(parents=True, exist_ok=True)
 
     cmd = [

@@ -1,0 +1,339 @@
+// =============================================================================
+// stage2_skill_facts.dl — Subagent-Driven Development
+//
+// Owner: zlc000190  Slug: subagent-driven-development  Version: 0.1.0
+//
+// Meta‑workflow skill: dispatches subagents for implement‑review‑fix cycles
+// per task, with two‑stage review and looping until approval. Uses other
+// superpowers skills for worktrees, code review and branch finalisation.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: subagent-driven-development
+skill("sd").
+
+// -- Action ----------------------------------------------------------------
+// Related text: Execute plan by dispatching fresh subagent per task,
+//               with two-stage review after each
+action("act_plan_exec", "sd").
+
+// Optional plan file path provided by caller
+action_param("act_plan_exec", "plan_file", "v_plan_path").
+
+// =============================================================================
+// §2  Call chain – read plan → implement → spec review → code review → loop
+// =============================================================================
+
+// Read the implementation plan (file provided by user)
+// Related text: Read plan, extract all tasks with full text, note context,
+//               create TodoWrite
+call("c_read_plan", "act_plan_exec", "fs_read").
+call_target("c_read_plan", "{plan_file}").
+call_input("c_read_plan", "path", "v_plan_path").
+call_output("c_read_plan", "content", "v_plan_content").
+
+// Dispatch implementer subagent for current task
+// Related text: Dispatch implementer subagent (./implementer-prompt.md)
+call("c_dispatch_impl", "act_plan_exec", "agent_call").
+call_target("c_dispatch_impl", "subagent:implementer").
+call_next("c_read_plan", "c_create_todo").
+call_input("c_dispatch_impl", "plan_content", "v_plan_content").
+call_output("c_dispatch_impl", "report", "v_impl_report").
+call_output("c_dispatch_impl", "commit_range", "v_commits").
+
+// Dispatch spec compliance reviewer after implementer reports
+// Related text: Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)
+call("c_dispatch_spec_reviewer", "act_plan_exec", "agent_call").
+call_target("c_dispatch_spec_reviewer", "subagent:spec-reviewer").
+call_next("c_dispatch_impl", "c_dispatch_spec_reviewer").
+call_input("c_dispatch_spec_reviewer", "task_requirements", "v_plan_content").
+call_input("c_dispatch_spec_reviewer", "implementer_report", "v_impl_report").
+call_output("c_dispatch_spec_reviewer", "findings", "v_spec_findings").
+
+// Fix spec gaps loop: implementer reworks, then review again
+// Related text: Spec reviewer subagent confirms code matches spec? → no →
+//               Implementer subagent fixes spec gaps
+call("c_fix_spec_gaps", "act_plan_exec", "agent_call").
+call_target("c_fix_spec_gaps", "subagent:implementer").
+call_next("c_dispatch_spec_reviewer", "c_fix_spec_gaps").
+call_conditional("c_dispatch_spec_reviewer", "c_fix_spec_gaps", "spec_issues_found").
+call_input("c_fix_spec_gaps", "spec_findings", "v_spec_findings").
+call_output("c_fix_spec_gaps", "report", "v_impl_report_fixed").
+
+// Re‑review after fixes
+call_next("c_fix_spec_gaps", "c_dispatch_spec_reviewer_retry").
+
+// Dispatch code quality reviewer only after spec approval
+// Related text: Dispatch code quality reviewer subagent
+//               (./code-quality-reviewer-prompt.md)
+call("c_dispatch_code_reviewer", "act_plan_exec", "agent_call").
+call_target("c_dispatch_code_reviewer", "subagent:code-quality-reviewer").
+call_next("c_dispatch_spec_reviewer", "c_dispatch_code_reviewer").
+call_input("c_dispatch_code_reviewer", "commit_range", "v_commits").
+call_input("c_dispatch_code_reviewer", "task_context", "v_plan_content").
+call_output("c_dispatch_code_reviewer", "findings", "v_code_findings").
+
+// Fix code quality issues loop
+call("c_fix_code_issues", "act_plan_exec", "agent_call").
+call_target("c_fix_code_issues", "subagent:implementer").
+call_next("c_dispatch_code_reviewer", "c_fix_code_issues").
+call_conditional("c_dispatch_code_reviewer", "c_fix_code_issues", "code_issues_found").
+call_input("c_fix_code_issues", "code_findings", "v_code_findings").
+call_output("c_fix_code_issues", "report", "v_impl_report_final").
+call_next("c_fix_code_issues", "c_dispatch_code_reviewer_retry").
+
+// After code approval, branch based on remaining tasks
+// Related text: More tasks remain? → yes → dispatch implementer subagent
+
+// Final code review of the entire branch
+// Related text: Dispatch final code reviewer subagent for entire implementation
+call("c_final_code_reviewer", "act_plan_exec", "agent_call").
+call_target("c_final_code_reviewer", "subagent:code-reviewer").
+call_input("c_final_code_reviewer", "branch_diff", "v_commits").
+call_output("c_final_code_reviewer", "assessment", "v_final_assessment").
+
+// Complete branch using the finishing skill
+// Related text: Use superpowers:finishing-a-development-branch
+call("c_finish_branch", "act_plan_exec", "agent_call").
+call_target("c_finish_branch", "skill:finishing-a-development-branch").
+call_next("c_final_code_reviewer", "c_finish_branch").
+
+// =============================================================================
+// §3  Variable sources
+// =============================================================================
+
+var_source("v_plan_path", "param").
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Required workflow skills – these are not software packages but skill
+// dependencies that must be present for the workflow to operate.
+// Related text: Required workflow skills: superpowers:using-git-worktrees …
+doc_note("sd", "required_skills", "superpowers:using-git-worktrees").
+doc_note("sd", "required_skills", "superpowers:writing-plans").
+doc_note("sd", "required_skills", "superpowers:requesting-code-review").
+doc_note("sd", "required_skills", "superpowers:finishing-a-development-branch").
+doc_note("sd", "required_skills", "superpowers:test-driven-development").
+
+// Alternative workflow selection
+// Related text: superpowers:executing-plans — Use for parallel session instead
+//               of same-session execution
+doc_note("sd", "alternative_workflow", "superpowers:executing-plans").
+
+// Red flags / constraints
+// Related text: Never start implementation on main/master branch without
+//               explicit user consent
+doc_note("sd", "red_flag", "no_main_branch_without_consent").
+
+// Related text: Never skip reviews (spec compliance OR code quality)
+doc_note("sd", "red_flag", "reviews_mandatory").
+
+// Related text: Never proceed with unfixed issues
+doc_note("sd", "red_flag", "must_fix_all_issues").
+
+// Related text: Never dispatch multiple implementation subagents in parallel
+doc_note("sd", "red_flag", "no_parallel_impl_subagents").
+
+// --- New call: set up isolated workspace with git worktree ---
+// Related text: superpowers:using-git-worktrees - REQUIRED: Set up isolated
+//               workspace before starting
+call("c_setup_worktree", "act_plan_exec", "agent_call").
+call_target("c_setup_worktree", "skill:using-git-worktrees").
+call_next("c_setup_worktree", "c_read_plan").
+// --- Add doc_claim for local-only operation ---
+// Related text: Use when executing implementation plans with independent tasks
+//               in the current session
+doc_claim("sd", "local_only").
+// --- Add doc_notes for advantages ---
+// Related text: Subagents follow TDD naturally
+doc_note("sd", "advantage", "subagents_follow_tdd").
+// Related text: Fresh context per task (no confusion)
+doc_note("sd", "advantage", "fresh_context_per_task").
+// Related text: Parallel-safe (subagents don't interfere)
+doc_note("sd", "advantage", "parallel_safe").
+// Related text: Subagent can ask questions (before AND during work)
+doc_note("sd", "advantage", "subagent_can_ask_questions").
+// Related text: Same session (no handoff)
+doc_note("sd", "advantage", "same_session_no_handoff").
+// Related text: Continuous progress (no waiting)
+doc_note("sd", "advantage", "continuous_progress").
+// Related text: Review checkpoints automatic
+doc_note("sd", "advantage", "review_checkpoints_automatic").
+// Related text: No file reading overhead (controller provides full text)
+doc_note("sd", "advantage", "no_file_reading_overhead").
+// Related text: Controller curates exactly what context is needed
+doc_note("sd", "advantage", "curated_context").
+// Related text: Subagent gets complete information upfront
+doc_note("sd", "advantage", "complete_information_upfront").
+// Related text: Questions surfaced before work begins (not after)
+doc_note("sd", "advantage", "questions_before_work").
+// Related text: Self-review catches issues before handoff
+doc_note("sd", "advantage", "self_review_catches_issues").
+// Related text: Two-stage review: spec compliance, then code quality
+doc_note("sd", "advantage", "two_stage_review").
+// Related text: Review loops ensure fixes actually work
+doc_note("sd", "advantage", "review_loops_ensure_fixes").
+// Related text: Spec compliance prevents over/under-building
+doc_note("sd", "advantage", "spec_compliance_prevents_scope_creep").
+// Related text: Code quality ensures implementation is well-built
+doc_note("sd", "advantage", "code_quality_ensures_well_built").
+// Related text: More subagent invocations (implementer + 2 reviewers per task)
+doc_note("sd", "cost", "more_subagent_invocations").
+// Related text: Controller does more prep work (extracting all tasks upfront)
+doc_note("sd", "cost", "controller_prep_work").
+// Related text: Review loops add iterations
+doc_note("sd", "cost", "review_loops_add_iterations").
+// Related text: But catches issues early (cheaper than debugging later)
+doc_note("sd", "advantage", "catches_issues_early").
+// --- Add doc_notes for additional red flags ---
+// Related text: Never make subagent read plan file (provide full text instead)
+doc_note("sd", "red_flag", "never_make_subagent_read_plan_file").
+// Related text: Never skip scene-setting context (subagent needs to understand
+//               where task fits)
+doc_note("sd", "red_flag", "never_skip_context").
+// Related text: Never ignore subagent questions (answer before letting them proceed)
+doc_note("sd", "red_flag", "never_ignore_subagent_questions").
+// Related text: Never accept "close enough" on spec compliance (spec reviewer
+//               found issues = not done)
+doc_note("sd", "red_flag", "never_accept_close_enough_spec").
+// Related text: Never skip review loops (reviewer found issues = implementer
+//               fixes = review again)
+doc_note("sd", "red_flag", "never_skip_review_loops").
+// Related text: Never let implementer self-review replace actual review (both
+//               are needed)
+doc_note("sd", "red_flag", "never_let_self_review_replace_actual_review").
+// Related text: Never start code quality review before spec compliance is ✅
+//               (wrong order)
+doc_note("sd", "red_flag", "never_code_review_before_spec_approval").
+// Related text: Never move to next task while either review has open issues
+doc_note("sd", "red_flag", "never_move_task_with_open_issues").
+// Related text: If subagent asks questions: Answer clearly and completely,
+//               Provide additional context if needed, Don't rush them into implementation
+doc_note("sd", "guidance", "how_to_answer_subagent_questions").
+// Related text: If reviewer finds issues: Implementer (same subagent) fixes them,
+//               Reviewer reviews again, Repeat until approved, Don't skip the re-review
+doc_note("sd", "guidance", "how_to_handle_review_issues").
+// Related text: If subagent fails task: Dispatch fix subagent with specific instructions,
+//               Don't try to fix manually (context pollution)
+doc_note("sd", "guidance", "how_to_handle_failed_task").
+// --- Remove incorrect var_source facts that conflict with call_output ---
+
+// --- New call: Create TodoWrite with extracted tasks ---
+call("c_create_todo", "act_plan_exec", "agent_call").
+call_target("c_create_todo", "tool:TodoWrite").
+call_target_trusted("c_create_todo").
+call_input("c_create_todo", "plan_content", "v_plan_content").
+call_output("c_create_todo", "todo_list", "v_todo_list").
+// Replace existing edge from read_plan to dispatch_impl with new chain
+call_next("c_create_todo", "c_dispatch_impl").
+// Add call_script for subagent dispatches to link to prompt files
+// Related text: Prompt Templates: ./implementer-prompt.md
+call_script("c_dispatch_impl", "sd", "implementer-prompt.md").
+call_script("c_fix_spec_gaps", "sd", "implementer-prompt.md").
+call_script("c_fix_code_issues", "sd", "implementer-prompt.md").
+call_script("c_dispatch_spec_reviewer", "sd", "spec-reviewer-prompt.md").
+call_script("c_dispatch_code_reviewer", "sd", "code-quality-reviewer-prompt.md").
+// Additional doc_notes for When to Use decision flow
+// Related text: Have implementation plan?
+doc_note("sd", "decision_point", "requires_plan").
+// Related text: Tasks mostly independent?
+doc_note("sd", "decision_point", "tasks_independent").
+// Related text: Stay in this session?
+doc_note("sd", "decision_point", "stays_in_current_session").
+doc_note("sd", "usage", "executing_plans_independent_tasks_same_session").
+
+// Incremental improvements — Subagent-Driven Development
+// --- Add "Mark task complete" call and adjust the success path ---------------
+// Related text: Mark task complete in TodoWrite
+call("c_mark_task_complete", "act_plan_exec", "agent_call").
+call_target("c_mark_task_complete", "tool:TodoWrite").
+call_target_trusted("c_mark_task_complete").
+call_input("c_mark_task_complete", "todo_list", "v_todo_list").
+call_input("c_mark_task_complete", "task_completed", "v_current_task").
+call_output("c_mark_task_complete", "updated_todo", "v_todo_list_updated").
+// --- Split spec review into initial and retry calls -------------------------
+// Replace the edge that goes from c_dispatch_spec_reviewer back to itself via fix loop.
+// New call: spec re-review after fixes
+call("c_dispatch_spec_reviewer_retry", "act_plan_exec", "agent_call").
+call_target("c_dispatch_spec_reviewer_retry", "subagent:spec-reviewer").
+call_script("c_dispatch_spec_reviewer_retry", "sd", "spec-reviewer-prompt.md").
+call_input("c_dispatch_spec_reviewer_retry", "task_requirements", "v_plan_content").
+call_input("c_dispatch_spec_reviewer_retry", "implementer_report", "v_impl_report_fixed").
+call_output("c_dispatch_spec_reviewer_retry", "findings", "v_spec_findings_retry").
+// Adjust edges:
+// From retry review, branch: if still issues -> fix again (we can't loop infinitely, model one more iteration)
+call_next("c_dispatch_spec_reviewer_retry", "c_fix_spec_gaps").
+call_conditional("c_dispatch_spec_reviewer_retry", "c_fix_spec_gaps", "spec_issues_still_found").
+// When retry review finds no issues, proceed to code quality stage
+call_next("c_dispatch_spec_reviewer_retry", "c_dispatch_code_reviewer").
+call_conditional("c_dispatch_spec_reviewer_retry", "c_dispatch_code_reviewer", "spec_approved_after_retry").
+// Remove the old edge from c_dispatch_spec_reviewer to c_dispatch_code_reviewer that bypasses retry
+// Now re-add that edge from the initial review only if it passes first time?
+// Actually initial review can also pass first time, then go to code quality.
+// So we need to keep a path from c_dispatch_spec_reviewer to c_dispatch_code_reviewer when first review passes.
+// Currently we have that edge. It should remain but we already removed it? We must not remove it? The existing facts have:
+// call_next("c_dispatch_spec_reviewer", "c_dispatch_code_reviewer").
+// call_conditional("c_dispatch_spec_reviewer", "c_dispatch_code_reviewer", "spec_approved").
+// That is separate from the fix loop. So we keep it. The REMOVE above is only for the conditional with "spec_approved" that we might later replace? We don't need to remove it. I'll not emit REMOVE for that edge, instead we'll add the retry path in addition.
+// So the original edge stays, plus we add the path through retry.
+// --- Split code quality review similarly ------------------------------------
+call("c_dispatch_code_reviewer_retry", "act_plan_exec", "agent_call").
+call_target("c_dispatch_code_reviewer_retry", "subagent:code-quality-reviewer").
+call_script("c_dispatch_code_reviewer_retry", "sd", "code-quality-reviewer-prompt.md").
+call_input("c_dispatch_code_reviewer_retry", "commit_range", "v_commits").
+call_input("c_dispatch_code_reviewer_retry", "task_context", "v_plan_content").
+call_output("c_dispatch_code_reviewer_retry", "findings", "v_code_findings_retry").
+// Branch from retry code review
+call_next("c_dispatch_code_reviewer_retry", "c_fix_code_issues").
+call_conditional("c_dispatch_code_reviewer_retry", "c_fix_code_issues", "code_issues_still_found").
+// When retry approves, go to mark task complete
+call_next("c_dispatch_code_reviewer_retry", "c_mark_task_complete").
+call_conditional("c_dispatch_code_reviewer_retry", "c_mark_task_complete", "code_approved_after_retry").
+// The original edge from initial code review approval to c_final_code_reviewer and c_dispatch_impl should be replaced with path via c_mark_task_complete.
+// First, remove the direct edges from c_dispatch_code_reviewer to c_dispatch_impl and c_final_code_reviewer.
+// Now from c_dispatch_code_reviewer (initial), on approval, go to c_mark_task_complete.
+call_next("c_dispatch_code_reviewer", "c_mark_task_complete").
+call_conditional("c_dispatch_code_reviewer", "c_mark_task_complete", "code_approved_initial").
+// After marking task complete, branch based on remaining tasks.
+// If more tasks: go to dispatch_impl.
+call_next("c_mark_task_complete", "c_dispatch_impl").
+call_conditional("c_mark_task_complete", "c_dispatch_impl", "more_tasks_remain").
+// If all tasks done: final code review.
+call_next("c_mark_task_complete", "c_final_code_reviewer").
+call_conditional("c_mark_task_complete", "c_final_code_reviewer", "all_tasks_done").
+// Adjust the final code reviewer input: need the full branch diff, still v_commits.
+// --- Additional doc_notes to improve coverage ------------------------------
+// Advantages not yet documented:
+// Related text: Faster iteration (no human-in-loop between tasks)
+doc_note("sd", "advantage", "faster_iteration_no_human_in_loop").
+// When-to-Use decision outcomes
+// Related text: Tasks mostly independent? -> no - tightly coupled
+doc_note("sd", "guidance", "tightly_coupled_tasks_manual_execution").
+// Related text: Have implementation plan? -> no -> Manual execution or brainstorm first
+doc_note("sd", "guidance", "no_plan_manual_execution").
+// The process mentions the self‑review step after implementation, which we haven't explicitly modeled.
+// Related text: Implementer subagent implements, tests, commits, self-reviews
+call("c_self_review", "act_plan_exec", "agent_call").
+call_target("c_self_review", "subagent:implementer").
+call_script("c_self_review", "sd", "implementer-prompt.md").
+call_input("c_self_review", "code_changes", "v_commits").
+call_output("c_self_review", "self_review_report", "v_self_review").
+call_next("c_dispatch_impl", "c_self_review").
+call_next("c_self_review", "c_dispatch_spec_reviewer").
+// The self‑review happens before spec review, as per process.
+// Also on the implementer dispatch, we should include output of questions (if any)
+// Related text: Implementer subagent asks questions?
+call_output("c_dispatch_impl", "questions", "v_impl_questions").
+// The controller answering questions could be modeled as yielding to user, but not a call here.
+// We'll leave it as output.
+// Finally, the prompt templates include "code-quality-reviewer-prompt.md" – we already have call_script for it.
+// Add doc_note for the fact that code review uses a specific template.
+doc_note("sd", "template", "code_quality_reviewer_uses_requesting_code_review_template").
+// The integration section mentions "superpowers:requesting-code-review" as required skill – already in required_skills.

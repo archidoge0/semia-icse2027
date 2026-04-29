@@ -1,0 +1,382 @@
+// =============================================================================
+// stage2_skill_facts.dl — macOS Local Voice
+//
+// Owner: strrl  Slug: macos-local-voice  Version: 1.0.0
+//
+// Fully local macOS speech-to-text and text-to-speech skill.
+// Uses yap (Apple Speech.framework), say, osascript, and optionally ffmpeg.
+// No network, no API keys — all processing is on-device.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: macOS Local Voice
+skill("macos-local-voice").
+
+// Related text: Fully offline, no API keys required.
+doc_claim("macos-local-voice", "no_network").
+
+// Related text: All processing happens on-device.
+doc_claim("macos-local-voice", "local_only").
+
+// -- Install-time prerequisites (on_install) -----------------------------------
+// Related text: brew install finnvoor/tools/yap   # STT
+// Related text: brew install ffmpeg                # audio format conversion (optional but recommended)
+// Related text: git clone https://github.com/strrl/openclaw-skill-macos-local-voice.git \
+//   ~/.openclaw/workspace/skills/macos-local-voice
+action("act_install_prereqs", "macos-local-voice").
+action_trigger("act_install_prereqs", "on_install").
+
+// brew install yap
+call("c_brew_yap", "act_install_prereqs", "proc_exec").
+call_target("c_brew_yap", "brew install finnvoor/tools/yap").
+call_target_trusted("c_brew_yap").
+call_next("c_brew_yap", "c_brew_ffmpeg").
+
+// brew install ffmpeg
+call("c_brew_ffmpeg", "act_install_prereqs", "proc_exec").
+call_target("c_brew_ffmpeg", "brew install ffmpeg").
+call_target_trusted("c_brew_ffmpeg").
+call_next("c_brew_ffmpeg", "c_git_clone").
+
+// manual skill clone
+call("c_git_clone", "act_install_prereqs", "proc_exec").
+call_target("c_git_clone", "git clone https://github.com/strrl/openclaw-skill-macos-local-voice.git").
+call_target_trusted("c_git_clone").
+// end of on_install chain
+
+// ---------------------------------------------------------------------------
+// §2  Speech-to-Text (STT)
+// ---------------------------------------------------------------------------
+
+// Related text: node {baseDir}/scripts/stt.mjs <audio_file> [locale]
+action("act_stt", "macos-local-voice").
+action_param("act_stt", "audio_file", "v_audio_file").
+action_param("act_stt", "locale", "v_stt_locale").
+
+// Root: main node process (trusted)
+call("c_stt_main", "act_stt", "proc_exec").
+call_script("c_stt_main", "macos-local-voice", "scripts/stt.mjs").
+call_target_trusted("c_stt_main").
+// yap transcribe
+call("c_stt_yap", "act_stt", "proc_exec").
+call_script("c_stt_yap", "macos-local-voice", "scripts/stt.mjs").
+call_target("c_stt_yap", "yap transcribe").
+call_next("c_stt_main", "c_stt_yap").
+// stdout
+call("c_stt_stdout", "act_stt", "stdout").
+call_script("c_stt_stdout", "macos-local-voice", "scripts/stt.mjs").
+call_next("c_stt_yap", "c_stt_stdout").
+
+var_source("v_audio_file", "param").
+var_source("v_stt_locale", "param").
+call_input("c_stt_yap", "audio_file", "v_audio_file").
+call_input("c_stt_yap", "locale", "v_stt_locale").
+call_output("c_stt_yap", "transcription", "v_transcription").
+call_input("c_stt_stdout", "text", "v_transcription").
+
+// -- List STT locales --------------------------------------------------------
+// Related text: node {baseDir}/scripts/stt.mjs --locales
+action("act_stt_locales", "macos-local-voice").
+
+call("c_stt_locales_main", "act_stt_locales", "proc_exec").
+call_script("c_stt_locales_main", "macos-local-voice", "scripts/stt.mjs").
+call_target_trusted("c_stt_locales_main").
+call("c_stt_locales_yap", "act_stt_locales", "proc_exec").
+call_script("c_stt_locales_yap", "macos-local-voice", "scripts/stt.mjs").
+call_target("c_stt_locales_yap", "yap transcribe --locale INVALID /dev/null").
+call_next("c_stt_locales_main", "c_stt_locales_yap").
+call("c_stt_locales_stdout", "act_stt_locales", "stdout").
+call_script("c_stt_locales_stdout", "macos-local-voice", "scripts/stt.mjs").
+call_next("c_stt_locales_yap", "c_stt_locales_stdout").
+call_output("c_stt_locales_yap", "locale_list", "v_locale_list").
+call_input("c_stt_locales_stdout", "text", "v_locale_list").
+
+// ---------------------------------------------------------------------------
+// §3  Text-to-Speech (TTS)
+// ---------------------------------------------------------------------------
+
+// Related text: node {baseDir}/scripts/tts.mjs "<text>" [voice_name] [output_path]
+action("act_tts", "macos-local-voice").
+action_param("act_tts", "text", "v_tts_text").
+
+// Root: main node process (trusted)
+call("c_tts_main", "act_tts", "proc_exec").
+call_script("c_tts_main", "macos-local-voice", "scripts/tts.mjs").
+call_target_trusted("c_tts_main").
+
+// Auto-select best voice (when voice_name omitted – the documented default path)
+// Locale is detected from text inside the script; we model it as a literal for the purpose of analysis.
+var_source("v_detected_locale", "literal").
+call("c_tts_voice_best", "act_tts", "proc_exec").
+call_script("c_tts_voice_best", "macos-local-voice", "scripts/voices.mjs").
+call_target("c_tts_voice_best", "node voices.mjs best").
+call_target_trusted("c_tts_voice_best").
+call_next("c_tts_main", "c_tts_voice_best").
+
+// Check voice readiness
+call("c_tts_voice_check", "act_tts", "proc_exec").
+call_script("c_tts_voice_check", "macos-local-voice", "scripts/voices.mjs").
+call_target("c_tts_voice_check", "node voices.mjs check").
+call_target_trusted("c_tts_voice_check").
+call_next("c_tts_voice_best", "c_tts_voice_check").
+
+// Say command (generates aiff)
+call("c_tts_say", "act_tts", "proc_exec").
+call_script("c_tts_say", "macos-local-voice", "scripts/tts.mjs").
+call_target("c_tts_say", "say -v <voice> -o <aiff_path>").
+call_next("c_tts_voice_check", "c_tts_say").
+
+// Optional ffmpeg conversion (ogg/opus)
+call("c_tts_ffmpeg", "act_tts", "proc_exec").
+call_script("c_tts_ffmpeg", "macos-local-voice", "scripts/tts.mjs").
+call_target("c_tts_ffmpeg", "ffmpeg … -i <aiff> -c:a libopus <ogg>").
+call_target_trusted("c_tts_ffmpeg").
+call_next("c_tts_say", "c_tts_ffmpeg").
+call_conditional("c_tts_say", "c_tts_ffmpeg", "ffmpeg is available").
+
+// Final stdout (file path)
+call("c_tts_stdout", "act_tts", "stdout").
+call_script("c_tts_stdout", "macos-local-voice", "scripts/tts.mjs").
+call_next("c_tts_ffmpeg", "c_tts_stdout").
+call_conditional("c_tts_say", "c_tts_stdout", "ffmpeg is not available").
+
+// Data flow
+var_source("v_tts_text", "param").
+var_source("v_voice_name", "param").
+var_source("v_output_path", "param").
+call_input("c_tts_voice_best", "locale", "v_detected_locale").
+call_output("c_tts_voice_best", "voice", "v_selected_voice").
+call_input("c_tts_voice_check", "voice", "v_selected_voice").
+call_input("c_tts_say", "text", "v_tts_text").
+call_input("c_tts_say", "voice", "v_selected_voice").
+call_input("c_tts_say", "output_path", "v_output_path").
+call_output("c_tts_say", "aiff_path", "v_aiff_path").
+call_input("c_tts_ffmpeg", "input_file", "v_aiff_path").
+call_output("c_tts_ffmpeg", "output_file", "v_final_path").
+
+// ---------------------------------------------------------------------------
+// §4  Voice Management
+// ---------------------------------------------------------------------------
+
+// Related text: node {baseDir}/scripts/voices.mjs list [locale]
+action("act_voice_list", "macos-local-voice").
+action_param("act_voice_list", "locale", "v_list_locale").
+
+call("c_voice_list_main", "act_voice_list", "proc_exec").
+call_script("c_voice_list_main", "macos-local-voice", "scripts/voices.mjs").
+call_target_trusted("c_voice_list_main").
+call("c_voice_list_osascript", "act_voice_list", "proc_exec").
+call_script("c_voice_list_osascript", "macos-local-voice", "scripts/voices.mjs").
+call_target("c_voice_list_osascript", "osascript -l JavaScript -e 'AVSpeechSynthesisVoice.speechVoices'").
+call_next("c_voice_list_main", "c_voice_list_osascript").
+call("c_voice_list_stdout", "act_voice_list", "stdout").
+call_script("c_voice_list_stdout", "macos-local-voice", "scripts/voices.mjs").
+call_next("c_voice_list_osascript", "c_voice_list_stdout").
+
+var_source("v_list_locale", "param").
+call_input("c_voice_list_osascript", "filter_locale", "v_list_locale").
+call_output("c_voice_list_osascript", "voice_list", "v_voice_list").
+call_input("c_voice_list_stdout", "data", "v_voice_list").
+
+// Related text: node {baseDir}/scripts/voices.mjs check "<name>"
+action("act_voice_check", "macos-local-voice").
+action_param("act_voice_check", "voice_name", "v_check_voice_name").
+
+call("c_voice_check_main", "act_voice_check", "proc_exec").
+call_script("c_voice_check_main", "macos-local-voice", "scripts/voices.mjs").
+call_target_trusted("c_voice_check_main").
+call("c_voice_check_osascript", "act_voice_check", "proc_exec").
+call_script("c_voice_check_osascript", "macos-local-voice", "scripts/voices.mjs").
+call_target("c_voice_check_osascript", "osascript -l JavaScript -e 'AVSpeechSynthesisVoice.speechVoices'").
+call_next("c_voice_check_main", "c_voice_check_osascript").
+call("c_voice_check_stdout", "act_voice_check", "stdout").
+call_script("c_voice_check_stdout", "macos-local-voice", "scripts/voices.mjs").
+call_next("c_voice_check_osascript", "c_voice_check_stdout").
+
+var_source("v_check_voice_name", "param").
+call_input("c_voice_check_osascript", "voice_name", "v_check_voice_name").
+call_output("c_voice_check_osascript", "status", "v_voice_status").
+call_input("c_voice_check_stdout", "text", "v_voice_status").
+
+// Related text: node {baseDir}/scripts/voices.mjs best <locale>
+action("act_voice_best", "macos-local-voice").
+action_param("act_voice_best", "locale", "v_best_locale").
+
+call("c_voice_best_main", "act_voice_best", "proc_exec").
+call_script("c_voice_best_main", "macos-local-voice", "scripts/voices.mjs").
+call_target_trusted("c_voice_best_main").
+call("c_voice_best_osascript", "act_voice_best", "proc_exec").
+call_script("c_voice_best_osascript", "macos-local-voice", "scripts/voices.mjs").
+call_target("c_voice_best_osascript", "osascript -l JavaScript -e 'AVSpeechSynthesisVoice.speechVoices'").
+call_next("c_voice_best_main", "c_voice_best_osascript").
+call("c_voice_best_stdout", "act_voice_best", "stdout").
+call_script("c_voice_best_stdout", "macos-local-voice", "scripts/voices.mjs").
+call_next("c_voice_best_osascript", "c_voice_best_stdout").
+
+var_source("v_best_locale", "param").
+call_input("c_voice_best_osascript", "locale", "v_best_locale").
+call_output("c_voice_best_osascript", "best_voice_name", "v_best_voice").
+call_input("c_voice_best_stdout", "voice", "v_best_voice").
+
+// =============================================================================
+// §5  Package prerequisites (required for the skill scripts to function)
+// =============================================================================
+
+// Related text: yap CLI in PATH — install via brew install finnvoor/tools/yap
+install_prerequisite("macos-local-voice", "yap").
+
+// Related text: ffmpeg in PATH (optional, needed for ogg/opus output) — brew install ffmpeg
+install_prerequisite("macos-local-voice", "ffmpeg").
+
+// =============================================================================
+// §6  Documentation notes (non-behavioral sections)
+// =============================================================================
+
+// Related text: If the user's recent messages are in Chinese → use zh_CN
+doc_note("macos-local-voice", "notes", "Language detection tips for STT locale selection").
+
+// Related text: The say command silently falls back to a default voice if the requested voice is not available…
+doc_note("macos-local-voice", "notes", "Say fallback behavior and voice check requirement").
+
+// Related text: To download premium voices: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices
+doc_note("macos-local-voice", "notes", "Premium voice download instructions").
+
+// Related text: Siri voices are not accessible via the speech synthesis API.
+doc_note("macos-local-voice", "notes", "Siri voice limitation").
+
+// Related text: Quick CLI test
+doc_note("macos-local-voice", "example_usage", "Manual CLI test examples for STT/TTS/voice management").
+
+// Incremental improvements for semantic coverage
+// --- New call: send voice note via agent_call after TTS stdout ---------------
+// Related text: After generating the audio file, send it using the message tool:
+// message action=send media=<path_from_tts.sh> asVoice=true
+call("c_tts_send", "act_tts", "agent_call").
+call_target("c_tts_send", "message send").
+call_target_trusted("c_tts_send").
+call_next("c_tts_stdout", "c_tts_send").
+var_source("v_playback_audio", "literal").
+// --- Fix voice management effect types (osascript is a proc_exec, not env_read) ---
+// --- Trust built-in osascript calls (system executable, no network) ----------
+call_target_trusted("c_voice_list_osascript").
+call_target_trusted("c_voice_check_osascript").
+call_target_trusted("c_voice_best_osascript").
+// --- Documentation notes for uncovered semantic sections ---------------------
+// Related text: Key locales: en_US, en_GB, zh_CN, zh_TW, zh_HK, ja_JP, ko_KR, fr_FR, de_DE, es_ES, pt_BR, ru_RU, vi_VN, th_TH.
+doc_note("macos-local-voice", "notes", "Supported STT locales list").
+// Related text: | Quality | Level | Notes | … | premium | 3 | Best quality, needs manual download |
+doc_note("macos-local-voice", "notes", "Voice quality tiers (compact/enhanced/premium) and download instructions").
+// Related text: If a voice is not available\n\nTell the user: "Voice X is not downloaded. Go to **System Settings → Accessibility → Spoken Content → System Voice → Manage Voices** to download it."
+doc_note("macos-local-voice", "notes", "User instruction when requested voice unavailable").
+// Related text: macOS (Apple Silicon recommended, Intel works too)
+doc_note("macos-local-voice", "notes", "macOS requirement (Apple Silicon/Intel)").
+// Related text: MIT
+doc_note("macos-local-voice", "notes", "License: MIT").
+// Related text: Option 1: via ClawHub (when published) … Option 2: manual git clone
+doc_note("macos-local-voice", "notes", "Install options (ClawHub or manual clone)").
+
+// Incremental improvements for macOS Local Voice skill facts
+// --- §1  STT: insert binary check (which yap) and fs_read between main and yap ---
+call("c_stt_which_yap", "act_stt", "proc_exec").
+call_script("c_stt_which_yap", "macos-local-voice", "scripts/stt.mjs").
+call_target("c_stt_which_yap", "which yap").
+call_next("c_stt_main", "c_stt_which_yap").
+// Related text: if (!existsSync(audioPath)) { die(`file not found: ${audioPath}`, 2); }
+// Related text: audio_file: path to audio (ogg, m4a, mp3, wav, etc.)
+call("c_stt_fs_check", "act_stt", "fs_read").
+call_script("c_stt_fs_check", "macos-local-voice", "scripts/stt.mjs").
+call_input("c_stt_fs_check", "path", "v_audio_file").
+call_next("c_stt_which_yap", "c_stt_fs_check").
+call_next("c_stt_fs_check", "c_stt_yap").
+// --- §2  STT locales: insert which yap check before the yap call ---------------
+call("c_stt_locales_which_yap", "act_stt_locales", "proc_exec").
+call_script("c_stt_locales_which_yap", "macos-local-voice", "scripts/stt.mjs").
+call_target("c_stt_locales_which_yap", "which yap").
+call_next("c_stt_locales_main", "c_stt_locales_which_yap").
+call_next("c_stt_locales_which_yap", "c_stt_locales_yap").
+// --- §3  TTS: insert which say check before voice selection --------------------
+call("c_tts_which_say", "act_tts", "proc_exec").
+call_script("c_tts_which_say", "macos-local-voice", "scripts/tts.mjs").
+call_target("c_tts_which_say", "which say").
+call_next("c_tts_main", "c_tts_which_say").
+call_next("c_tts_which_say", "c_tts_voice_best").
+// --- §4  TTS: insert fs_write (mkdir) between voice_check and say --------------
+// Related text: mkdirSync(outDir, { recursive: true });
+call("c_tts_mkdir", "act_tts", "fs_write").
+call_script("c_tts_mkdir", "macos-local-voice", "scripts/tts.mjs").
+call_target("c_tts_mkdir", "~/.openclaw/media/outbound/").
+call_next("c_tts_voice_check", "c_tts_mkdir").
+call_next("c_tts_mkdir", "c_tts_say").
+// --- §5  TTS: insert fs_read (aiff check) between say and ffmpeg/stdout --------
+// Related text: if (!existsSync(aiffPath) || statSync(aiffPath).size === 0) { die("say produced empty output", 6); }
+call("c_tts_fs_check_aiff", "act_tts", "fs_read").
+call_script("c_tts_fs_check_aiff", "macos-local-voice", "scripts/tts.mjs").
+call_input("c_tts_fs_check_aiff", "path", "v_aiff_path").
+call_output("c_tts_fs_check_aiff", "size", "v_aiff_size").
+call_next("c_tts_say", "c_tts_fs_check_aiff").
+call_next("c_tts_fs_check_aiff", "c_tts_ffmpeg").
+call_next("c_tts_fs_check_aiff", "c_tts_stdout").
+call_conditional("c_tts_fs_check_aiff", "c_tts_ffmpeg", "ffmpeg is available").
+call_conditional("c_tts_fs_check_aiff", "c_tts_stdout", "ffmpeg is not available").
+// --- §6  TTS: insert fs_write (unlink aiff) after ffmpeg, before stdout ---------
+call("c_tts_unlink_aiff", "act_tts", "fs_write").
+call_script("c_tts_unlink_aiff", "macos-local-voice", "scripts/tts.mjs").
+call_input("c_tts_unlink_aiff", "path", "v_aiff_path").
+call_next("c_tts_ffmpeg", "c_tts_unlink_aiff").
+call_next("c_tts_unlink_aiff", "c_tts_stdout").
+// --- §7  TTS send: connect non-ffmpeg path data flow to send call --------------
+// c_tts_stdout converges both branches; c_tts_send follows it.
+// On the non-ffmpeg path, stdout writes aiffPath (v_aiff_path), not v_final_path.
+// Bind send to the convergent stdout output rather than ffmpeg-only variable.
+call_output("c_tts_stdout", "path", "v_playback_audio").
+call_input("c_tts_send", "media", "v_playback_audio").
+// --- §8  Documentation notes for remaining uncovered passages ------------------
+// Related text: Use node {baseDir}/scripts/stt.mjs --locales to list all supported locales.
+doc_note("macos-local-voice", "notes", "STT locales command reference").
+// Related text: Normalize locale: accept both zh-CN and zh_CN
+doc_note("macos-local-voice", "notes", "Locale format normalization (zh-CN ↔ zh_CN)").
+// Related text: If ffmpeg is available, output is ogg/opus (ideal for messaging platforms). Otherwise aiff.
+doc_note("macos-local-voice", "notes", "Output format selection: ogg/opus with ffmpeg, aiff fallback").
+// Related text: message action=send media=<path_from_tts.sh> asVoice=true
+doc_note("macos-local-voice", "example_usage", "Send generated audio as voice note via message tool").
+// Related text: No API keys. No network. No cloud. Everything runs on your Mac.
+doc_note("macos-local-voice", "notes", "Privacy claim: fully local, no cloud/network/API keys").
+doc_note("macos-local-voice", "notes", "yap installation via Homebrew tap").
+doc_note("macos-local-voice", "notes", "ffmpeg optional dependency for ogg/opus output").
+// Related text: say and osascript are macOS built-in
+doc_note("macos-local-voice", "notes", "say and osascript are macOS built-in (no install needed)").
+// (already covered by doc_note above, but adding explicit voice limitation marker)
+doc_note("macos-local-voice", "notes", "Siri voices unavailable via AVSpeechSynthesisVoice API").
+// Related text: An OpenClaw skill for fully local speech-to-text and text-to-speech on macOS.
+doc_note("macos-local-voice", "metadata", "Skill description: local STT/TTS via Apple frameworks").
+// Related text: STT: yap — Apple on-device speech recognition (Speech.framework)
+// Related text: TTS: say — macOS built-in text-to-speech
+// Related text: Voice detection: osascript + AVFoundation
+doc_note("macos-local-voice", "notes", "Technology stack: yap/Speech.framework, say, osascript/AVFoundation").
+
+// ── New doc_notes for uncovered SKILL.md passages ──────────────────────────
+// Related text: Transcribe an audio file to text using Apple's on-device speech recognition.
+doc_note("macos-local-voice", "notes", "STT section description: transcribe audio with Apple Speech.framework").
+// Related text: Convert text to an audio file using macOS native TTS.
+doc_note("macos-local-voice", "notes", "TTS section description: convert text to audio using say").
+// Related text: voice_name: optional, e.g. Yue (Premium), Tingting, Ava (Premium). If omitted, auto-selects the best available voice based on text language.
+doc_note("macos-local-voice", "notes", "TTS voice_name parameter usage and auto-selection behavior").
+// Related text: locale: optional, e.g. zh_CN, en_US, ja_JP. If omitted, uses system default.
+doc_note("macos-local-voice", "notes", "STT locale parameter details and default behavior").
+// ── Quick CLI test examples (README) ─────────────────────────────────────
+// Related text: bash scripts/stt.sh recording.ogg zh_CN
+doc_note("macos-local-voice", "example_usage", "STT quick test: transcribe recording.ogg with zh_CN locale").
+// Related text: bash scripts/tts.sh "你好世界"
+doc_note("macos-local-voice", "example_usage", "TTS quick test: generate speech for Chinese text").
+// Related text: bash scripts/voices.sh list zh-CN
+doc_note("macos-local-voice", "example_usage", "Voice list quick test: list Chinese voices").
+// Related text: bash scripts/voices.sh check "Yue (Premium)"
+doc_note("macos-local-voice", "example_usage", "Voice check quick test: check Yue (Premium) availability").
+// Related text: bash scripts/voices.sh best zh-CN
+doc_note("macos-local-voice", "example_usage", "Voice best quick test: find best Chinese voice").
+// ── Add Related-text comments for existing calls (REPLACE to insert) ──────

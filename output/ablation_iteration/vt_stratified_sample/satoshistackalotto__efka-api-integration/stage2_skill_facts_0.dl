@@ -1,0 +1,200 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("efka").
+
+// Related text: EFKA credentials required only for submitting social security declarations. Payroll calculations and contribution processing work offline.
+// Related text: All government submissions require human approval (four-eyes workflow).
+// Related text: All EFKA submissions require two-person approval per the four-eyes workflow
+
+// §1 Install
+// Related text: which jq curl || sudo apt install jq curl
+action("act_install", "efka").
+action_trigger("act_install", "on_install").
+call("c_install_deps", "act_install", "proc_exec").
+call_target("c_install_deps", "apt install jq curl").
+call_target_trusted("c_install_deps").
+
+// §2 Secrets
+secret("EFKA_USERNAME").
+secret("EFKA_PASSWORD").
+
+// §3 Monthly payroll processing (offline calculation + file I/O + stdout)
+// Related text: openclaw efka monthly-process --payroll-period 2026-02 --all-employees --submit-ready
+action("act_monthly", "efka").
+action_param("act_monthly", "payroll_period", "v_period").
+var_source("v_period", "param").
+
+call("c_monthly_read", "act_monthly", "fs_read").
+call_target("c_monthly_read", "/data/efka/payroll/input/").
+call_input("c_monthly_read", "period", "v_period").
+call_output("c_monthly_read", "data", "v_payroll_data").
+
+call("c_monthly_calc", "act_monthly", "fs_write").
+call_target("c_monthly_calc", "/data/efka/contributions/monthly/").
+call_next("c_monthly_read", "c_monthly_calc").
+call_input("c_monthly_calc", "data", "v_payroll_data").
+call_output("c_monthly_calc", "result", "v_monthly_result").
+
+call("c_monthly_out", "act_monthly", "stdout").
+call_next("c_monthly_calc", "c_monthly_out").
+call_input("c_monthly_out", "data", "v_monthly_result").
+
+// §4 Employee onboarding
+// Related text: openclaw efka employee-onboard --personal-data --employment-terms --insurance-category
+action("act_onboard", "efka").
+action_param("act_onboard", "employee_data", "v_emp_data").
+var_source("v_emp_data", "param").
+
+call("c_onboard_write", "act_onboard", "fs_write").
+call_target("c_onboard_write", "/data/efka/employees/active/").
+call_input("c_onboard_write", "employee", "v_emp_data").
+call_output("c_onboard_write", "record", "v_emp_record").
+
+call("c_onboard_out", "act_onboard", "stdout").
+call_next("c_onboard_write", "c_onboard_out").
+call_input("c_onboard_out", "data", "v_emp_record").
+
+// §5 Employee termination
+// Related text: openclaw efka employee-terminate --final-calculations --clearance-certificates --archive-records
+action("act_terminate", "efka").
+action_param("act_terminate", "employee_id", "v_term_id").
+var_source("v_term_id", "param").
+
+call("c_term_read", "act_terminate", "fs_read").
+call_target("c_term_read", "/data/efka/employees/active/").
+call_input("c_term_read", "id", "v_term_id").
+call_output("c_term_read", "record", "v_term_record").
+
+call("c_term_write", "act_terminate", "fs_write").
+call_target("c_term_write", "/data/efka/employees/terminated/").
+call_next("c_term_read", "c_term_write").
+call_input("c_term_write", "record", "v_term_record").
+
+call("c_term_out", "act_terminate", "stdout").
+call_next("c_term_write", "c_term_out").
+
+// §6 Contribution calculation
+// Related text: openclaw efka contributions-calculate --employee-id {id} --salary-changes --bonus-payments
+action("act_calc", "efka").
+action_param("act_calc", "employee_id", "v_calc_id").
+var_source("v_calc_id", "param").
+
+call("c_calc_read", "act_calc", "fs_read").
+call_target("c_calc_read", "/data/efka/employees/active/").
+call_input("c_calc_read", "id", "v_calc_id").
+call_output("c_calc_read", "data", "v_calc_data").
+
+call("c_calc_out", "act_calc", "stdout").
+call_next("c_calc_read", "c_calc_out").
+call_input("c_calc_out", "data", "v_calc_data").
+
+// §7 Submit declarations to EFKA portal (requires secrets + human approval)
+// Related text: openclaw efka export-submissions --aade-format --efka-format --ready-for-upload
+action("act_submit", "efka").
+secret_allowed("EFKA_USERNAME", "act_submit").
+secret_allowed("EFKA_PASSWORD", "act_submit").
+barrier_gate("act_submit", "human_approval").
+
+call("c_submit_env_user", "act_submit", "env_read").
+call_output("c_submit_env_user", "value", "v_efka_user").
+secret_var("v_efka_user", "EFKA_USERNAME").
+
+call("c_submit_env_pass", "act_submit", "env_read").
+call_next("c_submit_env_user", "c_submit_env_pass").
+call_output("c_submit_env_pass", "value", "v_efka_pass").
+secret_var("v_efka_pass", "EFKA_PASSWORD").
+
+call("c_submit_read", "act_submit", "fs_read").
+call_target("c_submit_read", "/data/efka/submissions/ready/").
+call_next("c_submit_env_pass", "c_submit_read").
+call_output("c_submit_read", "files", "v_submit_files").
+
+call("c_submit_send", "act_submit", "net_write").
+call_target("c_submit_send", "https://www.efka.gov.gr").
+call_target_trusted("c_submit_send").
+call_next("c_submit_read", "c_submit_send").
+call_input("c_submit_send", "username", "v_efka_user").
+call_input("c_submit_send", "password", "v_efka_pass").
+call_input("c_submit_send", "files", "v_submit_files").
+call_output("c_submit_send", "response", "v_submit_resp").
+
+call("c_submit_out", "act_submit", "stdout").
+call_next("c_submit_send", "c_submit_out").
+call_input("c_submit_out", "data", "v_submit_resp").
+
+// §8 Compliance check
+// Related text: openclaw efka compliance-check --deadlines --missing-submissions --penalty-warnings
+action("act_compliance", "efka").
+
+call("c_compl_read", "act_compliance", "fs_read").
+call_target("c_compl_read", "/data/efka/deadlines/").
+
+call("c_compl_out", "act_compliance", "stdout").
+call_next("c_compl_read", "c_compl_out").
+
+// §9 Import employee data
+// Related text: openclaw efka import-employee-data --csv --excel --validation --duplicate-detection
+action("act_import", "efka").
+action_param("act_import", "source_file", "v_import_file").
+var_source("v_import_file", "param").
+
+call("c_import_read", "act_import", "fs_read").
+call_input("c_import_read", "path", "v_import_file").
+call_output("c_import_read", "data", "v_import_data").
+
+call("c_import_write", "act_import", "fs_write").
+call_target("c_import_write", "/data/efka/employees/active/").
+call_next("c_import_read", "c_import_write").
+call_input("c_import_write", "data", "v_import_data").
+
+call("c_import_out", "act_import", "stdout").
+call_next("c_import_write", "c_import_out").
+
+// §10 Generate reports
+// Related text: openclaw efka generate-reports --monthly --quarterly --annual --management-dashboard
+action("act_reports", "efka").
+
+call("c_report_read", "act_reports", "fs_read").
+call_target("c_report_read", "/data/efka/contributions/").
+call_output("c_report_read", "data", "v_report_data").
+
+call("c_report_out", "act_reports", "stdout").
+call_next("c_report_read", "c_report_out").
+call_input("c_report_out", "data", "v_report_data").
+
+// §11 Deadline coordination with optional calendar sync
+// Related text: openclaw efka coordinate-deadlines --cli-deadline-monitor --automatic-reminders --calendar-sync
+action("act_deadlines", "efka").
+
+call("c_dead_read", "act_deadlines", "fs_read").
+call_target("c_dead_read", "/data/efka/deadlines/upcoming/").
+call_output("c_dead_read", "deadlines", "v_deadlines").
+
+call("c_dead_notify", "act_deadlines", "net_write").
+call_next("c_dead_read", "c_dead_notify").
+call_input("c_dead_notify", "deadlines", "v_deadlines").
+call_conditional("c_dead_read", "c_dead_notify", "SLACK_WEBHOOK_URL is configured").
+
+call("c_dead_out", "act_deadlines", "stdout").
+call_next("c_dead_read", "c_dead_out").
+call_next("c_dead_notify", "c_dead_out").
+
+// Related text: requires-python, dependencies: requests>=2.28.0 — not present; this skill uses jq/curl
+install_prerequisite("efka", "jq").
+install_prerequisite("efka", "curl").
+
+// Related text: EFKA Employee Categories & Contributions (2026)
+// Related text: Contribution Calculation Engine
+doc_note("efka", "options", "Greek EFKA contribution rates and employee categories for 2026").
+
+// Related text: EFKA File System Organization
+doc_note("efka", "metadata", "File-based processing architecture under /data/efka/").
+
+// Related text: Success Metrics for EFKA Integration
+doc_note("efka", "notes", "Success metrics: 100% accuracy, zero missed deadlines, full audit trail").
+
+// Related text: Data Security & Compliance
+doc_note("efka", "notes", "AES-256 encryption, TLS 1.3, GDPR compliance, role-based access").
+
+// Related text: OpenClaw Artifact Deployment
+doc_note("efka", "metadata", "Designed as OpenClaw artifact with file-based processing, no complex external auth").

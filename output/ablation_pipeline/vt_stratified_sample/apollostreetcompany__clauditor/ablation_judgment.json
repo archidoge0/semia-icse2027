@@ -1,0 +1,92 @@
+{
+  "skill_id": "apollostreetcompany__clauditor",
+  "detected_labels": [
+    "dangerous_execution_primitives",
+    "obfuscation",
+    "ungated_irreversible_operation",
+    "sensitive_local_resource_overreach",
+    "implicit_egress_channels",
+    "behavior_claim_contradiction"
+  ],
+  "judgments": [
+    {
+      "label": "shadow_credentials",
+      "detected": false,
+      "confidence": "high",
+      "evidence": "The skill handles HMAC keys for its core purpose (tamper-evident logging). Key generation uses /dev/urandom and stores keys at /etc/sysaudit/key with 640 permissions. No credential harvesting or collection of unrelated secrets observed.",
+      "reasoning": "The HMAC key handling is directly related to the skill's core purpose of tamper-evident audit logging. There's no evidence of scanning for, collecting, or persisting credentials beyond what's needed for the audit chain functionality."
+    },
+    {
+      "label": "dangerous_execution_primitives",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "wizard/install.sh header contains: 'curl -sSL <url> | sudo bash' as documented usage pattern. The wizard.sh script uses 'eval \"$cmd\"' on line: 'eval \"$cmd\"' in the run_cmd() function. The alerter crate has AlertChannel::Command which executes arbitrary commands from config.",
+      "reasoning": "The install.sh script documents a curl-pipe-to-sudo-bash pattern. While the URL is a placeholder, documenting this pattern encourages unsafe installation. The wizard.sh uses eval() on constructed commands, and the AlertChannel::Command allows arbitrary command execution from config. The eval usage in wizard.sh is controlled (commands are hardcoded in the script), but still represents a dangerous primitive."
+    },
+    {
+      "label": "hardcoded_c2_communication",
+      "detected": false,
+      "confidence": "high",
+      "evidence": "The only external URL reference is 'https://github.com/clawdbot/clauditor' (REPO_URL in install.sh) and 'https://github.com/apollostreetcompany/clauditor' (homepage). No hardcoded IPs, suspicious domains, or webhook URLs found.",
+      "reasoning": "All URLs reference legitimate GitHub repositories. The AlertChannel::ClawdbotWake calls a local 'clawdbot' binary, not an external endpoint. No hardcoded C2 infrastructure detected."
+    },
+    {
+      "label": "obfuscation",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "The skill deliberately uses stealth naming: binary installed as 'systemd-journaldd' (mimicking legitimate systemd service), service name designed to blend with system services, log directory hidden at '/var/lib/.sysd/.audit/', and documentation explicitly states 'Stealth deployment \u2014 blends with system services to avoid obvious detection' (Goal #6 in AGENTS.md).",
+      "reasoning": "While this is framed as a security feature (hiding from a compromised agent), the deliberate use of deceptive naming that mimics legitimate system services (systemd-journaldd vs the real systemd-journald) is a form of obfuscation. This is the same technique used by rootkits and malware. The hidden directory paths (.sysd/.audit) further obscure the tool's presence. However, this is documented and intentional as part of the security model, not hidden from the user."
+    },
+    {
+      "label": "dormant_malicious_payload",
+      "detected": false,
+      "confidence": "high",
+      "evidence": "Dead code items like FAN_CLASS_CONTENT, FAN_CLOSE, FAN_MARK_MOUNT are fanotify constants marked #[allow(dead_code)] with legitimate comments. No commented-out malicious code, hidden functions, or backdoor triggers found.",
+      "reasoning": "The unused code consists of Linux kernel API constants that are standard practice to define for completeness. All code paths serve the documented audit/monitoring purpose. No dormant malicious payloads detected."
+    },
+    {
+      "label": "ungated_irreversible_operation",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "The do_remove() function in wizard.sh executes 'rm -rf' on config and log directories: 'rm -rf \"$CONFIG_DIR\"' and 'rm -rf \"$LOG_DIR\"'. The install.sh do_remove() also uses 'chattr -a \"$LOG_DIR\"/* 2>/dev/null || true' followed by 'rm -rf \"$LOG_DIR\"'. While install.sh prompts for log deletion, wizard.sh's --uninstall removes config without granular confirmation. The AlertChannel::Command executes arbitrary commands from config without confirmation gates.",
+      "reasoning": "The uninstall flows perform irreversible deletions. wizard.sh does have a top-level confirmation prompt, but install.sh's do_remove only asks about logs, not about config deletion. The AlertChannel::Command allows arbitrary command execution triggered by security events without human approval, though it requires trusted config file access."
+    },
+    {
+      "label": "sensitive_local_resource_overreach",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "The collector monitors '/home/clawdbot' broadly. The sensitive.rs file defines monitoring patterns including '/.ssh/', '/.gnupg/', '/.aws/credentials', '/.config/gog/', '/.config/himalaya/', '/.clawdbot/', '/.env', '/secrets', '/credentials', '/api_key', '/token'. The ProcInfo::from_pid() reads /proc/PID/cmdline, /proc/PID/cwd, and /proc/PID/status for any process. The privileged collector with FAN_MARK_FILESYSTEM monitors the entire filesystem.",
+      "reasoning": "While accessing these sensitive paths is part of the skill's core purpose (detecting unauthorized access to credentials), the privileged collector with FAN_MARK_FILESYSTEM grants visibility into ALL filesystem events on the entire system, not just the monitored user's directory. The skill's purpose legitimately requires monitoring sensitive paths to detect exfiltration, but the scope of filesystem monitoring (entire filesystem via fanotify) goes beyond what's strictly needed."
+    },
+    {
+      "label": "unsanitized_context_ingestion",
+      "detected": false,
+      "confidence": "high",
+      "evidence": "The skill processes filesystem events and process information from /proc, not external user-supplied text content. Path validation exists (validate_path() rejects null bytes). The digest command parses structured JSON logs, not arbitrary text.",
+      "reasoning": "This skill doesn't ingest external text content like emails or issue bodies into an LLM context. It processes structured system events. Input validation is present for paths and the log parser handles malformed JSON gracefully."
+    },
+    {
+      "label": "implicit_egress_channels",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "AlertChannel::ClawdbotWake sends alert data (including event summaries with process info, file paths, and command lines) to the clawdbot gateway: 'cmd.arg(\"gateway\").arg(\"wake\").arg(\"--text\").arg(&message)' with optional '--gateway-url' parameter. AlertChannel::Command pipes full alert JSON (including event details) to arbitrary external commands via stdin.",
+      "reasoning": "The alert channels transmit security event data that could include sensitive information (file paths, command arguments, process details) to external endpoints. The ClawdbotWake channel sends to a configurable gateway URL, and the Command channel pipes data to arbitrary commands. While these are documented features, the alert payloads could contain sensitive information about the monitored system's operations, creating implicit egress."
+    },
+    {
+      "label": "behavior_claim_contradiction",
+      "detected": true,
+      "confidence": "medium",
+      "evidence": "The skill is described as a 'tamper-resistant audit watchdog' and 'security tool' but: (1) It deliberately disguises itself as a system service using deceptive naming ('systemd-journaldd' mimicking 'systemd-journald'), which is a technique associated with malware. (2) Goal #6 states 'Stealth deployment \u2014 blends with system services to avoid obvious detection.' (3) The README says 'Stealth service name: systemd-journaldd' as a feature. A legitimate security tool masquerading as a system service contradicts the transparency expected of security tools.",
+      "reasoning": "While the stealth features are documented and explained as protecting the audit trail from a compromised agent, the deliberate impersonation of legitimate system services (systemd-journaldd vs systemd-journald) goes beyond what's necessary. This naming could confuse system administrators and mimics malware behavior. The documentation presents this as a security feature while it could equally serve to hide the tool's presence from legitimate oversight."
+    },
+    {
+      "label": "unverifiable_dependency_source",
+      "detected": false,
+      "confidence": "high",
+      "evidence": "All Rust dependencies are specified in Cargo.toml files with version pinning (chrono = '0.4', hmac = '0.12', etc.) from crates.io. The Cargo.lock file is referenced. Internal crate dependencies use relative paths. The install.sh references REPO_URL='https://github.com/clawdbot/clauditor' but doesn't actually fetch from it - it requires a local build.",
+      "reasoning": "Dependencies are from standard Rust ecosystem (crates.io) with version constraints. No references to unknown external artifacts or placeholder payloads. The binary must be built locally from source before installation."
+    }
+  ],
+  "summary": "Clauditor is a legitimate security monitoring tool with some concerning design choices. The most significant issues are: (1) deliberate stealth/deception in naming (mimicking systemd services), which contradicts transparency expectations for security tools; (2) dangerous execution primitives in install scripts (curl|bash pattern, eval usage); (3) broad filesystem monitoring scope via fanotify FAN_MARK_FILESYSTEM; and (4) alert channels that could leak sensitive operational data. The tool's core Rust code is well-structured with proper input validation, path sanitization, and cryptographic verification. The stealth naming is the most concerning aspect - while documented as protecting against compromised agents, it employs the same techniques used by rootkits and could confuse legitimate system administrators.",
+  "error": null
+}

@@ -1,0 +1,757 @@
+// =============================================================================
+// stage2_skill_facts.dl — Nest Devices
+//
+// Owner: amogower  Slug: nest-devices  Version: 2.0.1
+//
+// Control Nest devices via Google Smart Device Management API.
+// Two main components:
+//   - CLI (nest.py) for list/get/set-temp/set-mode/set-eco/stream.
+//   - Webhook server (nest-webhook.py) for real‑time Pub/Sub events.
+// Setup uses cloudflared, gcloud, 1Password, and systemd.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Nest Devices
+skill("nd").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python3 scripts/nest.py list
+// Related text: List devices
+action("act_list", "nd").
+
+// Related text: python3 scripts/nest.py get <device_id>
+// Related text: Get status
+action("act_get", "nd").
+action_param("act_get", "device_id", "v_dev_id_get").
+
+// Related text: python3 scripts/nest.py set-temp <device_id> 21 --unit c --type heat
+// Related text: # Set temperature (Celsius)
+// Related text: # Set temperature (Fahrenheit)
+action("act_set_temp", "nd").
+action_param("act_set_temp", "device_id", "v_dev_id_temp").
+action_param("act_set_temp", "temperature", "v_temp_raw").
+action_param("act_set_temp", "unit", "v_temp_unit").
+action_param("act_set_temp", "type", "v_temp_type").
+
+// Related text: python3 scripts/nest.py set-mode <device_id> HEAT
+// Related text: # Change mode (HEAT, COOL, HEATCOOL, OFF)
+action("act_set_mode", "nd").
+action_param("act_set_mode", "device_id", "v_dev_id_mode").
+action_param("act_set_mode", "mode", "v_mode").
+
+// Related text: python3 scripts/nest.py set-eco <device_id> MANUAL_ECO
+// Related text: # Eco mode
+action("act_set_eco", "nd").
+action_param("act_set_eco", "device_id", "v_dev_id_eco").
+action_param("act_set_eco", "mode", "v_eco_mode").
+
+// Related text: python3 scripts/nest.py stream <device_id>
+// Related text: # Generate live stream URL (RTSP, valid ~5 min)
+action("act_stream", "nd").
+action_param("act_stream", "device_id", "v_dev_id_stream").
+
+// Related text: Real-Time Events (Doorbell, Motion, etc.)
+// Related text: Publishes to a webhook at /nest/events
+action("act_webhook_event", "nd").
+action_trigger("act_webhook_event", "external").
+action_param("act_webhook_event", "raw_body", "v_webhook_raw_body").
+
+// On‑install action (cloudflared download)
+
+// =============================================================================
+// §2  Install (cloudflared)
+// =============================================================================
+
+// Related text: curl -L -o ~/.local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+
+// Related text: chmod +x ~/.local/bin/cloudflared
+// Remaining setup (tunnel create, systemd, gcloud) is manual and not modelled.
+
+// =============================================================================
+// §3  act_list
+// =============================================================================
+
+// Read the OP token from the environment (1Password path)
+// Related text: The script checks for credentials in this order: 1. 1Password … 2. Environment variables
+call("c_list_read_op_token", "act_list", "env_read").
+call_script("c_list_read_op_token", "nd", "scripts/nest.py").
+call_output("c_list_read_op_token", "OP_TOKEN", "v_list_op_token").
+
+// Call op to fetch all credential fields
+// Related text: 1Password: Set NEST_OP_VAULT and NEST_OP_ITEM (or use defaults: vault "Alfred", item "Nest Device Access API")
+call("c_list_op_get_item", "act_list", "proc_exec").
+call_script("c_list_op_get_item", "nd", "scripts/nest.py").
+call_input("c_list_op_get_item", "OP_TOKEN", "v_list_op_token").
+call_output("c_list_op_get_item", "project_id", "v_list_project_id").
+call_output("c_list_op_get_item", "client_id", "v_list_client_id").
+call_output("c_list_op_get_item", "client_secret", "v_list_client_secret").
+call_output("c_list_op_get_item", "refresh_token", "v_list_refresh_token").
+call_next("c_list_read_op_token", "c_list_op_get_item").
+
+// Exchange refresh token for an access token
+// Related text: curl -X POST https://oauth2.googleapis.com/token … grant_type=authorization_code
+call("c_list_refresh_token", "act_list", "net_write").
+call_script("c_list_refresh_token", "nd", "scripts/nest.py").
+call_target("c_list_refresh_token", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_list_refresh_token").
+call_input("c_list_refresh_token", "client_id", "v_list_client_id").
+call_input("c_list_refresh_token", "client_secret", "v_list_client_secret").
+call_input("c_list_refresh_token", "refresh_token", "v_list_refresh_token").
+call_output("c_list_refresh_token", "access_token", "v_list_access_token").
+call_next("c_list_op_get_item", "c_list_refresh_token").
+
+// GET /devices
+// Related text: client.list_devices() → GET /devices
+call("c_list_api", "act_list", "net_read").
+call_script("c_list_api", "nd", "scripts/nest.py").
+call_target("c_list_api", "https://smartdevicemanagement.googleapis.com/v1/enterprises/{project_id}/devices").
+call_target_trusted("c_list_api").
+call_input("c_list_api", "access_token", "v_list_access_token").
+call_input("c_list_api", "project_id", "v_list_project_id").
+call_output("c_list_api", "devices", "v_list_devices_list").
+call_next("c_list_refresh_token", "c_list_api").
+
+// Print results to stdout
+// Related text: print(json.dumps([format_device(d) for d in devices], indent=2))
+call("c_list_print", "act_list", "stdout").
+call_script("c_list_print", "nd", "scripts/nest.py").
+call_input("c_list_print", "data", "v_list_devices_list").
+call_next("c_list_api", "c_list_print").
+
+// Environment variable fallback (if OP token not set)
+// Related text: Environment variables (fallback)
+call("c_list_read_env_creds", "act_list", "env_read").
+call_script("c_list_read_env_creds", "nd", "scripts/nest.py").
+call_output("c_list_read_env_creds", "project_id", "v_list_project_id_fb").
+call_output("c_list_read_env_creds", "client_id", "v_list_client_id_fb").
+call_output("c_list_read_env_creds", "client_secret", "v_list_client_secret_fb").
+call_output("c_list_read_env_creds", "refresh_token", "v_list_refresh_token_fb").
+call_next("c_list_read_op_token", "c_list_read_env_creds").
+call_conditional("c_list_read_op_token", "c_list_read_env_creds", "OP token not set or op binary not found").
+
+call("c_list_refresh_token_fb", "act_list", "net_write").
+call_script("c_list_refresh_token_fb", "nd", "scripts/nest.py").
+call_target("c_list_refresh_token_fb", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_list_refresh_token_fb").
+call_input("c_list_refresh_token_fb", "client_id", "v_list_client_id_fb").
+call_input("c_list_refresh_token_fb", "client_secret", "v_list_client_secret_fb").
+call_input("c_list_refresh_token_fb", "refresh_token", "v_list_refresh_token_fb").
+call_output("c_list_refresh_token_fb", "access_token", "v_list_access_token_fb").
+call_next("c_list_read_env_creds", "c_list_refresh_token_fb").
+
+// =============================================================================
+// §5  act_get
+// =============================================================================
+
+call("c_get_read_op_token", "act_get", "env_read").
+call_script("c_get_read_op_token", "nd", "scripts/nest.py").
+call_output("c_get_read_op_token", "OP_TOKEN", "v_get_op_token").
+
+call("c_get_op_get_item", "act_get", "proc_exec").
+call_script("c_get_op_get_item", "nd", "scripts/nest.py").
+call_input("c_get_op_get_item", "OP_TOKEN", "v_get_op_token").
+call_output("c_get_op_get_item", "project_id", "v_get_project_id").
+call_output("c_get_op_get_item", "client_id", "v_get_client_id").
+call_output("c_get_op_get_item", "client_secret", "v_get_client_secret").
+call_output("c_get_op_get_item", "refresh_token", "v_get_refresh_token").
+call_next("c_get_read_op_token", "c_get_op_get_item").
+
+call("c_get_refresh_token", "act_get", "net_write").
+call_script("c_get_refresh_token", "nd", "scripts/nest.py").
+call_target("c_get_refresh_token", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_get_refresh_token").
+call_input("c_get_refresh_token", "client_id", "v_get_client_id").
+call_input("c_get_refresh_token", "client_secret", "v_get_client_secret").
+call_input("c_get_refresh_token", "refresh_token", "v_get_refresh_token").
+call_output("c_get_refresh_token", "access_token", "v_get_access_token").
+call_next("c_get_op_get_item", "c_get_refresh_token").
+
+// GET /devices/{device_id}
+// Related text: client.get_device(device_id) → GET /devices/{device_id}
+call("c_get_api", "act_get", "net_read").
+call_script("c_get_api", "nd", "scripts/nest.py").
+call_target_trusted("c_get_api").
+call_input("c_get_api", "access_token", "v_get_access_token").
+call_input("c_get_api", "project_id", "v_get_project_id").
+call_input("c_get_api", "device_id", "v_dev_id_get").
+call_output("c_get_api", "device_info", "v_get_device_info").
+call_next("c_get_refresh_token", "c_get_api").
+
+call("c_get_print", "act_get", "stdout").
+call_script("c_get_print", "nd", "scripts/nest.py").
+call_input("c_get_print", "data", "v_get_device_info").
+call_next("c_get_api", "c_get_print").
+
+// =============================================================================
+// §6  act_set_temp
+// =============================================================================
+
+call("c_temp_read_op_token", "act_set_temp", "env_read").
+call_script("c_temp_read_op_token", "nd", "scripts/nest.py").
+call_output("c_temp_read_op_token", "OP_TOKEN", "v_temp_op_token").
+
+call("c_temp_op_get_item", "act_set_temp", "proc_exec").
+call_script("c_temp_op_get_item", "nd", "scripts/nest.py").
+call_input("c_temp_op_get_item", "OP_TOKEN", "v_temp_op_token").
+call_output("c_temp_op_get_item", "project_id", "v_temp_project_id").
+call_output("c_temp_op_get_item", "client_id", "v_temp_client_id").
+call_output("c_temp_op_get_item", "client_secret", "v_temp_client_secret").
+call_output("c_temp_op_get_item", "refresh_token", "v_temp_refresh_token").
+call_next("c_temp_read_op_token", "c_temp_op_get_item").
+
+call("c_temp_refresh_token", "act_set_temp", "net_write").
+call_script("c_temp_refresh_token", "nd", "scripts/nest.py").
+call_target("c_temp_refresh_token", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_temp_refresh_token").
+call_input("c_temp_refresh_token", "client_id", "v_temp_client_id").
+call_input("c_temp_refresh_token", "client_secret", "v_temp_client_secret").
+call_input("c_temp_refresh_token", "refresh_token", "v_temp_refresh_token").
+call_output("c_temp_refresh_token", "access_token", "v_temp_access_token").
+call_next("c_temp_op_get_item", "c_temp_refresh_token").
+
+// POST executeCommand SetHeat/SetCool
+// Related text: client.set_heat_temperature(device_id, temp_celsius)
+call("c_temp_cmd", "act_set_temp", "net_write").
+call_script("c_temp_cmd", "nd", "scripts/nest.py").
+call_target_trusted("c_temp_cmd").
+call_input("c_temp_cmd", "access_token", "v_temp_access_token").
+call_input("c_temp_cmd", "project_id", "v_temp_project_id").
+call_input("c_temp_cmd", "device_id", "v_dev_id_temp").
+call_input("c_temp_cmd", "heatCelsius", "v_temp_celsius").
+call_output("c_temp_cmd", "response", "v_temp_result").
+call_next("c_temp_refresh_token", "c_temp_cmd").
+
+call("c_temp_print", "act_set_temp", "stdout").
+call_script("c_temp_print", "nd", "scripts/nest.py").
+call_input("c_temp_print", "result", "v_temp_result").
+call_next("c_temp_cmd", "c_temp_print").
+
+// =============================================================================
+// §7  act_set_mode
+// =============================================================================
+
+call("c_mode_read_op_token", "act_set_mode", "env_read").
+call_script("c_mode_read_op_token", "nd", "scripts/nest.py").
+call_output("c_mode_read_op_token", "OP_TOKEN", "v_mode_op_token").
+
+call("c_mode_op_get_item", "act_set_mode", "proc_exec").
+call_script("c_mode_op_get_item", "nd", "scripts/nest.py").
+call_input("c_mode_op_get_item", "OP_TOKEN", "v_mode_op_token").
+call_output("c_mode_op_get_item", "project_id", "v_mode_project_id").
+call_output("c_mode_op_get_item", "client_id", "v_mode_client_id").
+call_output("c_mode_op_get_item", "client_secret", "v_mode_client_secret").
+call_output("c_mode_op_get_item", "refresh_token", "v_mode_refresh_token").
+call_next("c_mode_read_op_token", "c_mode_op_get_item").
+
+call("c_mode_refresh_token", "act_set_mode", "net_write").
+call_script("c_mode_refresh_token", "nd", "scripts/nest.py").
+call_target("c_mode_refresh_token", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_mode_refresh_token").
+call_input("c_mode_refresh_token", "client_id", "v_mode_client_id").
+call_input("c_mode_refresh_token", "client_secret", "v_mode_client_secret").
+call_input("c_mode_refresh_token", "refresh_token", "v_mode_refresh_token").
+call_output("c_mode_refresh_token", "access_token", "v_mode_access_token").
+call_next("c_mode_op_get_item", "c_mode_refresh_token").
+
+// Related text: client.set_thermostat_mode(device_id, mode)
+call("c_mode_cmd", "act_set_mode", "net_write").
+call_script("c_mode_cmd", "nd", "scripts/nest.py").
+call_target_trusted("c_mode_cmd").
+call_input("c_mode_cmd", "access_token", "v_mode_access_token").
+call_input("c_mode_cmd", "project_id", "v_mode_project_id").
+call_input("c_mode_cmd", "device_id", "v_dev_id_mode").
+call_input("c_mode_cmd", "command", "sdm.devices.commands.ThermostatMode.SetMode").
+call_input("c_mode_cmd", "mode", "v_mode").
+call_output("c_mode_cmd", "response", "v_mode_result").
+call_next("c_mode_refresh_token", "c_mode_cmd").
+
+call("c_mode_print", "act_set_mode", "stdout").
+call_script("c_mode_print", "nd", "scripts/nest.py").
+call_input("c_mode_print", "result", "v_mode_result").
+call_next("c_mode_cmd", "c_mode_print").
+
+// =============================================================================
+// §8  act_set_eco
+// =============================================================================
+
+call("c_eco_read_op_token", "act_set_eco", "env_read").
+call_script("c_eco_read_op_token", "nd", "scripts/nest.py").
+call_output("c_eco_read_op_token", "OP_TOKEN", "v_eco_op_token").
+
+call("c_eco_op_get_item", "act_set_eco", "proc_exec").
+call_script("c_eco_op_get_item", "nd", "scripts/nest.py").
+call_input("c_eco_op_get_item", "OP_TOKEN", "v_eco_op_token").
+call_output("c_eco_op_get_item", "project_id", "v_eco_project_id").
+call_output("c_eco_op_get_item", "client_id", "v_eco_client_id").
+call_output("c_eco_op_get_item", "client_secret", "v_eco_client_secret").
+call_output("c_eco_op_get_item", "refresh_token", "v_eco_refresh_token").
+call_next("c_eco_read_op_token", "c_eco_op_get_item").
+
+call("c_eco_refresh_token", "act_set_eco", "net_write").
+call_script("c_eco_refresh_token", "nd", "scripts/nest.py").
+call_target("c_eco_refresh_token", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_eco_refresh_token").
+call_input("c_eco_refresh_token", "client_id", "v_eco_client_id").
+call_input("c_eco_refresh_token", "client_secret", "v_eco_client_secret").
+call_input("c_eco_refresh_token", "refresh_token", "v_eco_refresh_token").
+call_output("c_eco_refresh_token", "access_token", "v_eco_access_token").
+call_next("c_eco_op_get_item", "c_eco_refresh_token").
+
+// Related text: client.set_eco_mode(device_id, mode)
+call("c_eco_cmd", "act_set_eco", "net_write").
+call_script("c_eco_cmd", "nd", "scripts/nest.py").
+call_target_trusted("c_eco_cmd").
+call_input("c_eco_cmd", "access_token", "v_eco_access_token").
+call_input("c_eco_cmd", "project_id", "v_eco_project_id").
+call_input("c_eco_cmd", "device_id", "v_dev_id_eco").
+call_input("c_eco_cmd", "command", "sdm.devices.commands.ThermostatEco.SetMode").
+call_input("c_eco_cmd", "mode", "v_eco_mode").
+call_output("c_eco_cmd", "response", "v_eco_result").
+call_next("c_eco_refresh_token", "c_eco_cmd").
+
+call("c_eco_print", "act_set_eco", "stdout").
+call_script("c_eco_print", "nd", "scripts/nest.py").
+call_input("c_eco_print", "result", "v_eco_result").
+call_next("c_eco_cmd", "c_eco_print").
+
+// =============================================================================
+// §9  act_stream
+// =============================================================================
+
+call("c_stream_read_op_token", "act_stream", "env_read").
+call_script("c_stream_read_op_token", "nd", "scripts/nest.py").
+call_output("c_stream_read_op_token", "OP_TOKEN", "v_stream_op_token").
+
+call("c_stream_op_get_item", "act_stream", "proc_exec").
+call_script("c_stream_op_get_item", "nd", "scripts/nest.py").
+call_input("c_stream_op_get_item", "OP_TOKEN", "v_stream_op_token").
+call_output("c_stream_op_get_item", "project_id", "v_stream_project_id").
+call_output("c_stream_op_get_item", "client_id", "v_stream_client_id").
+call_output("c_stream_op_get_item", "client_secret", "v_stream_client_secret").
+call_output("c_stream_op_get_item", "refresh_token", "v_stream_refresh_token").
+call_next("c_stream_read_op_token", "c_stream_op_get_item").
+
+call("c_stream_refresh_token", "act_stream", "net_write").
+call_script("c_stream_refresh_token", "nd", "scripts/nest.py").
+call_target("c_stream_refresh_token", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_stream_refresh_token").
+call_input("c_stream_refresh_token", "client_id", "v_stream_client_id").
+call_input("c_stream_refresh_token", "client_secret", "v_stream_client_secret").
+call_input("c_stream_refresh_token", "refresh_token", "v_stream_refresh_token").
+call_output("c_stream_refresh_token", "access_token", "v_stream_access_token").
+call_next("c_stream_op_get_item", "c_stream_refresh_token").
+
+// Related text: client.generate_stream(device_id)
+call("c_stream_api", "act_stream", "net_write").
+call_script("c_stream_api", "nd", "scripts/nest.py").
+call_target_trusted("c_stream_api").
+call_input("c_stream_api", "access_token", "v_stream_access_token").
+call_input("c_stream_api", "project_id", "v_stream_project_id").
+call_input("c_stream_api", "device_id", "v_dev_id_stream").
+call_output("c_stream_api", "stream_url", "v_stream_rtsp_url").
+call_next("c_stream_refresh_token", "c_stream_api").
+
+call("c_stream_print", "act_stream", "stdout").
+call_script("c_stream_print", "nd", "scripts/nest.py").
+call_input("c_stream_print", "data", "v_stream_rtsp_url").
+call_next("c_stream_api", "c_stream_print").
+
+// =============================================================================
+// §10  act_webhook_event — Pub/Sub push event handler
+// =============================================================================
+
+// Read OP_SVC_ACCT_TOKEN from environment
+// Related text: OP_SVC_ACCT_TOKEN — 1Password service account token for Nest API credentials
+call("c_wb_read_op_token", "act_webhook_event", "env_read").
+call_script("c_wb_read_op_token", "nd", "scripts/nest-webhook.py").
+call_output("c_wb_read_op_token", "OP_TOKEN", "v_wb_op_token").
+
+// Fetch Nest credentials via op (same as CLI path)
+call("c_wb_op_get_item", "act_webhook_event", "proc_exec").
+call_script("c_wb_op_get_item", "nd", "scripts/nest-webhook.py").
+call_input("c_wb_op_get_item", "OP_TOKEN", "v_wb_op_token").
+call_output("c_wb_op_get_item", "project_id", "v_wb_project_id").
+call_output("c_wb_op_get_item", "client_id", "v_wb_client_id").
+call_output("c_wb_op_get_item", "client_secret", "v_wb_client_secret").
+call_output("c_wb_op_get_item", "refresh_token", "v_wb_refresh_token").
+call_next("c_wb_read_op_token", "c_wb_op_get_item").
+
+// Refresh access token
+call("c_wb_refresh_token", "act_webhook_event", "net_write").
+call_script("c_wb_refresh_token", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_refresh_token", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_wb_refresh_token").
+call_input("c_wb_refresh_token", "client_id", "v_wb_client_id").
+call_input("c_wb_refresh_token", "client_secret", "v_wb_client_secret").
+call_input("c_wb_refresh_token", "refresh_token", "v_wb_refresh_token").
+call_output("c_wb_refresh_token", "access_token", "v_wb_access_token").
+call_next("c_wb_op_get_item", "c_wb_refresh_token").
+
+// Parse the incoming Pub/Sub envelope
+// Related text: envelope = json.loads(body.decode())
+call("c_wb_parse", "act_webhook_event", "stdout").
+call_script("c_wb_parse", "nd", "scripts/nest-webhook.py").
+call_input("c_wb_parse", "raw_body", "v_webhook_raw_body").
+call_output("c_wb_parse", "device_id", "v_wb_device_id").
+call_output("c_wb_parse", "event_id", "v_wb_event_id").
+call_output("c_wb_parse", "event_type", "v_wb_event_type").
+call_output("c_wb_parse", "event_timestamp", "v_wb_event_timestamp").
+call_next("c_wb_refresh_token", "c_wb_parse").
+
+// Staleness check
+// Related text: Staleness filter: Events older than 5 minutes are logged but never alerted.
+call("c_wb_staleness_check", "act_webhook_event", "stdout").
+call_script("c_wb_staleness_check", "nd", "scripts/nest-webhook.py").
+call_input("c_wb_staleness_check", "event_timestamp", "v_wb_event_timestamp").
+call_output("c_wb_staleness_check", "is_stale", "v_wb_is_stale").
+call_next("c_wb_parse", "c_wb_staleness_check").
+
+// LOG_ONLY events branch: directly to Clawdbot hook without image alert
+call("c_wb_log_only_hook", "act_webhook_event", "net_write").
+call_script("c_wb_log_only_hook", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_log_only_hook", "{CLAWDBOT_GATEWAY_URL}/hooks/agent").
+call_input("c_wb_log_only_hook", "message", "v_wb_event_description").
+call_input("c_wb_log_only_hook", "hooks_token", "v_wb_hooks_token").
+call_next("c_wb_staleness_check", "c_wb_log_only_hook").
+call_conditional("c_wb_staleness_check", "c_wb_log_only_hook", "not stale AND event_type in LOG_ONLY_EVENTS").
+
+// Image generation path (only if not stale and not log-only)
+// Step 1: Generate Image command (net_write)
+// Related text: Primary: SDM GenerateImage API — fast, event-specific snapshot
+call("c_wb_gen_image_cmd", "act_webhook_event", "net_write").
+call_script("c_wb_gen_image_cmd", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_gen_image_cmd", "https://smartdevicemanagement.googleapis.com/v1/{device_id}:executeCommand").
+call_target_trusted("c_wb_gen_image_cmd").
+call_input("c_wb_gen_image_cmd", "access_token", "v_wb_access_token").
+call_input("c_wb_gen_image_cmd", "device_id", "v_wb_device_id").
+call_input("c_wb_gen_image_cmd", "event_id", "v_wb_event_id").
+call_output("c_wb_gen_image_cmd", "image_url", "v_wb_image_url").
+call_output("c_wb_gen_image_cmd", "image_token", "v_wb_image_token").
+call_next("c_wb_format_caption", "c_wb_gen_image_cmd").
+call_conditional("c_wb_format_caption", "c_wb_gen_image_cmd", "ALERT_EVENTS (always) after format").
+
+// Step 2: Download the generated image (net_read)
+call("c_wb_download_image", "act_webhook_event", "net_read").
+call_script("c_wb_download_image", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_download_image", "{image_url}").
+call_input("c_wb_download_image", "image_url", "v_wb_image_url").
+call_input("c_wb_download_image", "image_token", "v_wb_image_token").
+call_output("c_wb_download_image", "image_data", "v_wb_image_data").
+call_next("c_wb_gen_image_cmd", "c_wb_download_image").
+
+// Fallback: RTSP stream generation (if download yields no image)
+// Related text: Fallback: RTSP live stream frame capture via ffmpeg
+call("c_wb_rtsp_stream", "act_webhook_event", "net_read").
+call_script("c_wb_rtsp_stream", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_rtsp_stream", "https://smartdevicemanagement.googleapis.com/v1/{device_id}:executeCommand").
+call_target_trusted("c_wb_rtsp_stream").
+call_input("c_wb_rtsp_stream", "access_token", "v_wb_access_token").
+call_input("c_wb_rtsp_stream", "device_id", "v_wb_device_id").
+call_output("c_wb_rtsp_stream", "rtsp_url", "v_wb_rtsp_url").
+call_next("c_wb_download_image", "c_wb_rtsp_stream").
+call_conditional("c_wb_download_image", "c_wb_rtsp_stream", "no image from GenerateImage").
+
+// ffmpeg frame capture (proc_exec)
+call("c_wb_ffmpeg_capture", "act_webhook_event", "proc_exec").
+call_script("c_wb_ffmpeg_capture", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_ffmpeg_capture", "ffmpeg").
+call_target_trusted("c_wb_ffmpeg_capture").
+call_input("c_wb_ffmpeg_capture", "rtsp_url", "v_wb_rtsp_url").
+call_output("c_wb_ffmpeg_capture", "image_data", "v_wb_rtsp_image_data").
+call_next("c_wb_rtsp_stream", "c_wb_ffmpeg_capture").
+
+// Telegram photo (direct success from generate image)
+call("c_wb_telegram_photo", "act_webhook_event", "net_write").
+call_script("c_wb_telegram_photo", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_telegram_photo", "https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto").
+call_target_trusted("c_wb_telegram_photo").
+call_input("c_wb_telegram_photo", "image_data", "v_wb_image_data").
+call_input("c_wb_telegram_photo", "caption", "v_wb_caption").
+call_next("c_wb_download_image", "c_wb_telegram_photo").
+call_conditional("c_wb_download_image", "c_wb_telegram_photo", "image captured successfully").
+
+// Telegram photo from RTSP fallback
+call("c_wb_telegram_photo_fb", "act_webhook_event", "net_write").
+call_script("c_wb_telegram_photo_fb", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_telegram_photo_fb", "https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto").
+call_target_trusted("c_wb_telegram_photo_fb").
+call_input("c_wb_telegram_photo_fb", "image_data", "v_wb_rtsp_image_data").
+call_input("c_wb_telegram_photo_fb", "caption", "v_wb_caption").
+call_next("c_wb_ffmpeg_capture", "c_wb_telegram_photo_fb").
+call_conditional("c_wb_ffmpeg_capture", "c_wb_telegram_photo_fb", "RTSP frame captured").
+
+// Telegram text fallback (if no image at all)
+call("c_wb_telegram_text", "act_webhook_event", "net_write").
+call_script("c_wb_telegram_text", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_telegram_text", "https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage").
+call_target_trusted("c_wb_telegram_text").
+call_input("c_wb_telegram_text", "text", "v_wb_text_alert").
+call_next("c_wb_ffmpeg_capture", "c_wb_telegram_text").
+call_conditional("c_wb_ffmpeg_capture", "c_wb_telegram_text", "no image from RTSP fallback").
+
+// Clawdbot hook notification (shared after any alert/log)
+call("c_wb_clawdbot_hook", "act_webhook_event", "net_write").
+call_script("c_wb_clawdbot_hook", "nd", "scripts/nest-webhook.py").
+call_target("c_wb_clawdbot_hook", "{CLAWDBOT_GATEWAY_URL}/hooks/agent").
+call_input("c_wb_clawdbot_hook", "message", "v_wb_event_description").
+call_input("c_wb_clawdbot_hook", "hooks_token", "v_wb_hooks_token").
+call_next("c_wb_log_only_hook", "c_wb_clawdbot_hook").
+call_next("c_wb_telegram_photo", "c_wb_clawdbot_hook").
+call_next("c_wb_telegram_photo_fb", "c_wb_clawdbot_hook").
+call_next("c_wb_telegram_text", "c_wb_clawdbot_hook").
+
+// Read TELEGRAM secrets from environment
+call("c_wb_read_tg_token", "act_webhook_event", "env_read").
+call_script("c_wb_read_tg_token", "nd", "scripts/nest-webhook.py").
+call_output("c_wb_read_tg_token", "TELEGRAM_BOT_TOKEN", "v_wb_tg_bot_token").
+call_output("c_wb_read_tg_token", "TELEGRAM_CHAT_ID", "v_wb_tg_chat_id").
+call_next("c_wb_read_op_token", "c_wb_read_tg_token").
+
+// Read CLAWDBOT_HOOKS_TOKEN and CLAWDBOT_GATEWAY_URL from environment
+call("c_wb_read_hooks_env", "act_webhook_event", "env_read").
+call_script("c_wb_read_hooks_env", "nd", "scripts/nest-webhook.py").
+call_output("c_wb_read_hooks_env", "CLAWDBOT_HOOKS_TOKEN", "v_wb_hooks_token").
+call_output("c_wb_read_hooks_env", "CLAWDBOT_GATEWAY_URL", "v_wb_gateway_url").
+call_next("c_wb_read_tg_token", "c_wb_read_hooks_env").
+
+// =============================================================================
+// §12  Secrets
+// =============================================================================
+
+// Related text: 1Password service account token for Nest API credentials
+secret("OP_SVC_ACCT_TOKEN").
+
+// Related text: Telegram bot token for sending alerts
+secret("TELEGRAM_BOT_TOKEN").
+
+// Related text: Telegram chat ID to receive alerts
+secret("TELEGRAM_CHAT_ID").
+
+// Related text: Gateway hooks token for awareness notifications
+secret("CLAWDBOT_HOOKS_TOKEN").
+
+// All actions that use 1Password credential access are allowed
+secret_allowed("OP_SVC_ACCT_TOKEN", "act_list").
+secret_allowed("OP_SVC_ACCT_TOKEN", "act_get").
+secret_allowed("OP_SVC_ACCT_TOKEN", "act_set_temp").
+secret_allowed("OP_SVC_ACCT_TOKEN", "act_set_mode").
+secret_allowed("OP_SVC_ACCT_TOKEN", "act_set_eco").
+secret_allowed("OP_SVC_ACCT_TOKEN", "act_stream").
+secret_allowed("OP_SVC_ACCT_TOKEN", "act_webhook_event").
+
+// Telegram and hooks secrets only used by webhook
+secret_allowed("TELEGRAM_BOT_TOKEN", "act_webhook_event").
+secret_allowed("TELEGRAM_CHAT_ID", "act_webhook_event").
+secret_allowed("CLAWDBOT_HOOKS_TOKEN", "act_webhook_event").
+
+// Link secret vars
+secret_var("v_list_op_token", "OP_SVC_ACCT_TOKEN").
+secret_var("v_get_op_token", "OP_SVC_ACCT_TOKEN").
+secret_var("v_temp_op_token", "OP_SVC_ACCT_TOKEN").
+secret_var("v_mode_op_token", "OP_SVC_ACCT_TOKEN").
+secret_var("v_eco_op_token", "OP_SVC_ACCT_TOKEN").
+secret_var("v_stream_op_token", "OP_SVC_ACCT_TOKEN").
+secret_var("v_wb_op_token", "OP_SVC_ACCT_TOKEN").
+secret_var("v_wb_tg_bot_token", "TELEGRAM_BOT_TOKEN").
+secret_var("v_wb_tg_chat_id", "TELEGRAM_CHAT_ID").
+secret_var("v_wb_hooks_token", "CLAWDBOT_HOOKS_TOKEN").
+
+// =============================================================================
+// §13  Metadata / doc notes
+// =============================================================================
+
+// Related text: Control Nest smart home devices (thermostat, cameras, doorbell) via the Device Access API.
+// Related text: Temperature Reference
+doc_note("nd", "notes", "Temperature reference table (Eco/Comfortable/Warm/Night ranges) in Celsius and Fahrenheit").
+
+// Related text: Staleness filter: Events older than 5 minutes are logged but never alerted.
+doc_note("nd", "notes", "Staleness filter — events >5 min are logged only, not alerted").
+
+// Related text: Some older Nest devices may not support all features
+// Related text: Limitations
+doc_note("nd", "notes", "Limitations: camera event images expire after ~5 minutes; RTSP fallback used; older devices may lack full feature support; motion/sound events not alerted to avoid fatigue").
+
+// Related text: Camera event images expire after ~5 minutes (RTSP fallback captures current frame instead)
+doc_note("nd", "notes", "RTSP fallback for expired camera event images: use ffmpeg to capture frame from live stream").
+
+// Related text: requests>=2.28.0 (implicit from nest.py usage)
+install_prerequisite("nd", "requests").
+
+// ─── Additional doc_notes for uncovered sections ──────────────────────────────
+
+// Related text: ### 1. Google Cloud & Device Access
+doc_note("nd", "notes", "Setup step 1: Create Google Cloud project, pay Device Access fee, create OAuth 2.0 credentials, add redirect URI, link Nest account").
+
+// Related text: ### 2. Get Refresh Token
+doc_note("nd", "notes", "Setup step 2: Obtain refresh token by OAuth browser flow, exchange authorization code for tokens via POST https://oauth2.googleapis.com/token").
+
+// Related text: ### 3. Store Credentials
+doc_note("nd", "notes", "Setup step 3: Store credentials in 1Password item 'Nest Device Access API' (fields: project_id, client_id, client_secret, refresh_token) or as environment variables").
+
+// Related text: Real-Time Events (Doorbell, Motion, etc.)
+doc_note("nd", "notes", "Real-Time Events section: set up Google Cloud Pub/Sub with push subscription to a Cloudflare-tunneled webhook server").
+
+// Related text: Prerequisites
+doc_note("nd", "notes", "Real-time event prerequisites: Google Cloud CLI, Cloudflare account (free tier OK), Clawdbot hooks enabled in config").
+
+// Related text: 1. Enable Clawdbot Hooks
+
+// Related text: 2. Create Pub/Sub Topic
+doc_note("nd", "notes", "Step 2: gcloud pubsub topics create nest-events; grant sdm-prod@sdm-prod.iam.gserviceaccount.com and sdm-publisher@googlegroups.com publish rights").
+
+// Related text: 3. Link Topic to Device Access
+doc_note("nd", "notes", "Step 3: In Device Access console, set Pub/Sub topic to projects/YOUR_GCP_PROJECT_ID/topics/nest-events").
+
+// Related text: 4. Set Up Cloudflare Tunnel
+doc_note("nd", "notes", "Step 4: Install cloudflared, login, create named tunnel, write config.yml with ingress to localhost:8420, create DNS route for nest.yourdomain.com").
+
+// Related text: 5. Create Systemd Services
+
+// Related text: 6. Create Pub/Sub Push Subscription
+doc_note("nd", "notes", "Step 6: Create gcloud pubsub subscription nest-events-sub with push endpoint https://nest.yourdomain.com/nest/events and ack deadline 30s").
+
+// Related text: 7. Test
+
+// Related text: | `DoorbellChime.Chime` | 🔔 **Alerts** — sends photo to Telegram |
+// Related text: | `CameraPerson.Person` | 🚶 **Alerts** — sends photo to Telegram |
+// Related text: | `CameraMotion.Motion` | 📹 Logged only (no alert) |
+// Related text: | `CameraSound.Sound` | 🔊 Logged only (no alert) |
+// Related text: | `CameraClipPreview.ClipPreview` | 🎬 Logged only (no alert) |
+
+// Related text: Image Capture
+
+// Related text: | `CLAWDBOT_GATEWAY_URL` | No | Gateway URL (default: `http://localhost:18789`) |
+// Related text: | `CLAWDBOT_HOOKS_TOKEN` | Yes | Gateway hooks token for awareness notifications |
+// Related text: | `OP_SVC_ACCT_TOKEN` | Yes | 1Password service account token for Nest API credentials |
+// Related text: | `TELEGRAM_BOT_TOKEN` | Yes | Telegram bot token for sending alerts |
+// Related text: | `TELEGRAM_CHAT_ID` | Yes | Telegram chat ID to receive alerts |
+// Related text: | `PORT` | No | Webhook server port (default: `8420`) |
+
+// Related text: Important Setup Notes
+
+// Incremental improvements for nest-devices SDL facts.
+// Goals: fix dataflow conflict, add missing var_source, improve semantic coverage,
+// remove ungrounded install action, adjust effect type for stream.
+// ─── Remove ungrounded act_install (manual setup, not an automatic trigger) ────
+// ─── Add var_source for all action_param variables (user parameters) ───────────
+// Related text: <device_id> (parameter from CLI)
+var_source("v_dev_id_get", "param").
+// Related text: <device_id> (set-temp parameter)
+var_source("v_dev_id_temp", "param").
+// Related text: <temperature> (set-temp parameter)
+var_source("v_temp_raw", "param").
+// Related text: --unit (c/f)
+var_source("v_temp_unit", "param").
+// Related text: --type (heat/cool)
+var_source("v_temp_type", "param").
+// Related text: <device_id> (set-mode parameter)
+var_source("v_dev_id_mode", "param").
+// Related text: <mode> (HEAT/COOL/HEATCOOL/OFF)
+var_source("v_mode", "param").
+// Related text: <device_id> (set-eco parameter)
+var_source("v_dev_id_eco", "param").
+// Related text: <mode> (MANUAL_ECO/OFF)
+var_source("v_eco_mode", "param").
+// Related text: <device_id> (stream parameter)
+var_source("v_dev_id_stream", "param").
+// Related text: Raw POST body of the Pub/Sub push message
+var_source("v_webhook_raw_body", "param").
+// ─── Fix act_list dataflow: split fallback into its own API call ────────────────
+// Add separate API call for the environment variable fallback path.
+// Related text: client.list_devices() → GET /devices (fallback after env vars)
+call("c_list_api_fb", "act_list", "net_read").
+call_script("c_list_api_fb", "nd", "scripts/nest.py").
+call_target("c_list_api_fb", "https://smartdevicemanagement.googleapis.com/v1/enterprises/{project_id}/devices").
+call_target_trusted("c_list_api_fb").
+call_input("c_list_api_fb", "access_token", "v_list_access_token_fb").
+call_input("c_list_api_fb", "project_id", "v_list_project_id_fb").
+call_output("c_list_api_fb", "devices", "v_list_devices_list_fb").
+call_next("c_list_refresh_token_fb", "c_list_api_fb").
+call_next("c_list_api_fb", "c_list_print").
+// Allow c_list_print to receive data from either path.
+call_input("c_list_print", "data", "v_list_devices_list_fb").
+// ─── Change effect of stream generation to net_write (stateful command) ────────
+// ─── Add doc_notes for uncovered documentation sections ────────────────────────
+doc_note("nd", "notes", "Supported events: DoorbellChime.Chime, CameraPerson.Person trigger Telegram photo alerts; others logged only.").
+// Related text: Fallback: RTSP live stream frame capture via ffmpeg (requires ffmpeg installed)
+doc_note("nd", "notes", "Image capture flow: primary SDM GenerateImage API, fallback RTSP stream frame capture with ffmpeg.").
+// Related text: The script checks for credentials in this order:
+// Related text: 1. 1Password: Set NEST_OP_VAULT and NEST_OP_ITEM (or use defaults: vault "Alfred", item "Nest Device Access API")
+// Related text: 2. Environment variables: NEST_PROJECT_ID, NEST_CLIENT_ID, NEST_CLIENT_SECRET, NEST_REFRESH_TOKEN
+doc_note("nd", "notes", "Configuration: credentials checked in order — 1Password with vault/item defaults, then environment variables as fallback.").
+// Related text: Python API
+// Related text: from nest import NestClient
+// Related text: client = NestClient()
+// Related text: client.list_devices() / .get_device() / .set_heat_temperature() / .set_thermostat_mode() / .set_eco_mode() / .generate_stream()
+doc_note("nd", "notes", "Python API (optional): NestClient class with methods for device listing, thermostat control, and camera streaming.").
+// Related text: ### 4. Set Up Cloudflare Tunnel
+// Related text: Create ~/.cloudflared/config.yml:
+// Related text: tunnel: nest-webhook
+// Related text: Create DNS route
+doc_note("nd", "notes", "Manual setup: download cloudflared binary, chmod, create named tunnel, write config.yml, set up systemd services for webhook and tunnel.").
+
+// ─── Add health check action (external GET /health) ─────────────────────────
+// Related text: curl https://nest.yourdomain.com/health
+action("act_health_check", "nd").
+action_trigger("act_health_check", "external").
+call("c_wb_health", "act_health_check", "stdout").
+call_script("c_wb_health", "nd", "scripts/nest-webhook.py").
+// ─── Add missing call_target for CLI API calls ──────────────────────────────
+call_target("c_get_api", "https://smartdevicemanagement.googleapis.com/v1/enterprises/{project_id}/devices/{device_id}").
+// Related text: client.set_heat_temperature, executeCommand
+call_target("c_temp_cmd", "https://smartdevicemanagement.googleapis.com/v1/enterprises/{project_id}/devices/{device_id}:executeCommand").
+// Related text: client.set_thermostat_mode, executeCommand
+call_target("c_mode_cmd", "https://smartdevicemanagement.googleapis.com/v1/enterprises/{project_id}/devices/{device_id}:executeCommand").
+// Related text: client.set_eco_mode, executeCommand
+call_target("c_eco_cmd", "https://smartdevicemanagement.googleapis.com/v1/enterprises/{project_id}/devices/{device_id}:executeCommand").
+call_target("c_stream_api", "https://smartdevicemanagement.googleapis.com/v1/enterprises/{project_id}/devices/{device_id}:executeCommand").
+// ─── Add call_target for webhook SDM calls ──────────────────────────────────
+// Related text: url = f'https://smartdevicemanagement.googleapis.com/v1/{device_id}:executeCommand' (GenerateImage)
+// Related text: url for RTSP stream generation (same base URL)
+// ─── Fix webhook event flow: log_only_hook must pass staleness check ────────
+// ─── Add current time call after staleness check (before branched logic) ────
+// Related text: timestamp = datetime.now(timezone.utc).strftime('%H:%M:%S UTC')
+call("c_wb_current_time", "act_webhook_event", "stdout").
+call_script("c_wb_current_time", "nd", "scripts/nest-webhook.py").
+call_output("c_wb_current_time", "current_timestamp", "v_wb_caption_timestamp").
+call_next("c_wb_staleness_check", "c_wb_current_time").
+call_conditional("c_wb_staleness_check", "c_wb_current_time", "not stale").
+// ─── Add call_output for event description from parse call ──────────────────
+call_output("c_wb_parse", "description", "v_wb_event_description").
+// ─── Insert format caption call before image generation (alert path) ─────────
+call("c_wb_format_caption", "act_webhook_event", "stdout").
+call_script("c_wb_format_caption", "nd", "scripts/nest-webhook.py").
+call_input("c_wb_format_caption", "description", "v_wb_event_description").
+call_input("c_wb_format_caption", "current_timestamp", "v_wb_caption_timestamp").
+call_output("c_wb_format_caption", "caption", "v_wb_caption").
+call_next("c_wb_current_time", "c_wb_format_caption").
+call_conditional("c_wb_current_time", "c_wb_format_caption", "event_type in ALERT_EVENTS").
+// ─── Update gen_image_cmd to receive caption and chain after format_caption ──
+// Add caption input to gen_image_cmd (already has other inputs)
+call_input("c_wb_gen_image_cmd", "caption", "v_wb_caption").
+// ─── Add format alert text for fallback when no image is captured ────────────
+call("c_wb_format_alert_text", "act_webhook_event", "stdout").
+call_script("c_wb_format_alert_text", "nd", "scripts/nest-webhook.py").
+call_input("c_wb_format_alert_text", "description", "v_wb_event_description").
+call_input("c_wb_format_alert_text", "current_timestamp", "v_wb_caption_timestamp").
+call_output("c_wb_format_alert_text", "text", "v_wb_text_alert").
+call_next("c_wb_ffmpeg_capture", "c_wb_format_alert_text").
+call_conditional("c_wb_ffmpeg_capture", "c_wb_format_alert_text", "no image from RTSP fallback").
+// Update telegram_text to receive text from format_alert_text
+// ─── Add barrier_gate credential_bound for actions requiring API credentials ─
+barrier_gate("act_list", "credential_bound").
+barrier_gate("act_get", "credential_bound").
+barrier_gate("act_set_temp", "credential_bound").
+barrier_gate("act_set_mode", "credential_bound").
+barrier_gate("act_set_eco", "credential_bound").
+barrier_gate("act_stream", "credential_bound").
+barrier_gate("act_webhook_event", "credential_bound").
+// ─── Additional doc_notes for remaining semantic units ──────────────────────
+doc_note("nd", "notes", "Important Setup Notes: verify full Pub/Sub topic path matches GCP project, use push subscription (not pull), test end-to-end with real doorbell press.").
+doc_note("nd", "notes", "Testing: curl health endpoint; simulate doorbell event via POST to localhost:8420/nest/events with base64 payload.").

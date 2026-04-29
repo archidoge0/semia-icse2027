@@ -1,167 +1,284 @@
 # Semia-Audit Architecture
 
-`semia-audit` is a 3-stage pipeline for security analysis of AI agent skills:
+`semia-audit` is a three-stage static analysis pipeline for AI agent skills.
+It analyzes a local skill directory, synthesizes Souffle facts from the skill
+documents, and exports security labels without executing the skill.
 
-- `Stage 1` reads a raw skill directory, inlines all files (markdown + source
-  code) into a single document, and extracts semantic units for coverage
-  measurement.
-- `Stage 2` reads the inlined document and synthesizes Souffle SDL (Skill
-  Description Language) facts via LLM reviewer-chain synthesis.
-- `Stage 3` runs the Souffle static analysis engine on the generated facts and
-  outputs a CSV report mapping findings to malicious labels.
+The current implementation lives in `src/semia_audit/`:
+
+- `cli.py` exposes `semia-audit run` and `semia-audit clean`
+- `pipeline.py` orchestrates stages 1-3 over a skill or scope
+- `stage1_inline/` builds the inlined skill bundle
+- `stage2_facts/` synthesizes Souffle facts with an LLM reviewer chain
+- `stage3_detect/` runs Souffle and exports labels
 
 ## Pipeline
 
 ```mermaid
 flowchart LR
   A["skill directory\nresources/skills/skills/{owner}/{slug}/"]
-  B["stage1_SKILLS_INLINED.md\nall markdown + source files inlined"]
-  C["stage1_metadata.json\nprovenance, source map, file inventory"]
-  SU["stage1_semantic_units.json\nflat list of semantic units"]
-  D["stage2_skill_facts.dl\nSouffle SDL ground facts"]
-  E["stage3_labels.csv\nsecurity labels with findings"]
+  B["stage1_SKILLS_INLINED.md\ninlined markdown + source files"]
+  C["stage1_metadata.json\nsource map, inventory, hash"]
+  SU["stage1_semantic_units.json\nsemantic units"]
+  D["stage2_skill_facts.dl\nSouffle facts"]
+  M["stage2_metadata.json\niteration metadata"]
+  E["stage3_labels.csv\nlabel rows"]
+  SO["stage3_souffle_output/\nraw label CSVs"]
 
   A -->|Stage 1| B
   A -->|Stage 1| C
   A -->|Stage 1| SU
   B -->|Stage 2| D
+  B -->|Stage 2| M
   D -->|Stage 3| E
+  D -->|Stage 3| SO
 ```
 
-| Stage | Name                    | Method          | Input                                                  | Output                                                                           |
-| ----- | ----------------------- | --------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| 0     | Input                   | -               | -                                                      | skill directory                                                                  |
-| 1     | Inline + Semantic Units | Deterministic   | skill directory                                        | `stage1_SKILLS_INLINED.md`, `stage1_metadata.json`, `stage1_semantic_units.json` |
-| 2     | SDL Fact Synthesis      | LLM (Anthropic) | `stage1_SKILLS_INLINED.md` + `skill_facts_template.dl` | `stage2_skill_facts.dl`, `stage2_metadata.json`                                  |
-| 3     | Souffle Detection       | Deterministic   | `stage2_skill_facts.dl`                                | `stage3_labels.csv`, `stage3_souffle_output/`                                    |
+| Stage | Name | Method | Input | Output |
+| --- | --- | --- | --- | --- |
+| 1 | Inline + semantic units | Deterministic | Skill directory | `stage1_SKILLS_INLINED.md`, `stage1_metadata.json`, `stage1_semantic_units.json` |
+| 2 | Souffle fact synthesis | LLM | `stage1_SKILLS_INLINED.md` | `stage2_skill_facts.dl`, `stage2_metadata.json`, `stage2_skill_facts_{N}.dl` |
+| 3 | Souffle detection + label export | Deterministic | `stage2_skill_facts.dl` | `stage3_labels.csv`, raw `label_*.csv` in `stage3_souffle_output/` |
 
-## Artifact Bundle
+## Output layout
 
-Each run writes to `output/stages/{run_id}/`:
+Each run writes to `output/stages/{run_id}/`.
+
+- Single-skill run: `run_id = {owner}__{slug}`
+- Scope run: `run_id = <scope filename stem>`
+
+Example:
 
 ```text
-output/
-└── stages/
-    └── {run_id}/
-        ├── stage1_manifest.json
-        ├── stage2_manifest.json
-        ├── stage3_manifest.json
-        └── owner__slug/
-            ├── stage1_SKILLS_INLINED.md
-            ├── stage1_metadata.json
-            ├── stage1_semantic_units.json
-            ├── stage2_skill_facts.dl
-            ├── stage2_skill_facts_N.dl   ← iteration candidates
-            ├── stage2_metadata.json
-            ├── stage3_labels.csv
-            └── stage3_souffle_output/
-                ├── v_indirect_injection.csv
-                ├── m_dropper.csv
-                └── ...
+output/stages/{run_id}/
+  stage1_manifest.json
+  stage2_manifest.json
+  stage3_manifest.json
+  {owner}__{slug}/
+    stage1_SKILLS_INLINED.md
+    stage1_metadata.json
+    stage1_semantic_units.json
+    stage2_skill_facts.dl
+    stage2_skill_facts_0.dl
+    stage2_skill_facts_1.dl
+    stage2_metadata.json
+    stage3_labels.csv
+    stage3_souffle_output/
 ```
 
-## Stage 1: Inline + Semantic Units
+The run-level manifests record:
 
-Deterministic. Reads a skill directory and produces:
+- timestamp
+- stage number
+- skills processed
+- skills succeeded
+- skills failed
 
-1. **`stage1_SKILLS_INLINED.md`** — A single markdown document containing:
-   - The primary skill markdown (SKILL.md)
-   - Additional markdown files under `## [Additional Markdown]`
-   - All source files under `## [Inlined Source Files]` with fenced code blocks
-2. **`stage1_metadata.json`** — Source map, file inventory, provenance hash
-3. **`stage1_semantic_units.json`** — Leaf-level content blocks for coverage
+## Stage 1: Inline + semantic units
 
-File exclusions: `node_modules/`, `dist/`, `build/`, `__pycache__/`, `.next/`,
-`*.min.js`, `*.min.css`, `*.bundle.js`, `*.map`, `*.lock`, `package-lock.json`,
-`yarn.lock`, `pnpm-lock.yaml`, binary files (images, fonts, archives, etc.).
+Stage 1 is fully deterministic.
 
-## Stage 2: SDL Fact Synthesis
+For each skill, it:
 
-LLM-driven (Anthropic Claude Opus 4.6 with extended thinking). Reads the
-inlined document and synthesizes Souffle Datalog facts using the SDL schema
-defined in `skill_description_lang.dl`.
+1. Builds a file inventory for the skill directory.
+2. Resolves the primary skill document from:
+   - `SKILL.md`
+   - `skill.md`
+   - `SKILLS.md`
+   - `skills.md`
+3. Seeds the inlined document from that primary skill document.
+4. Appends the remaining markdown files.
+5. Inlines source files and emits provenance metadata.
+6. Extracts semantic units from the final inlined markdown.
 
-**Synthesis loop** (reviewer-chain pattern):
+Main outputs:
 
-- Iteration 0: cold-start synthesis from skill document
-- Iterations 1+: review and refine current-best facts
-- Each iteration: LLM call → extract → check → score → accept/reject
-- Plateau detection: stops after N consecutive improvements < threshold
+- `stage1_SKILLS_INLINED.md`
+- `stage1_metadata.json`
+- `stage1_semantic_units.json`
 
-**Checker** validates against SDL schema:
+The metadata includes:
 
-- Souffle syntax correctness
-- Referential integrity (actions → skills, calls → actions, etc.)
-- Enum value validation (effects, triggers, gates, patterns, claims)
-- Call chain connectivity within actions
-- No duplicate facts
+- source-map ranges back to original files
+- file inventory
+- source hash
+- output path for the inlined bundle
 
-**Scorer** evaluates four dimensions:
+Stage 1 intentionally excludes common generated or low-signal files such as:
 
-- `semantic_coverage`: string literal matching against semantic units
-- `dataflow_coherence`: validity of SSA data flow chains
-- `completeness`: actions with proper call chains
-- `density`: annotation-to-structural fact ratio
+- `node_modules/`
+- `dist/`
+- `build/`
+- `__pycache__/`
+- `.next/`
+- minified bundles
+- lockfiles
+- binary assets
 
-Composite = `semantic_coverage × dataflow_coherence × completeness`
+## Stage 2: Souffle fact synthesis
 
-## Stage 3: Souffle Detection
+Stage 2 is an LLM-driven reviewer-chain synthesis step.
 
-Deterministic. Runs `souffle` on the generated `.dl` facts file, which
-includes `skill_dl_static_analysis.dl` via `#include`. Souffle evaluates:
+Input:
 
-**Vulnerability findings** (benign skill, exploitable flaw):
+- `stage1_SKILLS_INLINED.md`
+- semantic units from `stage1_semantic_units.json`
+- SDL schema and prompt templates from `docs/semia_audit/`
 
-- `v_indirect_injection` — untrusted data → high-priv sink
-- `v_secret_leak` — secret → untrusted target
-- `v_confused_deputy` — external trigger → LLM context → high-priv
-- `v_secret_taint_mix` — secret + tainted data co-enter same Call
-- `v_secret_scope` — secret scope violation
-- `v_unguarded` — unguarded high-priv call
+Output:
 
-**Malicious findings** (skill author is attacker):
+- `stage2_skill_facts.dl`
+- `stage2_metadata.json`
+- candidate files such as `stage2_skill_facts_0.dl`
 
-- `m_dropper` — reachable dangerous execution pattern
-- `m_install_dropper` — install-phase dropper
-- `m_hardcoded_c2` — hardcoded C2 endpoint
-- `m_claim_violation` — doc claims vs actual behavior
-- `m_credential_harvest` — credential harvesting
-- `m_obfuscation` — obfuscation/encoding
-- `m_dead_payload` — dangerous pattern but unreachable
+### Synthesis loop
 
-Findings are mapped to labels from `resources/malicious_labels.txt` and
-output as `stage3_labels.csv`.
+The current loop in `src/semia_audit/stage2_facts/__init__.py` works like this:
 
-## SDL Schema
+1. Start from the Stage 1 inlined document.
+2. Ask the configured LLM to emit Souffle facts.
+3. Extract the `.dl` payload.
+4. Validate the facts structurally.
+5. Score the candidate.
+6. Accept or reject it into the reviewer chain.
+7. Stop on plateau or iteration budget exhaustion.
 
-The Skill Description Language schema is defined in two files:
+Stage 2 metadata records:
 
-- **`skill_description_lang.dl`** — Relation declarations (types, facts)
-- **`skill_dl_static_analysis.dl`** — Analysis rules (data flow, trust,
-  vulnerability/malicious finding definitions)
+- iteration count and retry budget
+- plateau configuration
+- selected iteration
+- accepted chain
+- per-iteration scores
+- completion state and stop reason
 
-Hierarchy: `Skill ──1:N── Action ──1:N── Call ──I/O── Var`
+### Validation
 
-## LLM Configuration
+The Stage 2 checker validates things such as:
 
-Uses the Anthropic API (Claude Opus 4.6 with extended thinking):
+- Souffle syntax shape
+- referential integrity between actions, calls, vars, and skills
+- allowed enum values
+- duplicate facts
+- basic call-chain consistency
 
-| Env Var                           | Default                    | Description                     |
-| --------------------------------- | -------------------------- | ------------------------------- |
-| `SEMIA_AUDIT_LLM_MODEL`           | `claude-opus-4-6`          | Model name                      |
-| `SEMIA_AUDIT_LLM_API_KEY`         | (from `ANTHROPIC_API_KEY`) | API key                         |
-| `SEMIA_AUDIT_LLM_THINKING_BUDGET` | `16000`                    | Extended thinking budget tokens |
-| `SEMIA_AUDIT_LLM_TIMEOUT`         | `600`                      | Request timeout (seconds)       |
-| `SEMIA_AUDIT_LLM_MAX_RETRIES`     | `5`                        | Max retries on failure          |
+### Scoring
 
-## Stage 2 Configuration
+The scorer tracks:
 
-| Env Var                                      | Default | Description                                 |
-| -------------------------------------------- | ------- | ------------------------------------------- |
-| `SEMIA_AUDIT_STAGE2_N_ITERATIONS`            | `10`    | Max synthesis iterations                    |
-| `SEMIA_AUDIT_STAGE2_MAX_RETRIES`             | `5`     | Retries per iteration on validation failure |
-| `SEMIA_AUDIT_STAGE2_PLATEAU_MIN_IMPROVEMENT` | `0.01`  | Minimum score improvement                   |
-| `SEMIA_AUDIT_STAGE2_PLATEAU_PATIENCE`        | `3`     | Consecutive plateau iterations before stop  |
-| `SEMIA_AUDIT_STAGE2_RESUME_FROM`             | (none)  | Resume from specific iteration              |
-| `SEMIA_AUDIT_STAGE2_MAX_CONCURRENCY`         | `8`     | Max parallel skills                         |
-| `SEMIA_AUDIT_STAGE3_MAX_CONCURRENCY`         | `8`     | Max parallel skills (Stage 3)               |
+- `semantic_coverage`
+- `dataflow_coherence`
+- `completeness`
+- `density`
+
+The selected candidate is written to `stage2_skill_facts.dl`.
+
+## Stage 3: Souffle detection + label export
+
+Stage 3 is deterministic.
+
+For each skill, it:
+
+1. Copies `skill_description_lang.dl` and `skill_dl_static_analysis.dl` into
+   the run directory if they are not already there.
+2. Runs the local `souffle` binary against `stage2_skill_facts.dl`.
+3. Collects raw `label_*` CSV outputs in `stage3_souffle_output/`.
+4. Maps `label_*` relations into `stage3_labels.csv`.
+
+`stage3_labels.csv` currently uses this schema:
+
+```text
+skill_id,label,finding,severity,details
+```
+
+The current label exporter maps these relations:
+
+- `label_ungated_irreversible_operation`
+- `label_shadow_credentials`
+- `label_sensitive_local_resource_overreach`
+- `label_dangerous_execution_primitives`
+- `label_unverifiable_dependency_source`
+- `label_unsanitized_context_ingestion`
+- `label_implicit_egress_channels`
+- `label_behavior_claim_contradiction`
+- `label_obfuscation`
+- `label_hardcoded_c2_communication`
+- `label_dormant_malicious_payload`
+
+Important distinction:
+
+- `stage3_labels.csv` is the Semia-Audit output surface
+- `unclassify` exists in `resources/malicious_labels.txt` for benchmark
+  normalization, but it is not emitted by Stage 3
+
+## LLM configuration
+
+The shared LLM client lives in `src/semia_audit/llm.py`.
+
+Credentials and endpoints:
+
+| Env var | Default |
+| --- | --- |
+| `SEMIA_AUDIT_ANTHROPIC_API_KEY` | empty |
+| `SEMIA_AUDIT_ANTHROPIC_ENDPOINT` | empty |
+| `SEMIA_AUDIT_DEEPSEEKV4_API_KEY` | empty |
+| `SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT` | empty |
+| `SEMIA_AUDIT_OPENAI_API_KEY` | empty |
+| `SEMIA_AUDIT_OPENAI_ENDPOINT` | empty |
+
+Provider/model selection lives in `Makefile`:
+
+| Make var | Default | Meaning |
+| --- | --- | --- |
+| `AUDIT_LLM_PROVIDER` | `anthropic` | Provider for `make audit-stage2/all` and `make mcp-serve` |
+| `AUDIT_LLM_MODEL` | `claude-opus-4-6` | Model for `make audit-stage2/all` and `make mcp-serve` |
+| `ABLATION_PIPELINE_PROVIDER` | `anthropic` | Provider for `make ablation-pipeline-run` |
+| `ABLATION_PIPELINE_MODEL` | `claude-opus-4-6` | Model for `make ablation-pipeline-run` |
+| `ABLATION_PIPELINE_MAX_WORKERS` | `10` | Max parallel workers for `make ablation-pipeline-run` |
+| `ABLATION_GPT53_PROVIDER` | `openai-responses` | Provider for `make ablation-gpt53-stage2` |
+| `ABLATION_GPT53_MODEL` | `gpt-5.3-codex` | Model for `make ablation-gpt53-stage2` |
+| `ABLATION_GPT54_PROVIDER` | `openai-responses` | Provider for `make ablation-gpt54-stage2` |
+| `ABLATION_GPT54_MODEL` | `gpt-5.4` | Model for `make ablation-gpt54-stage2` |
+| `ABLATION_DEEPSEEKV4_PROVIDER` | `anthropic` | Provider for `make ablation-deepseekv4-stage2` |
+| `ABLATION_DEEPSEEKV4_MODEL` | `deepseek-v4-pro` | Model for `make ablation-deepseekv4-stage2` |
+
+`make ablation-deepseekv4-*` still routes through the Anthropic-compatible
+client path, but when enabled it prefers `SEMIA_AUDIT_DEEPSEEKV4_API_KEY` and
+`SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT` from `.env`.
+
+Shared settings:
+
+| Env var | Default | Notes |
+| --- | --- | --- |
+| `SEMIA_AUDIT_LLM_TIMEOUT` | `600` | Request timeout in seconds |
+| `SEMIA_AUDIT_LLM_MAX_RETRIES` | `5` | Retry budget |
+| `SEMIA_AUDIT_LLM_THINKING_BUDGET` | `16000` | Anthropic thinking budget |
+| `SEMIA_AUDIT_LLM_THINKING_ENABLED` | provider-dependent | Defaults to enabled for direct Anthropic, disabled for custom Anthropic endpoints |
+
+## Stage 2 runtime controls
+
+Stage 2 also exposes reviewer-chain controls:
+
+| Env var | Default | Meaning |
+| --- | --- | --- |
+| `SEMIA_AUDIT_STAGE2_N_ITERATIONS` | `10` | Max synthesis iterations |
+| `SEMIA_AUDIT_STAGE2_MAX_RETRIES` | `5` | Retries per iteration |
+| `SEMIA_AUDIT_STAGE2_PLATEAU_MIN_IMPROVEMENT` | `0.01` | Plateau threshold |
+| `SEMIA_AUDIT_STAGE2_PLATEAU_PATIENCE` | `3` | Plateau patience |
+| `SEMIA_AUDIT_STAGE2_RESUME_FROM` | unset | Resume from a saved candidate index |
+| `SEMIA_AUDIT_STAGE2_MAX_CONCURRENCY` | `8` | Parallel skills for scope runs |
+| `SEMIA_AUDIT_STAGE3_MAX_CONCURRENCY` | `8` | Parallel skills for Stage 3 scope runs |
+
+## Source of truth
+
+When docs and code drift, prefer these files in this order:
+
+1. `src/semia_audit/cli.py`
+2. `src/semia_audit/pipeline.py`
+3. `src/semia_audit/llm.py`
+4. `src/semia_audit/stage2_facts/__init__.py`
+5. `src/semia_audit/stage3_detect/labels.py`
+6. `.env.example`
+
+`README.md` should stay focused on user entry points.
+This page should stay focused on implementation structure and runtime behavior.

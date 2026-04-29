@@ -1,0 +1,192 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("pocr").
+
+// Related text: Parse documents using PaddleOCR's API.
+action("act_parse", "pocr").
+
+// Related text: "env": ["PADDLEOCR_API_URL", "PADDLEOCR_ACCESS_TOKEN"]
+action_param("act_parse", "input_file", "v_input_file").
+action_param("act_parse", "file_type", "v_file_type").
+action_param("act_parse", "output_file", "v_output_file").
+
+// Related text: Check environment variables
+call("c_read_api_url", "act_parse", "env_read").
+call_script("c_read_api_url", "pocr", "scripts/paddleocr_parse.sh").
+call_target("c_read_api_url", "PADDLEOCR_API_URL").
+
+call("c_read_token", "act_parse", "env_read").
+call_script("c_read_token", "pocr", "scripts/paddleocr_parse.sh").
+call_target("c_read_token", "PADDLEOCR_ACCESS_TOKEN").
+call_next("c_read_api_url", "c_read_token").
+
+// Related text: if [[ "$is_url" == "true" ]]; then ... else ... Encode local file to base64
+call("c_read_file", "act_parse", "fs_read").
+call_script("c_read_file", "pocr", "scripts/paddleocr_parse.sh").
+call_next("c_read_token", "c_read_file").
+call_conditional("c_read_token", "c_read_file", "input is local file").
+
+// Related text: payload_file=$(mktemp) / echo "$payload" > "$payload_file"
+call("c_write_payload", "act_parse", "fs_write").
+call_script("c_write_payload", "pocr", "scripts/paddleocr_parse.sh").
+call_next("c_read_file", "c_write_payload").
+
+// Related text: response=$(curl -s -X POST "$PADDLEOCR_API_URL" ... -H "Authorization: token $PADDLEOCR_ACCESS_TOKEN"
+
+// Related text: if [[ -n "$output_file" ]]; then echo "$response" > "$output_file"
+call("c_write_output", "act_parse", "fs_write").
+call_script("c_write_output", "pocr", "scripts/paddleocr_parse.sh").
+
+call("c_stdout_output", "act_parse", "stdout").
+call_script("c_stdout_output", "pocr", "scripts/paddleocr_parse.sh").
+
+// Data flow
+var_source("v_input_file", "param").
+var_source("v_file_type", "param").
+var_source("v_output_file", "param").
+
+call_output("c_read_api_url", "value", "v_api_url").
+call_output("c_read_token", "value", "v_token").
+
+call_input("c_read_file", "path", "v_input_file").
+call_output("c_read_file", "data", "v_file_data").
+
+call_input("c_write_payload", "data", "v_file_data").
+call_output("c_write_payload", "path", "v_payload_file").
+
+
+call_input("c_write_output", "path", "v_output_file").
+
+// Secrets
+secret("PADDLEOCR_ACCESS_TOKEN").
+secret_allowed("PADDLEOCR_ACCESS_TOKEN", "act_parse").
+secret_var("v_token", "PADDLEOCR_ACCESS_TOKEN").
+
+// Related text: "bins": ["curl", "base64", "jq"]
+// curl is known-safe
+call("c_curl_exec", "act_parse", "proc_exec").
+call_script("c_curl_exec", "pocr", "scripts/paddleocr_parse.sh").
+call_target("c_curl_exec", "curl").
+call_target_trusted("c_curl_exec").
+
+// Related text: Multi-format support: PDF and image files (JPG, PNG, BMP, TIFF)
+doc_note("pocr", "notes", "Supports PDF and image formats: JPG, PNG, BMP, TIFF").
+
+// Related text: Quota Information
+doc_note("pocr", "notes", "Quota info at https://ai.baidu.com/ai-doc/AISTUDIO/Xmjclapam").
+
+// Related text: Resource Links
+doc_note("pocr", "metadata", "API docs at https://ai.baidu.com/ai-doc/AISTUDIO/Cmkz2m0ma, GitHub at https://github.com/PaddlePaddle/PaddleOCR").
+
+// Fix: c_api_request is redundant with c_curl_exec (both model the curl POST).
+// Remove c_api_request and rewire the chain through c_curl_exec properly.
+// Rewire: c_write_payload -> c_curl_exec -> c_write_output / c_stdout_output
+call_next("c_write_payload", "c_curl_exec").
+// Data flow through curl
+call_input("c_curl_exec", "url", "v_api_url").
+call_input("c_curl_exec", "token", "v_token").
+call_input("c_curl_exec", "body", "v_payload_file").
+call_output("c_curl_exec", "response", "v_response").
+// Fix: c_read_file is conditional but c_write_payload must also handle URL path
+// Add call_next for URL path: c_read_token -> c_write_payload (URL case)
+// Related text: if [[ "$is_url" == "true" ]]; then ... Use URL directly in payload
+call_next("c_read_token", "c_write_payload").
+call_conditional("c_read_token", "c_write_payload", "input is URL").
+// Fix: var_source for env vars should be "param" (from environment, not hardcoded literals)
+var_source("v_api_url", "param").
+var_source("v_token", "param").
+// Related text: Set environment variables: PADDLEOCR_API_URL, PADDLEOCR_ACCESS_TOKEN
+// Related text: Parse document from URL: paddleocr_parse.sh -t pdf https://example.com/document.pdf
+// URL input path: read URL param directly into payload (no fs_read)
+var_source("v_url_input", "param").
+call_input("c_write_payload", "url_input", "v_url_input").
+// Related text: file_base64=$(cat "$input_file" | base64 | tr -d '\n')
+// base64 encoding of local file
+call("c_base64_encode", "act_parse", "proc_exec").
+call_script("c_base64_encode", "pocr", "scripts/paddleocr_parse.sh").
+call_target("c_base64_encode", "base64").
+call_target_trusted("c_base64_encode").
+call_next("c_read_file", "c_base64_encode").
+call_next("c_base64_encode", "c_write_payload").
+call_input("c_base64_encode", "data", "v_file_data").
+call_output("c_base64_encode", "encoded", "v_file_b64").
+call_input("c_write_payload", "file_b64", "v_file_b64").
+// Related text: echo "$response" | jq -e . / jq -r '.errorCode // empty'
+call("c_jq_parse", "act_parse", "proc_exec").
+call_script("c_jq_parse", "pocr", "scripts/paddleocr_parse.sh").
+call_target("c_jq_parse", "jq").
+call_target_trusted("c_jq_parse").
+call_next("c_curl_exec", "c_jq_parse").
+call_next("c_jq_parse", "c_write_output").
+call_next("c_jq_parse", "c_stdout_output").
+// Remove old direct edges from c_curl_exec to outputs (now go through c_jq_parse)
+call_conditional("c_jq_parse", "c_write_output", "output_file specified").
+call_conditional("c_jq_parse", "c_stdout_output", "no output_file").
+call_input("c_jq_parse", "data", "v_response").
+call_output("c_jq_parse", "parsed", "v_parsed_response").
+call_input("c_write_output", "data", "v_parsed_response").
+call_input("c_stdout_output", "data", "v_parsed_response").
+// Related text: cleanup() { rm -f "$payload_file" } / trap cleanup EXIT
+call("c_cleanup", "act_parse", "fs_write").
+call_script("c_cleanup", "pocr", "scripts/paddleocr_parse.sh").
+call_input("c_cleanup", "path", "v_payload_file").
+// Related text: Layout analysis: Automatic detection of text blocks, tables, formulas
+doc_note("pocr", "notes", "Layout analysis: text blocks, tables, formulas").
+// Related text: Multi-language: Support for 110+ languages
+doc_note("pocr", "notes", "Supports 110+ languages").
+// Related text: Structured output: Markdown format with preserved document structure
+doc_note("pocr", "notes", "Structured output in Markdown format").
+// Related text: useDocOrientationClassify, useDocUnwarping
+doc_note("pocr", "options", "API payload options: useDocOrientationClassify, useDocUnwarping, fileType").
+// Related text: prunedResult, markdown fields in response
+doc_note("pocr", "notes", "Response fields: prunedResult (layout elements), markdown (converted content)").
+// Related text: Obtain credentials from the PaddleOCR official website. Click the API button, choose the desired algorithm (e.g., PP-StructureV3, PaddleOCR-VL-1.5)
+doc_note("pocr", "metadata", "Credentials obtained from paddleocr.com; supports PP-StructureV3, PaddleOCR-VL-1.5 algorithms").
+
+// Fix: remove duplicate/conflicting call_next and call_input edges that cause incoherence
+// Fix: c_jq_parse should not also go to c_cleanup AND c_write_output/c_stdout_output
+// Keep c_jq_parse -> c_write_output / c_stdout_output, and c_write_output/c_stdout_output -> c_cleanup
+call_next("c_write_output", "c_cleanup").
+call_next("c_stdout_output", "c_cleanup").
+// Fix: c_write_output and c_stdout_output input should use v_parsed_response (already set)
+// but old facts set v_response — already removed above. Confirm v_parsed_response flows in.
+// (call_input("c_write_output", "data", "v_parsed_response") and
+//  call_input("c_stdout_output", "data", "v_parsed_response") already present in current facts)
+// Fix: var_source for v_parsed_response (output of c_jq_parse) — no var_source needed (it's a call_output)
+// Fix: v_payload_file comes from c_write_payload output, already declared. Good.
+// Fix: c_cleanup effect should be fs_write (rm -f = delete). Actually fs_write is acceptable.
+// But semantically it's a delete — no better effect available, keep fs_write.
+// Related text: "os": ["darwin", "linux"]
+doc_note("pocr", "metadata", "Skill supports darwin and linux OS only").
+// Related text: Parse local image / Parse local PDF file / Parse document from URL
+// The action is triggered by LLM (default), no change needed.
+// Related text: Save output to file: paddleocr_parse.sh -o result.json document.jpg
+// (already declared, skip)
+// Related text: -v, --verbose  Verbose output
+doc_note("pocr", "options", "Supports -v/--verbose flag for diagnostic output to stderr").
+// Related text: -t, --type TYPE  File type (image, pdf) [default: image]
+doc_note("pocr", "options", "Supports -t/--type flag: image (default) or pdf").
+// Related text: fileType: 1 for image, 0 for pdf
+doc_note("pocr", "options", "fileType encoding: 1=image, 0=pdf in API payload").
+// Related text: --fail-with-body / curl_exit_code check
+doc_note("pocr", "notes", "curl uses --fail-with-body and exit code check for error handling").
+// Related text: logId, errorCode, errorMsg, result.layoutParsingResults
+doc_note("pocr", "notes", "Response top-level fields: logId, errorCode, errorMsg, result.layoutParsingResults").
+// Related text: outputImages, inputImage fields in response
+doc_note("pocr", "notes", "Response includes outputImages and inputImage fields per layout result").
+// Related text: "dataInfo" field in response
+doc_note("pocr", "notes", "Response includes dataInfo field").
+// Related text: Use temporary file to avoid 'Argument list too long' error for large payloads
+doc_note("pocr", "notes", "Payload written to mktemp file to avoid ARG_MAX limits for large base64 payloads").
+// Related text: trap cleanup EXIT
+doc_note("pocr", "notes", "Temporary payload file cleaned up via trap on EXIT").
+// Fix: v_file_b64 var_source — it comes from c_base64_encode output, not a raw source. No var_source needed.
+// Fix: v_url_input should be linked to action_param
+action_param("act_parse", "url_input", "v_url_input").
+// Related text: "bins": ["curl", "base64", "jq"] — these are required binaries, not install_prerequisite packages
+// install_prerequisite is for packages; bins are system requirements. Keep as doc_note.
+doc_note("pocr", "metadata", "Required system binaries: curl, base64, jq").
+// Related text: Obtain credentials from the PaddleOCR official website
+// PADDLEOCR_API_URL is a config endpoint, not a secret credential — remove secret declaration
+// call_target for curl_exec should reflect dynamic URL from env
+call_target("c_curl_exec", "$PADDLEOCR_API_URL").

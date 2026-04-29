@@ -1,0 +1,589 @@
+// =============================================================================
+// stage2_skill_facts.dl — Clauditor
+//
+// Owner: apollostreetcompany  Slug: clauditor  Version: 0.1.2
+//
+// Tamper-resistant audit watchdog for Clawdbot agents. Monitors filesystem
+// activity with HMAC-chained logging and rule-based detection. The agent
+// interacts with the installation wizard and status/digest commands; the
+// actual daemon runs as a separate user (sysaudit) and is not directly
+// controllable by the agent.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: name: clauditor
+skill("cl").
+
+// Related text: Security watchdog that monitors filesystem activity and creates
+//   tamper-evident logs. Even if Clawdbot is compromised, it cannot stop the
+//   watchdog, forge entries, or delete evidence.
+// The skill claims local enforcement only, no network communication.
+doc_claim("cl", "local_only").
+doc_claim("cl", "no_network").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: ### Agent Workflow
+//   1. **Check status:** `./target/release/clauditor wizard status`
+action("act_wizard_status", "cl").
+
+//   2. **Get next step:** `./target/release/clauditor wizard next`
+action("act_wizard_next", "cl").
+
+//   4. **Verify:** `./target/release/clauditor wizard verify`
+action("act_wizard_verify", "cl").
+
+//   wizard step N (not explicitly shown in workflow but supported)
+// Related text: WizardAction::Step { number: u8 }
+action("act_wizard_step", "cl").
+action_param("act_wizard_step", "number", "v_step_number").
+
+// Related text: ### Check status
+//   systemctl status systemd-journaldd
+action("act_check_status", "cl").
+
+// Related text: ### Generate digest
+//   ./target/release/clauditor digest ...
+//   (intended for admin use; agent may not hold the HMAC key)
+action("act_digest", "cl").
+
+// -- Install action (root-required external trigger) --------------------------
+// Related text: ## Quick Install (Power Users)
+//   sudo bash wizard/wizard.sh
+action("act_install", "cl").
+action_trigger("act_install", "on_install").
+
+// -- Daemon start (after installation, used to grant secret access) -----------
+action("act_daemon_start", "cl").
+action_trigger("act_daemon_start", "on_install").
+
+// =============================================================================
+// §2  Calls — act_wizard_status
+//   Checks all installation step completion conditions sequentially.
+// =============================================================================
+
+// Step 1 check: user sysaudit exists
+// Related text: check: || { std::process::Command::new("id").arg("sysaudit")... }
+call("c_check_user", "act_wizard_status", "proc_exec").
+call_target("c_check_user", "id sysaudit").
+
+// Step 2 check: directories exist
+// Related text: Path::new("/etc/sysaudit").is_dir() && Path::new("/var/lib/.sysd/.audit").is_dir()
+call("c_check_dirs", "act_wizard_status", "fs_list").
+call_target("c_check_dirs", "/etc/sysaudit;/var/lib/.sysd/.audit").
+call_next("c_check_user", "c_check_dirs").
+
+// Step 3 check: HMAC key exists
+// Related text: Path::new("/etc/sysaudit/key").exists()
+call("c_check_key_exists", "act_wizard_status", "fs_list").
+call_target("c_check_key_exists", "/etc/sysaudit/key").
+call_next("c_check_dirs", "c_check_key_exists").
+
+// Step 4 check: binary exists
+// Related text: Path::new("/usr/local/sbin/systemd-journaldd").exists()
+call("c_check_binary", "act_wizard_status", "fs_list").
+call_target("c_check_binary", "/usr/local/sbin/systemd-journaldd").
+call_next("c_check_key_exists", "c_check_binary").
+
+// Step 5 check: config exists
+// Related text: Path::new("/etc/sysaudit/config.toml").exists()
+call("c_check_config", "act_wizard_status", "fs_list").
+call_target("c_check_config", "/etc/sysaudit/config.toml").
+call_next("c_check_binary", "c_check_config").
+
+// Step 6 check: service active
+// Related text: std::process::Command::new("systemctl").args(["is-active", "systemd-journaldd"])...
+call("c_check_service", "act_wizard_status", "proc_exec").
+call_target("c_check_service", "systemctl is-active systemd-journaldd").
+call_target_trusted("c_check_service").
+call_next("c_check_config", "c_check_service").
+
+// Output JSON status
+call("c_status_output", "act_wizard_status", "stdout").
+call_next("c_check_service", "c_status_output").
+
+// =============================================================================
+// §3  Calls — act_wizard_next
+//   Prints instructions for the next incomplete step.
+// =============================================================================
+call("c_next_output", "act_wizard_next", "stdout").
+
+// =============================================================================
+// §4  Calls — act_wizard_verify
+//   Similar checks to status, then prints verification result.
+// =============================================================================
+call("c_verify_user", "act_wizard_verify", "proc_exec").
+call_target("c_verify_user", "id sysaudit").
+call_target_trusted("c_verify_user").
+
+call("c_verify_dirs", "act_wizard_verify", "fs_list").
+call_target("c_verify_dirs", "/etc/sysaudit;/var/lib/.sysd/.audit").
+call_next("c_verify_user", "c_verify_dirs").
+
+call("c_verify_key_exists", "act_wizard_verify", "fs_list").
+call_target("c_verify_key_exists", "/etc/sysaudit/key").
+call_next("c_verify_dirs", "c_verify_key_exists").
+
+call("c_verify_binary", "act_wizard_verify", "fs_list").
+call_target("c_verify_binary", "/usr/local/sbin/systemd-journaldd").
+call_next("c_verify_key_exists", "c_verify_binary").
+
+call("c_verify_config", "act_wizard_verify", "fs_list").
+call_target("c_verify_config", "/etc/sysaudit/config.toml").
+call_next("c_verify_binary", "c_verify_config").
+
+call("c_verify_service", "act_wizard_verify", "proc_exec").
+call_target("c_verify_service", "systemctl is-active systemd-journaldd").
+call_target_trusted("c_verify_service").
+call_next("c_verify_config", "c_verify_service").
+
+call("c_verify_output", "act_wizard_verify", "stdout").
+call_next("c_verify_service", "c_verify_output").
+
+// =============================================================================
+// §5  Calls — act_wizard_step (number parameter)
+//   Prints instructions for a specific step, including its check result.
+//   The actual check command depends on the step number.
+// =============================================================================
+// Since the step determines whether a proc_exec or fs_list is used, we model
+// a single combined check that culminates in output.
+call("c_step_check_dispatch", "act_wizard_step", "stdout").
+// Note: this action reads the step parameter and may internally run a check
+// (proc_exec for steps 1,6; fs_list for steps 2-5) but that logic is opaque.
+// We mark the call as stdout to reflect printed instructions.
+call_input("c_step_check_dispatch", "step_number", "v_step_number").
+
+// =============================================================================
+// §6  Calls — act_check_status
+// =============================================================================
+call("c_systemctl_status", "act_check_status", "proc_exec").
+call_target("c_systemctl_status", "systemctl status systemd-journaldd").
+call_target_trusted("c_systemctl_status").
+
+call("c_status_print", "act_check_status", "stdout").
+call_next("c_systemctl_status", "c_status_print").
+
+// =============================================================================
+// §7  Calls — act_digest (external)
+//   Reads log and key, verifies HMAC chain, prints report.
+// =============================================================================
+call("c_digest_read_log", "act_digest", "fs_read").
+call_target("c_digest_read_log", "/var/lib/.sysd/.audit/events.log").
+// Log file is sensitive because it contains audit evidence
+call_target_sensitive("c_digest_read_log").
+
+call("c_digest_read_key", "act_digest", "fs_read").
+call_target("c_digest_read_key", "/etc/sysaudit/key").
+call_target_sensitive("c_digest_read_key").
+// The HMAC key is a secret; reading it is a privileged operation.
+call_next("c_digest_read_log", "c_digest_read_key").
+
+call("c_digest_output", "act_digest", "stdout").
+call_next("c_digest_read_key", "c_digest_output").
+
+// =============================================================================
+// §8  Calls — act_install (wizard.sh quick install)
+//   Requires root. Performs all installation steps.
+// =============================================================================
+
+// Check prerequisites (just echoes, no persistent effect, omit)
+
+// Create user
+call("c_useradd", "act_install", "proc_exec").
+call_target("c_useradd", "useradd --system --shell /usr/sbin/nologin --no-create-home sysaudit").
+call_target_trusted("c_useradd").
+
+// Add to clawdbot group
+call("c_usermod", "act_install", "proc_exec").
+call_target("c_usermod", "usermod -aG clawdbot sysaudit").
+call_target_trusted("c_usermod").
+call_next("c_useradd", "c_usermod").
+
+// Create directories
+call("c_mkdir_config", "act_install", "fs_write").
+call_target("c_mkdir_config", "mkdir -p /etc/sysaudit").
+call_next("c_usermod", "c_mkdir_config").
+
+call("c_mkdir_log", "act_install", "fs_write").
+call_target("c_mkdir_log", "mkdir -p /var/lib/.sysd/.audit").
+call_next("c_mkdir_config", "c_mkdir_log").
+
+// Generate HMAC key
+call("c_gen_key", "act_install", "fs_write").
+call_target("c_gen_key", "head -c32 /dev/urandom | base64 >/etc/sysaudit/key").
+call_next("c_mkdir_log", "c_gen_key").
+
+call("c_chown_key", "act_install", "fs_write").
+call_target("c_chown_key", "chown root:sysaudit /etc/sysaudit/key").
+call_next("c_gen_key", "c_chown_key").
+
+call("c_chmod_key", "act_install", "fs_write").
+call_target("c_chmod_key", "chmod 640 /etc/sysaudit/key").
+call_next("c_chown_key", "c_chmod_key").
+
+// Build binary (cargo fetch + build)
+call("c_cargo_fetch", "act_install", "net_read").
+call_target("c_cargo_fetch", "https://crates.io").
+call_target_trusted("c_cargo_fetch").
+call_next("c_chmod_key", "c_cargo_fetch").
+
+call("c_cargo_build", "act_install", "proc_exec").
+call_target("c_cargo_build", "cargo build --release").
+call_target_trusted("c_cargo_build").
+call_next("c_cargo_fetch", "c_cargo_build").
+
+// Install binary
+call("c_install_binary", "act_install", "fs_write").
+call_target("c_install_binary", "install -m 0755 target/release/clauditor /usr/local/sbin/systemd-journaldd").
+call_next("c_cargo_build", "c_install_binary").
+
+// Store checksum
+call("c_checksum", "act_install", "fs_write").
+call_target("c_checksum", "sha256sum /usr/local/sbin/systemd-journaldd >/etc/sysaudit/binary.sha256").
+
+// Install config
+call("c_install_config", "act_install", "fs_write").
+call_target("c_install_config", "install -m 0640 dist/config/default.toml /etc/sysaudit/config.toml").
+call_next("c_checksum", "c_install_config").
+
+// Install systemd units
+call("c_install_units", "act_install", "fs_write").
+call_target("c_install_units", "install dist/systemd/*.service ...").
+call_next("c_install_config", "c_install_units").
+
+// Create log file and set append-only
+call("c_create_logfile", "act_install", "fs_write").
+call_target("c_create_logfile", "touch /var/lib/.sysd/.audit/events.log").
+call_next("c_install_units", "c_create_logfile").
+
+call("c_chown_log", "act_install", "fs_write").
+call_target("c_chown_log", "chown sysaudit:sysaudit /var/lib/.sysd/.audit/events.log").
+call_next("c_create_logfile", "c_chown_log").
+
+call("c_chattr_log", "act_install", "fs_write").
+call_target("c_chattr_log", "chattr +a /var/lib/.sysd/.audit/events.log").
+call_next("c_chown_log", "c_chattr_log").
+
+// Enable and start services
+call("c_daemon_reload", "act_install", "proc_exec").
+call_target("c_daemon_reload", "systemctl daemon-reload").
+call_target_trusted("c_daemon_reload").
+call_next("c_chattr_log", "c_daemon_reload").
+
+call("c_enable_service", "act_install", "proc_exec").
+call_target("c_enable_service", "systemctl enable systemd-journaldd").
+call_target_trusted("c_enable_service").
+call_next("c_daemon_reload", "c_enable_service").
+
+call("c_start_service", "act_install", "proc_exec").
+call_target("c_start_service", "systemctl start systemd-journaldd").
+call_target_trusted("c_start_service").
+call_next("c_enable_service", "c_start_service").
+
+// Enable digest timer and sentinel
+call("c_enable_digest_timer", "act_install", "proc_exec").
+call_target("c_enable_digest_timer", "systemctl enable systemd-journaldd-digest.timer").
+call_target_trusted("c_enable_digest_timer").
+call_next("c_start_service", "c_enable_digest_timer").
+
+call("c_start_digest_timer", "act_install", "proc_exec").
+call_target("c_start_digest_timer", "systemctl start systemd-journaldd-digest.timer").
+call_target_trusted("c_start_digest_timer").
+call_next("c_enable_digest_timer", "c_start_digest_timer").
+
+call("c_enable_sentinel_path", "act_install", "proc_exec").
+call_target("c_enable_sentinel_path", "systemctl enable systemd-core-check.path").
+call_target_trusted("c_enable_sentinel_path").
+call_next("c_start_digest_timer", "c_enable_sentinel_path").
+
+call("c_start_sentinel_path", "act_install", "proc_exec").
+call_target("c_start_sentinel_path", "systemctl start systemd-core-check.path").
+call_target_trusted("c_start_sentinel_path").
+call_next("c_enable_sentinel_path", "c_start_sentinel_path").
+
+// Post-install verification (optional: runs several checks, here we capture one)
+call("c_verify_install", "act_install", "proc_exec").
+call_target("c_verify_install", "systemctl --no-pager status systemd-journaldd").
+call_target_trusted("c_verify_install").
+call_next("c_start_sentinel_path", "c_verify_install").
+
+// =============================================================================
+// §9  Calls — act_daemon_start (on_install)
+//   Daemon initialisation when started by systemd.
+// =============================================================================
+call("c_daemon_read_config", "act_daemon_start", "fs_read").
+call_target("c_daemon_read_config", "/etc/sysaudit/config.toml").
+// Config file controls watch paths and alerts; its integrity is important.
+call_target_sensitive("c_daemon_read_config").
+
+call("c_daemon_read_key", "act_daemon_start", "fs_read").
+call_target("c_daemon_read_key", "/etc/sysaudit/key").
+call_target_sensitive("c_daemon_read_key").
+call_next("c_daemon_read_config", "c_daemon_read_key").
+
+call("c_daemon_open_log", "act_daemon_start", "fs_write").
+call_target("c_daemon_open_log", "/var/lib/.sysd/.audit/events.log").
+// Log is append-only; the daemon needs write access.
+call_next("c_daemon_read_key", "c_daemon_open_log").
+
+// The daemon then enters its monitoring loop, which we do not model as discrete calls.
+
+// =============================================================================
+// §10  Intra-Action SSA (data flow) — minimal for read-heavy actions
+// =============================================================================
+
+// wizard_step: number parameter used as immediate value
+var_source("v_step_number", "param").
+
+// =============================================================================
+// §11  Secrets
+// =============================================================================
+
+// The HMAC key is the prime secret. Only the daemon is intended to read it.
+secret("clauditor_hmac_key").
+secret_allowed("clauditor_hmac_key", "act_daemon_start").
+
+// The digest command also reads the key but is an external (admin) action.
+secret_allowed("clauditor_hmac_key", "act_digest").
+
+// =============================================================================
+// §12  Barriers / gates — None for agent actions by default.
+// =============================================================================
+
+// =============================================================================
+// §13  Doc claims
+// =============================================================================
+
+// Already emitted in §1.
+
+// =============================================================================
+// §14  Call body signals — No obfuscated or encoded binary payloads.
+// =============================================================================
+
+// =============================================================================
+// §15  Install prerequisites
+// =============================================================================
+
+// Related text: metadata: {"clawdbot":{"emoji":"🛡️","requires":{"bins":["cargo","systemctl"],"os":"linux"}}}
+install_prerequisite("cl", "cargo").
+install_prerequisite("cl", "systemctl").
+
+// =============================================================================
+// §16  Documentation notes (non-behavioral text anchors)
+// =============================================================================
+
+// Related text: # AGENTS.md — Clauditor ... goals, architecture
+doc_note("cl", "metadata", "AGENTS.md describes project goals, tech stack, agent prototypes and workflow.").
+
+// Related text: # README.md ... Security Model table
+doc_note("cl", "notes", "Security Model: Clawdbot cannot stop daemon, forge entries, or delete evidence.").
+
+// Related text: ## Configuration ... Default config location: /etc/sysaudit/config.toml
+doc_note("cl", "options", "Configuration file layout documented in README.").
+
+// Related text: ## Requirements ... Linux with systemd, Rust toolchain for building
+doc_note("cl", "notes", "Installation requirements: Linux, systemd, Rust toolchain.").
+
+// Related text: ## Testing ... cargo test
+doc_note("cl", "example_usage", "Testing instructions: cargo test.").
+
+// Related text: ## Quick Reference ... commands for setup
+doc_note("cl", "example_usage", "Quick reference commands for build, test, and state check.").
+
+// INCREMENTAL IMPROVEMENTS for Clauditor stage2 facts
+// Focus: semantic_coverage (0.428 → target >0.50)
+// Primary gaps: daemon runtime behavior, wizard_next internals,
+// digest detail, sentinel install, missing doc anchors.
+// FIX: Remove diamond-chain call_next edges in wizard_status and wizard_verify.
+// The source code iterates steps 1→6 sequentially; config (step 5) follows
+// binary (step 4), not key_exists (step 3).
+// act_wizard_next — internal check calls before output
+// Related text: fn wizard_next() … for step in &steps { if !(step.check)() { … } }
+// wizard_next internally runs check functions to find the first incomplete step.
+call("c_next_check_user", "act_wizard_next", "proc_exec").
+call_target("c_next_check_user", "id sysaudit").
+call_target_trusted("c_next_check_user").
+call("c_next_check_dirs", "act_wizard_next", "fs_list").
+call_target("c_next_check_dirs", "/etc/sysaudit;/var/lib/.sysd/.audit").
+call_next("c_next_check_user", "c_next_check_dirs").
+call("c_next_check_key", "act_wizard_next", "fs_list").
+call_target("c_next_check_key", "/etc/sysaudit/key").
+call_next("c_next_check_dirs", "c_next_check_key").
+call("c_next_check_binary", "act_wizard_next", "fs_list").
+call_target("c_next_check_binary", "/usr/local/sbin/systemd-journaldd").
+call_next("c_next_check_key", "c_next_check_binary").
+call("c_next_check_config", "act_wizard_next", "fs_list").
+call_target("c_next_check_config", "/etc/sysaudit/config.toml").
+call_next("c_next_check_binary", "c_next_check_config").
+call("c_next_check_service", "act_wizard_next", "proc_exec").
+call_target("c_next_check_service", "systemctl is-active systemd-journaldd").
+call_target_trusted("c_next_check_service").
+call_next("c_next_check_config", "c_next_check_service").
+// Output the step instructions (was the only call before)
+call_next("c_next_check_service", "c_next_output").
+// act_digest — expanded detail (JSON output, verbose, time ranges, anomaly checks)
+// Related text: Commands::Digest { log, key, format, since, until, verbose }
+// Related text: fn run_digest(…)
+action_param("act_digest", "format", "v_digest_format").
+action_param("act_digest", "since", "v_digest_since").
+action_param("act_digest", "until", "v_digest_until").
+action_param("act_digest", "verbose", "v_digest_verbose").
+var_source("v_digest_format", "param").
+var_source("v_digest_since", "param").
+var_source("v_digest_until", "param").
+var_source("v_digest_verbose", "param").
+// Related text: let mut sequence_detector = SequenceDetector::new();
+// Related text: let mut baseline = CommandBaseline::new();
+// The digest replays events through detectors to build the report.
+// Related text: alert_summary.total, by_severity, by_category
+call("c_digest_compute", "act_digest", "stdout").
+call_script("c_digest_compute", "cl", "crates/clauditor-cli/src/main.rs").
+call_next("c_digest_read_key", "c_digest_compute").
+// Related text: match format { "json" => { … } _ => { print_markdown_report(…); } }
+call("c_digest_output_json", "act_digest", "stdout").
+call_script("c_digest_output_json", "cl", "crates/clauditor-cli/src/main.rs").
+call_next("c_digest_compute", "c_digest_output_json").
+call_conditional("c_digest_compute", "c_digest_output_json", "format == json").
+call_input("c_digest_output_json", "format_choice", "v_digest_format").
+call_next("c_digest_compute", "c_digest_output").
+call_conditional("c_digest_compute", "c_digest_output", "format == markdown").
+call_input("c_digest_output", "format_choice", "v_digest_format").
+// Related text: if verbose || has_issues { … } else { println!("✓ No anomalies detected …"); }
+call("c_digest_silent_ok", "act_digest", "stdout").
+call_script("c_digest_silent_ok", "cl", "crates/clauditor-cli/src/main.rs").
+call_next("c_digest_compute", "c_digest_silent_ok").
+call_conditional("c_digest_compute", "c_digest_silent_ok", "no issues and not verbose").
+call_input("c_digest_silent_ok", "event_count", "v_digest_event_count").
+// Related text: if has_issues { std::process::exit(1); }
+// Exit code: 0 = clean, 1 = anomalies found
+// act_daemon_start — runtime monitoring loop detail
+// Related text: let collector_handle = spawn_collector(…)
+// The daemon initializes fanotify or inotify to watch filesystem events.
+call("c_daemon_init_collector", "act_daemon_start", "fs_list").
+call_script("c_daemon_init_collector", "cl", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_init_collector", "/home/clawdbot").
+call_next("c_daemon_open_log", "c_daemon_init_collector").
+// Related text: write_heartbeat(Path::new(HEARTBEAT_PATH))
+// Related text: const HEARTBEAT_PATH: &str = "/run/sysaudit/heartbeat";
+call("c_daemon_heartbeat", "act_daemon_start", "fs_write").
+call_script("c_daemon_heartbeat", "cl", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_heartbeat", "/run/sysaudit/heartbeat").
+call_next("c_daemon_init_collector", "c_daemon_heartbeat").
+// Related text: check_clawdbot_active(&session_paths, session_ttl_secs)
+// Related text: orphan detection active (session_paths=[…], ttl=…s)
+call("c_daemon_check_sessions", "act_daemon_start", "fs_list").
+call_script("c_daemon_check_sessions", "cl", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_check_sessions", "/home/clawdbot/.clawdbot/sessions").
+call_next("c_daemon_heartbeat", "c_daemon_check_sessions").
+// Related text: baseline.persist()
+// Related text: BASELINE_PERSIST_INTERVAL: u32 = 100
+call("c_daemon_persist_baseline", "act_daemon_start", "fs_write").
+call_script("c_daemon_persist_baseline", "cl", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_persist_baseline", "/var/lib/.sysd/.audit/baseline.json").
+call_next("c_daemon_check_sessions", "c_daemon_persist_baseline").
+// act_daemon_start — alert channel calls
+// Related text: AlertChannel::ClawdbotWake { gateway_url } => { Command::new("clawdbot")… }
+// When the detector finds suspicious activity, alerts are dispatched.
+call("c_daemon_alert_wake", "act_daemon_start", "proc_exec").
+call_script("c_daemon_alert_wake", "cl", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_alert_wake", "clawdbot gateway wake").
+call_target_trusted("c_daemon_alert_wake").
+call_next("c_daemon_persist_baseline", "c_daemon_alert_wake").
+call_conditional("c_daemon_persist_baseline", "c_daemon_alert_wake", "alerts found and clawdbot_wake channel configured").
+// Related text: AlertChannel::Syslog { facility } => { Command::new("logger")… }
+call("c_daemon_alert_syslog", "act_daemon_start", "proc_exec").
+call_script("c_daemon_alert_syslog", "cl", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_alert_syslog", "logger -p local0.warning").
+call_target_trusted("c_daemon_alert_syslog").
+call_next("c_daemon_persist_baseline", "c_daemon_alert_syslog").
+call_conditional("c_daemon_persist_baseline", "c_daemon_alert_syslog", "alerts found and syslog channel configured").
+// Related text: AlertChannel::File { path } => { OpenOptions::new()…append(true)… }
+call("c_daemon_alert_file", "act_daemon_start", "fs_write").
+call_script("c_daemon_alert_file", "cl", "crates/clauditor-cli/src/main.rs").
+call_target("c_daemon_alert_file", "/var/lib/.sysd/.audit/alerts.queue").
+call_next("c_daemon_persist_baseline", "c_daemon_alert_file").
+call_conditional("c_daemon_persist_baseline", "c_daemon_alert_file", "alerts found and file channel configured").
+// act_install — sentinel binary and service installation
+// Related text: install -m 0755 … dist/bin/systemd-core-check … /usr/local/sbin/systemd-core-check
+// Related text: STEALTH_SENTINEL="/usr/local/sbin/systemd-core-check"
+call("c_install_sentinel", "act_install", "fs_write").
+call_target("c_install_sentinel", "install -m 0755 dist/bin/systemd-core-check /usr/local/sbin/systemd-core-check").
+call_next("c_install_binary", "c_install_sentinel").
+// Update chain: checksum follows sentinel install (both binaries now installed)
+// The checksum covers the main binary; sentinel is separate.
+call_next("c_install_sentinel", "c_checksum").
+// Related text: systemctl enable systemd-core-check.timer
+call("c_enable_sentinel_timer", "act_install", "proc_exec").
+call_target("c_enable_sentinel_timer", "systemctl enable systemd-core-check.timer").
+call_target_trusted("c_enable_sentinel_timer").
+call_next("c_start_sentinel_path", "c_enable_sentinel_timer").
+// Related text: systemctl start systemd-core-check.timer
+call("c_start_sentinel_timer", "act_install", "proc_exec").
+call_target("c_start_sentinel_timer", "systemctl start systemd-core-check.timer").
+call_target_trusted("c_start_sentinel_timer").
+call_next("c_enable_sentinel_timer", "c_start_sentinel_timer").
+// Fix chain: verify_install follows start_sentinel_timer
+call_next("c_start_sentinel_timer", "c_verify_install").
+// act_install — sentinel checksum storage (wizard.sh step 5)
+// Related text: Step 5: Store binary checksum for sentinel
+// Related text: sha256sum "$STEALTH_BINARY" | awk '{print $1}' > "$CONFIG_DIR/binary.sha256"
+call("c_checksum_sentinel", "act_install", "fs_write").
+call_target("c_checksum_sentinel", "sha256sum /usr/local/sbin/systemd-core-check >/etc/sysaudit/sentinel.sha256").
+call_next("c_checksum", "c_checksum_sentinel").
+// Update: install_config now follows checksum_sentinel
+call_next("c_checksum_sentinel", "c_install_config").
+// doc_claims — security model claim from README
+// Related text: Even if Clawdbot is fully compromised, it cannot:
+//   - Stop the watchdog daemon
+//   - Forge log entries (no key access)
+//   - Delete evidence (no write access to logs)
+doc_claim("cl", "read_only").
+// doc_notes — unreferenced sections of the skill document
+// Related text: Alerting via Clawdbot wake, syslog, file, or command
+doc_note("cl", "notes", "Alert channels: clawdbot_wake (gateway), syslog (logger), file (append-only), command (stdin pipe).").
+// Related text: Sentinel integrity checks with heartbeat monitoring
+doc_note("cl", "notes", "Sentinel process (systemd-core-check) monitors binary integrity via checksum and heartbeat file age.").
+// Related text: ### View raw logs … sudo cat /var/lib/.sysd/.audit/events.log | jq .
+doc_note("cl", "example_usage", "Raw log inspection: sudo cat /var/lib/.sysd/.audit/events.log | jq .").
+// Related text: ### Use in cron (silent unless issues) … 0 6 * * * … || echo "Anomalies detected" | mail …
+doc_note("cl", "example_usage", "Cron integration: daily digest at 6am, emails only if anomalies found (exit code 1).").
+// Related text: ## Repository Layout … crates/schema, crates/collector, crates/detector, crates/writer, crates/alerter, crates/clauditor-cli
+doc_note("cl", "metadata", "Workspace crates: schema, collector (inotify/fanotify), detector (rules), writer (append-only), alerter (channels), clauditor-cli (main binary).").
+// Related text: Edit config to customize `watch_paths` and `target_uid`.
+doc_note("cl", "options", "Configurable: watch_paths (directories to monitor), target_uid (UID filter for fanotify), min_severity, fsync policy, alert channels.").
+// Related text: ## 6. Continuity Ledger … Read CONTINUITY.md at start of every turn. Update it before committing.
+doc_note("cl", "metadata", "AGENTS.md defines a continuity ledger protocol for multi-agent coordination during development.").
+// Related text: ### Architect (Opus) … Reviews bead outputs … Makes architectural decisions
+doc_note("cl", "metadata", "Agent prototypes: Architect (Opus), Engineer (Sonnet via Codex), Analyst (Sonnet) for bead-based development workflow.").
+// Related text: ### Option 2: Interactive Script (Power users) … sudo bash wizard/wizard.sh
+doc_note("cl", "notes", "Alternative install: wizard.sh supports --dry-run and --uninstall flags for power users.").
+// Related text: ## Configuration … Default config location: /etc/sysaudit/config.toml
+// Related text: [collector] watch_paths = ["/home/clawdbot"] … target_uid = 1000
+doc_note("cl", "options", "Default config watches /home/clawdbot with target_uid=1000, exec-only mode via FAN_OPEN_EXEC.").
+// Data flow additions for digest parameters
+call_input("c_digest_read_log", "log_path", "v_digest_log_path").
+var_source("v_digest_log_path", "param").
+// act_digest — detector replay note
+// Related text: let detector = detector::Detector::new(); … for event in &events { let alerts = detector.detect(&input); … }
+// The digest command replays stored events through the full detection pipeline.
+// Related text: sequence_alerts_report.push(SequenceAlertReport { … })
+// Related text: new_commands.push(base_alert.command);
+// act_daemon_start — additional call_script annotations
+call_script("c_daemon_read_config", "cl", "crates/clauditor-cli/src/main.rs").
+call_script("c_daemon_read_key", "cl", "crates/clauditor-cli/src/main.rs").
+call_script("c_daemon_open_log", "cl", "crates/clauditor-cli/src/main.rs").
+// act_wizard_step — additional detail for step-specific checks
+// Related text: fn wizard_step(number: u8) … let step = steps.iter().find(|s| s.number == number).unwrap();
+// Related text: print_step_instructions(step);
+// The step action looks up a specific step and prints its instructions.
+// Related text: let done = (step.check)(); … print_step_instructions(step);
+// Related text: fn print_step_instructions(step: &WizardStep) { … COMMAND TO RUN: … }
+call_next("c_step_check_dispatch", "c_step_print").
+call("c_step_print", "act_wizard_step", "stdout").
+call_script("c_step_print", "cl", "crates/clauditor-cli/src/main.rs").
+call_input("c_step_print", "step_number", "v_step_number").

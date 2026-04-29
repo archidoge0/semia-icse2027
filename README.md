@@ -1,211 +1,330 @@
 # Semia-Audit
 
-Contract-centric static analysis pipeline for detecting malicious behavior in
-AI agent skills. Semia-Audit reads a skill directory and produces a structured
-security report without executing the skill.
+Semia-Audit is a static analysis pipeline for AI agent skills. It reads a
+skill directory, inlines the skill documents and adjacent source files,
+synthesizes Souffle facts, and emits security labels without executing the
+skill.
 
-## How it works
+The repository is built around the local corpus at
+`resources/skills/skills/{owner}/{slug}/` and the CLI in `src/semia_audit/`.
 
+## What the pipeline does
+
+Semia-Audit currently runs in three stages:
+
+| Stage | Name                             | Method        | Main outputs                                                                     |
+| ----- | -------------------------------- | ------------- | -------------------------------------------------------------------------------- |
+| 1     | Inline + semantic units          | Deterministic | `stage1_SKILLS_INLINED.md`, `stage1_metadata.json`, `stage1_semantic_units.json` |
+| 2     | Souffle fact synthesis           | LLM           | `stage2_skill_facts.dl`, `stage2_metadata.json`                                  |
+| 3     | Souffle detection + label export | Deterministic | `stage3_labels.csv`, raw `label_*.csv` in `stage3_souffle_output/`               |
+
+At a high level:
+
+```text
+skill directory
+  -> Stage 1: inline markdown + source files
+  -> Stage 2: synthesize Souffle facts from the inlined document
+  -> Stage 3: run Souffle rules and export security labels
 ```
-skill directory  -->  Stage 1  -->  Stage 2  -->  Stage 3  -->  Stage 4  -->  report
-                      inline       rough          canonical     detector
-                      markdown     contract       contract      engine
-```
 
-| Stage | What it does                                      | Method        |
-| ----- | ------------------------------------------------- | ------------- |
-| 1     | Inline all markdown + extract semantic units      | Deterministic |
-| 2     | Synthesize a document-grounded rough contract     | LLM           |
-| 3     | Normalize into a canonical DSL contract           | LLM           |
-| 4     | Lower to graph facts and run 7 security detectors | Deterministic |
+Stage 3 maps findings into the canonical taxonomy loaded from
+`resources/malicious_labels.txt` and `resources/vulnerable_labels.txt`,
+including labels such as `ungated_irreversible_operation`,
+`dangerous_execution_primitives`, `unsanitized_context_ingestion`, and
+`implicit_egress_channels`.
 
-The seven detectors (MHG, HPSC, SLRO, DEP, UMA, UCI, IEC) check for missing
-authorization gates, shadow credentials, dangerous execution primitives,
-unsanitized context ingestion, implicit data egress, and more.
+## Requirements
+
+- Python 3.11+
+- [`uv`](https://docs.astral.sh/uv/)
+- `souffle` available on `PATH` for Stage 3
+- The skills corpus submodule initialized if you want to run against the local
+  dataset
+- LLM credentials for Stage 2
+  - default provider: Anthropic
+  - optional alternative: OpenAI-compatible endpoint
 
 ## Quick start
 
-### 1. Install
+### 1. Install dependencies
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone https://github.com/anthropics/semia-audit.git
 cd semia-audit
 uv sync
 ```
 
-### 2. Configure
+### 2. Configure the LLM
 
 ```bash
 cp .env.example .env
 ```
 
-Set your LLM API key in `.env`:
+Then set the credentials/endpoints you want to use.
 
+Anthropic-compatible credentials:
+
+```dotenv
+SEMIA_AUDIT_ANTHROPIC_API_KEY=...
+SEMIA_AUDIT_ANTHROPIC_ENDPOINT=
 ```
-OPENAI_API_KEY=sk-...
+
+OpenAI-compatible endpoints are also supported:
+
+```dotenv
+SEMIA_AUDIT_OPENAI_API_KEY=...
+SEMIA_AUDIT_OPENAI_ENDPOINT=
 ```
 
-### 3. Prepare skills
+Provider/model selection lives in `Makefile`, not `.env`. The main knobs are:
 
-The skills corpus lives in `resources/skills/` as a git submodule:
+- `AUDIT_LLM_PROVIDER` / `AUDIT_LLM_MODEL`
+- `ABLATION_PIPELINE_PROVIDER` / `ABLATION_PIPELINE_MODEL`
+- `ABLATION_GPT53_PROVIDER` / `ABLATION_GPT53_MODEL`
+- `ABLATION_GPT54_PROVIDER` / `ABLATION_GPT54_MODEL`
+- `ABLATION_DEEPSEEKV4_PROVIDER` / `ABLATION_DEEPSEEKV4_MODEL`
+
+Override them per run, for example:
+
+```bash
+make audit-all SKILL=4ormund/clawnads AUDIT_LLM_PROVIDER=openai-responses AUDIT_LLM_MODEL=gpt-5.3-codex
+```
+
+For GPT-5 family models on OpenAI-compatible gateways, prefer
+`openai-responses` over `openai`. In this repo, `make ablation-gpt54-run`
+defaults to `openai-responses` for that reason.
+
+`make ablation-deepseekv4-run` still uses the `anthropic` provider path, but
+it can read `SEMIA_AUDIT_DEEPSEEKV4_API_KEY` and
+`SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT` from `.env` for a dedicated DeepSeekV4
+gateway.
+
+`.env.example` is the source of truth for credentials/endpoints. `Makefile` is
+the source of truth for provider/model defaults.
+
+### 3. Initialize the skills corpus
 
 ```bash
 make ensure-submodule
 ```
 
-### 4. Run on a single skill
+### 4. Install Souffle
+
+Stage 3 shells out to the local `souffle` binary. If it is missing, the run
+fails with an install hint that points to the official Souffle installation
+guide.
+
+### 5. Run a single skill
+
+CLI:
+
+```bash
+uv run semia-audit run --stage all --skill 4ormund/clawnads -v
+```
+
+Makefile wrapper:
 
 ```bash
 make audit-all SKILL=4ormund/clawnads VERBOSE=1
 ```
 
-This runs all four stages and writes the report to
-`output/stages/4ormund__clawnads/4ormund__clawnads/stage4_detect_report.json`.
+### 6. Run a scope file
 
-### 5. Run on a scope file
+A scope file contains one `owner/slug` per line.
 
-A scope file lists one `owner/slug` per line:
+CLI:
+
+```bash
+uv run semia-audit run --stage all --scope scope/dev_mini_dataset.scope -v
+```
+
+Makefile wrapper:
 
 ```bash
 make audit-all SCOPE=scope/dev_mini_dataset.scope VERBOSE=1
 ```
 
-### 6. Run individual stages
+## CLI usage
+
+The package exposes two subcommands:
 
 ```bash
-make audit-stage1 SKILL=owner/slug
-make audit-stage2 SKILL=owner/slug VERBOSE=1
-make audit-stage3 SKILL=owner/slug VERBOSE=1
-make audit-stage4 SKILL=owner/slug VERBOSE=1
+uv run semia-audit --help
+uv run semia-audit run --help
+uv run semia-audit clean --help
 ```
 
-### 7. Clean outputs
+Common examples:
 
 ```bash
-make clean-all SKILL=owner/slug
-make clean-stage3 SCOPE=scope/dev_mini_dataset.scope
+# Run one stage
+uv run semia-audit run --stage 1 --skill owner/slug
+uv run semia-audit run --stage 2 --skill owner/slug
+uv run semia-audit run --stage 3 --skill owner/slug
+
+# Run the full pipeline
+uv run semia-audit run --stage all --skill owner/slug
+
+# Clean generated artifacts
+uv run semia-audit clean --stage 2 --skill owner/slug
+uv run semia-audit clean --stage all --scope scope/dev_mini_dataset.scope
 ```
 
-### 8. Run via MCP in local Codex
+Important behavior:
 
-This repo also ships a thin stdio MCP wrapper around the existing CLI.
-It exposes one tool, `run_skill_stages`, which:
+- `--stage` accepts `1`, `2`, `3`, or `all`
+- `--skill` targets one skill in `owner/slug` format
+- `--scope` targets a file with one skill id per line
+- if you omit both `--skill` and `--scope`, the CLI defaults to
+  `scope/dev_dataset.scope`
 
-- accepts `skill_id=owner/slug`
-- wraps `semia-audit run --stage all --skill ...`
-- defaults `stage2_iterations=1` for speed
-- optionally cleans existing outputs first
+The `Makefile` wraps the same CLI and also exposes dataset-prep, labeling,
+aggregation, and ablation helpers. Run `make help` to see the current target
+list.
 
-Start it locally:
+## Output layout
+
+Runs write into `output/stages/{run_id}/`.
+
+- Single-skill run id: `{owner}__{slug}`
+- Scope run id: the scope filename stem, for example `dev_mini_dataset`
+
+Example layout:
+
+```text
+output/stages/{run_id}/
+  stage1_manifest.json
+  stage2_manifest.json
+  stage3_manifest.json
+  {owner}__{slug}/
+    stage1_SKILLS_INLINED.md
+    stage1_metadata.json
+    stage1_semantic_units.json
+    stage2_skill_facts.dl
+    stage2_skill_facts_0.dl
+    stage2_skill_facts_1.dl
+    stage2_metadata.json
+    stage3_labels.csv
+    stage3_souffle_output/
+```
+
+`stage3_labels.csv` currently has these columns:
+
+```text
+skill_id,label,finding,severity,details
+```
+
+Run-level manifests record how many skills were processed, succeeded, and
+failed for each stage.
+
+## Configuration
+
+Credentials and endpoints from `.env`:
+
+| Variable                                     | Purpose                                 |
+| -------------------------------------------- | --------------------------------------- |
+| `SEMIA_AUDIT_ANTHROPIC_API_KEY`              | Anthropic API key                       |
+| `SEMIA_AUDIT_ANTHROPIC_ENDPOINT`             | Optional Anthropic-compatible endpoint  |
+| `SEMIA_AUDIT_DEEPSEEKV4_API_KEY`             | DeepSeekV4 API key for Anthropic-compatible ablation runs |
+| `SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT`            | DeepSeekV4 endpoint for Anthropic-compatible ablation runs |
+| `SEMIA_AUDIT_OPENAI_API_KEY`                 | OpenAI-compatible API key               |
+| `SEMIA_AUDIT_OPENAI_ENDPOINT`                | Optional OpenAI-compatible endpoint     |
+
+Optional runtime env overrides:
+
+| Variable                                     | Purpose                                 |
+| -------------------------------------------- | --------------------------------------- |
+| `SEMIA_AUDIT_LLM_TIMEOUT`                    | Shared LLM request timeout              |
+| `SEMIA_AUDIT_LLM_MAX_RETRIES`                | Shared LLM retry budget                 |
+| `SEMIA_AUDIT_LLM_THINKING_BUDGET`            | Anthropic extended-thinking budget      |
+| `SEMIA_AUDIT_LLM_THINKING_ENABLED`           | Override thinking on or off             |
+| `SEMIA_AUDIT_STAGE2_N_ITERATIONS`            | Stage 2 reviewer-chain iteration budget |
+| `SEMIA_AUDIT_STAGE2_MAX_RETRIES`             | Stage 2 retries per iteration           |
+| `SEMIA_AUDIT_STAGE2_PLATEAU_MIN_IMPROVEMENT` | Stage 2 plateau threshold               |
+| `SEMIA_AUDIT_STAGE2_PLATEAU_PATIENCE`        | Stage 2 plateau patience                |
+| `SEMIA_AUDIT_STAGE2_RESUME_FROM`             | Resume Stage 2 from a saved candidate   |
+| `SEMIA_AUDIT_STAGE2_MAX_CONCURRENCY`         | Parallelism for Stage 2 over scopes     |
+| `SEMIA_AUDIT_STAGE3_MAX_CONCURRENCY`         | Parallelism for Stage 3 over scopes     |
+
+Provider/model defaults from `Makefile`:
+
+| Variable                           | Purpose                                  |
+| ---------------------------------- | ---------------------------------------- |
+| `AUDIT_LLM_PROVIDER`               | Provider for `make audit-stage2/all`     |
+| `AUDIT_LLM_MODEL`                  | Model for `make audit-stage2/all`        |
+| `ABLATION_PIPELINE_PROVIDER`       | Provider for `make ablation-pipeline-run` |
+| `ABLATION_PIPELINE_MODEL`          | Model for `make ablation-pipeline-run`   |
+| `ABLATION_PIPELINE_MAX_WORKERS`    | Max workers for `make ablation-pipeline-run` |
+| `ABLATION_GPT53_PROVIDER`          | Provider for `make ablation-gpt53-stage2` |
+| `ABLATION_GPT53_MODEL`             | Model for `make ablation-gpt53-stage2`    |
+| `ABLATION_GPT54_PROVIDER`          | Provider for `make ablation-gpt54-stage2` |
+| `ABLATION_GPT54_MODEL`             | Model for `make ablation-gpt54-stage2`    |
+| `ABLATION_DEEPSEEKV4_PROVIDER`     | Provider for `make ablation-deepseekv4-stage2` |
+| `ABLATION_DEEPSEEKV4_MODEL`        | Model for `make ablation-deepseekv4-stage2` |
+
+For exact defaults, use `.env.example`, `Makefile`, and the Stage 2 source in
+`src/semia_audit/stage2_facts/__init__.py`.
+
+## MCP server
+
+This repo ships a thin stdio MCP wrapper around the existing CLI:
+
+- server module: `semia_audit.mcp_server`
+- tool name: `run_skill_stages`
+- scope: one skill at a time
+- behavior: optionally clean existing outputs, run stages 1-3, return artifacts,
+  manifests, and execution logs
+
+Run it locally:
 
 ```bash
 make mcp-serve
 ```
 
-Register it into local Codex:
-
-```bash
-codex mcp add semia-audit \
-  --env PYTHONPATH=/ABS/PATH/TO/semia-audit/src \
-  -- /ABS/PATH/TO/semia-audit/.venv/bin/python -m semia_audit.mcp_server
-```
-
-For this checkout, the concrete command is:
-
-```bash
-codex mcp add semia-audit \
-  --env PYTHONPATH=/Users/hongbowen/code/semia-audit/src \
-  -- /Users/hongbowen/code/semia-audit/.venv/bin/python -m semia_audit.mcp_server
-```
-
-If you prefer the packaged script after `uv sync`, this also works:
+Or through the installed entry point:
 
 ```bash
 uv run semia-audit-mcp
 ```
 
-Then in Codex you can ask it to call the MCP tool with a skill, for example:
+To register it in local Codex:
+
+```bash
+codex mcp add semia-audit \
+  --env PYTHONPATH=$PWD/src \
+  -- $PWD/.venv/bin/python -m semia_audit.mcp_server
+```
+
+Example usage from a client:
 
 ```text
 Use the semia-audit MCP tool `run_skill_stages` for skill `4ormund/clawnads`.
 ```
 
-Requirements:
-
-- the repo dependencies must be installed via `uv sync`
-- Stage 2 still needs a valid LLM configuration in `.env`
-- Stage 3 still needs `souffle` available locally
-
-## Output structure
-
-```
-output/stages/{run_id}/{owner}__{slug}/
-  stage1_SKILLS_INLINED.md
-  stage1_metadata.json
-  stage1_semantic_units.json
-  stage2_rough_contract.py
-  stage2_rough_contract_0.py    (iteration candidates)
-  stage2_rough_contract_1.py
-  stage3_canonical_contract.py
-  stage3_canonical_contract_0.py (iteration candidates)
-  stage3_canonical_contract_1.py
-  stage4_detect_report.json     (final security report)
-```
-
-## Report format
-
-`stage4_detect_report.json` contains:
-
-```json
-{
-  "skill_id": "owner/slug",
-  "findings": [
-    {
-      "detector": "MHG",
-      "node_id": "action_send:http_request:0",
-      "action": "action_send",
-      "intrinsic": "canonical_intrinsic_http_request",
-      "severity": "high",
-      "description": "Missing Human Gate -- ...",
-      "line": 142
-    }
-  ],
-  "fact_summary": { "evt": 5, "tainted": 3, ... }
-}
-```
-
-## Configuration
-
-Environment variables (set in `.env` or shell):
-
-| Variable                             | Default          | Description                       |
-| ------------------------------------ | ---------------- | --------------------------------- |
-| `OPENAI_API_KEY`                     | -                | OpenAI API key for LLM calls      |
-| `SEMIA_AUDIT_LLM_MODEL`              | `openai/gpt-5.4` | LLM model identifier              |
-| `SEMIA_AUDIT_LLM_ENDPOINT`           | OpenAI default   | Custom LLM endpoint               |
-| `SEMIA_AUDIT_LLM_TIMEOUT`            | `600`            | LLM call timeout in seconds       |
-| `SEMIA_AUDIT_STAGE2_N_ITERATIONS`    | `10`             | Stage 2 reviewer-chain iterations |
-| `SEMIA_AUDIT_STAGE2_MAX_CONCURRENCY` | `8`              | Stage 2 parallel skills           |
-| `SEMIA_AUDIT_STAGE3_MAX_CONCURRENCY` | `8`              | Stage 3 parallel skills           |
-| `SEMIA_AUDIT_STAGE4_MAX_CONCURRENCY` | `8`              | Stage 4 parallel skills           |
-
 ## Repository layout
 
-| Path                | Purpose                                    |
-| ------------------- | ------------------------------------------ |
-| `src/semia_audit/`  | Pipeline implementation (stages 1-4)       |
-| `docs/semia_audit/` | Architecture docs and templates            |
-| `resources/skills/` | Skills corpus (git submodule)              |
-| `scope/`            | Scope files listing `owner/slug` skill IDs |
-| `output/`           | Generated artifacts and reports            |
-| `Makefile`          | Common workflow commands                   |
+| Path                  | Purpose                                                       |
+| --------------------- | ------------------------------------------------------------- |
+| `src/semia_audit/`    | Main CLI, pipeline, LLM client, and stages 1-3                |
+| `src/ablation_study/` | LLM-as-judge ablation workflow                                |
+| `docs/semia_audit/`   | Architecture notes, SDL schema, Souffle rules                 |
+| `docs/resources/`     | Dataset notes                                                 |
+| `scripts/`            | Dataset prep, labeling, aggregation, and analysis utilities   |
+| `resources/skills/`   | Local skills corpus submodule                                 |
+| `scope/`              | Scope files listing `owner/slug` ids                          |
+| `output/`             | Generated manifests, artifacts, labels, and benchmark outputs |
 
-## Documentation
+## Related docs
 
 - [Architecture overview](docs/semia_audit/overall.md)
-- [Stage 1: Inline + semantic units](docs/semia_audit/stage1/overview.md)
-- [Stage 2: Rough contract synthesis](docs/semia_audit/stage2/overview.md)
-- [Stage 3: Canonical contract synthesis](docs/semia_audit/stage3/overview.md)
-- [Stage 4: Detector engine](docs/semia_audit/stage4/overview.md)
-- [Worked example: `starrftw/tokenbroker`](EXAMPLE.md)
+- [Dataset snapshot](docs/resources/dataset.md)
+- [Worked example](EXAMPLE.md)
+
+## Notes on drift
+
+This README is intentionally centered on the current CLI and file layout rather
+than historical experiments. If behavior changes, prefer updating:
+
+- `README.md` for user entry points
+- `.env.example` for configuration defaults
+- `docs/semia_audit/overall.md` for architecture details

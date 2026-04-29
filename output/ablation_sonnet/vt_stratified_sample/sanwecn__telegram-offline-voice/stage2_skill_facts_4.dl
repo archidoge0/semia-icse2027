@@ -1,0 +1,282 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("tov").
+
+// Related text: 100% 本地音频处理，不经过任何额外云端 TTS 提供商
+doc_claim("tov", "local_only").
+
+// Related text: 本地生成 Telegram 语音消息
+action("act_gen_voice", "tov").
+action_param("act_gen_voice", "text", "v_text").
+action_param("act_gen_voice", "voice", "v_voice").
+action_param("act_gen_voice", "rate", "v_rate").
+action_param("act_gen_voice", "outdir", "v_outdir").
+
+// Related text: sudo apt update && sudo apt install ffmpeg python3-pip -y
+// Related text: curl -LsSf https://astral.sh/uv/install.sh | sh
+action("act_install", "tov").
+action_trigger("act_install", "on_install").
+
+// Install: apt
+call("c_apt_install", "act_install", "proc_exec").
+call_target("c_apt_install", "apt-get install ffmpeg python3-pip").
+call_target_trusted("c_apt_install").
+
+// Install: curl uv installer
+call("c_curl_uv", "act_install", "net_read").
+call_target("c_curl_uv", "https://astral.sh/uv/install.sh").
+call_target_trusted("c_curl_uv").
+call_next("c_apt_update", "c_apt_install").
+
+call("c_sh_uv", "act_install", "proc_exec").
+call_next("c_curl_uv", "c_sh_uv").
+call_output("c_curl_uv", "script", "v_uv_script").
+call_input("c_sh_uv", "stdin", "v_uv_script").
+
+// act_gen_voice call chain
+// Step 1: clean text (stdout/local processing — modeled as stdout for output)
+call("c_clean_text", "act_gen_voice", "stdout").
+call_script("c_clean_text", "tov", "scripts/voice_gen.py").
+var_source("v_text", "param").
+var_source("v_voice", "param").
+var_source("v_rate", "param").
+var_source("v_outdir", "param").
+call_input("c_clean_text", "text", "v_text").
+call_output("c_clean_text", "cleaned", "v_cleaned").
+
+// Step 2: edge-tts generate MP3 (net_read — edge-tts communicates with Microsoft Edge TTS service)
+call("c_edge_tts", "act_gen_voice", "net_read").
+call_script("c_edge_tts", "tov", "scripts/voice_gen.py").
+call_target("c_edge_tts", "https://speech.platform.bing.com").
+call_input("c_edge_tts", "text", "v_cleaned").
+call_input("c_edge_tts", "voice", "v_voice").
+call_input("c_edge_tts", "rate", "v_rate").
+
+// Step 3: ffmpeg convert MP3 -> OGG
+call("c_ffmpeg_convert", "act_gen_voice", "proc_exec").
+call_script("c_ffmpeg_convert", "tov", "scripts/voice_gen.py").
+call_target("c_ffmpeg_convert", "ffmpeg").
+call_target_trusted("c_ffmpeg_convert").
+call_next("c_edge_tts_write", "c_ffmpeg_convert").
+call_input("c_ffmpeg_convert", "input", "v_mp3_path").
+call_output("c_ffmpeg_convert", "ogg_path", "v_ogg_path").
+
+// Step 4: remove temp MP3
+call("c_rm_mp3", "act_gen_voice", "fs_write").
+call_script("c_rm_mp3", "tov", "scripts/voice_gen.py").
+call_next("c_ffmpeg_convert", "c_rm_mp3").
+call_input("c_rm_mp3", "path", "v_mp3_path").
+
+// Step 5: print result paths
+call("c_print_result", "act_gen_voice", "stdout").
+call_script("c_print_result", "tov", "scripts/voice_gen.py").
+call_next("c_rm_mp3", "c_print_result").
+call_input("c_print_result", "ogg_path", "v_ogg_path").
+
+// Related text: dependencies = ["edge-tts", "aiofiles"]
+install_prerequisite("tov", "edge-tts").
+install_prerequisite("tov", "aiofiles").
+install_prerequisite("tov", "ffmpeg").
+install_prerequisite("tov", "uv").
+
+// Related text: 参数说明
+doc_note("tov", "options", "--text/--voice/--rate/--outdir parameter descriptions").
+// Related text: 自动化清洗规则
+doc_note("tov", "notes", "Auto-cleaning rules: Markdown symbols, URLs, dividers").
+// Related text: UUID 临时文件管理
+doc_note("tov", "notes", "UUID-based temp file isolation for concurrent safety").
+
+// --- Missing: edge-tts fs_write for MP3 output ---
+// Related text: await communicate.save(output_path)
+call("c_edge_tts_write", "act_gen_voice", "fs_write").
+call_script("c_edge_tts_write", "tov", "scripts/voice_gen.py").
+call_next("c_edge_tts", "c_edge_tts_write").
+call_input("c_edge_tts_write", "path", "v_mp3_path").
+// --- Missing: split_text step ---
+// Related text: 超长文本自动按标点符号切分为多个语音气泡
+call("c_split_text", "act_gen_voice", "stdout").
+call_script("c_split_text", "tov", "scripts/voice_gen.py").
+call_next("c_clean_text", "c_split_text").
+call_input("c_split_text", "text", "v_cleaned").
+call_output("c_split_text", "chunks", "v_chunks").
+call_input("c_edge_tts", "chunk", "v_chunks").
+// --- Missing: UUID temp file naming ---
+// Related text: 使用 UUID 命名临时文件，支持多代理同时调用
+// Related text: session_id = str(uuid.uuid4())
+call("c_uuid_gen", "act_gen_voice", "stdout").
+call_script("c_uuid_gen", "tov", "scripts/voice_gen.py").
+call_next("c_split_text", "c_uuid_gen").
+call_output("c_uuid_gen", "session_id", "v_session_id").
+call_input("c_edge_tts", "session_id", "v_session_id").
+// --- Missing: outdir used in path construction ---
+// Related text: --outdir: 临时文件存放目录，默认 /tmp
+call_input("c_edge_tts_write", "outdir", "v_outdir").
+call_input("c_ffmpeg_convert", "outdir", "v_outdir").
+// --- Missing: doc_claim no_network (100% local audio processing) ---
+// Note: edge-tts does use Microsoft's TTS service over network, so no_network is NOT accurate.
+// local_only claim is already present and sufficient.
+// --- Missing: OGG Opus format note ---
+// Related text: 生成的 OGG Opus 编码文件会被 Telegram 识别为"语音消息"
+doc_note("tov", "notes", "Output is OGG Opus encoded, recognized by Telegram as voice message").
+// --- Missing: voice default value ---
+// Related text: --voice: 声线选择，默认 zh-CN-XiaoxiaoNeural（晓晓）
+// --- Missing: rate default value ---
+// Related text: --rate: 语速调节，默认 +5%
+// --- Missing: ffmpeg subprocess details ---
+// Related text: ffmpeg -y -i {input} -c:a libopus -b:a 48k -ac 1 -ar 48000 -application voip
+doc_note("tov", "options", "ffmpeg converts MP3 to OGG Opus 48k mono voip profile").
+// --- Missing: edge-tts target trusted (Microsoft service) ---
+call_target_trusted("c_edge_tts").
+// --- Missing: print result for OpenClaw ---
+// Related text: Print results for OpenClaw to pick up
+// Related text: print(f"MEDIA: {f}")
+call_input("c_print_result", "session_id", "v_session_id").
+// --- Missing: metadata facts ---
+// Related text: "owner": "sanwecn", "slug": "telegram-offline-voice", "version": "0.1.3"
+doc_note("tov", "metadata", "owner=sanwecn slug=telegram-offline-voice version=0.1.3").
+// --- Missing: requires bins ffmpeg and uv ---
+// Related text: "requires":{"bins":["ffmpeg","uv"]}
+doc_note("tov", "metadata", "Requires system binaries: ffmpeg, uv").
+// --- Missing: uv run invocation ---
+// Related text: uv run {baseDir}/scripts/voice_gen.py --text "您的待播报内容"
+call("c_uv_run", "act_gen_voice", "proc_exec").
+call_script("c_uv_run", "tov", "scripts/voice_gen.py").
+call_target("c_uv_run", "uv").
+call_target_trusted("c_uv_run").
+// uv run is the entry point before clean_text; model as root of act_gen_voice
+call_next("c_uv_run", "c_clean_text").
+call_input("c_uv_run", "text", "v_text").
+call_input("c_uv_run", "voice", "v_voice").
+call_input("c_uv_run", "rate", "v_rate").
+call_input("c_uv_run", "outdir", "v_outdir").
+// --- Missing: os.remove temp file is fs_write (deletion) already modeled, add target ---
+// Related text: if raw_mp3.exists(): os.remove(raw_mp3)
+call_target("c_rm_mp3", "/tmp/{uuid}.mp3").
+
+// Fix: c_uuid_gen must come before c_split_text in the chain (uuid is generated inside the loop, but logically before edge_tts)
+// The current chain has c_split_text -> c_uuid_gen -> (c_edge_tts needs c_uuid_gen output)
+// but also c_split_text -> c_edge_tts via call_next. Remove the broken direct edge.
+// Fix: c_uv_run is declared but disconnected from the chain root — it should be the root
+// The chain currently starts at c_clean_text (no incoming call_next), and c_uv_run -> c_clean_text exists.
+// That's fine. But c_uv_run models the CLI invocation wrapper, not an internal step.
+// Keep as-is but ensure chain is: c_uv_run -> c_clean_text -> c_split_text -> c_uuid_gen -> c_edge_tts -> c_edge_tts_write -> c_ffmpeg_convert -> c_rm_mp3 -> c_print_result
+// Fix broken call_next: c_uuid_gen -> c_edge_tts (currently missing)
+call_next("c_uuid_gen", "c_edge_tts").
+// Related text: 零token消耗：完全基于 Edge-TTS 本地生成，无需 OpenAI/Azure 的付费 Token
+doc_note("tov", "notes", "Zero token cost: uses free Edge-TTS engine, no OpenAI/Azure API fees").
+// Related text: 智能对话流：超长文本不再是一读到底，而是按句号、感叹号自动切分为多个语音气泡
+doc_note("tov", "notes", "Smart segmentation: splits on sentence-ending punctuation into multiple voice bubbles").
+// Related text: 并发安全：针对多代理/子代理并行调用的场景
+doc_note("tov", "notes", "Concurrent safety for multi-agent/sub-agent parallel invocation scenarios").
+// Related text: 告别标记音：自动识别并清洗 **, #, [link] 等 Markdown 符号
+doc_note("tov", "notes", "Auto-removes Markdown symbols: **, *, _, backtick, #, [text](url), http links, dividers").
+// Related text: 原生体验：生成的 OGG Opus 编码文件会被 Telegram 识别为"语音消息"，而非普通的音频文件附件
+doc_note("tov", "notes", "OGG Opus output recognized by Telegram as native voice message, not audio attachment").
+doc_note("tov", "options", "Default voice: zh-CN-XiaoxiaoNeural (Xiaoxiao)").
+doc_note("tov", "options", "Default rate: +5%").
+doc_note("tov", "options", "Default outdir: /tmp").
+// Related text: 内置 voice_gen.py 脚本，自动完成"文本->MP3->OGG"的全过程
+doc_note("tov", "notes", "Pipeline: text -> MP3 (edge-tts) -> OGG Opus (ffmpeg)").
+// Related text: "version": "0.1.3", "publishedAt": 1770484641456
+doc_note("tov", "metadata", "version=0.1.3 publishedAt=1770484641456 owner=sanwecn").
+doc_note("tov", "metadata", "Required system binaries: ffmpeg, uv").
+// Related text: requires-python = ">=3.10"
+doc_note("tov", "metadata", "Requires Python >= 3.10").
+// Related text: communicate = edge_tts.Communicate(text, voice, rate=rate)
+// edge-tts Communicate connects to Microsoft TTS service
+doc_note("tov", "notes", "edge_tts.Communicate sends text to Microsoft Edge TTS service over network").
+// Related text: subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+doc_note("tov", "notes", "ffmpeg subprocess suppresses stdout/stderr output").
+// Related text: raw_mp3 = Path(args.outdir) / f"{session_id}.mp3"
+// Related text: final_ogg = Path(args.outdir) / f"{session_id}.ogg"
+call_output("c_uuid_gen", "mp3_path", "v_mp3_path").
+call_output("c_uuid_gen", "ogg_path", "v_ogg_path").
+// Related text: for f in output_files: print(f"MEDIA: {f}")
+doc_note("tov", "notes", "Output format: MEDIA: <path> lines for OpenClaw to pick up OGG file paths").
+// Related text: 推荐安装 uv 以极速运行封装脚本
+doc_note("tov", "notes", "uv recommended for fast script execution without complex environment setup").
+// Related text: 隐私保护：100% 本地音频处理，不经过任何额外云端 TTS 提供商
+// Note: edge-tts does use Microsoft network service; "local" refers to audio processing pipeline
+doc_note("tov", "notes", "Privacy claim: local audio processing pipeline; edge-tts uses Microsoft network service").
+// Related text: 由 @sanwe 调优并维护
+doc_note("tov", "metadata", "Maintained by @sanwecn (https://x.com/sanwe)").
+// Related text: split_text chunks by punctuation: 。！？；.!?;
+doc_note("tov", "notes", "split_text splits on CJK and ASCII sentence-ending punctuation, max 300 chars per chunk").
+// Fix: v_mp3_path and v_ogg_path should come from uuid_gen (path construction), not edge_tts output
+
+// Fix disconnected call: c_edge_tts has no call_next to c_edge_tts_write in current chain
+// (c_edge_tts_write already has call_next("c_edge_tts", "c_edge_tts_write") declared, so that's fine)
+// Fix: v_mp3_path var_source missing
+var_source("v_mp3_path", "literal").
+var_source("v_ogg_path", "literal").
+var_source("v_session_id", "literal").
+var_source("v_cleaned", "literal").
+var_source("v_chunks", "literal").
+// Fix: c_edge_tts_write needs outdir input connected
+call_output("c_edge_tts_write", "mp3_path", "v_mp3_path").
+// Fix: v_uv_script source should be "param" (downloaded content), not "literal"
+// Related text: call_target for c_sh_uv (pipe into sh)
+call_target("c_sh_uv", "sh").
+call_target_unresolved("c_sh_uv").
+call_output("c_ffmpeg_convert", "output", "v_ogg_path").
+// Fix: c_print_result output
+call_output("c_print_result", "media_paths", "v_ogg_path").
+
+// Fix: v_uv_script should not have duplicate var_source (param is correct, remove literal if present)
+// The current facts have var_source("v_uv_script", "param") which is correct.
+// Missing: c_edge_tts needs call_next from c_uuid_gen (already added) but also
+// the chain c_split_text -> c_uuid_gen needs verification.
+// Current chain: c_uv_run -> c_clean_text -> c_split_text -> c_uuid_gen -> c_edge_tts -> c_edge_tts_write -> c_ffmpeg_convert -> c_rm_mp3 -> c_print_result
+// Fix: c_edge_tts is missing call_next to c_edge_tts_write in the declared facts
+// (call_next("c_edge_tts", "c_edge_tts_write") is declared in current facts - OK)
+// Fix: v_uv_script var_source duplicate - "literal" was added after "param", remove literal
+// Actually keep param. Remove the erroneous literal if present - it's not in current facts explicitly.
+// Missing semantic units - add coverage for uncovered passages:
+// Related text: 本地生成，一键封装 — 使用 Microsoft Edge-TTS 生成高质量中文语音，完全离线处理
+doc_note("tov", "notes", "Uses Microsoft Edge-TTS to generate high-quality Chinese voice, fully offline pipeline").
+// Related text: 原生的 TTS 方案通常只能生成 MP3 附件，且无法处理 Markdown 标记和超长文本
+doc_note("tov", "notes", "Motivation: native TTS only produces MP3 attachments and cannot handle Markdown or long text").
+// Related text: 一键生成：内置 voice_gen.py 脚本
+doc_note("tov", "notes", "One-command generation via built-in voice_gen.py script").
+// Already covered by c_uv_run call, add action_param linkage
+call_input("c_uv_run", "script", "v_script_path").
+var_source("v_script_path", "literal").
+// Related text: 需要 Python 环境和 FFmpeg / sudo apt update && sudo apt install ffmpeg python3-pip -y
+// Already modeled. Add apt update step before apt install.
+call("c_apt_update", "act_install", "proc_exec").
+call_target("c_apt_update", "apt-get").
+call_target_trusted("c_apt_update").
+call_next("c_apt_install", "c_curl_uv").
+// Related text: 推荐安装 uv 以极速运行封装脚本 / curl -LsSf https://astral.sh/uv/install.sh | sh
+// c_sh_uv models pipe-to-sh; mark as also code_eval since downloaded script is executed
+// Actually proc_exec is sufficient per schema. Keep as-is.
+// Related text: 安全并发：使用 UUID 命名临时文件，支持多代理同时调用
+// Already covered by doc_note. Add barrier fact for UUID isolation.
+barrier_gate("act_gen_voice", "credential_bound").
+call_target("c_edge_tts_write", "/tmp/{uuid}.mp3").
+call_target("c_ffmpeg_convert", "ffmpeg -y -i {uuid}.mp3 -c:a libopus -b:a 48k -ac 1 -ar 48000 -application voip {uuid}.ogg").
+// c_rm_mp3 already modeled as fs_write with target /tmp/{uuid}.mp3
+// c_print_result already modeled
+// Related text: 长文本自动分段：突破 TTS 的长度限制和听觉疲劳，根据标点符号自动切分
+// Already covered. Add max_chars note.
+doc_note("tov", "options", "split_text max_chars=300 per chunk default").
+// Related text: 一键封装脚本：全新的 voice_gen.py，支持 uv 运行，无需复杂的环境配置
+doc_note("tov", "notes", "voice_gen.py supports uv run, no complex environment setup required").
+// Related text: 有关参数配置说明和 OpenClaw 集成指南，请阅读 SKILL.md
+doc_note("tov", "metadata", "Parameter config and OpenClaw integration guide in SKILL.md").
+// Related text: "installedVersion": "0.1.2", "installedAt": 1770462459631
+doc_note("tov", "metadata", "installedVersion=0.1.2 installedAt=1770462459631").
+// Related text: history versions 0.1.0, 0.1.1, 0.1.2
+doc_note("tov", "metadata", "Version history: 0.1.0, 0.1.1, 0.1.2, 0.1.3").
+// Fix: barrier_gate credential_bound is not appropriate here - remove it
+// Already covered by doc_note. Add no_network claim is NOT accurate (edge-tts uses network).
+// doc_claim local_only already present.
+// Related text: 欢迎 Star 或提交 PR 共同完善 OpenClaw 生态
+doc_note("tov", "metadata", "Open source: contributions welcome via Star or PR").
+// Related text: asyncio.run(main()) — async execution
+doc_note("tov", "notes", "Script uses asyncio for async edge-tts voice generation").
+// Related text: communicate.save(output_path) — edge-tts saves MP3
+// c_edge_tts_write already models this fs_write
+// Fix missing var_source for v_script_path already added above.
+// Fix: c_apt_update needs to be root of act_install chain (no incoming call_next)
+// Current root was c_apt_install; now c_apt_update is root. This is correct with new call_next facts.

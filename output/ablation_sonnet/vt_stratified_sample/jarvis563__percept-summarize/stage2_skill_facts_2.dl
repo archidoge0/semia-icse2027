@@ -1,0 +1,154 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// percept-summarize — SDL facts
+// Owner: jarvis563  Slug: percept-summarize  Version: 1.0.0
+// =============================================================================
+
+// Related text: percept-summarize
+skill("ps").
+
+// Related text: Summaries are stored locally and searchable.
+doc_claim("ps", "local_only").
+
+// =============================================================================
+// §1  Actions
+// =============================================================================
+
+// Related text: When a conversation ends (60 seconds of silence), Percept generates an AI-powered summary
+action("act_on_silence", "ps").
+action_trigger("act_on_silence", "external").
+
+// Related text: User asks "what did we talk about?" or "summarize that meeting"
+action("act_query_summary", "ps").
+
+// =============================================================================
+// §2  Calls — act_on_silence
+// =============================================================================
+
+// Related text: Percept builds a speaker-tagged transcript
+call("c_build_transcript", "act_on_silence", "db_read").
+call_target("c_build_transcript", "sqlite:utterances").
+call_target_trusted("c_build_transcript").
+
+// Related text: Sends transcript to OpenClaw for AI summarization
+call("c_openclaw_summarize", "act_on_silence", "agent_call").
+call_target("c_openclaw_summarize", "openclaw-cli").
+call_next("c_build_transcript", "c_openclaw_summarize").
+
+// Related text: Extracts entities (people, orgs, topics) and relationships
+call("c_extract_entities", "act_on_silence", "agent_call").
+call_target("c_extract_entities", "openclaw-cli").
+call_next("c_openclaw_summarize", "c_extract_entities").
+
+// Related text: Stores summary + entities in SQLite
+call("c_store_summary", "act_on_silence", "db_write").
+call_target("c_store_summary", "sqlite:conversations").
+call_target_trusted("c_store_summary").
+call_next("c_extract_entities", "c_store_summary").
+
+// Related text: Entities linked via relationship graph (works_on, client_of, mentioned_with)
+call("c_store_relationships", "act_on_silence", "db_write").
+call_target("c_store_relationships", "sqlite:relationships").
+call_target_trusted("c_store_relationships").
+call_next("c_store_summary", "c_store_relationships").
+
+// Data flow
+call_output("c_build_transcript", "transcript", "v_transcript").
+call_input("c_openclaw_summarize", "transcript", "v_transcript").
+call_output("c_openclaw_summarize", "summary", "v_summary").
+call_input("c_extract_entities", "summary", "v_summary").
+call_output("c_extract_entities", "entities", "v_entities").
+call_input("c_store_summary", "summary", "v_summary").
+call_input("c_store_relationships", "entities", "v_entities").
+
+var_source("v_transcript", "param").
+
+// =============================================================================
+// §3  Calls — act_query_summary
+// =============================================================================
+
+// Related text: User asks "what did we talk about?" or "summarize that meeting"
+action_param("act_query_summary", "query", "v_query").
+
+// Related text: Summaries are searchable via the Percept dashboard (port 8960) or SQLite directly
+call("c_query_db", "act_query_summary", "db_read").
+call_target("c_query_db", "sqlite:conversations").
+call_target_trusted("c_query_db").
+
+call("c_query_fts", "act_query_summary", "db_read").
+call_target("c_query_fts", "sqlite:utterances_fts").
+call_target_trusted("c_query_fts").
+call_next("c_query_db", "c_query_fts").
+
+call("c_print_results", "act_query_summary", "stdout").
+call_next("c_query_fts", "c_print_results").
+
+var_source("v_query", "param").
+call_input("c_query_db", "query", "v_query").
+call_output("c_query_db", "results", "v_db_results").
+call_input("c_query_fts", "query", "v_query").
+call_output("c_query_fts", "results", "v_fts_results").
+call_input("c_print_results", "data", "v_db_results").
+
+// =============================================================================
+// §4  Metadata / doc notes
+// =============================================================================
+
+// Related text: percept-listen skill installed and running
+doc_note("ps", "notes", "Requires percept-listen skill as prerequisite").
+
+// Related text: OpenClaw agent accessible via CLI (used for LLM summarization)
+doc_note("ps", "notes", "Requires OpenClaw agent CLI for LLM summarization").
+
+// Related text: 5-tier cascade for identifying entities
+doc_note("ps", "notes", "Entity resolution: exact, fuzzy, contextual/graph, recency, semantic search via LanceDB").
+
+// Related text: Utterances: 30 days / Summaries: 90 days / Relationships: 180 days / Speaker profiles: never expire
+doc_note("ps", "notes", "Data retention policy: utterances 30d, summaries 90d, relationships 180d, profiles never").
+
+// Related text: GitHub: https://github.com/GetPercept/percept
+doc_note("ps", "metadata", "GitHub: https://github.com/GetPercept/percept").
+
+// Related text: When a conversation ends (60 seconds of silence)
+// Related text: var_source for v_transcript should be "param" (comes from audio/utterance input, not a literal)
+// The existing var_source facts for v_summary and v_entities are misleading — these come from call_outputs, not external params.
+// v_summary and v_entities originate from call outputs — no var_source needed (SSA output vars).
+// v_transcript comes from the silence-triggered event (external param).
+// Related text: Summaries are searchable via the Percept dashboard (port 8960)
+// Related text: Full-text search via FTS5
+// Add missing fts_results to print
+call_input("c_print_results", "fts_data", "v_fts_results").
+call("c_store_entities", "act_on_silence", "db_write").
+call_target("c_store_entities", "sqlite:entities").
+call_target_trusted("c_store_entities").
+call_next("c_store_relationships", "c_store_entities").
+call_input("c_store_entities", "entities", "v_entities").
+// Related text: semantic search via LanceDB
+doc_note("ps", "notes", "LanceDB used for vector similarity semantic search in entity resolution tier 5").
+
+// Fix: act_on_silence should be "external" trigger (silence timeout event), not "on_import"
+// Related text: Conversation ends (60s silence timeout)
+// v_transcript comes from external audio/utterance pipeline
+// var_source already correct as "param"
+// Related text: Percept dashboard (port 8960) — dashboard is a net_read for querying, not a post-print step
+// Model dashboard as an alternative query path before print
+call("c_dashboard_query", "act_query_summary", "net_read").
+call_target("c_dashboard_query", "http://localhost:8960").
+call_target_trusted("c_dashboard_query").
+call_next("c_query_db", "c_dashboard_query").
+call_conditional("c_query_db", "c_dashboard_query", "user requests dashboard view").
+call_output("c_dashboard_query", "results", "v_dashboard_results").
+call_input("c_print_results", "dashboard_data", "v_dashboard_results").
+// Related text: Stores summary + entities in SQLite — entities table separate from relationships
+// Related text: Agent needs context from a recent conversation
+action("act_get_context", "ps").
+call("c_context_fetch", "act_get_context", "db_read").
+call_target("c_context_fetch", "sqlite:conversations").
+call_target_trusted("c_context_fetch").
+call("c_context_print", "act_get_context", "stdout").
+call_next("c_context_fetch", "c_context_print").
+call_output("c_context_fetch", "context", "v_context_data").
+call_input("c_context_print", "data", "v_context_data").
+// Related text: User wants meeting notes or action items from a conversation
+doc_note("ps", "example_usage", "User requests meeting notes or action items from a past conversation").

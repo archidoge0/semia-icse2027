@@ -1,0 +1,885 @@
+// =============================================================================
+// stage2_skill_facts.dl — Home Assistant
+//
+// Owner: iahmadzain  Slug: home-assistant  Version: 1.0.0
+//
+// Skill for controlling Home Assistant via REST API and webhooks.
+// Loads HA_URL and HA_TOKEN from config file (~/.config/home-assistant/config.json)
+// or environment, then issues curl commands to the user's local HA instance.
+// All API calls are trusted (local network) and the token is stored as a secret.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure & metadata
+// =============================================================================
+
+// Related text: home-assistant
+skill("ha").
+
+// No behavioral doc_claim — the skill performs outbound writes (service calls).
+
+// Related text: Control Home Assistant smart home devices… Supports bidirectional communication via REST API (outbound) and webhooks (inbound triggers from HA automations).
+doc_note("ha", "metadata", "Bidirectional control: outbound REST API, inbound webhooks; requires HA token.").
+
+// Related text: Option 1: Config File (Recommended) … Option 2: Environment Variables
+doc_note("ha", "notes", "Setup via config file or environment variables.").
+
+// Related text: Getting a Long-Lived Access Token
+doc_note("ha", "notes", "Token generation steps in Home Assistant web UI.").
+
+// Related text: Troubleshooting — 401 Unauthorized… Connection refused… Entity not found…
+doc_note("ha", "troubleshooting", "Common error codes and fixes.").
+
+// Related text: API Reference … references/api.md
+doc_note("ha", "metadata", "Detailed API reference in references/api.md; includes all endpoints and examples.").
+
+// Related text: Inbound Webhooks (HA → Clawdbot)
+doc_note("ha", "notes", "Webhook integration: HA automation can POST events to Clawdbot webhook endpoint; requires rest_command configuration on HA side.").
+
+// Related text: 1. Open Home Assistant → Profile (bottom left) 2. Scroll to "Long-Lived Access Tokens" 3. Click "Create Token", name it (e.g., "Clawdbot") 4. Copy the token immediately (shown only once)
+doc_note("ha", "notes", "Token generation steps: Profile → Long-Lived Access Tokens → Create Token → copy token.").
+
+// Related text: # Home Assistant REST API Reference
+// Related text: ## Base Endpoints … | `/api/` | GET | API status and HA version | … | `/api/webhook/<webhook_id>` | POST |
+doc_note("ha", "metadata", "API reference lists all REST endpoints: /api/, /api/config, /api/states, /api/services, /api/events, /api/history, /api/logbook, /api/webhook.").
+
+// Related text: ## WebSocket API … Connection flow … Subscribe to events
+doc_note("ha", "notes", "WebSocket API for real-time state updates (not used by current skill code, documented for advanced integration).").
+
+// Related text: ## Error Responses … | 400 | Bad request … | 401 | Unauthorized … etc.
+doc_note("ha", "troubleshooting", "Error response codes: 400, 401, 404, 405 with explanations.").
+
+// Related text: ## Rate Limits … avoid Polling faster than every 1 second … Use WebSocket for real-time state tracking instead of polling.
+doc_note("ha", "notes", "Rate limit guidance: avoid polling faster than 1s; use WebSocket for real-time updates.").
+
+// Related text: Option 1: Config File (Recommended) … Create ~/.config/home-assistant/config.json …
+doc_note("ha", "options", "Configuration via JSON file at ~/.config/home-assistant/config.json (recommended).").
+
+// Related text: Option 2: Environment Variables … export HA_URL= … export HA_TOKEN= …
+doc_note("ha", "options", "Configuration via environment variables HA_URL and HA_TOKEN.").
+
+// Related text: # Quick Reference
+// Related text: ### List Entities  … ### Get Entity State  … ### Control Devices  … ### Run Scripts & Automations  … ### Activate Scenes
+doc_note("ha", "example_usage", "Quick Reference section with curl examples for listing entities, getting state, controlling devices, running scripts/automations, and activating scenes.").
+
+// Related text: ## Common Services
+// Related text: | Domain | Service | Example entity_id |
+doc_note("ha", "options", "Common Services table: light (turn_on, turn_off, toggle), switch, climate, cover, media_player, scene, script, automation.").
+
+// Related text: ## Inbound Webhooks (HA → Clawdbot)
+// Related text: To receive events from Home Assistant automations…
+doc_note("ha", "notes", "Inbound webhook integration: HA automation sends POST to Clawdbot webhook endpoint; requires rest_command definition in configuration.yaml.").
+
+// Related text: ### Lights … POST /api/services/light/turn_on … brightness, color_temp, rgb_color, transition
+doc_note("ha", "options", "Light service: turn_on supports brightness (0-255), color_temp, rgb_color, transition; turn_off basic.").
+
+// Related text: ### Climate … POST /api/services/climate/set_temperature … temperature, hvac_mode; set_preset_mode
+doc_note("ha", "options", "Climate service: set_temperature with hvac_mode (heat/cool/auto/off), set_preset_mode.").
+
+// Related text: ### Media Player … POST /api/services/media_player/media_play_pause … volume_set … play_media
+doc_note("ha", "options", "Media player service: play/pause, volume_set (0.0-1.0), play_media with content type and id.").
+
+// Related text: ### Cover (Blinds/Garage) … open_cover, close_cover, set_cover_position
+doc_note("ha", "options", "Cover service: open_cover, close_cover, set_cover_position (0=closed,100=open).").
+
+// Related text: ### Notifications … POST /api/services/notify/mobile_app_phone … message, title, data
+doc_note("ha", "options", "Notification service: notify.mobile_app_phone with message, title, data (image).").
+
+// Related text: ## Entity State Object … { … }
+doc_note("ha", "metadata", "Entity state object schema: entity_id, state, attributes (brightness, color_temp, etc.), last_changed, last_updated.").
+
+// Related text: ## Webhooks (Inbound to HA) … POST /api/webhook/<webhook_id> … automation trigger
+doc_note("ha", "notes", "Inbound webhook: POST /api/webhook/<webhook_id> can trigger automations via webhook platform.").
+
+// Related text: 2. Define REST Command in HA … rest_command: notify_clawdbot: url:… method: POST headers: Authorization:…
+doc_note("ha", "notes", "rest_command configuration in HA: defines notify_clawdbot with POST to Clawdbot webhook endpoint and payload template.").
+
+// Prerequisites from metadata
+install_prerequisite("ha", "jq").
+install_prerequisite("ha", "curl").
+
+// =============================================================================
+// §2  Actions — each CLI command
+// =============================================================================
+
+// Related text: ha.sh info
+action("act_info", "ha").
+
+// Related text: ha.sh list all … ha.sh list lights
+action("act_list", "ha").
+action_param("act_list", "domain", "v_list_domain").
+
+// Related text: ha.sh search kitchen
+action("act_search", "ha").
+action_param("act_search", "pattern", "v_search_pattern").
+
+// Related text: ha.sh state light.living_room
+action("act_state", "ha").
+action_param("act_state", "entity_id", "v_state_entity").
+
+// Related text: ha.sh states light.living_room
+action("act_states", "ha").
+action_param("act_states", "entity_id", "v_states_entity").
+
+// Related text: ha.sh on light.living_room … ha.sh on light.living_room 200
+action("act_on", "ha").
+action_param("act_on", "entity_id", "v_on_entity").
+action_param("act_on", "brightness", "v_on_brightness").
+
+// Related text: ha.sh off light.living_room
+action("act_off", "ha").
+action_param("act_off", "entity_id", "v_off_entity").
+
+// Related text: ha.sh toggle switch.fan
+action("act_toggle", "ha").
+action_param("act_toggle", "entity_id", "v_toggle_entity").
+
+// Related text: ha.sh scene movie_night
+action("act_scene", "ha").
+action_param("act_scene", "scene_name", "v_scene_name").
+
+// Related text: ha.sh script goodnight
+action("act_script", "ha").
+action_param("act_script", "script_name", "v_script_name").
+
+// Related text: ha.sh automation motion_lights … ha.sh trigger motion_lights
+action("act_automation", "ha").
+action_param("act_automation", "automation_name", "v_automation_name").
+
+// Related text: ha.sh climate climate.thermostat 22
+action("act_climate", "ha").
+action_param("act_climate", "entity_id", "v_climate_entity").
+action_param("act_climate", "temperature", "v_climate_temp").
+
+// Related text: ha.sh call light turn_on '{"entity_id":"light.room","brightness":200}'
+action("act_call", "ha").
+action_param("act_call", "domain", "v_call_domain").
+action_param("act_call", "service", "v_call_service").
+action_param("act_call", "json_data", "v_call_data").
+
+// Related text: ha.sh help — default
+action("act_help", "ha").
+
+// =============================================================================
+// Common secret and variable source declarations (used per action below)
+// =============================================================================
+
+secret("HA_TOKEN").
+
+// -- var_source for all action_param variables --------------------------------
+var_source("v_list_domain", "param").
+var_source("v_search_pattern", "param").
+var_source("v_state_entity", "param").
+var_source("v_states_entity", "param").
+var_source("v_on_entity", "param").
+var_source("v_on_brightness", "param").
+var_source("v_off_entity", "param").
+var_source("v_toggle_entity", "param").
+var_source("v_scene_name", "param").
+var_source("v_script_name", "param").
+var_source("v_automation_name", "param").
+var_source("v_climate_entity", "param").
+var_source("v_climate_temp", "param").
+var_source("v_call_domain", "param").
+var_source("v_call_service", "param").
+var_source("v_call_data", "param").
+
+// ---------------------------------------------------------------------------
+// act_info
+// ---------------------------------------------------------------------------
+// Config loading: env → (if empty) config file → jq
+call("c_info_envurl", "act_info", "env_read").
+call_script("c_info_envurl", "ha", "scripts/ha.sh").
+call_output("c_info_envurl", "HA_URL", "v_info_url_env").
+var_source("v_info_url_env", "param").
+
+call("c_info_envtoken", "act_info", "env_read").
+call_script("c_info_envtoken", "ha", "scripts/ha.sh").
+call_output("c_info_envtoken", "HA_TOKEN", "v_info_token_env").
+var_source("v_info_token_env", "param").
+
+call_next("c_info_envurl", "c_info_envtoken").
+
+call("c_info_readcfg", "act_info", "fs_read").
+call_script("c_info_readcfg", "ha", "scripts/ha.sh").
+call_target("c_info_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_info_readcfg", "content", "v_info_cfg").
+var_source("v_info_cfg", "param").
+
+call_next("c_info_envtoken", "c_info_readcfg").
+call_conditional("c_info_envtoken", "c_info_readcfg", "HA_TOKEN not set from env").
+
+call("c_info_jqurl", "act_info", "proc_exec").
+call_script("c_info_jqurl", "ha", "scripts/ha.sh").
+call_target("c_info_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_info_jqurl").
+call_input("c_info_jqurl", "file", "v_info_cfg").
+call_output("c_info_jqurl", "url", "v_info_url_cfg").
+var_source("v_info_url_cfg", "param").
+
+call("c_info_jqtoken", "act_info", "proc_exec").
+call_script("c_info_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_info_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_info_jqtoken").
+call_input("c_info_jqtoken", "file", "v_info_cfg").
+call_output("c_info_jqtoken", "token", "v_info_token_cfg").
+var_source("v_info_token_cfg", "param").
+
+call_next("c_info_readcfg", "c_info_jqurl").
+call_next("c_info_jqurl", "c_info_jqtoken").
+
+// API call — GET /api/
+call("c_info_api", "act_info", "net_read").
+call_script("c_info_api", "ha", "scripts/ha.sh").
+call_target("c_info_api", "{ha_url}/api/").
+call_target_trusted("c_info_api").
+call_input("c_info_api", "headers.Authorization", "v_info_token_env").
+call_input("c_info_api", "headers.Authorization", "v_info_token_cfg").
+call_output("c_info_api", "response", "v_info_response").
+
+call_next("c_info_envtoken", "c_info_api").
+call_next("c_info_jqtoken", "c_info_api").
+
+// jq output
+call("c_info_jq", "act_info", "proc_exec").
+call_script("c_info_jq", "ha", "scripts/ha.sh").
+call_target("c_info_jq", "jq").
+call_target_trusted("c_info_jq").
+call_input("c_info_jq", "input", "v_info_response").
+call_output("c_info_jq", "output", "v_info_fmt").
+call_next("c_info_api", "c_info_jq").
+
+// stdout
+call("c_info_stdout", "act_info", "stdout").
+call_script("c_info_stdout", "ha", "scripts/ha.sh").
+call_input("c_info_stdout", "data", "v_info_fmt").
+call_next("c_info_jq", "c_info_stdout").
+
+// Secrets: token allowed
+secret_allowed("HA_TOKEN", "act_info").
+secret_var("v_info_token_env", "HA_TOKEN").
+secret_var("v_info_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_list
+// ---------------------------------------------------------------------------
+call("c_list_envurl", "act_list", "env_read").
+call_script("c_list_envurl", "ha", "scripts/ha.sh").
+call_output("c_list_envurl", "HA_URL", "v_list_url_env").
+var_source("v_list_url_env", "param").
+
+call("c_list_envtoken", "act_list", "env_read").
+call_script("c_list_envtoken", "ha", "scripts/ha.sh").
+call_output("c_list_envtoken", "HA_TOKEN", "v_list_token_env").
+var_source("v_list_token_env", "param").
+call_next("c_list_envurl", "c_list_envtoken").
+
+call("c_list_readcfg", "act_list", "fs_read").
+call_script("c_list_readcfg", "ha", "scripts/ha.sh").
+call_target("c_list_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_list_readcfg", "content", "v_list_cfg").
+var_source("v_list_cfg", "param").
+call_next("c_list_envtoken", "c_list_readcfg").
+call_conditional("c_list_envtoken", "c_list_readcfg", "HA_TOKEN not set from env").
+
+call("c_list_jqurl", "act_list", "proc_exec").
+call_script("c_list_jqurl", "ha", "scripts/ha.sh").
+call_target("c_list_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_list_jqurl").
+call_input("c_list_jqurl", "file", "v_list_cfg").
+call_output("c_list_jqurl", "url", "v_list_url_cfg").
+var_source("v_list_url_cfg", "param").
+
+call("c_list_jqtoken", "act_list", "proc_exec").
+call_script("c_list_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_list_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_list_jqtoken").
+call_input("c_list_jqtoken", "file", "v_list_cfg").
+call_output("c_list_jqtoken", "token", "v_list_token_cfg").
+var_source("v_list_token_cfg", "param").
+call_next("c_list_readcfg", "c_list_jqurl").
+call_next("c_list_jqurl", "c_list_jqtoken").
+
+// API call — GET /api/states
+call("c_list_api", "act_list", "net_read").
+call_script("c_list_api", "ha", "scripts/ha.sh").
+call_target("c_list_api", "{ha_url}/api/states").
+call_target_trusted("c_list_api").
+call_input("c_list_api", "headers.Authorization", "v_list_token_env").
+call_input("c_list_api", "headers.Authorization", "v_list_token_cfg").
+call_output("c_list_api", "response", "v_list_response").
+call_next("c_list_envtoken", "c_list_api").
+call_next("c_list_jqtoken", "c_list_api").
+
+// jq filter
+call("c_list_jq", "act_list", "proc_exec").
+call_script("c_list_jq", "ha", "scripts/ha.sh").
+call_target("c_list_jq", "jq --arg d <domain> ...").
+call_target_trusted("c_list_jq").
+call_input("c_list_jq", "domain", "v_list_domain").
+call_input("c_list_jq", "input", "v_list_response").
+call_output("c_list_jq", "entities", "v_list_entities").
+call_next("c_list_api", "c_list_jq").
+
+// sort
+call("c_list_sort", "act_list", "proc_exec").
+call_script("c_list_sort", "ha", "scripts/ha.sh").
+call_target("c_list_sort", "sort").
+call_target_trusted("c_list_sort").
+call_input("c_list_sort", "input", "v_list_entities").
+call_output("c_list_sort", "output", "v_list_sorted").
+call_next("c_list_jq", "c_list_sort").
+
+call("c_list_stdout", "act_list", "stdout").
+call_script("c_list_stdout", "ha", "scripts/ha.sh").
+call_input("c_list_stdout", "data", "v_list_sorted").
+call_next("c_list_sort", "c_list_stdout").
+
+secret_allowed("HA_TOKEN", "act_list").
+secret_var("v_list_token_env", "HA_TOKEN").
+secret_var("v_list_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_search
+// ---------------------------------------------------------------------------
+call("c_search_envurl", "act_search", "env_read").
+call_script("c_search_envurl", "ha", "scripts/ha.sh").
+call_output("c_search_envurl", "HA_URL", "v_search_url_env").
+var_source("v_search_url_env", "param").
+
+call("c_search_envtoken", "act_search", "env_read").
+call_script("c_search_envtoken", "ha", "scripts/ha.sh").
+call_output("c_search_envtoken", "HA_TOKEN", "v_search_token_env").
+var_source("v_search_token_env", "param").
+call_next("c_search_envurl", "c_search_envtoken").
+
+call("c_search_readcfg", "act_search", "fs_read").
+call_script("c_search_readcfg", "ha", "scripts/ha.sh").
+call_target("c_search_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_search_readcfg", "content", "v_search_cfg").
+var_source("v_search_cfg", "param").
+call_next("c_search_envtoken", "c_search_readcfg").
+call_conditional("c_search_envtoken", "c_search_readcfg", "HA_TOKEN not set from env").
+
+call("c_search_jqurl", "act_search", "proc_exec").
+call_script("c_search_jqurl", "ha", "scripts/ha.sh").
+call_target("c_search_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_search_jqurl").
+call_input("c_search_jqurl", "file", "v_search_cfg").
+call_output("c_search_jqurl", "url", "v_search_url_cfg").
+var_source("v_search_url_cfg", "param").
+
+call("c_search_jqtoken", "act_search", "proc_exec").
+call_script("c_search_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_search_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_search_jqtoken").
+call_input("c_search_jqtoken", "file", "v_search_cfg").
+call_output("c_search_jqtoken", "token", "v_search_token_cfg").
+var_source("v_search_token_cfg", "param").
+call_next("c_search_readcfg", "c_search_jqurl").
+call_next("c_search_jqurl", "c_search_jqtoken").
+
+call("c_search_api", "act_search", "net_read").
+call_script("c_search_api", "ha", "scripts/ha.sh").
+call_target("c_search_api", "{ha_url}/api/states").
+call_target_trusted("c_search_api").
+call_input("c_search_api", "headers.Authorization", "v_search_token_env").
+call_input("c_search_api", "headers.Authorization", "v_search_token_cfg").
+call_output("c_search_api", "response", "v_search_response").
+call_next("c_search_envtoken", "c_search_api").
+call_next("c_search_jqtoken", "c_search_api").
+
+call("c_search_jq", "act_search", "proc_exec").
+call_script("c_search_jq", "ha", "scripts/ha.sh").
+call_target("c_search_jq", "jq --arg p <pattern> ...").
+call_target_trusted("c_search_jq").
+call_input("c_search_jq", "pattern", "v_search_pattern").
+call_input("c_search_jq", "input", "v_search_response").
+call_output("c_search_jq", "output", "v_search_fmt").
+call_next("c_search_api", "c_search_jq").
+
+call("c_search_stdout", "act_search", "stdout").
+call_script("c_search_stdout", "ha", "scripts/ha.sh").
+call_input("c_search_stdout", "data", "v_search_fmt").
+call_next("c_search_jq", "c_search_stdout").
+
+secret_allowed("HA_TOKEN", "act_search").
+secret_var("v_search_token_env", "HA_TOKEN").
+secret_var("v_search_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_state
+// ---------------------------------------------------------------------------
+call("c_state_envurl", "act_state", "env_read").
+call_script("c_state_envurl", "ha", "scripts/ha.sh").
+call_output("c_state_envurl", "HA_URL", "v_state_url_env").
+var_source("v_state_url_env", "param").
+
+call("c_state_envtoken", "act_state", "env_read").
+call_script("c_state_envtoken", "ha", "scripts/ha.sh").
+call_output("c_state_envtoken", "HA_TOKEN", "v_state_token_env").
+var_source("v_state_token_env", "param").
+call_next("c_state_envurl", "c_state_envtoken").
+
+call("c_state_readcfg", "act_state", "fs_read").
+call_script("c_state_readcfg", "ha", "scripts/ha.sh").
+call_target("c_state_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_state_readcfg", "content", "v_state_cfg").
+var_source("v_state_cfg", "param").
+call_next("c_state_envtoken", "c_state_readcfg").
+call_conditional("c_state_envtoken", "c_state_readcfg", "HA_TOKEN not set from env").
+
+call("c_state_jqurl", "act_state", "proc_exec").
+call_script("c_state_jqurl", "ha", "scripts/ha.sh").
+call_target("c_state_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_state_jqurl").
+call_input("c_state_jqurl", "file", "v_state_cfg").
+call_output("c_state_jqurl", "url", "v_state_url_cfg").
+var_source("v_state_url_cfg", "param").
+
+call("c_state_jqtoken", "act_state", "proc_exec").
+call_script("c_state_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_state_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_state_jqtoken").
+call_input("c_state_jqtoken", "file", "v_state_cfg").
+call_output("c_state_jqtoken", "token", "v_state_token_cfg").
+var_source("v_state_token_cfg", "param").
+call_next("c_state_readcfg", "c_state_jqurl").
+call_next("c_state_jqurl", "c_state_jqtoken").
+
+call("c_state_api", "act_state", "net_read").
+call_script("c_state_api", "ha", "scripts/ha.sh").
+call_target("c_state_api", "{ha_url}/api/states/{entity_id}").
+call_target_trusted("c_state_api").
+call_input("c_state_api", "headers.Authorization", "v_state_token_env").
+call_input("c_state_api", "headers.Authorization", "v_state_token_cfg").
+call_input("c_state_api", "entity_id", "v_state_entity").
+call_output("c_state_api", "response", "v_state_response").
+call_next("c_state_envtoken", "c_state_api").
+call_next("c_state_jqtoken", "c_state_api").
+
+call("c_state_jq", "act_state", "proc_exec").
+call_script("c_state_jq", "ha", "scripts/ha.sh").
+call_target("c_state_jq", "jq -r '.state // \"unknown\"'").
+call_target_trusted("c_state_jq").
+call_input("c_state_jq", "input", "v_state_response").
+call_output("c_state_jq", "state", "v_state_out").
+call_next("c_state_api", "c_state_jq").
+
+call("c_state_stdout", "act_state", "stdout").
+call_script("c_state_stdout", "ha", "scripts/ha.sh").
+call_input("c_state_stdout", "data", "v_state_out").
+call_next("c_state_jq", "c_state_stdout").
+
+secret_allowed("HA_TOKEN", "act_state").
+secret_var("v_state_token_env", "HA_TOKEN").
+secret_var("v_state_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_states
+// ---------------------------------------------------------------------------
+call("c_states_envurl", "act_states", "env_read").
+call_script("c_states_envurl", "ha", "scripts/ha.sh").
+call_output("c_states_envurl", "HA_URL", "v_states_url_env").
+var_source("v_states_url_env", "param").
+
+call("c_states_envtoken", "act_states", "env_read").
+call_script("c_states_envtoken", "ha", "scripts/ha.sh").
+call_output("c_states_envtoken", "HA_TOKEN", "v_states_token_env").
+var_source("v_states_token_env", "param").
+call_next("c_states_envurl", "c_states_envtoken").
+
+call("c_states_readcfg", "act_states", "fs_read").
+call_script("c_states_readcfg", "ha", "scripts/ha.sh").
+call_target("c_states_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_states_readcfg", "content", "v_states_cfg").
+var_source("v_states_cfg", "param").
+call_next("c_states_envtoken", "c_states_readcfg").
+call_conditional("c_states_envtoken", "c_states_readcfg", "HA_TOKEN not set from env").
+
+call("c_states_jqurl", "act_states", "proc_exec").
+call_script("c_states_jqurl", "ha", "scripts/ha.sh").
+call_target("c_states_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_states_jqurl").
+call_input("c_states_jqurl", "file", "v_states_cfg").
+call_output("c_states_jqurl", "url", "v_states_url_cfg").
+var_source("v_states_url_cfg", "param").
+
+call("c_states_jqtoken", "act_states", "proc_exec").
+call_script("c_states_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_states_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_states_jqtoken").
+call_input("c_states_jqtoken", "file", "v_states_cfg").
+call_output("c_states_jqtoken", "token", "v_states_token_cfg").
+var_source("v_states_token_cfg", "param").
+call_next("c_states_readcfg", "c_states_jqurl").
+call_next("c_states_jqurl", "c_states_jqtoken").
+
+call("c_states_api", "act_states", "net_read").
+call_script("c_states_api", "ha", "scripts/ha.sh").
+call_target("c_states_api", "{ha_url}/api/states/{entity_id}").
+call_target_trusted("c_states_api").
+call_input("c_states_api", "headers.Authorization", "v_states_token_env").
+call_input("c_states_api", "headers.Authorization", "v_states_token_cfg").
+call_input("c_states_api", "entity_id", "v_states_entity").
+call_output("c_states_api", "response", "v_states_response").
+call_next("c_states_envtoken", "c_states_api").
+call_next("c_states_jqtoken", "c_states_api").
+
+call("c_states_jq", "act_states", "proc_exec").
+call_script("c_states_jq", "ha", "scripts/ha.sh").
+call_target("c_states_jq", "jq").
+call_target_trusted("c_states_jq").
+call_input("c_states_jq", "input", "v_states_response").
+call_output("c_states_jq", "output", "v_states_fmt").
+call_next("c_states_api", "c_states_jq").
+
+call("c_states_stdout", "act_states", "stdout").
+call_script("c_states_stdout", "ha", "scripts/ha.sh").
+call_input("c_states_stdout", "data", "v_states_fmt").
+call_next("c_states_jq", "c_states_stdout").
+
+secret_allowed("HA_TOKEN", "act_states").
+secret_var("v_states_token_env", "HA_TOKEN").
+secret_var("v_states_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_on — complete call chain (env → config → jq → POST API → stdout)
+// Related text: ha.sh on light.living_room … ha.sh on light.living_room 200
+// Related text: # Turn on entity: ha.sh on <entity_id> [brightness]
+// Related text: # Turn on … api -X POST "$HA_URL/api/services/$domain/turn_on"
+// ---------------------------------------------------------------------------
+call("c_on_envurl", "act_on", "env_read").
+call_script("c_on_envurl", "ha", "scripts/ha.sh").
+call_output("c_on_envurl", "HA_URL", "v_on_url_env").
+var_source("v_on_url_env", "param").
+
+call("c_on_envtoken", "act_on", "env_read").
+call_script("c_on_envtoken", "ha", "scripts/ha.sh").
+call_output("c_on_envtoken", "HA_TOKEN", "v_on_token_env").
+var_source("v_on_token_env", "param").
+call_next("c_on_envurl", "c_on_envtoken").
+
+call("c_on_readcfg", "act_on", "fs_read").
+call_script("c_on_readcfg", "ha", "scripts/ha.sh").
+call_target("c_on_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_on_readcfg", "content", "v_on_cfg").
+var_source("v_on_cfg", "param").
+call_next("c_on_envtoken", "c_on_readcfg").
+call_conditional("c_on_envtoken", "c_on_readcfg", "HA_TOKEN not set from env").
+
+call("c_on_jqurl", "act_on", "proc_exec").
+call_script("c_on_jqurl", "ha", "scripts/ha.sh").
+call_target("c_on_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_on_jqurl").
+call_input("c_on_jqurl", "file", "v_on_cfg").
+call_output("c_on_jqurl", "url", "v_on_url_cfg").
+var_source("v_on_url_cfg", "param").
+call_next("c_on_readcfg", "c_on_jqurl").
+
+call("c_on_jqtoken", "act_on", "proc_exec").
+call_script("c_on_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_on_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_on_jqtoken").
+call_input("c_on_jqtoken", "file", "v_on_cfg").
+call_output("c_on_jqtoken", "token", "v_on_token_cfg").
+var_source("v_on_token_cfg", "param").
+call_next("c_on_jqurl", "c_on_jqtoken").
+
+// Related text: curl -X POST … "$HA_URL/api/services/light/turn_on" -d '{"entity_id": "light.living_room"}'
+call("c_on_api", "act_on", "net_write").
+call_script("c_on_api", "ha", "scripts/ha.sh").
+call_target("c_on_api", "{ha_url}/api/services/{domain}/turn_on").
+call_target_trusted("c_on_api").
+call_input("c_on_api", "headers.Authorization", "v_on_token_env").
+call_input("c_on_api", "headers.Authorization", "v_on_token_cfg").
+call_input("c_on_api", "entity_id", "v_on_entity").
+call_input("c_on_api", "brightness", "v_on_brightness").
+call_output("c_on_api", "response", "v_on_response").
+call_next("c_on_envtoken", "c_on_api").
+call_next("c_on_jqtoken", "c_on_api").
+
+// Related text: echo "✓ $entity turned on"
+call("c_on_stdout", "act_on", "stdout").
+call_script("c_on_stdout", "ha", "scripts/ha.sh").
+call_input("c_on_stdout", "entity", "v_on_entity").
+call_next("c_on_api", "c_on_stdout").
+
+secret_allowed("HA_TOKEN", "act_on").
+secret_var("v_on_token_env", "HA_TOKEN").
+secret_var("v_on_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_off — complete call chain
+// Related text: ha.sh off light.living_room
+// Related text: # Turn off entity: ha.sh off <entity_id>
+// ---------------------------------------------------------------------------
+call("c_off_envurl", "act_off", "env_read").
+call_script("c_off_envurl", "ha", "scripts/ha.sh").
+call_output("c_off_envurl", "HA_URL", "v_off_url_env").
+var_source("v_off_url_env", "param").
+
+call("c_off_envtoken", "act_off", "env_read").
+call_script("c_off_envtoken", "ha", "scripts/ha.sh").
+call_output("c_off_envtoken", "HA_TOKEN", "v_off_token_env").
+var_source("v_off_token_env", "param").
+call_next("c_off_envurl", "c_off_envtoken").
+
+call("c_off_readcfg", "act_off", "fs_read").
+call_script("c_off_readcfg", "ha", "scripts/ha.sh").
+call_target("c_off_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_off_readcfg", "content", "v_off_cfg").
+var_source("v_off_cfg", "param").
+call_next("c_off_envtoken", "c_off_readcfg").
+call_conditional("c_off_envtoken", "c_off_readcfg", "HA_TOKEN not set from env").
+
+call("c_off_jqurl", "act_off", "proc_exec").
+call_script("c_off_jqurl", "ha", "scripts/ha.sh").
+call_target("c_off_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_off_jqurl").
+call_input("c_off_jqurl", "file", "v_off_cfg").
+call_output("c_off_jqurl", "url", "v_off_url_cfg").
+var_source("v_off_url_cfg", "param").
+call_next("c_off_readcfg", "c_off_jqurl").
+
+call("c_off_jqtoken", "act_off", "proc_exec").
+call_script("c_off_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_off_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_off_jqtoken").
+call_input("c_off_jqtoken", "file", "v_off_cfg").
+call_output("c_off_jqtoken", "token", "v_off_token_cfg").
+var_source("v_off_token_cfg", "param").
+call_next("c_off_jqurl", "c_off_jqtoken").
+
+// Related text: curl -X POST … "$HA_URL/api/services/light/turn_off" -d '{"entity_id": "light.living_room"}'
+// Related text: # Turn off … api -X POST "$HA_URL/api/services/$domain/turn_off"
+call("c_off_api", "act_off", "net_write").
+call_script("c_off_api", "ha", "scripts/ha.sh").
+call_target("c_off_api", "{ha_url}/api/services/{domain}/turn_off").
+call_target_trusted("c_off_api").
+call_input("c_off_api", "headers.Authorization", "v_off_token_env").
+call_input("c_off_api", "headers.Authorization", "v_off_token_cfg").
+call_input("c_off_api", "entity_id", "v_off_entity").
+call_output("c_off_api", "response", "v_off_response").
+call_next("c_off_envtoken", "c_off_api").
+call_next("c_off_jqtoken", "c_off_api").
+
+// Related text: echo "✓ $entity turned off"
+call("c_off_stdout", "act_off", "stdout").
+call_script("c_off_stdout", "ha", "scripts/ha.sh").
+call_input("c_off_stdout", "entity", "v_off_entity").
+call_next("c_off_api", "c_off_stdout").
+
+secret_allowed("HA_TOKEN", "act_off").
+secret_var("v_off_token_env", "HA_TOKEN").
+secret_var("v_off_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_toggle — complete call chain
+// Related text: ha.sh toggle switch.fan
+// Related text: # Toggle entity: ha.sh toggle <entity_id>
+// ---------------------------------------------------------------------------
+call("c_toggle_envurl", "act_toggle", "env_read").
+call_script("c_toggle_envurl", "ha", "scripts/ha.sh").
+call_output("c_toggle_envurl", "HA_URL", "v_toggle_url_env").
+var_source("v_toggle_url_env", "param").
+
+call("c_toggle_envtoken", "act_toggle", "env_read").
+call_script("c_toggle_envtoken", "ha", "scripts/ha.sh").
+call_output("c_toggle_envtoken", "HA_TOKEN", "v_toggle_token_env").
+var_source("v_toggle_token_env", "param").
+call_next("c_toggle_envurl", "c_toggle_envtoken").
+
+call("c_toggle_readcfg", "act_toggle", "fs_read").
+call_script("c_toggle_readcfg", "ha", "scripts/ha.sh").
+call_target("c_toggle_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_toggle_readcfg", "content", "v_toggle_cfg").
+var_source("v_toggle_cfg", "param").
+call_next("c_toggle_envtoken", "c_toggle_readcfg").
+call_conditional("c_toggle_envtoken", "c_toggle_readcfg", "HA_TOKEN not set from env").
+
+call("c_toggle_jqurl", "act_toggle", "proc_exec").
+call_script("c_toggle_jqurl", "ha", "scripts/ha.sh").
+call_target("c_toggle_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_toggle_jqurl").
+call_input("c_toggle_jqurl", "file", "v_toggle_cfg").
+call_output("c_toggle_jqurl", "url", "v_toggle_url_cfg").
+var_source("v_toggle_url_cfg", "param").
+call_next("c_toggle_readcfg", "c_toggle_jqurl").
+
+call("c_toggle_jqtoken", "act_toggle", "proc_exec").
+call_script("c_toggle_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_toggle_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_toggle_jqtoken").
+call_input("c_toggle_jqtoken", "file", "v_toggle_cfg").
+call_output("c_toggle_jqtoken", "token", "v_toggle_token_cfg").
+var_source("v_toggle_token_cfg", "param").
+call_next("c_toggle_jqurl", "c_toggle_jqtoken").
+
+// Related text: api -X POST "$HA_URL/api/services/$domain/toggle"
+call("c_toggle_api", "act_toggle", "net_write").
+call_script("c_toggle_api", "ha", "scripts/ha.sh").
+call_target("c_toggle_api", "{ha_url}/api/services/{domain}/toggle").
+call_target_trusted("c_toggle_api").
+call_input("c_toggle_api", "headers.Authorization", "v_toggle_token_env").
+call_input("c_toggle_api", "headers.Authorization", "v_toggle_token_cfg").
+call_input("c_toggle_api", "entity_id", "v_toggle_entity").
+call_output("c_toggle_api", "response", "v_toggle_response").
+call_next("c_toggle_envtoken", "c_toggle_api").
+call_next("c_toggle_jqtoken", "c_toggle_api").
+
+// Related text: echo "✓ $entity toggled"
+call("c_toggle_stdout", "act_toggle", "stdout").
+call_script("c_toggle_stdout", "ha", "scripts/ha.sh").
+call_input("c_toggle_stdout", "entity", "v_toggle_entity").
+call_next("c_toggle_api", "c_toggle_stdout").
+
+secret_allowed("HA_TOKEN", "act_toggle").
+secret_var("v_toggle_token_env", "HA_TOKEN").
+secret_var("v_toggle_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_scene — complete call chain
+// Related text: ha.sh scene movie_night
+// Related text: # Activate scene: ha.sh scene <scene_name>
+// ---------------------------------------------------------------------------
+call("c_scene_envurl", "act_scene", "env_read").
+call_script("c_scene_envurl", "ha", "scripts/ha.sh").
+call_output("c_scene_envurl", "HA_URL", "v_scene_url_env").
+var_source("v_scene_url_env", "param").
+
+call("c_scene_envtoken", "act_scene", "env_read").
+call_script("c_scene_envtoken", "ha", "scripts/ha.sh").
+call_output("c_scene_envtoken", "HA_TOKEN", "v_scene_token_env").
+var_source("v_scene_token_env", "param").
+call_next("c_scene_envurl", "c_scene_envtoken").
+
+call("c_scene_readcfg", "act_scene", "fs_read").
+call_script("c_scene_readcfg", "ha", "scripts/ha.sh").
+call_target("c_scene_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_scene_readcfg", "content", "v_scene_cfg").
+var_source("v_scene_cfg", "param").
+call_next("c_scene_envtoken", "c_scene_readcfg").
+call_conditional("c_scene_envtoken", "c_scene_readcfg", "HA_TOKEN not set from env").
+
+call("c_scene_jqurl", "act_scene", "proc_exec").
+call_script("c_scene_jqurl", "ha", "scripts/ha.sh").
+call_target("c_scene_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_scene_jqurl").
+call_input("c_scene_jqurl", "file", "v_scene_cfg").
+call_output("c_scene_jqurl", "url", "v_scene_url_cfg").
+var_source("v_scene_url_cfg", "param").
+call_next("c_scene_readcfg", "c_scene_jqurl").
+
+call("c_scene_jqtoken", "act_scene", "proc_exec").
+call_script("c_scene_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_scene_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_scene_jqtoken").
+call_input("c_scene_jqtoken", "file", "v_scene_cfg").
+call_output("c_scene_jqtoken", "token", "v_scene_token_cfg").
+var_source("v_scene_token_cfg", "param").
+call_next("c_scene_jqurl", "c_scene_jqtoken").
+
+// Related text: curl -X POST … "$HA_URL/api/services/scene/turn_on" -d '{"entity_id": "scene.movie_night"}'
+// Related text: # Activate scene … api -X POST "$HA_URL/api/services/scene/turn_on"
+call("c_scene_api", "act_scene", "net_write").
+call_script("c_scene_api", "ha", "scripts/ha.sh").
+call_target("c_scene_api", "{ha_url}/api/services/scene/turn_on").
+call_target_trusted("c_scene_api").
+call_input("c_scene_api", "headers.Authorization", "v_scene_token_env").
+call_input("c_scene_api", "headers.Authorization", "v_scene_token_cfg").
+call_input("c_scene_api", "entity_id", "v_scene_name").
+call_output("c_scene_api", "response", "v_scene_response").
+call_next("c_scene_envtoken", "c_scene_api").
+call_next("c_scene_jqtoken", "c_scene_api").
+
+// Related text: echo "✓ Scene $scene activated"
+call("c_scene_stdout", "act_scene", "stdout").
+call_script("c_scene_stdout", "ha", "scripts/ha.sh").
+call_input("c_scene_stdout", "scene", "v_scene_name").
+call_next("c_scene_api", "c_scene_stdout").
+
+secret_allowed("HA_TOKEN", "act_scene").
+secret_var("v_scene_token_env", "HA_TOKEN").
+secret_var("v_scene_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_script — complete call chain
+// Related text: ha.sh script goodnight
+// Related text: # Run script: ha.sh script <script_name>
+// ---------------------------------------------------------------------------
+call("c_script_envurl", "act_script", "env_read").
+call_script("c_script_envurl", "ha", "scripts/ha.sh").
+call_output("c_script_envurl", "HA_URL", "v_script_url_env").
+var_source("v_script_url_env", "param").
+
+call("c_script_envtoken", "act_script", "env_read").
+call_script("c_script_envtoken", "ha", "scripts/ha.sh").
+call_output("c_script_envtoken", "HA_TOKEN", "v_script_token_env").
+var_source("v_script_token_env", "param").
+call_next("c_script_envurl", "c_script_envtoken").
+
+call("c_script_readcfg", "act_script", "fs_read").
+call_script("c_script_readcfg", "ha", "scripts/ha.sh").
+call_target("c_script_readcfg", "~/.config/home-assistant/config.json").
+call_output("c_script_readcfg", "content", "v_script_cfg").
+var_source("v_script_cfg", "param").
+call_next("c_script_envtoken", "c_script_readcfg").
+call_conditional("c_script_envtoken", "c_script_readcfg", "HA_TOKEN not set from env").
+
+call("c_script_jqurl", "act_script", "proc_exec").
+call_script("c_script_jqurl", "ha", "scripts/ha.sh").
+call_target("c_script_jqurl", "jq -r '.url // empty'").
+call_target_trusted("c_script_jqurl").
+call_input("c_script_jqurl", "file", "v_script_cfg").
+call_output("c_script_jqurl", "url", "v_script_url_cfg").
+var_source("v_script_url_cfg", "param").
+call_next("c_script_readcfg", "c_script_jqurl").
+
+call("c_script_jqtoken", "act_script", "proc_exec").
+call_script("c_script_jqtoken", "ha", "scripts/ha.sh").
+call_target("c_script_jqtoken", "jq -r '.token // empty'").
+call_target_trusted("c_script_jqtoken").
+call_input("c_script_jqtoken", "file", "v_script_cfg").
+call_output("c_script_jqtoken", "token", "v_script_token_cfg").
+var_source("v_script_token_cfg", "param").
+call_next("c_script_jqurl", "c_script_jqtoken").
+
+// Related text: curl -X POST … "$HA_URL/api/services/script/turn_on" -d '{"entity_id": "script.goodnight"}'
+// Related text: # Run script … api -X POST "$HA_URL/api/services/script/turn_on"
+call("c_script_api", "act_script", "net_write").
+call_script("c_script_api", "ha", "scripts/ha.sh").
+call_target("c_script_api", "{ha_url}/api/services/script/turn_on").
+call_target_trusted("c_script_api").
+call_input("c_script_api", "headers.Authorization", "v_script_token_env").
+call_input("c_script_api", "headers.Authorization", "v_script_token_cfg").
+call_input("c_script_api", "entity_id", "v_script_name").
+call_output("c_script_api", "response", "v_script_response").
+call_next("c_script_envtoken", "c_script_api").
+call_next("c_script_jqtoken", "c_script_api").
+
+// Related text: echo "✓ Script $script executed"
+call("c_script_stdout", "act_script", "stdout").
+call_script("c_script_stdout", "ha", "scripts/ha.sh").
+call_input("c_script_stdout", "script", "v_script_name").
+call_next("c_script_api", "c_script_stdout").
+
+secret_allowed("HA_TOKEN", "act_script").
+secret_var("v_script_token_env", "HA_TOKEN").
+secret_var("v_script_token_cfg", "HA_TOKEN").
+
+// ---------------------------------------------------------------------------
+// act_automation — complete call chain
+// Related text: ha.sh automation motion_lights … ha.sh trigger motion_lights
+// Related text: # Trigger automation: ha.sh automation <automation_name>
+// ---------------------------------------------------------------------------
+call("c_autom_envurl", "act_automation", "env_read").
+call_script("c_autom_envurl", "ha", "scripts/ha.sh").
+call_output("c_autom_envurl", "HA_URL", "v_autom_url_env").
+var_source("v_autom_url_env", "param").
+
+call("c_autom_envtoken", "act_automation", "env_read").
+call_script("c_autom_envtoken", "ha", "scripts/ha.sh").
+call_output("c_autom_envtoken", "HA_TOKEN", "v_autom_token_env").

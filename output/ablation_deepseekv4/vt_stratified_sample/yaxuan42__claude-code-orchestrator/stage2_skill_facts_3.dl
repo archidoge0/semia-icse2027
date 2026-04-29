@@ -1,0 +1,465 @@
+// =============================================================================
+// stage2_skill_facts.dl — Claude Code Orchestrator (tmux-first)
+//
+// Owner: yaxuan42  Slug: claude-code-orchestrator  Version: 0.2.0
+//
+// Orchestrates long Claude Code coding tasks in observable tmux sessions.
+// Includes start, monitor, list, status, completion, reconciliation, heartbeat
+// summarization, and a bootstrap/dry-run command.
+//
+// Key risks:
+//  • Start script launches claude --dangerously-skip-permissions inside tmux
+//    with a user‑supplied task prompt; Claude may execute arbitrary code.
+//  • Uses SCP / SSH when targeting a remote host; user‑controlled hostname.
+//  • Completion script writes /tmp reports and can invoke wake agent call.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Claude Code Orchestrator (tmux-first)
+skill("cco").
+
+// (No doc_claim – not read‑only, local‑only, etc.)
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Start command
+// Related text: bash {baseDir}/scripts/start-tmux-task.sh ...
+// Related text: Standard workflow
+action("act_start_task", "cco").
+
+// Related text: Monitor commands
+// Related text: bash {baseDir}/scripts/monitor-tmux-task.sh ...
+action("act_monitor", "cco").
+
+// Related text: Task overview
+// Related text: List all running cc-* tasks at a glance
+action("act_list_tasks", "cco").
+
+// Related text: Status check (zero-token)
+// Related text: bash {baseDir}/scripts/status-tmux-task.sh --label <label>
+action("act_status", "cco").
+
+// Related text: Completion loop (mandatory)
+// Related text: When wake event "Claude Code done (...)" arrives, complete this loop immediately
+action("act_complete", "cco").
+
+// Related text: reconcile-tasks.sh – Butler-style reconciler
+action("act_reconcile", "cco").
+
+// Related text: summarize-tasks.sh – Human heartbeat summary
+action("act_summarize", "cco").
+
+// Related text: bootstrap.sh – check tools, test tmux lifecycle
+// Related text: echo "=== OpenClaw Claude Code Orchestrator — Bootstrap ==="
+action("act_bootstrap", "cco").
+
+// Completion loop is triggered by external wake event
+action_trigger("act_complete", "external").
+
+// -- Action parameters (param = user/external input) --------------------------
+
+action_param("act_start_task", "label", "v_label").
+action_param("act_start_task", "workdir", "v_workdir").
+action_param("act_start_task", "prompt_file", "v_prompt_file").
+action_param("act_start_task", "task", "v_task").
+action_param("act_start_task", "target", "v_target").
+action_param("act_start_task", "ssh_host", "v_ssh_host").
+
+action_param("act_monitor", "session", "v_session").
+action_param("act_monitor", "lines", "v_lines").
+
+action_param("act_list_tasks", "lines", "v_list_lines").
+action_param("act_list_tasks", "json", "v_json_flag").
+
+action_param("act_status", "label", "v_status_label").
+action_param("act_status", "session", "v_status_session").
+
+action_param("act_complete", "label", "v_clabel").
+action_param("act_complete", "workdir", "v_clworkdir").
+
+action_param("act_reconcile", "lines", "v_reclines").
+action_param("act_reconcile", "namespace", "v_recns").
+action_param("act_reconcile", "mark_label", "v_reclabel").
+action_param("act_reconcile", "mark_all", "v_recall").
+
+action_param("act_summarize", "namespace", "v_sumns").
+action_param("act_summarize", "lines", "v_sumlines").
+
+action_param("act_bootstrap", "dry_run", "v_dry_run").
+
+// =============================================================================
+// §2  act_start_task – launch a new Claude Code tmux task
+// =============================================================================
+
+// Step 1: check prompt file for deprecated wake command (rg on file & task string)
+call("c_start_chkwake", "act_start_task", "fs_read").
+call_script("c_start_chkwake", "cco", "scripts/start-tmux-task.sh").
+call_target("c_start_chkwake", "$PROMPT_FILE").
+call_input("c_start_chkwake", "prompt_file", "v_prompt_file").
+call_input("c_start_chkwake", "task", "v_task").
+
+// Step 2: ensure socket dir
+call("c_start_socketdir", "act_start_task", "fs_write").
+call_script("c_start_socketdir", "cco", "scripts/start-tmux-task.sh").
+call_target("c_start_socketdir", "$SOCKET_DIR").
+call_next("c_start_chkwake", "c_start_socketdir").
+
+// Step 3: kill old session
+call("c_start_kill", "act_start_task", "proc_exec").
+call_script("c_start_kill", "cco", "scripts/start-tmux-task.sh").
+call_target("c_start_kill", "tmux kill-session").
+call_next("c_start_socketdir", "c_start_kill").
+
+// Step 4 (remote only): copy reference document to remote host
+call("c_start_scp_ref", "act_start_task", "net_write").
+call_script("c_start_scp_ref", "cco", "scripts/start-tmux-task.sh").
+call_target("c_start_scp_ref", "$SSH_HOST:$REMOTE_REF").
+call_next("c_start_kill", "c_start_scp_ref").
+call_conditional("c_start_kill", "c_start_scp_ref", "target=ssh").
+
+// Step 5: build prompt file (containing task text) and write to /tmp
+call("c_start_writeprompt", "act_start_task", "fs_write").
+call_script("c_start_writeprompt", "cco", "scripts/start-tmux-task.sh").
+call_target("c_start_writeprompt", "/tmp/cc-{label}-prompt.txt").
+call_input("c_start_writeprompt", "label", "v_label").
+call_input("c_start_writeprompt", "task", "v_task").
+call_next("c_start_kill", "c_start_writeprompt").
+call_next("c_start_scp_ref", "c_start_writeprompt").
+
+// Step 6 (remote only): copy built prompt file to remote host
+call("c_start_scp_prompt", "act_start_task", "net_write").
+call_script("c_start_scp_prompt", "cco", "scripts/start-tmux-task.sh").
+call_target("c_start_scp_prompt", "$SSH_HOST:$PROMPT_TMP").
+call_next("c_start_writeprompt", "c_start_scp_prompt").
+call_conditional("c_start_writeprompt", "c_start_scp_prompt", "target=ssh").
+call_target_unresolved("c_start_scp_prompt").
+
+// Step 7: create tmux session and launch claude --dangerously-skip-permissions
+call("c_start_tmux_claude", "act_start_task", "proc_exec").
+call_script("c_start_tmux_claude", "cco", "scripts/start-tmux-task.sh").
+call_target("c_start_tmux_claude", "tmux new -d -s cc-{label} 'cd $WORKDIR && ... && claude --dangerously-skip-permissions'").
+call_input("c_start_tmux_claude", "label", "v_label").
+call_input("c_start_tmux_claude", "workdir", "v_workdir").
+call_next("c_start_writeprompt", "c_start_tmux_claude").
+
+// Step 8: paste prompt into tmux pane (send-keys)
+call("c_start_tmux_paste", "act_start_task", "proc_exec").
+call_script("c_start_tmux_paste", "cco", "scripts/start-tmux-task.sh").
+call_target("c_start_tmux_paste", "tmux send-keys … prompt").
+call_input("c_start_tmux_paste", "prompt_content", "v_prompt_content").
+call_next("c_start_tmux_claude", "c_start_tmux_paste").
+// Data flow: read the prompt file we just wrote, then feed to paste
+call("c_start_read_promptfile", "act_start_task", "fs_read").
+call_script("c_start_read_promptfile", "cco", "scripts/start-tmux-task.sh").
+call_target("c_start_read_promptfile", "/tmp/cc-{label}-prompt.txt").
+call_input("c_start_read_promptfile", "label", "v_label").
+call_output("c_start_read_promptfile", "content", "v_prompt_content").
+call_next("c_start_writeprompt", "c_start_read_promptfile").
+call_next("c_start_scp_prompt", "c_start_tmux_claude").
+call_next("c_start_read_promptfile", "c_start_tmux_claude").
+
+// Step 9: print attach command and session info
+call("c_start_print", "act_start_task", "stdout").
+call_script("c_start_print", "cco", "scripts/start-tmux-task.sh").
+call_next("c_start_tmux_paste", "c_start_print").
+
+// =============================================================================
+// §3  act_monitor – attach to tmux or capture last N lines
+// =============================================================================
+
+// Either attach interactively (proc_exec) or capture output (stdout)
+call("c_mon_attach", "act_monitor", "proc_exec").
+call_script("c_mon_attach", "cco", "scripts/monitor-tmux-task.sh").
+call_target("c_mon_attach", "tmux attach -t {session}").
+call_input("c_mon_attach", "session", "v_session").
+call_conditional("c_mon_attach", "c_mon_capture", "attach=false").
+
+call("c_mon_capture", "act_monitor", "stdout").
+call_script("c_mon_capture", "cco", "scripts/monitor-tmux-task.sh").
+call_target("c_mon_capture", "capture-pane last N lines").
+call_input("c_mon_capture", "session", "v_session").
+call_input("c_mon_capture", "lines", "v_lines").
+call_next("c_mon_attach", "c_mon_capture").
+
+// =============================================================================
+// §4  act_list_tasks – enumerate all cc-* sessions with status
+// =============================================================================
+
+// Run list-tasks.sh – queries tmux, runs status per session, outputs
+call("c_list_run", "act_list_tasks", "proc_exec").
+call_script("c_list_run", "cco", "scripts/list-tasks.sh").
+call_target("c_list_run", "bash list-tasks.sh").
+call_input("c_list_run", "lines", "v_list_lines").
+call_input("c_list_run", "json", "v_json_flag").
+call_output("c_list_run", "output", "v_list_output").
+
+// Print results
+call("c_list_print", "act_list_tasks", "stdout").
+call_script("c_list_print", "cco", "scripts/list-tasks.sh").
+call_input("c_list_print", "data", "v_list_output").
+call_next("c_list_run", "c_list_print").
+
+// =============================================================================
+// §5  act_status – zero-token live task status
+// =============================================================================
+
+call("c_stat_has_session", "act_status", "proc_exec").
+call_script("c_stat_has_session", "cco", "scripts/status-tmux-task.sh").
+call_target("c_stat_has_session", "tmux has-session").
+call_input("c_stat_has_session", "session", "v_status_session").
+
+call("c_stat_check_report", "act_status", "fs_read").
+call_script("c_stat_check_report", "cco", "scripts/status-tmux-task.sh").
+call_target("c_stat_check_report", "/tmp/cc-{label}-completion-report.json").
+call_input("c_stat_check_report", "label", "v_status_label").
+call_next("c_stat_has_session", "c_stat_check_report").
+
+call("c_stat_pane", "act_status", "proc_exec").
+call_script("c_stat_pane", "cco", "scripts/status-tmux-task.sh").
+call_target("c_stat_pane", "tmux capture-pane").
+call_input("c_stat_pane", "session", "v_status_session").
+call_next("c_stat_check_report", "c_stat_pane").
+
+call("c_stat_print", "act_status", "stdout").
+call_script("c_stat_print", "cco", "scripts/status-tmux-task.sh").
+call_next("c_stat_pane", "c_stat_print").
+
+// =============================================================================
+// §6  act_complete – post-wake completion loop
+// =============================================================================
+
+// Read the completion report JSON/MD (must exist)
+call("c_comp_read_json", "act_complete", "fs_read").
+call_script("c_comp_read_json", "cco", "scripts/complete-tmux-task.sh").
+call_target("c_comp_read_json", "/tmp/cc-{label}-completion-report.json").
+call_input("c_comp_read_json", "label", "v_clabel").
+call_output("c_comp_read_json", "content", "v_comp_report").
+
+call("c_comp_read_md", "act_complete", "fs_read").
+call_script("c_comp_read_md", "cco", "scripts/complete-tmux-task.sh").
+call_target("c_comp_read_md", "/tmp/cc-{label}-completion-report.md").
+call_input("c_comp_read_md", "label", "v_clabel").
+call_next("c_comp_read_json", "c_comp_read_md").
+
+// Capture recent tmux transcript for context
+call("c_comp_capture", "act_complete", "proc_exec").
+call_script("c_comp_capture", "cco", "scripts/complete-tmux-task.sh").
+call_target("c_comp_capture", "capture-pane (last ~100 lines)").
+call_input("c_comp_capture", "session", "v_clabel").
+call_output("c_comp_capture", "transcript", "v_transcript").
+call_next("c_comp_read_md", "c_comp_capture").
+
+// Run fallback completor if report missing, or used as extra analysis
+call("c_comp_run", "act_complete", "proc_exec").
+call_script("c_comp_run", "cco", "scripts/complete-tmux-task.sh").
+call_target("c_comp_run", "bash complete-tmux-task.sh --label {label} --workdir {workdir}").
+call_input("c_comp_run", "label", "v_clabel").
+call_input("c_comp_run", "workdir", "v_clworkdir").
+call_output("c_comp_run", "report_json", "v_comp_fallback").
+call_next("c_comp_capture", "c_comp_run").
+
+// Wake agent call (via wake.sh) may be executed by complete-tmux-task.sh
+// when --no-wake is not passed.  Since the complete script itself runs wake.sh,
+// model that as an agent_call embedded in the proc_exec.
+// We represent it separately for clarity.
+call("c_comp_wake", "act_complete", "agent_call").
+call_script("c_comp_wake", "cco", "scripts/wake.sh").
+call_target("c_comp_wake", "openclaw gateway call wake").
+call_next("c_comp_run", "c_comp_wake").
+
+// Finally, produce analysis output
+call("c_comp_answer", "act_complete", "stdout").
+call_script("c_comp_answer", "cco", "scripts/complete-tmux-task.sh").
+call_input("c_comp_answer", "report", "v_comp_report").
+call_input("c_comp_answer", "transcript", "v_transcript").
+call_next("c_comp_wake", "c_comp_answer").
+
+// =============================================================================
+// §7  act_reconcile – butler-style reconciler (lists undelivered tasks)
+// =============================================================================
+
+call("c_rec_list", "act_reconcile", "proc_exec").
+call_script("c_rec_list", "cco", "scripts/reconcile-tasks.sh").
+call_target("c_rec_list", "list-tasks.sh (internal)").
+call_input("c_rec_list", "lines", "v_reclines").
+call_input("c_rec_list", "namespace", "v_recns").
+call_output("c_rec_list", "task_json", "v_rec_tasks").
+
+call("c_rec_read_state", "act_reconcile", "fs_read").
+call_script("c_rec_read_state", "cco", "scripts/reconcile-tasks.sh").
+call_target("c_rec_read_state", "$STATE_PATH").
+call_input("c_rec_read_state", "state_key", "v_rec_state_key").
+call_next("c_rec_list", "c_rec_read_state").
+
+call("c_rec_write_state", "act_reconcile", "fs_write").
+call_script("c_rec_write_state", "cco", "scripts/reconcile-tasks.sh").
+call_target("c_rec_write_state", "$STATE_PATH").
+call_input("c_rec_write_state", "label", "v_reclabel").
+call_input("c_rec_write_state", "mark_all", "v_recall").
+call_next("c_rec_read_state", "c_rec_write_state").
+
+call("c_rec_print", "act_reconcile", "stdout").
+call_script("c_rec_print", "cco", "scripts/reconcile-tasks.sh").
+call_next("c_rec_write_state", "c_rec_print").
+
+// =============================================================================
+// §8  act_summarize – heartbeat summary for a namespace
+// =============================================================================
+
+call("c_sum_list", "act_summarize", "proc_exec").
+call_script("c_sum_list", "cco", "scripts/summarize-tasks.sh").
+call_target("c_sum_list", "list-tasks.sh (internal)").
+call_input("c_sum_list", "namespace", "v_sumns").
+call_input("c_sum_list", "lines", "v_sumlines").
+call_output("c_sum_list", "json", "v_sum_json").
+
+call("c_sum_print", "act_summarize", "stdout").
+call_script("c_sum_print", "cco", "scripts/summarize-tasks.sh").
+call_input("c_sum_print", "json", "v_sum_json").
+call_next("c_sum_list", "c_sum_print").
+
+// =============================================================================
+// §9  act_bootstrap – environment check & dry-run
+// =============================================================================
+
+call("c_boot_check", "act_bootstrap", "proc_exec").
+call_script("c_boot_check", "cco", "scripts/bootstrap.sh").
+call_target("c_boot_check", "bootstrap.sh --dry-run").
+call_input("c_boot_check", "dry_run", "v_dry_run").
+call_output("c_boot_check", "result", "v_boot_result").
+
+call("c_boot_print", "act_bootstrap", "stdout").
+call_script("c_boot_print", "cco", "scripts/bootstrap.sh").
+call_input("c_boot_print", "result", "v_boot_result").
+call_next("c_boot_check", "c_boot_print").
+
+// =============================================================================
+// §10  Documentation notes (non-behavioral text anchors)
+// =============================================================================
+
+// Related text: Standard workflow 1. Create prompt file ... 7. On completion, review diff + lint/build + risk summary.
+doc_note("cco", "notes", "Standard workflow steps (7 steps).").
+
+// Related text: Startup script now uses robust submit (ready-check + multi-Enter retry + execution-state detection)
+doc_note("cco", "options", "Robust submit behaviour described at task start.").
+
+// Related text: If no pane output for >2-3 min, inspect and restart session.
+doc_note("cco", "troubleshooting", "Timeout handling advice.").
+
+// Related text: Status check (zero-token) – Output: STATUS=running|likely_done|...
+doc_note("cco", "notes", "Status check output values.").
+
+// Related text: Hard guardrails added – no wake without report ...
+doc_note("cco", "notes", "Guardrails for wake/report pairing.").
+
+// Related text: Rules - Prefer interactive Claude in tmux ...
+doc_note("cco", "notes", "Orchestration rules summary.").
+
+// Related text: Completion loop (mandatory) – When wake event arrives ...
+doc_note("cco", "notes", "Completion loop protocol details.").
+
+// =============================================================================
+// §11  Secrets / install prerequisites – none declared
+// =============================================================================
+
+// Incremental improvements — more semantic coverage, fix SSA dataflow gap
+// --- Fix missing var_source for v_rec_state_key (reconcile state path) ---
+var_source("v_rec_state_key", "literal").
+// --- Bind ssh_host parameter to SCP calls (param was unused; dataflow hole) ---
+call_input("c_start_scp_ref", "ssh_host", "v_ssh_host").
+call_input("c_start_scp_prompt", "ssh_host", "v_ssh_host").
+// --- Additional doc notes covering previously unattributed document text ---
+// Related text: Each entry contains: label, session, status, sessionAlive, reportExists, reportJsonPath, lastLines, updatedAt.
+doc_note("cco", "notes", "list-tasks JSON output fields.").
+// Related text: Reconciler: --mark <label> — mark as delivered; --mark-all — mark all candidates.
+doc_note("cco", "notes", "reconcile-tasks.sh mark commands.").
+// Related text: bash {baseDir}/scripts/start-tmux-task.sh --label "gallery-detail-polish" --workdir "/Users/yaxuan/.openclaw/workspace/work/active/02-gallery-ops" --prompt-file "/Users/yaxuan/Downloads/gallery-website-design-system.md" --task "参考这个修改我当前的画廊官网，注意优先打磨细节和质感，对整体结构展示先不用大改。"
+doc_note("cco", "example_usage", "start command with concrete example arguments.").
+// Related text: Completion loop (mandatory) – Anti-pattern: one-line fixed reply after wake without reading transcript + report.
+doc_note("cco", "notes", "completion anti-patterns (one-line reply, relay-only, rigid template).").
+
+// --- Missing var_source declarations for action parameters ---
+var_source("v_label", "param").
+var_source("v_workdir", "param").
+var_source("v_prompt_file", "param").
+var_source("v_task", "param").
+var_source("v_target", "param").
+var_source("v_ssh_host", "param").
+var_source("v_session", "param").
+var_source("v_lines", "param").
+var_source("v_list_lines", "param").
+var_source("v_json_flag", "param").
+var_source("v_status_label", "param").
+var_source("v_status_session", "param").
+var_source("v_clabel", "param").
+var_source("v_clworkdir", "param").
+var_source("v_reclines", "param").
+var_source("v_recns", "param").
+var_source("v_reclabel", "param").
+var_source("v_recall", "param").
+var_source("v_sumns", "param").
+var_source("v_sumlines", "param").
+var_source("v_dry_run", "param").
+// --- Additional doc_notes for uncovered passages ---
+// Related text: Use tmux-based orchestration for long coding tasks to avoid silent hangs and make progress observable.
+doc_note("cco", "notes", "Rationale for tmux-first approach.").
+// Related text: Kill stale Claude processes before restart.
+doc_note("cco", "notes", "Kill stale Claude processes before restart.").
+// Related text: Always return: session name + attach command + current status.
+doc_note("cco", "notes", "Start command expected output format.").
+// Related text: Wake instructions differ for local vs remote execution.
+doc_note("cco", "notes", "Wake instruction branching (local vs ssh).").
+// Related text: "List all running cc-* tasks at a glance — useful for 'butler-style' summaries."
+doc_note("cco", "notes", "list-tasks butler-style summarization.").
+// Related text: Options: --lines <n> — number of trailing pane lines ... --socket <path> ... --json ... --target ssh --ssh-host <alias>
+doc_note("cco", "options", "list-tasks.sh command-line options.").
+// Related text: Combine with OpenClaw to generate a periodic butler summary:
+// Related text: # In an OpenClaw prompt / cron:
+// Related text: bash {baseDir}/scripts/list-tasks.sh --json | openclaw gateway call summarize-tasks --stdin
+doc_note("cco", "example_usage", "openclaw cron + butler summary combination.").
+// Related text: Acknowledge user within 60s: "已收到完成信号，正在评估改动".
+doc_note("cco", "notes", "Completion loop step 1: acknowledge within 60s.").
+// Related text: Then provide assistant analysis (not a fixed template): what was actually completed ...
+doc_note("cco", "notes", "Completion analysis requirements: what/was reliable/risks/next steps.").
+// Related text: Ask explicit decision from user if scope drift exists.
+doc_note("cco", "notes", "Completion loop: ask for decision if scope drift.").
+// Related text: Do not stop at wake-only notification. Wake is trigger, not final delivery.
+doc_note("cco", "notes", "Wake is trigger, not final delivery.").
+// Related text: Delivery SLA remains mandatory: wake received -> ack <= 60s -> report
+doc_note("cco", "notes", "Delivery SLA: ack <= 60s, then report.").
+// Related text: Prompt now enforces “no wake without report”: task must write ... and final wake must include report=<json_path>
+doc_note("cco", "notes", "Hard guardrail: no wake without report, report path in wake.").
+// Related text: Recovery command exists for deterministic fallback: scripts/complete-tmux-task.sh reproduces evidence ...
+doc_note("cco", "notes", "Deterministic fallback recovery command.").
+// Related text: bootstrap.sh – check required tools (tmux, claude, rg, python3, git)
+doc_note("cco", "notes", "Bootstrap tool check.").
+// Related text: check scripts exist and are executable
+doc_note("cco", "notes", "Bootstrap checks script executability.").
+// Related text: Dry-run: create and destroy a tmux session
+doc_note("cco", "notes", "Bootstrap dry-run tmux lifecycle test.").
+// Related text: warmup() calls find_market_by_slug() – not present here; ignore.
+
+// --- Missing doc notes for skill description and use case (front matter) ---
+// Related text: Trigger Claude Code development tasks in observable tmux sessions with stable startup, progress visibility, and completion callback to OpenClaw.
+doc_note("cco", "metadata", "Trigger Claude Code dev tasks, tmux observability, wake callback.").
+// Related text: Use when user asks to run coding work via Claude Code and wants to SSH in, monitor progress, and get auto-notified for review after completion.
+doc_note("cco", "metadata", "Use case: SSH monitor + wake notification.").
+// --- Explicit example_usage anchors for monitor and list-tasks command lines ---
+// Related text: bash {baseDir}/scripts/monitor-tmux-task.sh --attach --session <session>
+// Related text: bash {baseDir}/scripts/monitor-tmux-task.sh --session <session> --lines 200
+doc_note("cco", "example_usage", "Monitor: attach or capture last N lines via monitor-tmux-task.sh").
+// Related text: bash {baseDir}/scripts/list-tasks.sh
+// Related text: bash {baseDir}/scripts/list-tasks.sh --json | jq .
+doc_note("cco", "example_usage", "List tasks: human-readable or JSON via list-tasks.sh").
+// --- Inlined script descriptions (from source file comments) ---
+// Related text: reconcile-tasks.sh — Butler-style reconciler. Finds cc-* tasks that look completed (report exists) but haven't been "delivered" yet
+doc_note("cco", "notes", "Reconciler description: find completed but undelivered tasks.").
+// Related text: summarize-tasks.sh — Human heartbeat summary for cc tasks in a namespace. Output is designed to be posted to chat (non-technical, action-oriented).
+doc_note("cco", "notes", "Summarizer: human heartbeat summary for chat.").
+// --- Mark SCP reference upload as unresolved (SSH_HOST is user-supplied) ---
+call_target_unresolved("c_start_scp_ref").

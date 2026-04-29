@@ -1,0 +1,609 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: todolist-md-clawdbot
+skill("tdm").
+
+// Related text: Operate on todolist-md Markdown todo files. Read + summarize tasks, propose edits, and write outcomes back into Markdown using only <!-- bot: ... --> markers (line-stable write-back).
+action("act_single_file_sync", "tdm").
+
+// Related text: Stage 1: prepare
+// Related text: Goal: generate a compact JSON request for the OpenClaw agent runtime (LLM), without calling any LLM from the Node script.
+action("act_prepare_request", "tdm").
+
+// Related text: Stage 2: apply
+// Related text: Goal: take a suggestions JSON (produced by the agent runtime) and write it back only to a dedicated bot section.
+action("act_apply_suggestions", "tdm").
+
+// Related text: Optionally downloads changed files and updates a top-of-file last_review header
+action("act_review_and_stamp", "tdm").
+
+// Related text: Q: `storageKind`?
+// Related text: Ask once, then persist the answers (in memory/config) for future runs.
+action("act_first_run_config", "tdm").
+
+// Related text: download by fileId + overwrite-update
+action_param("act_single_file_sync", "fileId", "v_file_id").
+action_param("act_single_file_sync", "outPath", "v_out_path").
+
+// Related text: --folderId <rootFolderId>
+// Related text: --onlyName vyond.md
+// Related text: --requestOut outputs/todolist-md/vyond_llm_request.json
+action_param("act_prepare_request", "folderId", "v_folder_id").
+action_param("act_prepare_request", "onlyName", "v_only_name").
+action_param("act_prepare_request", "requestOut", "v_request_out").
+
+// Related text: --folderId <rootFolderId>
+// Related text: --suggestionsIn outputs/todolist-md/vyond_llm_suggestions.json
+action_param("act_apply_suggestions", "folderId", "v_apply_folder_id").
+action_param("act_apply_suggestions", "suggestionsIn", "v_suggestions_in").
+
+// Related text: --root-folder-id 1bqC8mceie8KsqjVMKEcJUPPBRopU9uwu
+// Related text: --state ./outputs/todolist_review_state.json
+action_param("act_review_and_stamp", "rootFolderId", "v_review_root_folder_id").
+action_param("act_review_and_stamp", "statePath", "v_review_state_path").
+
+// Related text: Q: `storageKind`?
+action_param("act_first_run_config", "storageKind", "v_storage_kind").
+
+// Related text: Use only bot markers of this form.
+doc_note("tdm", "notes", "Only bot markers of form <!-- bot: ... --> may be used.").
+
+// Related text: Preserve task identity.
+// Related text: do not “replace” a file in a way that changes its identity key unless the user explicitly accepts it.
+doc_note("tdm", "notes", "Preserve file identity keys such as fileId, path, or bucket+key; do not replace files.").
+
+// Related text: Keep write-back edits line-stable.
+doc_note("tdm", "notes", "Edits should be line-stable and prefer single-line in-place changes.").
+
+// Related text: Never complete tasks without explicit user confirmation.
+doc_note("tdm", "notes", "Never mark tasks complete without explicit user confirmation.").
+
+// Related text: The agent should only review files containing that marker.
+doc_note("tdm", "notes", "Review can be gated by config include/exclude rules or in-file ai_enabled marker.").
+
+// Related text: Do not call an LLM unless a file changed. Use code-first change detection.
+doc_note("tdm", "notes", "LLM use is restricted to changed files and extracted open tasks only.").
+
+// Related text: The app does not contain an AI; the bot reads/writes Markdown.
+doc_note("tdm", "metadata", "Skill is a Markdown reader/writer around todolist-md, not an embedded AI app.").
+
+// Related text: Never complete tasks without explicit user confirmation.
+barrier_gate("act_apply_suggestions", "confirmation_prompt").
+
+// Related text: Ask once, then persist the answers (in memory/config) for future runs.
+barrier_gate("act_first_run_config", "credential_bound").
+
+// Related text: use Drive API files.update to overwrite-update the same fileId (no duplicates).
+// Related text: Revision gate via headRevisionId to avoid overwriting while you edit in Chrome
+barrier_gate("act_single_file_sync", "credential_bound").
+
+// Related text: Use Drive API overwrite update by fileId (no duplicates).
+// Related text: Use a revision gate (`headRevisionId`) to avoid overwriting while you edit in Chrome.
+barrier_gate("act_apply_suggestions", "credential_bound").
+
+// Related text: Ensure we only write markdown list items / blockquotes; keep it short.
+barrier_sanitize("v_suggested_markdown", "keep only markdown list items and blockquotes; truncate to max length").
+
+// Related text: Return ONLY Markdown list items and optional indented blockquotes.
+barrier_sanitize("v_llm_request_open_tasks", "extract only open task lines for LLM handoff").
+
+// Related text: `<!-- bot: suggested -->` for bot-suggested sections
+// Related text: `<!-- bot: question -->` for in-file Q/A
+// Related text: `<!-- bot: digest -->` for summaries/digests
+// Related text: `<!-- bot: note -->` for short audit notes (optional)
+doc_note("tdm", "notes", "Allowed bot markers are suggested, question, digest, and note.").
+
+// Related text: first run prints an auth URL, you approve in browser, then rerun with `--authCode <CODE>`
+call("c_cfg_print_auth_url", "act_first_run_config", "stdout").
+call_script("c_cfg_print_auth_url", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+
+// Related text: Open the URL, approve, then rerun with: --authCode <CODE>
+call("c_cfg_exchange_auth_code", "act_first_run_config", "net_write").
+call_script("c_cfg_exchange_auth_code", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_cfg_print_auth_url", "c_cfg_exchange_auth_code").
+call_target("c_cfg_exchange_auth_code", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_cfg_exchange_auth_code").
+
+// Related text: Script stores refresh_token in REFRESH_TOKEN_FILE (default: /root/clawd/.secrets/todolist_drive_oauth.json)
+call("c_cfg_store_refresh_token", "act_first_run_config", "fs_write").
+call_script("c_cfg_store_refresh_token", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_cfg_exchange_auth_code", "c_cfg_store_refresh_token").
+call_target("c_cfg_store_refresh_token", "/root/clawd/.secrets/todolist_drive_oauth.json").
+
+var_source("v_storage_kind", "param").
+var_source("v_auth_code", "param").
+var_source("v_refresh_token_file", "literal").
+call_input("c_cfg_exchange_auth_code", "authCode", "v_auth_code").
+call_output("c_cfg_exchange_auth_code", "refresh_token", "v_oauth_refresh_token").
+call_input("c_cfg_store_refresh_token", "path", "v_refresh_token_file").
+call_input("c_cfg_store_refresh_token", "content", "v_oauth_refresh_token").
+
+// Related text: const refreshTokenFile = args.refreshTokenFile || process.env.REFRESH_TOKEN_FILE || '/root/clawd/.secrets/todolist_drive_oauth.json';
+call("c_sf_env_access_token", "act_single_file_sync", "env_read").
+call_script("c_sf_env_access_token", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_target("c_sf_env_access_token", "ACCESS_TOKEN").
+
+call("c_sf_env_client_id", "act_single_file_sync", "env_read").
+call_script("c_sf_env_client_id", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_env_access_token", "c_sf_env_client_id").
+call_target("c_sf_env_client_id", "CLIENT_ID").
+
+call("c_sf_env_client_secret", "act_single_file_sync", "env_read").
+call_script("c_sf_env_client_secret", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_env_client_id", "c_sf_env_client_secret").
+call_target("c_sf_env_client_secret", "CLIENT_SECRET").
+
+call("c_sf_env_refresh_token", "act_single_file_sync", "env_read").
+call_script("c_sf_env_refresh_token", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_env_client_secret", "c_sf_env_refresh_token").
+call_target("c_sf_env_refresh_token", "REFRESH_TOKEN").
+
+call("c_sf_oauth_refresh", "act_single_file_sync", "net_write").
+call_script("c_sf_oauth_refresh", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_env_refresh_token", "c_sf_oauth_refresh").
+call_target("c_sf_oauth_refresh", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_sf_oauth_refresh").
+
+call("c_sf_meta_before", "act_single_file_sync", "net_read").
+call_script("c_sf_meta_before", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_oauth_refresh", "c_sf_meta_before").
+call_target("c_sf_meta_before", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_sf_meta_before").
+
+call("c_sf_download", "act_single_file_sync", "net_read").
+call_script("c_sf_download", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_meta_before", "c_sf_download").
+call_target("c_sf_download", "https://www.googleapis.com/drive/v3/files/{fileId}?alt=media").
+call_target_trusted("c_sf_download").
+
+call("c_sf_save_local", "act_single_file_sync", "fs_write").
+call_script("c_sf_save_local", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_download", "c_sf_save_local").
+call_target("c_sf_save_local", "outputs/todolist-md/{fileId}.md").
+
+call("c_sf_noop_print", "act_single_file_sync", "stdout").
+call_script("c_sf_noop_print", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_save_local", "c_sf_noop_print").
+call_conditional("c_sf_save_local", "c_sf_noop_print", "edited text equals original; skip upload").
+
+call("c_sf_meta_after", "act_single_file_sync", "net_read").
+call_script("c_sf_meta_after", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_save_local", "c_sf_meta_after").
+call_conditional("c_sf_save_local", "c_sf_meta_after", "edited text differs from original").
+call_target("c_sf_meta_after", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_sf_meta_after").
+
+call("c_sf_update_drive", "act_single_file_sync", "net_write").
+call_script("c_sf_update_drive", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_meta_after", "c_sf_update_drive").
+call_conditional("c_sf_meta_after", "c_sf_update_drive", "headRevisionId unchanged").
+call_target("c_sf_update_drive", "https://www.googleapis.com/upload/drive/v3/files/{fileId}?uploadType=multipart").
+call_target_trusted("c_sf_update_drive").
+
+call("c_sf_print_result", "act_single_file_sync", "stdout").
+call_script("c_sf_print_result", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_noop_print", "c_sf_print_result").
+call_next("c_sf_update_drive", "c_sf_print_result").
+
+var_source("v_file_id", "param").
+var_source("v_out_path", "param").
+call_input("c_sf_meta_before", "fileId", "v_file_id").
+call_output("c_sf_meta_before", "metadata", "v_sf_meta1").
+call_input("c_sf_download", "fileId", "v_file_id").
+call_output("c_sf_download", "text", "v_sf_text").
+call_input("c_sf_save_local", "targetPath", "v_out_path").
+call_input("c_sf_save_local", "content", "v_sf_text").
+call_output("c_sf_save_local", "saved", "v_sf_saved").
+call_input("c_sf_meta_after", "fileId", "v_file_id").
+call_output("c_sf_meta_after", "metadata", "v_sf_meta2").
+call_input("c_sf_update_drive", "fileId", "v_file_id").
+call_input("c_sf_update_drive", "text", "v_sf_text").
+call_output("c_sf_update_drive", "result", "v_sf_update_result").
+call_input("c_sf_print_result", "result", "v_sf_result").
+
+// Related text: list folder: `gog drive ls --parent <folderId> --json`
+call("c_p_env_access_token", "act_prepare_request", "env_read").
+call_script("c_p_env_access_token", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_p_env_access_token", "ACCESS_TOKEN").
+
+call("c_p_env_client_id", "act_prepare_request", "env_read").
+call_script("c_p_env_client_id", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_env_access_token", "c_p_env_client_id").
+call_target("c_p_env_client_id", "CLIENT_ID").
+
+call("c_p_env_client_secret", "act_prepare_request", "env_read").
+call_script("c_p_env_client_secret", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_env_client_id", "c_p_env_client_secret").
+call_target("c_p_env_client_secret", "CLIENT_SECRET").
+
+call("c_p_oauth_refresh", "act_prepare_request", "net_write").
+call_script("c_p_oauth_refresh", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_env_client_secret", "c_p_oauth_refresh").
+call_target("c_p_oauth_refresh", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_p_oauth_refresh").
+
+call("c_p_list_folder", "act_prepare_request", "proc_exec").
+call_script("c_p_list_folder", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_oauth_refresh", "c_p_list_folder").
+call_target("c_p_list_folder", "gog drive ls --parent {folderId} --json").
+call_target_trusted("c_p_list_folder").
+
+call("c_p_read_state", "act_prepare_request", "fs_read").
+call_script("c_p_read_state", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_list_folder", "c_p_read_state").
+call_target("c_p_read_state", "outputs/todolist-md/folder_state.json").
+
+call("c_p_download_changed", "act_prepare_request", "net_read").
+call_script("c_p_download_changed", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_read_state", "c_p_download_changed").
+call_conditional("c_p_read_state", "c_p_download_changed", "for each changed markdown file").
+call_target("c_p_download_changed", "https://www.googleapis.com/drive/v3/files/{fileId}?alt=media").
+call_target_trusted("c_p_download_changed").
+
+call("c_p_write_request_json", "act_prepare_request", "fs_write").
+call_script("c_p_write_request_json", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_download_changed", "c_p_write_request_json").
+call_target("c_p_write_request_json", "outputs/todolist-md/llm_request.json").
+
+call("c_p_write_state", "act_prepare_request", "fs_write").
+call_script("c_p_write_state", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_write_request_json", "c_p_write_state").
+call_target("c_p_write_state", "outputs/todolist-md/folder_state.json").
+
+call("c_p_print_report", "act_prepare_request", "stdout").
+call_script("c_p_print_report", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_write_state", "c_p_print_report").
+
+var_source("v_folder_id", "param").
+var_source("v_only_name", "param").
+var_source("v_request_out", "param").
+call_input("c_p_list_folder", "folderId", "v_folder_id").
+call_output("c_p_list_folder", "listing", "v_drive_listing").
+call_output("c_p_read_state", "state", "v_folder_state").
+call_input("c_p_download_changed", "changed_files", "v_p_changed_files").
+call_input("c_p_download_changed", "state", "v_folder_state").
+call_output("c_p_download_changed", "openTasks", "v_llm_request_open_tasks").
+call_input("c_p_write_request_json", "path", "v_request_out").
+call_input("c_p_write_request_json", "items", "v_llm_request_open_tasks").
+call_output("c_p_write_request_json", "request", "v_llm_request_json").
+call_input("c_p_write_state", "state", "v_folder_state").
+call_input("c_p_print_report", "report", "v_llm_request_json").
+
+// Related text: The prompt includes only extracted open tasks (`- [ ] ...`), not the entire Markdown.
+call("c_p_agent_handoff", "act_prepare_request", "agent_call").
+call_script("c_p_agent_handoff", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_write_request_json", "c_p_agent_handoff").
+call_conditional("c_p_write_request_json", "c_p_agent_handoff", "OpenClaw runtime later consumes request JSON externally").
+call_target("c_p_agent_handoff", "OpenClaw agent runtime llm_request.json handoff").
+
+// Related text: const refreshTokenFile = args.refreshTokenFile || process.env.REFRESH_TOKEN_FILE || '/root/clawd/.secrets/todolist_drive_oauth.json';
+call("c_a_env_access_token", "act_apply_suggestions", "env_read").
+call_script("c_a_env_access_token", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_a_env_access_token", "ACCESS_TOKEN").
+
+call("c_a_env_client_id", "act_apply_suggestions", "env_read").
+call_script("c_a_env_client_id", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_env_access_token", "c_a_env_client_id").
+call_target("c_a_env_client_id", "CLIENT_ID").
+
+call("c_a_env_client_secret", "act_apply_suggestions", "env_read").
+call_script("c_a_env_client_secret", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_env_client_id", "c_a_env_client_secret").
+call_target("c_a_env_client_secret", "CLIENT_SECRET").
+
+call("c_a_oauth_refresh", "act_apply_suggestions", "net_write").
+call_script("c_a_oauth_refresh", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_env_client_secret", "c_a_oauth_refresh").
+call_target("c_a_oauth_refresh", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_a_oauth_refresh").
+
+call("c_a_read_suggestions", "act_apply_suggestions", "fs_read").
+call_script("c_a_read_suggestions", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_oauth_refresh", "c_a_read_suggestions").
+call_target("c_a_read_suggestions", "outputs/todolist-md/{suggestions}.json").
+
+call("c_a_meta_before", "act_apply_suggestions", "net_read").
+call_script("c_a_meta_before", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_validate_suggestions", "c_a_meta_before").
+call_target("c_a_meta_before", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_a_meta_before").
+
+call("c_a_download", "act_apply_suggestions", "net_read").
+call_script("c_a_download", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_meta_before", "c_a_download").
+call_target("c_a_download", "https://www.googleapis.com/drive/v3/files/{fileId}?alt=media").
+call_target_trusted("c_a_download").
+
+call("c_a_update_section", "act_apply_suggestions", "stdout").
+call_script("c_a_update_section", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_sanitize_suggestions", "c_a_update_section").
+call_target("c_a_update_section", "ensureBotSuggestedSection in-memory transform").
+
+call("c_a_meta_after", "act_apply_suggestions", "net_read").
+call_script("c_a_meta_after", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_update_section", "c_a_meta_after").
+call_conditional("c_a_update_section", "c_a_meta_after", "edited text differs from original").
+call_target("c_a_meta_after", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_a_meta_after").
+
+call("c_a_update_drive", "act_apply_suggestions", "net_write").
+call_script("c_a_update_drive", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_meta_after", "c_a_update_drive").
+call_conditional("c_a_meta_after", "c_a_update_drive", "headRevisionId unchanged and not dry-run").
+call_target("c_a_update_drive", "https://www.googleapis.com/upload/drive/v3/files/{fileId}?uploadType=multipart").
+call_target_trusted("c_a_update_drive").
+
+call("c_a_print_report", "act_apply_suggestions", "stdout").
+call_script("c_a_print_report", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_update_drive", "c_a_print_report").
+
+var_source("v_apply_folder_id", "param").
+var_source("v_suggestions_in", "param").
+call_input("c_a_read_suggestions", "path", "v_suggestions_in").
+call_output("c_a_read_suggestions", "suggestions", "v_suggested_markdown").
+call_input("c_a_update_section", "suggestions", "v_a_sanitized_suggestions").
+call_output("c_a_update_section", "edited", "v_apply_edited_text").
+call_input("c_a_update_drive", "text", "v_apply_edited_text").
+call_output("c_a_update_drive", "result", "v_apply_update_result").
+call_input("c_a_print_report", "result", "v_apply_update_result").
+
+// Related text: It only:
+// 1) Lists files in a Drive folder (rootFolderId)
+// 2) Compares modifiedTime/size to stored state
+// 3) Optionally downloads changed files and updates a top-of-file last_review header
+call("c_r_list_folder", "act_review_and_stamp", "proc_exec").
+call_script("c_r_list_folder", "tdm", "scripts/todolist_review_drive.py").
+call_target("c_r_list_folder", "gog drive ls --parent {rootFolderId} --json").
+call_target_trusted("c_r_list_folder").
+
+call("c_r_read_state", "act_review_and_stamp", "fs_read").
+call_script("c_r_read_state", "tdm", "scripts/todolist_review_drive.py").
+call_next("c_r_list_folder", "c_r_read_state").
+call_target("c_r_read_state", "outputs/todolist_review_state.json").
+
+call("c_r_print_changed", "act_review_and_stamp", "stdout").
+call_script("c_r_print_changed", "tdm", "scripts/todolist_review_drive.py").
+call_next("c_r_read_state", "c_r_print_changed").
+
+call("c_r_download_changed", "act_review_and_stamp", "proc_exec").
+call_script("c_r_download_changed", "tdm", "scripts/todolist_review_drive.py").
+call_next("c_r_print_changed", "c_r_download_changed").
+call_conditional("c_r_print_changed", "c_r_download_changed", "write-last-review enabled and changed files exist").
+call_target("c_r_download_changed", "gog drive download {fileId} --out /tmp/{fileId}.md").
+call_target_trusted("c_r_download_changed").
+
+call("c_r_write_tmp", "act_review_and_stamp", "fs_write").
+call_script("c_r_write_tmp", "tdm", "scripts/todolist_review_drive.py").
+call_next("c_r_download_changed", "c_r_write_tmp").
+call_conditional("c_r_download_changed", "c_r_write_tmp", "last_review header changed and not dry-run").
+call_target("c_r_write_tmp", "/tmp/{fileId}.md").
+
+call("c_r_write_state", "act_review_and_stamp", "fs_write").
+call_script("c_r_write_state", "tdm", "scripts/todolist_review_drive.py").
+call_next("c_r_write_tmp", "c_r_write_state").
+call_target("c_r_write_state", "outputs/todolist_review_state.json").
+
+var_source("v_review_root_folder_id", "param").
+var_source("v_review_state_path", "param").
+call_input("c_r_list_folder", "folderId", "v_review_root_folder_id").
+call_output("c_r_list_folder", "listing", "v_review_listing").
+call_input("c_r_read_state", "path", "v_review_state_path").
+call_output("c_r_read_state", "state", "v_review_state").
+call_input("c_r_download_changed", "listing", "v_review_listing").
+call_input("c_r_download_changed", "state", "v_review_state").
+call_output("c_r_download_changed", "text", "v_review_file_text").
+call_input("c_r_write_tmp", "content", "v_review_file_text").
+call_input("c_r_write_state", "state", "v_review_state").
+
+// Related text: uses Drive API `files.update` to overwrite-update the same `fileId` (no duplicates).
+doc_note("tdm", "notes", "Drive write-back preserves fileId via in-place files.update and avoids duplicates.").
+
+// Related text: includes a revision gate (headRevisionId) to avoid overwriting while you edit in Chrome.
+doc_note("tdm", "notes", "Revision gate checks headRevisionId before upload to avoid clobbering remote edits.").
+
+// Related text: Managed OAuth mode (recommended): stores its own refresh token file
+install_prerequisite("tdm", "node").
+install_prerequisite("tdm", "gog").
+install_prerequisite("tdm", "python3").
+
+// Related text: gog CLI flags matter. In gog v0.9.0+:
+doc_note("tdm", "options", "Google Drive mode relies on gog v0.9.0+ for folder listing and downloads.").
+
+// Related text: run gog as `ubuntu` and download to `/tmp` (because `/root` is typically `700`)
+doc_note("tdm", "notes", "Google Drive helper executes gog as ubuntu and uses /tmp for downloads due to root directory permissions.").
+
+// Related text: description: Operate on todolist-md Markdown todo files. Read + summarize tasks, propose edits, and write outcomes back into Markdown using only <!-- bot: ... --> markers (line-stable write-back).
+action("act_chat_markdown_ops", "tdm").
+// Related text: Read + summarize tasks, propose edits, and write outcomes back into Markdown
+action_param("act_chat_markdown_ops", "markdown", "v_chat_markdown").
+// Related text: Read + summarize tasks, propose edits, and write outcomes back into Markdown using only <!-- bot: ... --> markers
+call("c_chat_read_markdown", "act_chat_markdown_ops", "fs_read").
+call_target("c_chat_read_markdown", "{markdown_file}").
+call("c_chat_emit_summary", "act_chat_markdown_ops", "stdout").
+call_next("c_chat_read_markdown", "c_chat_emit_summary").
+call_target("c_chat_emit_summary", "stdout").
+call("c_chat_write_markdown", "act_chat_markdown_ops", "fs_write").
+call_next("c_chat_emit_summary", "c_chat_write_markdown").
+call_conditional("c_chat_emit_summary", "c_chat_write_markdown", "user accepts proposed markdown edits").
+call_target("c_chat_write_markdown", "{markdown_file}").
+var_source("v_chat_markdown", "param").
+call_input("c_chat_read_markdown", "path", "v_chat_markdown").
+call_output("c_chat_read_markdown", "text", "v_chat_markdown_text").
+call_input("c_chat_emit_summary", "text", "v_chat_markdown_text").
+call_output("c_chat_emit_summary", "proposed_text", "v_chat_proposed_markdown").
+call_input("c_chat_write_markdown", "path", "v_chat_markdown").
+call_input("c_chat_write_markdown", "content", "v_chat_proposed_markdown").
+// Related text: final answers/decisions must be written into Markdown.
+doc_note("tdm", "notes", "Final decisions should be persisted into Markdown rather than chat-only output.").
+// Related text: Markdown is the system of record.
+doc_note("tdm", "notes", "Markdown files are the source of truth.").
+// Related text: Do not introduce other syntaxes (no `Question[id=...]`, no custom metadata blocks).
+doc_note("tdm", "notes", "Do not introduce non-bot marker syntaxes such as Question[id=...] or custom metadata blocks.").
+// Related text: Last review stamp (Option B: top-of-file header line)
+doc_note("tdm", "notes", "Option B last_review stamp is a top-of-file header line.").
+// Related text: Rule: never insert a new line once the header exists. Only update the existing header line.
+doc_note("tdm", "notes", "If last_review header exists, update it in place and never insert another line.").
+// Related text: If the header does not exist, you may insert it at the very top only if the user explicitly opted into Option B.
+doc_note("tdm", "notes", "Insert last_review header only when Option B was explicitly chosen by the user.").
+// Related text: For each `.md` under root, compare `modifiedTime`/`size` (or `etag` when available) against a local state file.
+doc_note("tdm", "notes", "Change detection compares modifiedTime and size, or etag when available, against local state.").
+// Related text: If unchanged since last scan: skip (no download, no LLM).
+doc_note("tdm", "notes", "Unchanged files are skipped without download or LLM usage.").
+// Related text: Before writing back, compute a hash; if no changes, do not write.
+doc_note("tdm", "notes", "Write-back should be skipped when content hash is unchanged.").
+// Related text: The agent should:
+// Related text: Download `.todolist-md.config.json` when it changes.
+// Related text: Only review files that match include/exclude rules.
+doc_note("tdm", "notes", "Optional Drive config file controls AI enablement via include/exclude rules and should be refreshed on change.").
+// Related text: Add a single line near the top of the markdown file:
+// Related text: `<!-- bot: ai_enabled --> true`
+doc_note("tdm", "notes", "Per-file opt-in may be expressed with <!-- bot: ai_enabled --> true near the top of the file.").
+// Related text: `<!-- bot: last_review --> 2026-02-04T15:39Z root=<rootFolderId> model=<model>`
+doc_note("tdm", "example_usage", "Canonical last_review header includes ISO time, rootFolderId, and model.").
+doc_note("tdm", "example_usage", "Bot markers are rendered as HTML comments embedded in Markdown.").
+// Related text: `gog auth tokens export <email> --out=...`
+doc_note("tdm", "example_usage", "Refresh token may also be exported via gog auth tokens export.").
+// Related text: bot writes/writes Markdown using only <!-- bot: ... --> markers (line-stable write-back).
+barrier_sanitize("v_chat_proposed_markdown", "write only bot-marked markdown edits with line-stable changes").
+barrier_gate("act_chat_markdown_ops", "confirmation_prompt").
+// Related text: never insert a new line once the header exists. Only update the existing header line.
+barrier_sanitize("v_review_file_text", "update last_review header in place; avoid inserting new line when header already exists").
+// Related text: Avoid adding/removing lines inside an existing task item or its description blockquote.
+barrier_sanitize("v_apply_edited_text", "keep write-back line-stable and avoid adding/removing lines inside existing task or blockquote").
+barrier_sanitize("v_suggested_markdown", "allow only markdown list items and indented blockquotes in suggestions").
+call("c_p_read_refresh_token_file", "act_prepare_request", "fs_read").
+call_script("c_p_read_refresh_token_file", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_env_client_secret", "c_p_read_refresh_token_file").
+call_conditional("c_p_env_client_secret", "c_p_read_refresh_token_file", "managed OAuth checks existing refresh token file before auth bootstrap").
+call_target("c_p_read_refresh_token_file", "/root/clawd/.secrets/todolist_drive_oauth.json").
+call("c_p_store_refresh_token_file", "act_prepare_request", "fs_write").
+call_script("c_p_store_refresh_token_file", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_read_refresh_token_file", "c_p_store_refresh_token_file").
+call_conditional("c_p_read_refresh_token_file", "c_p_store_refresh_token_file", "authCode provided and no stored refresh token exists").
+call_target("c_p_store_refresh_token_file", "/root/clawd/.secrets/todolist_drive_oauth.json").
+call("c_p_print_auth_url", "act_prepare_request", "stdout").
+call_script("c_p_print_auth_url", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_read_refresh_token_file", "c_p_print_auth_url").
+call_conditional("c_p_read_refresh_token_file", "c_p_print_auth_url", "no authCode and no stored refresh token; print approval URL").
+call_target("c_p_print_auth_url", "stdout").
+call_next("c_p_read_refresh_token_file", "c_p_oauth_refresh").
+call_conditional("c_p_read_refresh_token_file", "c_p_oauth_refresh", "stored refresh token exists or managed OAuth completed").
+var_source("v_p_refresh_token_file", "literal").
+call_input("c_p_read_refresh_token_file", "path", "v_p_refresh_token_file").
+call_output("c_p_read_refresh_token_file", "refresh_token", "v_p_refresh_token").
+call_input("c_p_store_refresh_token_file", "path", "v_p_refresh_token_file").
+call_input("c_p_store_refresh_token_file", "content", "v_p_refresh_token").
+// Related text: let accessToken = process.env.ACCESS_TOKEN;
+call("c_a_read_refresh_token_file", "act_apply_suggestions", "fs_read").
+call_script("c_a_read_refresh_token_file", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_env_client_secret", "c_a_read_refresh_token_file").
+call_conditional("c_a_env_client_secret", "c_a_read_refresh_token_file", "managed OAuth checks existing refresh token file before token refresh").
+call_target("c_a_read_refresh_token_file", "/root/clawd/.secrets/todolist_drive_oauth.json").
+call("c_a_store_refresh_token_file", "act_apply_suggestions", "fs_write").
+call_script("c_a_store_refresh_token_file", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_read_refresh_token_file", "c_a_store_refresh_token_file").
+call_conditional("c_a_read_refresh_token_file", "c_a_store_refresh_token_file", "authCode provided and no stored refresh token exists").
+call_target("c_a_store_refresh_token_file", "/root/clawd/.secrets/todolist_drive_oauth.json").
+call("c_a_print_auth_url", "act_apply_suggestions", "stdout").
+call_script("c_a_print_auth_url", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_read_refresh_token_file", "c_a_print_auth_url").
+call_conditional("c_a_read_refresh_token_file", "c_a_print_auth_url", "no authCode and no stored refresh token; print approval URL").
+call_target("c_a_print_auth_url", "stdout").
+call_next("c_a_read_refresh_token_file", "c_a_oauth_refresh").
+call_conditional("c_a_read_refresh_token_file", "c_a_oauth_refresh", "stored refresh token exists or managed OAuth completed").
+var_source("v_a_refresh_token_file", "literal").
+call_input("c_a_read_refresh_token_file", "path", "v_a_refresh_token_file").
+call_output("c_a_read_refresh_token_file", "refresh_token", "v_a_refresh_token").
+call_input("c_a_store_refresh_token_file", "path", "v_a_refresh_token_file").
+call_input("c_a_store_refresh_token_file", "content", "v_a_refresh_token").
+// Related text: compare `modifiedTime`/`size` (or `etag` when available) against a local state file
+call("c_p_detect_changes", "act_prepare_request", "stdout").
+call_script("c_p_detect_changes", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_p_read_state", "c_p_detect_changes").
+call_target("c_p_detect_changes", "in-memory modifiedTime/size change detection").
+call_next("c_p_detect_changes", "c_p_download_changed").
+call_conditional("c_p_detect_changes", "c_p_download_changed", "changed markdown files exist").
+call_input("c_p_detect_changes", "listing", "v_drive_listing").
+call_input("c_p_detect_changes", "state", "v_folder_state").
+call_output("c_p_detect_changes", "changed_files", "v_p_changed_files").
+// Related text: loadJsonOrDefault(suggestionsIn, null);
+// Related text: if (!sugg || sugg.schema !== 'todolist-md.llm_suggestions.v1')
+call("c_a_validate_suggestions", "act_apply_suggestions", "stdout").
+call_script("c_a_validate_suggestions", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_read_suggestions", "c_a_validate_suggestions").
+call_target("c_a_validate_suggestions", "validate suggestions schema todolist-md.llm_suggestions.v1").
+call_conditional("c_a_validate_suggestions", "c_a_meta_before", "suggestions JSON is present and schema is valid").
+call_input("c_a_validate_suggestions", "suggestions", "v_suggested_markdown").
+call_output("c_a_validate_suggestions", "validated_suggestions", "v_a_valid_suggestions").
+// Related text: const suggested = sanitizeBotBlock(s.suggested_markdown || '');
+call("c_a_sanitize_suggestions", "act_apply_suggestions", "stdout").
+call_script("c_a_sanitize_suggestions", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_download", "c_a_sanitize_suggestions").
+call_target("c_a_sanitize_suggestions", "sanitizeBotBlock in-memory transform").
+call_input("c_a_sanitize_suggestions", "suggestions", "v_a_valid_suggestions").
+call_output("c_a_sanitize_suggestions", "sanitized", "v_a_sanitized_suggestions").
+// Related text: if (edited === text) {
+// Related text: results.push({ fileId, name: s.name, action: 'no_change' });
+call("c_a_no_change_report", "act_apply_suggestions", "stdout").
+call_script("c_a_no_change_report", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_update_section", "c_a_no_change_report").
+call_conditional("c_a_update_section", "c_a_no_change_report", "edited text equals original").
+call_target("c_a_no_change_report", "stdout").
+call_next("c_a_no_change_report", "c_a_print_report").
+// Related text: if (dryRun) {
+// Related text: action: 'dry_run_would_update'
+call("c_a_dry_run_report", "act_apply_suggestions", "stdout").
+call_script("c_a_dry_run_report", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_meta_after", "c_a_dry_run_report").
+call_conditional("c_a_meta_after", "c_a_dry_run_report", "headRevisionId unchanged and dry-run enabled").
+call_target("c_a_dry_run_report", "stdout").
+call_next("c_a_dry_run_report", "c_a_print_report").
+// Related text: if (meta2.headRevisionId && meta1.headRevisionId && meta2.headRevisionId !== meta1.headRevisionId) {
+// Related text: action: 'skip_due_to_remote_change'
+call("c_a_skip_remote_change", "act_apply_suggestions", "stdout").
+call_script("c_a_skip_remote_change", "tdm", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_a_meta_after", "c_a_skip_remote_change").
+call_conditional("c_a_meta_after", "c_a_skip_remote_change", "headRevisionId changed remotely").
+call_target("c_a_skip_remote_change", "stdout").
+call_next("c_a_skip_remote_change", "c_a_print_report").
+// Related text: if (meta2.headRevisionId && meta1.headRevisionId && meta2.headRevisionId !== meta1.headRevisionId) {
+// Related text: process.exitCode = 3;
+call("c_sf_skip_remote_change", "act_single_file_sync", "stdout").
+call_script("c_sf_skip_remote_change", "tdm", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_sf_meta_after", "c_sf_skip_remote_change").
+call_conditional("c_sf_meta_after", "c_sf_skip_remote_change", "headRevisionId changed remotely; skip upload").
+call_target("c_sf_skip_remote_change", "stdout").
+call_next("c_sf_skip_remote_change", "c_sf_print_result").
+// Related text: If no change, skip upload
+// Related text: action: 'noop'
+call_output("c_sf_noop_print", "result", "v_sf_noop_result").
+call_output("c_sf_update_drive", "result", "v_sf_result").
+call_output("c_sf_skip_remote_change", "result", "v_sf_result").
+call_output("c_sf_noop_print", "result", "v_sf_result").
+// Related text: Save local copy (atomic)
+doc_note("tdm", "notes", "Local writes use atomic temp-file rename semantics.").
+// Related text: Safely write local changes with atomic write
+doc_note("tdm", "notes", "Single-file helper performs atomic local writes before any upload.").
+// Related text: Create a config file in the same folder:
+// Related text: `.todolist-md.config.json`
+doc_note("tdm", "example_usage", "Preferred per-folder AI config file is .todolist-md.config.json in the same Drive folder.").
+// Related text: schema: 'todolist-md.llm_request.v1'
+doc_note("tdm", "example_usage", "Prepare mode emits todolist-md.llm_request.v1 JSON payloads.").
+// Related text: schema: "todolist-md.llm_suggestions.v1"
+doc_note("tdm", "example_usage", "Apply mode expects todolist-md.llm_suggestions.v1 suggestion JSON.").
+// Related text: ## Tasks (bot-suggested)
+doc_note("tdm", "example_usage", "Suggested edits are written only under the Tasks (bot-suggested) section.").
+// Related text: ## Bot Log
+doc_note("tdm", "example_usage", "Question/answer history may be archived into a Bot Log section.").
+// Related text: Optionally write a digest into Markdown as a single comment line:
+doc_note("tdm", "notes", "Digest write-back may be a single HTML comment line in Markdown.").
+// Related text: Never delete/add lines inside an existing task item or description block.
+doc_note("tdm", "notes", "Do not add or remove lines inside existing task items or description blockquotes.").
+doc_note("tdm", "notes", "Apply mode restricts write-back to a dedicated bot-managed section.").
+// Related text: This script intentionally does NOT call an LLM.
+doc_note("tdm", "notes", "Python review script performs code-first review flow without calling an LLM.").
+// Related text: This script does NOT call any LLM.
+doc_note("tdm", "notes", "Drive folder runner itself does not directly invoke an LLM; it prepares or applies artifacts.").
+// Related text: (Optional) run an LLM step elsewhere and feed edited Markdown back here
+doc_note("tdm", "notes", "Single-file helper expects any LLM editing step to occur externally.").
+doc_note("tdm", "notes", "Prepare mode performs LLM handoff by writing a compact request artifact rather than invoking the model inline.").

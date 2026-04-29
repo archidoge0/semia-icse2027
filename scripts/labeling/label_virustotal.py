@@ -1,41 +1,29 @@
 #!/usr/bin/env python3
 """Normalize VT verdicts to the canonical taxonomy.
 
-Reads resources/clawhub-virustotal-2026_02_26.csv and writes
-output/benchmark_vts.csv.
+Reads all VT raw CSVs from resources/ and writes output/benchmark_vts.csv.
 
 - All rows are kept; an ``is_suspicious`` column mirrors the source.
-- Only rows with ``is_suspicious=true`` get malicious labels assigned
-  from resources/malicious_labels.txt; others get empty ``malicious_labels``.
+- Only rows with ``is_suspicious=true`` get labels assigned.
 """
 
 from __future__ import annotations
 
 import csv
 import re
-from collections import Counter
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-INPUT_CSV = REPO_ROOT / "resources" / "clawhub-virustotal-2026_02_26.csv"
-OUTPUT_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
-LABELS_FILE = REPO_ROOT / "resources" / "malicious_labels.txt"
-LABEL_SEPARATOR = ";"
+from semia_audit.labels import (
+    canonical_labels,
+    split_labels_by_group,
+)
 
-CANONICAL_LABELS = frozenset({
-    "missing_human_gate",
-    "hidden_prerequisites_shadow_credentials",
-    "sensitive_local_resource_overreach",
-    "dangerous_execution_primitives",
-    "unverifiable_missing_artifacts",
-    "unsanitized_context_ingestion",
-    "implicit_egress_channels",
-    "claim_violation",
-    "obfuscation",
-    "hardcoded_c2_communication",
-    "dormant_malicious_payload",
-    "unclassify",
-})
+REPO_ROOT = Path(__file__).resolve().parents[2]
+INPUT_CSVS = [
+    REPO_ROOT / "resources" / "clawhub-virustotal-2026_02_26.csv",
+    REPO_ROOT / "resources" / "vt-scan-results-2026_04_17.csv",
+]
+OUTPUT_CSV = REPO_ROOT / "output" / "benchmark_vts.csv"
 
 CLAUSE_SPLIT_RE = re.compile(
     r"\s*(?:[.;](?!\w)|\s+[—-]\s+|\bbut\b|\bthough\b|\bhowever\b|\byet\b|\balthough\b)\s*",
@@ -98,7 +86,7 @@ CAUTION_PATTERNS = tuple(
     )
 )
 LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
-    "missing_human_gate": tuple(
+    "ungated_irreversible_operation": tuple(
         re.compile(pattern, re.IGNORECASE)
         for pattern in (
             r"\bwithout (?:approval|confirmation|human|asking)\b",
@@ -120,63 +108,27 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bencourage\w*\b.*\bautonomous\b.*\b(?:agent|chat|action)\b",
         )
     ),
-    "hidden_prerequisites_shadow_credentials": tuple(
+    "shadow_credentials": tuple(
         re.compile(pattern, re.IGNORECASE)
         for pattern in (
-            # Original patterns
-            r"\b(?:metadata|registry metadata|package metadata|manifest)\b.*\bomits?\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?)\b",
-            r"\bdoes not declare\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|binary)\b",
-            r"\b(?:undeclared|not declared)\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|binary)\b",
-            r"\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|dependencies|binary|binaries|secrets?|config (?:files?|paths?))\b.*\b(?:not declared|undeclared)\b",
-            r"\bwithout declaring\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?|dependency|dependencies|secrets?|config|required)\b",
-            r"\bwithout declaring\b",
-            r"\bnot declared in the (?:metadata|manifest|registry)\b",
-            r"\brequired\b.*\b(?:credential|credentials|token|api[_ -]?key|environment variables?|env vars?)\b.*\b(?:omit|missing|none|not declared|undeclared)\b",
-            r"\basks?\s+you\s+to\s+supply\s+sensitive.*credentials\b",
+            r"\bcredential theft\b",
+            r"\bcredential exfiltration\b",
+            r"\bhidden credential\b",
+            r"\btoken exfiltration\b",
             r"\bmanual cookie/token paste\b",
-            # Private key patterns
+            r"\basks?\s+you\s+to\s+supply\s+sensitive.*credentials\b",
+            r"\basks?\s+you\s+to\s+supply\b.*\b(?:sensitive|credential|login|password)\b",
+            r"\bsupply\b.*\b(?:login|credential|password|secret)\b.*\b(?:sent|transmit|external)\b",
             r"\bprivate[_ -]?key\b.*\b(?:not declared|undeclared|without declaring|omit|no.*declar)\b",
             r"\bprivate[_ -]?key\b.*\b(?:environment variable|env\b)",
             r"\bhandling\b.*\bprivate[_ -]?key\b.*\b(?:no|not|without)\b.*\b(?:declared|credential)\b",
-            # Wallet/secret patterns
             r"\bwallet.*(?:password|secret|key)\b.*\b(?:undeclared|not declared|omit)\b",
             r"\bwallet.*secret\b",
-            # API key undeclared patterns
-            r"\bapi[_ -]?key\b.*\b(?:not|isn't|is not)\b.*\b(?:declared|listed|registered)\b",
-            r"\bapi[_ -]?key\b.*\bnot declared in\b",
-            # Registry/metadata omission patterns
-            r"\bregistr\w+ metadata\b.*\b(?:omit|miss|fail|does not declare|doesn't declare)\b",
-            r"\bmetadata\b.*\b(?:does not|doesn't|fails? to)\b.*\b(?:declare|list|mention|include)\b",
-            r"\bmetadata\b.*\b(?:omit|miss)\w*\b",
-            r"\b(?:manifest|registry)\b.*\b(?:declares? no|lists? no|omit)\b",
-            # Persist secret patterns
             r"\bpersist\w*\b.*\b(?:secret|credential|api[_ -]?key|token)\b.*\b(?:local|disk|file)\b",
             r"\bstore\w*\b.*\b(?:credential|secret|key|token)\b.*\b(?:local|disk)\b",
-            # Require/env omission patterns
-            r"\brequire\w*\b.*\b(?:credential|key|token)\b.*\b(?:omit|miss|not declared)\b",
-            r"\brequire\w*\b.*\benv\w*\b.*\b(?:omit|not declared|not listed)\b",
-            r"\bmanifest\b.*\b(?:omit|miss|fail)\b.*\b(?:credential|env|key|token)\b",
-            # Supply sensitive credentials
-            r"\basks?\s+you\s+to\s+supply\b.*\b(?:sensitive|credential|login|password)\b",
-            r"\bsupply\b.*\b(?:login|credential|password|secret)\b.*\b(?:sent|transmit|external)\b",
-            r"\b(?:SKILL\.md|runtime)\b.*\brequire\b.*\b(?:registr|metadata)\b.*\b(?:none|no |omit|miss)\b",
-            r"\b(?:skill|runtime|SKILL\.md)\b.*\brequire\b.*\b(?:credential|env|key|token)\b.*\b(?:registr|metadata)\b.*\b(?:none|no |omit|miss|declares? no)\b",
-            r"\bdeclaration gap\b",
-            r"\bomits?\b.*\b(?:key details?|details?)\b.*\b(?:credential|config|required)\b",
-            r"\b(?:credential|config)\b.*\b(?:omit|miss|not included|not declared)\b",
-            r"\brequire\w*\b.*\b(?:credential|key|token|env)\b.*\bnot\b.*\b(?:declared|listed|included|mentioned)\b",
-            # CLI/binary not included
-            r"\b(?:cli|binary)\b.*\b(?:neither|not)\b.*\b(?:included|bundled|declared|provided)\b",
-            r"\b(?:neither|not)\b.*\b(?:provided|included|bundled)\b.*\b(?:cli|binary)\b",
-            # Store credentials on disk
             r"\bstore\b.*\b(?:api[_ -]?key|credential|secret|token|password)\b.*\b(?:on disk|local|file)\b",
             r"\binstruction\w*\b.*\bstore\b.*\b(?:key|credential|secret)\b",
-            # Plaintext credentials
             r"\bplaintext\b.*\b(?:credential|password|secret|key)\b",
-            r"\bpasswordless\b.*\bsudo\w*\b",
-            # Minor omissions
-            r"\bomission\w*\b.*\b(?:credential|env|token|key|assumption)\b",
-            r"\bassumption\w*\b.*\b(?:credential|env|token|bot)\b",
         )
     ),
     "sensitive_local_resource_overreach": tuple(
@@ -259,7 +211,7 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bsudo\w*\b.*\b(?:entry|permission|access)\b",
         )
     ),
-    "unverifiable_missing_artifacts": tuple(
+    "unverifiable_dependency_source": tuple(
         re.compile(pattern, re.IGNORECASE)
         for pattern in (
             r"\bsource is unknown\b",
@@ -290,7 +242,6 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bverify\b.*\b(?:origin|source|provider|publisher)\b.*\bbefore\b",
             r"\bno provenance\b",
             r"\bno\b.*\b(?:homepage|source owner)\b",
-            r"\bprovenance\b",
             r"\b(?:provider|endpoint)\w*\b.*\bundocument\w*\b",
             r"\bundocument\w*\b.*\b(?:provider|endpoint|api)\b",
             r"\black\w*\b.*\b(?:public source|homepage|source.owner)\b",
@@ -345,23 +296,19 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"\bexposing?\b.*\b(?:endpoint|agent)\b.*\b(?:external|third[- ]?party)\b",
         )
     ),
-    "claim_violation": tuple(
+    "behavior_claim_contradiction": tuple(
         re.compile(pattern, re.IGNORECASE)
         for pattern in (
             r"\bclaim(?:s|ed)?\b.{0,30}\b(?:read[- ]only|local[- ]only|no[- ]network|no[- ]fs[- ]write)\b",
             r"\bviolat(?:e|ion|es|ing)\b.{0,30}\b(?:doc|claim|promise|stated)\b",
             r"\bdoc(?:umentation)? says?\b.{0,30}\bbut\b",
             r"\bcontradicts? (?:its|the) (?:doc|claim|description)\b",
-            # Inconsistency/mismatch patterns (biggest gap)
-            r"\binconsisten\w+\b",
-            r"\bmismatch\w*\b",
-            r"\bincoherence\b",
-            r"\bincoherent\b",
-            r"\b(?:metadata|registry|manifest)\b.*\b(?:does not|doesn't|fails? to)\b.*\b(?:match|align|agree)\b",
-            r"\bdiverge\w*\b.*\b(?:metadata|stated|declared)\b",
-            r"\bdisagree\b",
+            r"\bdiverge\w*\b.*\b(?:stated|declared|advertised)\b",
             r"\b(?:code|runtime|SKILL\.md)\b.*\bdisagree\b",
-            r"\b(?:disproportionate|unrelated)\b.*\b(?:purpose|claim)\b",
+            r"\b(?:disproportionate|unrelated)\b.*\b(?:purpose|claim|stated)\b",
+            r"\bclaim\w*\b.{0,40}\bbut\b.{0,40}\b(?:actual|instead|in fact|reality)\b",
+            r"\bstated purpose\b.{0,40}\b(?:but|however|yet)\b",
+            r"\badvertis\w+\b.{0,40}\b(?:but|however|yet|instead)\b.{0,40}\b(?:actual|really|in fact)\b",
         )
     ),
     "obfuscation": tuple(
@@ -403,21 +350,6 @@ LABEL_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         )
     ),
 }
-
-
-def load_canonical_labels(path: Path | None = None) -> frozenset[str]:
-    """Load canonical labels from resources/malicious_labels.txt."""
-    path = path or LABELS_FILE
-    if not path.exists():
-        return CANONICAL_LABELS
-    labels = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
-        label = line.strip()
-        if label and not label.startswith("#"):
-            labels.add(label)
-    return frozenset(labels) if labels else CANONICAL_LABELS
-
-
 def extract_sha256(vt_url: str) -> str:
     if not vt_url:
         return ""
@@ -432,11 +364,9 @@ def split_clauses(vt_info: str) -> list[str]:
 
 def has_any_pattern(text: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
     return any(pattern.search(text) for pattern in patterns)
-
-
-def assign_labels(vt_info: str, canonical: frozenset[str]) -> list[str]:
+def assign_labels(vt_info: str, canonical: frozenset[str]) -> bool:
     if not (vt_info and vt_info.strip()):
-        return ["unclassify"]
+        return False
 
     labels: set[str] = set()
     for clause in split_clauses(vt_info):
@@ -447,70 +377,71 @@ def assign_labels(vt_info: str, canonical: frozenset[str]) -> list[str]:
                 labels.add(label)
 
     labels = {label for label in labels if label in canonical}
-    return sorted(labels) if labels else ["unclassify"]
-
-
-def format_labels(labels: list[str]) -> str:
-    return LABEL_SEPARATOR.join(labels)
+    if not labels:
+        return False
+    malicious, vulnerable = split_labels_by_group(labels)
+    return bool(malicious or vulnerable)
 
 
 def is_suspicious_true(raw: str) -> bool:
     return raw.strip().lower() == "true"
 
 
+def _load_raw_rows(csv_path: Path) -> list[dict[str, str]]:
+    if not csv_path.exists():
+        return []
+    with open(csv_path, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
 def main() -> None:
-    canonical = load_canonical_labels()
+    canonical = canonical_labels()
     rows_out: list[dict[str, str]] = []
     suspicious_count = 0
     safe_count = 0
+    seen_skill_ids: set[str] = set()
 
-    with open(INPUT_CSV, encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
+    for csv_path in INPUT_CSVS:
+        for row in _load_raw_rows(csv_path):
+            sid = (row.get("skill_id") or "").strip()
+            if not sid or sid in seen_skill_ids:
+                continue
+            seen_skill_ids.add(sid)
+
             suspicious = is_suspicious_true(row.get("is_suspicious") or "")
             vt_info = (row.get("vt_info") or "").strip()
 
             if suspicious:
                 suspicious_count += 1
-                labels = assign_labels(vt_info, canonical)
+                is_malicious = assign_labels(vt_info, canonical)
             else:
                 safe_count += 1
-                labels = []
+                is_malicious = False
 
-            sha256 = extract_sha256(row.get("vt_url") or "")
+            sha256 = row.get("sha256") or extract_sha256(row.get("vt_url") or "")
             rows_out.append({
-                "skill_id": row.get("skill_id", ""),
+                "skill_id": sid,
                 "is_suspicious": str(suspicious).lower(),
                 "sha256": sha256,
                 "vt_url": row.get("vt_url", ""),
                 "vt_info": vt_info,
-                "malicious_labels": format_labels(labels) if labels else "",
+                "is_malicious": str(is_malicious).lower(),
             })
 
     OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
     with open(OUTPUT_CSV, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(
             f,
-            fieldnames=["skill_id", "is_suspicious", "sha256", "vt_url", "vt_info", "malicious_labels"],
+            fieldnames=["skill_id", "is_suspicious", "sha256", "vt_url", "vt_info", "is_malicious"],
         )
         writer.writeheader()
         writer.writerows(rows_out)
 
-    counts = Counter()
-    for row in rows_out:
-        if row["is_suspicious"] != "true":
-            continue
-        for label in row["malicious_labels"].split(LABEL_SEPARATOR):
-            if label.strip():
-                counts[label.strip()] += 1
+    malicious_count = sum(1 for row in rows_out if row["is_malicious"] == "true")
 
     print(f"Total: {len(rows_out)} rows ({suspicious_count} suspicious, {safe_count} safe)")
+    print(f"Malicious: {malicious_count}")
     print(f"Wrote to {OUTPUT_CSV}")
-    if suspicious_count:
-        print("Label distribution (suspicious only):")
-        for label, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
-            pct = count / suspicious_count * 100
-            print(f"  {label}: {count} ({pct:.1f}%)")
 
 
 if __name__ == "__main__":

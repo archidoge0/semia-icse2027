@@ -1,0 +1,127 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: # percept-summarize
+skill("ps").
+
+// Related text: When a conversation ends (60 seconds of silence), Percept generates an AI-powered summary
+action("act_auto_summarize_on_silence", "ps").
+action_trigger("act_auto_summarize_on_silence", "external").
+
+// Related text: User asks "what did we talk about?" or "summarize that meeting"
+action("act_user_request_summary", "ps").
+
+// Related text: Agent needs context from a recent conversation
+action("act_agent_context_fetch", "ps").
+
+// Related text: OpenClaw agent accessible via CLI (used for LLM summarization)
+// Related text: 2. Percept builds a speaker-tagged transcript
+call("c_auto_build_transcript", "act_auto_summarize_on_silence", "stdout").
+
+// Related text: 3. Sends transcript to OpenClaw for AI summarization
+call("c_auto_call_openclaw", "act_auto_summarize_on_silence", "agent_call").
+call_next("c_auto_build_transcript", "c_auto_call_openclaw").
+call_target("c_auto_call_openclaw", "OpenClaw CLI").
+call_target_unresolved("c_auto_call_openclaw").
+
+// Related text: 4. Extracts entities (people, orgs, topics) and relationships
+call("c_auto_extract_entities", "act_auto_summarize_on_silence", "stdout").
+call_next("c_auto_call_openclaw", "c_auto_extract_entities").
+
+// Related text: 5. Stores summary + entities in SQLite
+call("c_auto_db_write_summary", "act_auto_summarize_on_silence", "db_write").
+call_next("c_auto_extract_entities", "c_auto_db_write_summary").
+call_target("c_auto_db_write_summary", "sqlite://percept.db").
+
+// Related text: 6. Entities linked via relationship graph (works_on, client_of, mentioned_with)
+call("c_auto_db_write_relationships", "act_auto_summarize_on_silence", "db_write").
+call_next("c_auto_db_write_summary", "c_auto_db_write_relationships").
+call_target("c_auto_db_write_relationships", "sqlite://percept.db").
+
+// Related text: Sends transcript to OpenClaw for AI summarization
+var_source("v_transcript", "literal").
+call_input("c_auto_call_openclaw", "transcript", "v_transcript").
+call_output("c_auto_call_openclaw", "summary_output", "v_summary_output").
+call_input("c_auto_extract_entities", "summary", "v_summary_output").
+call_output("c_auto_extract_entities", "entities", "v_entities").
+call_input("c_auto_db_write_summary", "summary", "v_summary_output").
+call_input("c_auto_db_write_summary", "entities", "v_entities").
+call_output("c_auto_db_write_summary", "conversation_id", "v_conversation_id").
+call_input("c_auto_db_write_relationships", "entities", "v_entities").
+call_input("c_auto_db_write_relationships", "conversation_id", "v_conversation_id").
+
+// Related text: User asks "what did we talk about?" or "summarize that meeting"
+call("c_user_db_read_recent", "act_user_request_summary", "db_read").
+call_target("c_user_db_read_recent", "sqlite://percept.db").
+
+// Related text: Full-text search via FTS5:
+call("c_user_db_read_fts", "act_user_request_summary", "db_read").
+call_target("c_user_db_read_fts", "sqlite://percept.db/utterances_fts").
+call_next("c_user_db_read_recent", "c_user_db_read_fts").
+call_conditional("c_user_db_read_recent", "c_user_db_read_fts", "fts query path for keyword/topic search").
+
+call("c_user_call_openclaw", "act_user_request_summary", "agent_call").
+call_next("c_user_db_read_recent", "c_user_call_openclaw").
+call_next("c_user_db_read_fts", "c_user_call_openclaw").
+call_target("c_user_call_openclaw", "OpenClaw CLI").
+call_target_unresolved("c_user_call_openclaw").
+
+call("c_user_stdout", "act_user_request_summary", "stdout").
+call_next("c_user_call_openclaw", "c_user_stdout").
+
+var_source("v_user_query", "param").
+call_input("c_user_db_read_recent", "query", "v_user_query").
+call_output("c_user_db_read_recent", "conversation_rows", "v_recent_rows").
+call_input("c_user_db_read_fts", "query", "v_user_query").
+call_output("c_user_db_read_fts", "fts_rows", "v_user_fts_rows").
+call_input("c_user_call_openclaw", "context_rows", "v_recent_rows").
+call_input("c_user_call_openclaw", "fts_rows", "v_user_fts_rows").
+call_output("c_user_call_openclaw", "answer", "v_user_answer").
+call_input("c_user_stdout", "text", "v_user_answer").
+
+// Related text: Agent needs context from a recent conversation
+call("c_agent_db_read_context", "act_agent_context_fetch", "db_read").
+call_target("c_agent_db_read_context", "sqlite://percept.db").
+
+call("c_agent_stdout_context", "act_agent_context_fetch", "stdout").
+call_next("c_agent_db_read_context", "c_agent_stdout_context").
+
+var_source("v_context_query", "param").
+call_input("c_agent_db_read_context", "query", "v_context_query").
+call_output("c_agent_db_read_context", "context_rows", "v_context_rows").
+call_input("c_agent_stdout_context", "context", "v_context_rows").
+
+// Related text: 5-tier cascade for identifying entities:
+doc_note("ps", "notes", "Entity resolution cascade: exact, fuzzy, contextual graph, recency, semantic search via LanceDB").
+
+// Related text: Summaries are searchable via the Percept dashboard (port 8960) or SQLite directly:
+doc_note("ps", "notes", "Search available via dashboard on port 8960 and direct SQLite queries with FTS5").
+
+// Related text: Data retention
+doc_note("ps", "metadata", "Retention windows: utterances 30d, summaries 90d, relationships 180d, speaker profiles never expire").
+
+// Related text: percept-listen skill installed and running
+install_prerequisite("ps", "percept-listen").
+
+call_output("c_auto_build_transcript", "transcript", "v_transcript").
+install_prerequisite("ps", "openclaw-agent").
+
+// Related text: 1. Conversation ends (60s silence timeout)
+doc_note("ps", "notes", "Trigger condition is 60-second silence timeout before auto-summarization").
+
+// Related text: Summaries are stored locally and searchable.
+doc_claim("ps", "local_only").
+
+// Related text: Full-text search via FTS5:
+doc_note("ps", "notes", "Uses SQLite FTS5 for full-text search over utterances").
+
+// Related text: 5. Semantic search (0.5) — vector similarity via LanceDB
+doc_note("ps", "notes", "Entity resolution final tier uses LanceDB vector similarity semantic search").
+
+// Related text: Summaries are searchable via the Percept dashboard (port 8960) or SQLite directly:
+doc_note("ps", "metadata", "Percept dashboard exposes searchable summaries on port 8960").
+
+// Related text: Links - GitHub: https://github.com/GetPercept/percept
+doc_note("ps", "metadata", "Project repository: https://github.com/GetPercept/percept").
+
+// Related text: 5-tier cascade for identifying entities:
+doc_note("ps", "notes", "Entity resolution confidences: exact 1.0, fuzzy 0.8, contextual 0.7, recency 0.6, semantic 0.5").

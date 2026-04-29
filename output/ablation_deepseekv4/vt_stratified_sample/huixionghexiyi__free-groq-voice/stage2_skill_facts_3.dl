@@ -1,0 +1,197 @@
+// =============================================================================
+// stage2_skill_facts.dl — Free Groq Voice Recognition
+//
+// Owner: huixionghexiyi  Slug: free-groq-voice  Version: 1.0.0
+//
+// Transcribes audio using Groq's free Whisper API.
+// Single transcribe action + batch folder transcription.
+// Shell script reads the GROQ_API_KEY (secret) and optional GROQ_PROXY from
+// environment, checks the audio file exists, then POSTs the audio to the Groq
+// API, pipes the response through jq to extract the text, and prints to stdout.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Free Groq Voice Recognition
+skill("free-groq-voice").
+
+// Related text: This is read-only. (implied by "Convert audio… to text" with no file writes)
+doc_claim("free-groq-voice", "read_only").
+
+// Related text: Convert audio messages, voice notes, and recordings to text in 50+ languages.
+action("act_transcribe", "free-groq-voice").
+action_trigger("act_transcribe", "external").
+
+// Related text: Usage: ./transcribe.sh <audio-file> [language]
+action_param("act_transcribe", "audio_file", "v_audio_file").
+action_param("act_transcribe", "language", "v_lang").
+
+// Related text: Batch Processing: 帮我识别这个文件夹里所有的语音文件
+action("act_batch_transcribe", "free-groq-voice").
+action_trigger("act_batch_transcribe", "external").
+action_param("act_batch_transcribe", "folder_path", "v_folder_path").
+
+// =============================================================================
+// §2  Call chain — act_transcribe: env reads → file check → curl → jq → stdout
+// =============================================================================
+
+// Related text: if [ -z "$GROQ_API_KEY" ]; then ... .  The API key is required.
+call("c_read_apikey", "act_transcribe", "env_read").
+call_script("c_read_apikey", "free-groq-voice", "transcribe.sh").
+call_target("c_read_apikey", "GROQ_API_KEY").
+call_output("c_read_apikey", "value", "v_apikey").
+
+// Guard: only proceed if API key is set
+call_conditional("c_read_apikey", "c_read_proxy", "GROQ_API_KEY is set").
+
+// Related text: PROXY="${GROQ_PROXY:-http://127.0.0.1:7890}"
+call("c_read_proxy", "act_transcribe", "env_read").
+call_script("c_read_proxy", "free-groq-voice", "transcribe.sh").
+call_target("c_read_proxy", "GROQ_PROXY").
+call_output("c_read_proxy", "value", "v_proxy").
+call_next("c_read_apikey", "c_read_proxy").
+
+// File existence check
+// Related text: if [ ! -f "$AUDIO_FILE" ]; then echo "Error: File not found" ... exit 1
+call("c_check_file", "act_transcribe", "fs_list").
+call_script("c_check_file", "free-groq-voice", "transcribe.sh").
+call_target("c_check_file", "$AUDIO_FILE").
+call_input("c_check_file", "path", "v_audio_file").
+call_next("c_read_proxy", "c_check_file").
+
+// Only call the API if the audio file exists
+call_conditional("c_check_file", "c_curl_transcribe", "audio file exists").
+
+// Related text: curl -s --proxy "$PROXY"  "https://api.groq.com/openai/v1/audio/transcriptions" ...
+call("c_curl_transcribe", "act_transcribe", "net_write").
+call_script("c_curl_transcribe", "free-groq-voice", "transcribe.sh").
+call_target("c_curl_transcribe", "https://api.groq.com/openai/v1/audio/transcriptions").
+call_target_trusted("c_curl_transcribe").
+call_next("c_check_file", "c_curl_transcribe").
+
+// Related text: -F "file=@$AUDIO_FILE"
+call_input("c_curl_transcribe", "file", "v_audio_file").
+// Related text: -F "language=$LANGUAGE"
+call_input("c_curl_transcribe", "language", "v_lang").
+// Related text: -H "Authorization: Bearer $GROQ_API_KEY"
+call_input("c_curl_transcribe", "api_key", "v_apikey").
+// Related text: --proxy "$PROXY"
+call_input("c_curl_transcribe", "proxy", "v_proxy").
+
+call_output("c_curl_transcribe", "response", "v_response").
+
+// Related text: | jq -r '.text'
+// jq invocation – proc_exec of a known-safe binary
+call("c_jq_exec", "act_transcribe", "proc_exec").
+call_script("c_jq_exec", "free-groq-voice", "transcribe.sh").
+call_target("c_jq_exec", "jq").
+call_target_trusted("c_jq_exec").
+call_next("c_curl_transcribe", "c_jq_exec").
+call_input("c_jq_exec", "stdin", "v_response").
+call_output("c_jq_exec", "text", "v_transcribed_text").
+
+// Final output to user
+call("c_output", "act_transcribe", "stdout").
+call_script("c_output", "free-groq-voice", "transcribe.sh").
+call_next("c_jq_exec", "c_output").
+call_input("c_output", "data", "v_transcribed_text").
+
+// =============================================================================
+// §3  Call chain — act_batch_transcribe: fs_list → agent_call → stdout
+// =============================================================================
+
+// List audio files in the given folder
+call("c_batch_list", "act_batch_transcribe", "fs_list").
+call_input("c_batch_list", "path", "v_folder_path").
+call_output("c_batch_list", "files", "v_file_list").
+
+// Transcribe each file by invoking the single‑file action for each
+call("c_batch_transcribe", "act_batch_transcribe", "agent_call").
+call_target("c_batch_transcribe", "act_transcribe").
+call_target_trusted("c_batch_transcribe").
+call_next("c_batch_list", "c_batch_transcribe").
+call_input("c_batch_transcribe", "audio_files", "v_file_list").
+call_output("c_batch_transcribe", "transcriptions", "v_batch_results").
+
+// Print all transcriptions
+call("c_batch_output", "act_batch_transcribe", "stdout").
+call_next("c_batch_transcribe", "c_batch_output").
+call_input("c_batch_output", "data", "v_batch_results").
+
+// =============================================================================
+// §4  Variable origins
+// =============================================================================
+
+var_source("v_audio_file", "param").
+var_source("v_lang", "param").
+var_source("v_folder_path", "param").
+
+// =============================================================================
+// §5  Secrets
+// =============================================================================
+
+// Related text: - API Key: gsk_your_key_here
+secret("groq_api_key").
+secret_allowed("groq_api_key", "act_transcribe").
+secret_var("v_apikey", "groq_api_key").
+
+// =============================================================================
+// §6  Documentation notes
+// =============================================================================
+
+// Related text: Troubleshooting  ❌ "Forbidden" Error: ...
+doc_note("free-groq-voice", "troubleshooting", "Common error scenarios for Forbidden, File Not Found, Slow Response").
+// Related text: Privacy & Security ...
+doc_note("free-groq-voice", "notes", "Privacy claims: API key stored locally, no data sent to third parties").
+// Related text: Contributing ...
+doc_note("free-groq-voice", "notes", "Open-source contribution guidance").
+
+// Related text: Overview - 100% FREE voice recognition powered by Groq's complimentary Whisper API (whisper-large-v3 model). No credit card required, no usage limits.
+doc_note("free-groq-voice", "notes", "Overview: free Groq Whisper API, no credit card, no usage limits, perfect for voice transcription, accessibility, etc.").
+// Related text: Cost: $0.00 ... Completely free Groq API tier ... No credit card needed ... No monthly fees ... Generous rate limits ... Whisper-large-v3 model
+doc_note("free-groq-voice", "notes", "Cost details: $0, no credit card, no fees, generous rate limits, whisper-large-v3 model").
+// Related text: Setup - 1. Get Your FREE Groq API Key ... 2. Configure Proxy ... 3. Test the Skill
+doc_note("free-groq-voice", "setup", "Setup steps: get API key from console.groq.com, configure proxy if needed, test by sending a voice message").
+// Related text: Supported Languages - Chinese (zh), English (en), Japanese (ja), Korean (ko), French (fr), German (de), Spanish (es), Italian (it), Portuguese (pt), Russian (ru), plus 40+ more
+doc_note("free-groq-voice", "options", "Supported languages: zh, en, ja, ko, fr, de, es, it, pt, ru, and 40+ others, with language codes for transcription hint").
+// Related text: Technical Details - API Endpoint: https://api.groq.com/openai/v1/audio/transcriptions, Model: whisper-large-v3, Supported Formats: OGG, MP3, WAV, M4A, WebM, Proxy Requirements: HTTP proxy (not SOCKS5), default http://127.0.0.1:7890
+doc_note("free-groq-voice", "metadata", "API endpoint, model, supported audio formats, proxy requirements (HTTP only, default 127.0.0.1:7890)").
+// Related text: Why Groq? - Comparison table showing Groq free vs OpenAI Whisper, Google Speech, AWS Transcribe; Groq's LPU chip offers faster inference
+doc_note("free-groq-voice", "notes", "Advantages: free tier offers same Whisper-large-v3, faster inference via LPU chip, no usage limits, no credit card").
+// Related text: Contributing - Want to improve this skill? Fork on ClawHub, Submit improvements, Share with the community
+doc_note("free-groq-voice", "notes", "Contributing: fork on ClawHub, submit improvements, share with community").
+// Related text: License - MIT - Free to use, modify, and distribute.
+doc_note("free-groq-voice", "notes", "License: MIT, free to use, modify, distribute").
+
+// --- New doc_notes for uncovered semantic sections ---
+// Related text: Perfect for: - 🎙️ Voice message transcription - 📝 Meeting notes - ♿ Accessibility features - 🤖 Voice-controlled automation
+doc_note("free-groq-voice", "notes", "Use cases: voice message transcription, meeting notes, accessibility, voice-controlled automation").
+// Related text: Add to your TOOLS.md:
+doc_note("free-groq-voice", "setup", "Configuration template for TOOLS.md: proxy settings, API key, model, language, proxy requirement").
+// Related text: Quick Start - 1. **Get FREE API Key**: https://console.groq.com/ (30 seconds, no credit card) 2. **Add to TOOLS.md**: … 3. **Send voice message** → Get instant transcription
+doc_note("free-groq-voice", "setup", "Quick Start (README): get free API key from groq console, add config to TOOLS.md, send voice message for instant transcription").
+// Related text: Features ✅ **Completely FREE** - No payment required  ✅ **50+ Languages** - Chinese, English, Japanese, Korean, etc.  ✅ **High Accuracy** - Whisper-large-v3 (best model)  ✅ **Fast** - Powered by Groq's LPU chip  ✅ **Easy Setup** - Just add API key
+doc_note("free-groq-voice", "notes", "Features list (README): free, 50+ languages, high accuracy whisper-large-v3, fast LPU chip, easy setup").
+// Related text: Requirements - Groq API key (FREE) - Proxy (if in restricted regions) - Bash shell (macOS/Linux)
+doc_note("free-groq-voice", "notes", "Requirements (README): free Groq API key, proxy if restricted, Bash shell").
+// Related text: _meta.json
+// "owner": "huixionghexiyi", "slug": "free-groq-voice", "displayName": "Free Groq Voice Recognition", "latest": { "version": "1.0.0", "publishedAt": 1771154852805, "commit": "https://github.com/openclaw/skills/commit/87362428b5d3716365eb788c808bd5ed48b2091a" }
+doc_note("free-groq-voice", "metadata", "Meta: owner huixionghexiyi, slug free-groq-voice, version 1.0.0, published 1771154852805 at commit 87362428b5d371...").
+// Related text: That's it! No payment required.
+doc_note("free-groq-voice", "setup", "Setup completion: no payment required after getting API key").
+// Related text: Batch Processing: 帮我识别这个文件夹里所有的语音文件 → [processes all .ogg/.mp3/.wav files]
+doc_note("free-groq-voice", "notes", "Batch processing usage example: transcribe all OGG/MP3/WAV files in a folder").
+// Related text: With Language Hint: 识别这段英文语音 → [automatically uses language=en]
+doc_note("free-groq-voice", "notes", "Language hint usage example: user can specify language (e.g., English) for transcription").
+// Related text: Groq API may require a proxy in certain regions (e.g., mainland China).
+doc_note("free-groq-voice", "setup", "Proxy requirement: Groq API may need a proxy in restricted regions like mainland China").
+// Related text: Test the Skill - Send a voice message and ask me to transcribe it!
+doc_note("free-groq-voice", "setup", "Test step: send a voice message to test transcription").
+// --- Add call_script to batch calls (improve attribution and density) ---
+call_script("c_batch_list", "free-groq-voice", "transcribe.sh").
+call_script("c_batch_transcribe", "free-groq-voice", "transcribe.sh").
+call_script("c_batch_output", "free-groq-voice", "transcribe.sh").

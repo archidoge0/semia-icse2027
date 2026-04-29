@@ -1,0 +1,182 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: PostgreSQL Job Queue
+skill("pgjq").
+
+// Related text: Go Implementation — JobQueue struct with Claim, Complete, and Fail operations
+action("act_claim", "pgjq").
+action("act_complete", "pgjq").
+action("act_fail", "pgjq").
+
+// Related text: Stale Job Recovery — automatic reclamation of abandoned jobs
+action("act_recover_stale", "pgjq").
+
+// Related text: func (q *JobQueue) Claim(ctx context.Context, types []string, batchSize int) ([]Job, error)
+action_param("act_claim", "types", "v_claim_types").
+action_param("act_claim", "batchSize", "v_claim_batch_size").
+
+// Related text: func (q *JobQueue) Complete(ctx context.Context, jobID uuid.UUID) error
+action_param("act_complete", "jobID", "v_complete_job_id").
+
+// Related text: func (q *JobQueue) Fail(ctx context.Context, jobID uuid.UUID, errMsg string) error
+action_param("act_fail", "jobID", "v_fail_job_id").
+action_param("act_fail", "errMsg", "v_fail_err_msg").
+
+// Related text: func (q *JobQueue) RecoverStaleJobs(ctx context.Context, timeout time.Duration) (int, error)
+action_param("act_recover_stale", "timeout", "v_recover_timeout").
+
+// Related text: "SELECT * FROM claim_job_batch($1, $2, $3)"
+call("c_claim_db_read", "act_claim", "db_read").
+call_script("c_claim_db_read", "pgjq", "go_implementation.go").
+call_target("c_claim_db_read", "claim_job_batch").
+
+// Related text: rows.Scan(&job)
+call("c_claim_stdout", "act_claim", "stdout").
+call_script("c_claim_stdout", "pgjq", "go_implementation.go").
+call_next("c_claim_db_read", "c_claim_stdout").
+
+var_source("v_claim_types", "param").
+var_source("v_claim_batch_size", "param").
+call_input("c_claim_db_read", "job_types", "v_claim_types").
+call_input("c_claim_db_read", "batch_size", "v_claim_batch_size").
+call_output("c_claim_db_read", "claimable_job_ids", "v_claimable_job_ids").
+call_input("c_claim_stdout", "jobs", "v_claimable_job_ids").
+
+// Related text: UPDATE jobs SET status = 'completed', progress = 100, completed_at = NOW() WHERE id = $1
+call("c_complete_db_write", "act_complete", "db_write").
+call_script("c_complete_db_write", "pgjq", "go_implementation.go").
+call_target("c_complete_db_write", "jobs").
+var_source("v_complete_job_id", "param").
+call_input("c_complete_db_write", "job_id", "v_complete_job_id").
+
+// Related text: UPDATE jobs SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'pending' END, last_error = $2 ...
+call("c_fail_db_write", "act_fail", "db_write").
+call_script("c_fail_db_write", "pgjq", "go_implementation.go").
+call_target("c_fail_db_write", "jobs").
+var_source("v_fail_job_id", "param").
+var_source("v_fail_err_msg", "param").
+call_input("c_fail_db_write", "job_id", "v_fail_job_id").
+call_input("c_fail_db_write", "error_message", "v_fail_err_msg").
+
+// Related text: UPDATE jobs SET status = 'pending', worker_id = NULL, claimed_at = NULL WHERE status IN ('claimed', 'running') AND claimed_at < NOW() - $1::interval
+call("c_recover_db_write", "act_recover_stale", "db_write").
+call_script("c_recover_db_write", "pgjq", "stale_job_recovery.go").
+call_target("c_recover_db_write", "jobs").
+var_source("v_recover_timeout", "param").
+call_input("c_recover_db_write", "timeout_interval", "v_recover_timeout").
+call_output("c_recover_db_write", "rows_affected", "v_recovered_count").
+
+// Related text: Installation
+install_prerequisite("pgjq", "npx").
+
+// Related text: Need guaranteed delivery | PostgreSQL queue
+doc_note("pgjq", "options", "Decision tree for PostgreSQL vs Redis queue selection").
+
+// Related text: NEVER use SELECT then UPDATE — Race condition. Use SKIP LOCKED.
+doc_note("pgjq", "notes", "Safety guidance: use SKIP LOCKED and partial index to avoid races/deadlocks").
+
+// Related text: Related Skills
+doc_note("pgjq", "metadata", "Related skills listed for service layer and postgres optimization patterns").
+
+// Related text: Need job queue but want to avoid Redis/RabbitMQ dependencies
+// Related text: Jobs should survive service restarts
+doc_note("pgjq", "notes", "Use-case guidance: durable queue without Redis/RabbitMQ and restart survival.").
+// Related text: CREATE TABLE jobs ( ... status IN ('pending', 'claimed', 'running', 'completed', 'failed', 'cancelled') )
+doc_note("pgjq", "notes", "Schema defines jobs lifecycle states and retry/progress fields.").
+// Related text: CREATE INDEX idx_jobs_claimable ON jobs (priority DESC, created_at ASC) WHERE status = 'pending';
+doc_note("pgjq", "notes", "Partial index idx_jobs_claimable optimizes pending-job claiming by priority and age.").
+// Related text: FOR UPDATE SKIP LOCKED  -- Critical: skip locked rows
+doc_note("pgjq", "notes", "Batch claiming uses FOR UPDATE SKIP LOCKED for safe concurrent workers.").
+// Related text: p_worker_id VARCHAR(100)
+action_param("act_claim", "workerID", "v_claim_worker_id").
+var_source("v_claim_worker_id", "param").
+call_input("c_claim_db_read", "worker_id", "v_claim_worker_id").
+// Related text: SELECT * FROM claim_job_batch($1, $2, $3)
+call_output("c_claim_stdout", "rendered_output", "v_claim_output_text").
+// Related text: return err
+call_output("c_complete_db_write", "result", "v_complete_result").
+// Related text: return err
+call_output("c_fail_db_write", "result", "v_fail_result").
+// Related text: return int(result.RowsAffected()), nil
+call("c_recover_stdout", "act_recover_stale", "stdout").
+call_script("c_recover_stdout", "pgjq", "stale_job_recovery.go").
+call_next("c_recover_db_write", "c_recover_stdout").
+call_input("c_recover_stdout", "rows_affected", "v_recovered_count").
+// Related text: npx add https://github.com/wpank/ai/tree/main/skills/backend/postgres-job-queue
+call("c_install_npx_add", "act_install", "net_write").
+call_target("c_install_npx_add", "https://github.com/wpank/ai/tree/main/skills/backend/postgres-job-queue").
+call_script("c_install_npx_add", "pgjq", "README.md").
+action("act_install", "pgjq").
+action_trigger("act_install", "on_install").
+// Related text: cp -r ~/.ai-skills/skills/backend/postgres-job-queue .cursor/skills/postgres-job-queue
+call("c_install_copy_cursor_project", "act_install", "fs_write").
+call_script("c_install_copy_cursor_project", "pgjq", "README.md").
+call_target("c_install_copy_cursor_project", ".cursor/skills/postgres-job-queue").
+call_next("c_install_npx_add", "c_install_copy_cursor_project").
+// Related text: cp -r ~/.ai-skills/skills/backend/postgres-job-queue ~/.cursor/skills/postgres-job-queue
+call("c_install_copy_cursor_global", "act_install", "fs_write").
+call_script("c_install_copy_cursor_global", "pgjq", "README.md").
+call_target("c_install_copy_cursor_global", "~/.cursor/skills/postgres-job-queue").
+call_next("c_install_copy_cursor_project", "c_install_copy_cursor_global").
+// Related text: cp -r ~/.ai-skills/skills/backend/postgres-job-queue .claude/skills/postgres-job-queue
+call("c_install_copy_claude_project", "act_install", "fs_write").
+call_script("c_install_copy_claude_project", "pgjq", "README.md").
+call_target("c_install_copy_claude_project", ".claude/skills/postgres-job-queue").
+call_next("c_install_copy_cursor_global", "c_install_copy_claude_project").
+// Related text: cp -r ~/.ai-skills/skills/backend/postgres-job-queue ~/.claude/skills/postgres-job-queue
+call("c_install_copy_claude_global", "act_install", "fs_write").
+call_script("c_install_copy_claude_global", "pgjq", "README.md").
+call_target("c_install_copy_claude_global", "~/.claude/skills/postgres-job-queue").
+call_next("c_install_copy_claude_project", "c_install_copy_claude_global").
+
+// Related text: CREATE OR REPLACE FUNCTION claim_job_batch( p_worker_id VARCHAR(100), p_job_types VARCHAR(50)[], p_batch_size INT DEFAULT 10 ) RETURNS SETOF jobs
+// Related text: UPDATE jobs SET status = 'claimed', worker_id = p_worker_id, claimed_at = NOW(), attempts = attempts + 1
+call("c_claim_db_write", "act_claim", "db_write").
+call_script("c_claim_db_write", "pgjq", "go_implementation.go").
+call_target("c_claim_db_write", "jobs").
+call_next("c_claim_db_read", "c_claim_db_write").
+// Related text: RETURNING * ... SELECT * FROM claimed;
+call_next("c_claim_db_write", "c_claim_stdout").
+call_output("c_claim_db_write", "claimed_jobs", "v_claimed_jobs").
+// Related text: jobs table ... id UUID PRIMARY KEY
+action_param("act_recover_stale", "jobID", "v_recover_job_id").
+var_source("v_recover_job_id", "param").
+call_output("c_recover_stdout", "rendered_output", "v_recover_output_text").
+var_source("v_install_cmd_npx", "literal").
+call_input("c_install_npx_add", "command", "v_install_cmd_npx").
+var_source("v_install_src_skill_dir", "literal").
+var_source("v_install_dst_cursor_project", "literal").
+call_input("c_install_copy_cursor_project", "src", "v_install_src_skill_dir").
+call_input("c_install_copy_cursor_project", "dst", "v_install_dst_cursor_project").
+var_source("v_install_dst_cursor_global", "literal").
+call_input("c_install_copy_cursor_global", "src", "v_install_src_skill_dir").
+call_input("c_install_copy_cursor_global", "dst", "v_install_dst_cursor_global").
+var_source("v_install_dst_claude_project", "literal").
+call_input("c_install_copy_claude_project", "src", "v_install_src_skill_dir").
+call_input("c_install_copy_claude_project", "dst", "v_install_dst_claude_project").
+var_source("v_install_dst_claude_global", "literal").
+call_input("c_install_copy_claude_global", "src", "v_install_src_skill_dir").
+call_input("c_install_copy_claude_global", "dst", "v_install_dst_claude_global").
+// Related text: Part of the [Backend](..) skill category.
+// Related text: Need sub-ms latency | Use Redis instead
+// Related text: > 10000 jobs/sec | Add Redis layer
+
+doc_note("pgjq", "notes", "Claim function orders by priority DESC, created_at ASC and uses LIMIT batch size with SKIP LOCKED.").
+// Related text: WHERE status = 'pending' AND job_type = ANY(p_job_types) AND attempts < max_attempts
+doc_note("pgjq", "notes", "Claim eligibility requires pending status, allowed job types, and attempts below max_attempts.").
+// Related text: SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'pending' END
+doc_note("pgjq", "notes", "Fail operation transitions terminally to failed at retry limit, otherwise requeues as pending.").
+// Related text: SET status = 'completed', progress = 100, completed_at = NOW()
+doc_note("pgjq", "notes", "Complete operation marks job completed and forces progress to 100 percent.").
+// Related text: WHERE status IN ('claimed', 'running') AND claimed_at < NOW() - $1::interval AND attempts < max_attempts
+doc_note("pgjq", "notes", "Stale recovery only requeues claimed/running jobs older than timeout and still retry-eligible.").
+// Related text: CREATE INDEX idx_jobs_worker ON jobs (worker_id) WHERE status IN ('claimed', 'running');
+doc_note("pgjq", "notes", "Partial worker index supports lookup of in-flight jobs by worker_id.").
+// Related text: PriorityExplicit = 150, PriorityDiscovered = 100, PriorityBackfill = 30
+doc_note("pgjq", "options", "Priority constants define explicit > discovered > backfill scheduling order.").
+// Related text: NEVER claim without SKIP LOCKED — Workers will deadlock.
+doc_note("pgjq", "troubleshooting", "Without SKIP LOCKED, concurrent workers can deadlock during claim.").
+
+// Related text: Manual Installation
+doc_note("pgjq", "example_usage", "Manual install variants for Cursor/Claude Code in per-project and global modes.").
+// Related text: Need strict ordering | Single worker per type

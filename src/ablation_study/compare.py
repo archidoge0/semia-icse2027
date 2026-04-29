@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from .labels import MALICIOUS_LABELS
+from semia_audit.labels import ALL_LABELS
 
 
 @dataclass
@@ -128,13 +128,13 @@ def compute_metrics(
     Args:
         ground_truth: Dict mapping skill_id to ground truth labels
         predictions: Dict mapping skill_id to predicted labels
-        labels: List of labels to consider (default: MALICIOUS_LABELS)
+        labels: List of labels to consider (default: ALL_LABELS)
 
     Returns:
         ComparisonMetrics with precision, recall, FPR, FNR, etc.
     """
     if labels is None:
-        labels = MALICIOUS_LABELS
+        labels = ALL_LABELS
 
     labels_set = set(labels)
 
@@ -277,7 +277,7 @@ def print_comparison_table(
         "-" * 60,
     ]
 
-    for label in MALICIOUS_LABELS:
+    for label in ALL_LABELS:
         abl_recall = ablation_metrics.label_metrics.get(label, {}).get("recall", 0)
         sem_recall = semia_metrics.label_metrics.get(label, {}).get("recall", 0)
         short_label = label[:35] + "..." if len(label) > 35 else label

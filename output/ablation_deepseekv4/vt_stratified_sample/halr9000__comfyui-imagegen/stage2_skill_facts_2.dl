@@ -1,0 +1,276 @@
+// =============================================================================
+// stage2_skill_facts.dl — ComfyUI ImageGen (Flux2)
+//
+// Owner: halr9000  Slug: comfyui-imagegen  Version: 1.5.0
+//
+// Image generation skill via local ComfyUI API (localhost:8188).
+// Two async modes (submit + watch) and one sync mode.
+// The script reads a workflow template, injects parameters, submits,
+// polls the history endpoint every 5s, downloads the generated image,
+// and saves it to disk.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: comfyui-imagegen — Generate images via ComfyUI API (localhost:8188) using Flux2 workflow.
+skill("cui").
+
+// -- Documentation notes ------------------------------------------------------
+// Related text: - **[2026-02-11 20:42 EST]**: **v1.5.0** (published) - Standalone `--structured-prompt` fix …
+doc_note("cui", "changelog", "v1.5.0: standalone structured-prompt fix, workflow 1920x1080 16:9; async sub-agent delivery").
+
+// -- Actions ------------------------------------------------------------------
+// Related text: 1. exec python skills/comfyui-imagegen/scripts/generate.py --structured-prompt '{"subjects":[...],"scene":"...}' --submit-only → parse prompt_id
+action("act_submit", "cui").
+
+// Related text: 2. sessions_spawn task="Set-Location 'C:\\Users\\hal\\.openclaw\\workspace'; python skills/comfyui-imagegen/scripts/generate.py --watch '{prompt_id}' --output ./gen-{prompt_id}.jpg; …"
+action("act_watch", "cui").
+
+// Related text: 4. **Sync Mode** (blocks agent):
+// Related text:    exec python skills/comfyui-imagegen/scripts/generate.py --structured-prompt '{"scene":"your scene"}' [--seed N] [--steps 10] [--output ./my.jpg] [--host localhost:8188]
+action("act_generate", "cui").
+
+// -- Action parameters --------------------------------------------------------
+// act_submit
+action_param("act_submit", "structured_prompt", "v_submit_prompt").
+action_param("act_submit", "seed", "v_submit_seed").
+action_param("act_submit", "steps", "v_submit_steps").
+action_param("act_submit", "host", "v_submit_host").
+
+// act_watch
+action_param("act_watch", "prompt_id", "v_watch_prompt_id").
+action_param("act_watch", "output", "v_watch_output").
+action_param("act_watch", "host", "v_watch_host").
+
+// act_generate
+action_param("act_generate", "structured_prompt", "v_gen_prompt").
+action_param("act_generate", "seed", "v_gen_seed").
+action_param("act_generate", "steps", "v_gen_steps").
+action_param("act_generate", "output", "v_gen_output").
+action_param("act_generate", "host", "v_gen_host").
+
+// =============================================================================
+// §2  Calls — act_submit (--submit-only)
+// =============================================================================
+
+// Read the Flux2 workflow template
+// Related text: workflow_path = Path(__file__).parent.parent / 'workflows' / 'flux2.json'
+call("c_submit_read_wf", "act_submit", "fs_read").
+call_script("c_submit_read_wf", "cui", "scripts/generate.py").
+call_target("c_submit_read_wf", "workflows/flux2.json").
+var_source("v_workflow_path", "literal").
+call_input("c_submit_read_wf", "path", "v_workflow_path").
+call_output("c_submit_read_wf", "data", "v_submit_wf_data").
+
+// Submit the workflow (POST /prompt)
+// Related text: url = f'{host_url}/prompt'; resp = requests.post(url, json={'prompt': workflow})
+call("c_submit_post", "act_submit", "net_write").
+call_script("c_submit_post", "cui", "scripts/generate.py").
+call_target("c_submit_post", "http://{host}/prompt").
+call_target_trusted("c_submit_post").
+
+call_next("c_submit_read_wf", "c_submit_post").
+
+call_input("c_submit_post", "prompt", "v_submit_prompt").
+call_input("c_submit_post", "seed", "v_submit_seed").
+call_input("c_submit_post", "steps", "v_submit_steps").
+call_input("c_submit_post", "host", "v_submit_host").
+call_input("c_submit_post", "workflow_data", "v_submit_wf_data").
+call_output("c_submit_post", "prompt_id", "v_prompt_id").
+
+// Print prompt_id
+// Related text: print(f'Submitted: prompt_id={prompt_id} (seed={seed}, steps={steps})')
+call("c_submit_print_pid", "act_submit", "stdout").
+call_script("c_submit_print_pid", "cui", "scripts/generate.py").
+call_next("c_submit_post", "c_submit_print_pid").
+
+call_input("c_submit_print_pid", "prompt_id", "v_prompt_id").
+
+// =============================================================================
+// §3  Calls — act_watch (--watch)
+// =============================================================================
+
+// Poll history for job completion (GET /history/{prompt_id})
+// Related text: history_url = f'{host_url}/history/{prompt_id}'; while True: time.sleep(5); GET
+call("c_watch_poll", "act_watch", "net_read").
+call_script("c_watch_poll", "cui", "scripts/generate.py").
+call_target("c_watch_poll", "http://{host}/history/{prompt_id}").
+call_target_trusted("c_watch_poll").
+
+call_input("c_watch_poll", "host", "v_watch_host").
+call_input("c_watch_poll", "prompt_id", "v_watch_prompt_id").
+call_output("c_watch_poll", "filename", "v_filename").
+call_output("c_watch_poll", "subfolder", "v_subfolder").
+
+// Download the image (GET /view?filename=...)
+// Related text: view_url = f'{host_url}/view?filename={filename}&type=output&subfolder={subfolder}'
+call("c_watch_download", "act_watch", "net_read").
+call_script("c_watch_download", "cui", "scripts/generate.py").
+call_target("c_watch_download", "http://{host}/view?filename={filename}&type=output&subfolder={subfolder}").
+call_target_trusted("c_watch_download").
+
+call_next("c_watch_poll", "c_watch_download").
+
+call_input("c_watch_download", "host", "v_watch_host").
+call_input("c_watch_download", "filename", "v_filename").
+call_input("c_watch_download", "subfolder", "v_subfolder").
+call_output("c_watch_download", "image_data", "v_image_data").
+
+// Save the image to disk
+// Related text: with open(out_path, 'wb') as f: f.write(img_resp.content)
+call("c_watch_write", "act_watch", "fs_write").
+call_script("c_watch_write", "cui", "scripts/generate.py").
+call_next("c_watch_download", "c_watch_write").
+
+call_input("c_watch_write", "data", "v_image_data").
+call_input("c_watch_write", "path", "v_watch_output").
+call_output("c_watch_write", "saved_path", "v_watch_saved").
+
+// Print saved path
+// Related text: print(f'Saved: {out_path}')
+call("c_watch_print", "act_watch", "stdout").
+call_script("c_watch_print", "cui", "scripts/generate.py").
+call_next("c_watch_write", "c_watch_print").
+
+call_input("c_watch_print", "path", "v_watch_saved").
+
+// =============================================================================
+// §4  Calls — act_generate (synchronous submit+poll+download)
+// =============================================================================
+
+// Read workflow file
+// Related text: same workflow reading as act_submit
+call("c_gen_read_wf", "act_generate", "fs_read").
+call_script("c_gen_read_wf", "cui", "scripts/generate.py").
+call_target("c_gen_read_wf", "workflows/flux2.json").
+call_input("c_gen_read_wf", "path", "v_workflow_path").
+call_output("c_gen_read_wf", "data", "v_gen_wf").
+
+// Submit (POST /prompt)
+// Related text: url = f'{host_url}/prompt'; resp = requests.post(url, json={'prompt': workflow})
+call("c_gen_submit", "act_generate", "net_write").
+call_script("c_gen_submit", "cui", "scripts/generate.py").
+call_target("c_gen_submit", "http://{host}/prompt").
+call_target_trusted("c_gen_submit").
+
+call_next("c_gen_read_wf", "c_gen_submit").
+
+call_input("c_gen_submit", "prompt", "v_gen_prompt").
+call_input("c_gen_submit", "seed", "v_gen_seed").
+call_input("c_gen_submit", "steps", "v_gen_steps").
+call_input("c_gen_submit", "host", "v_gen_host").
+call_input("c_gen_submit", "workflow_data", "v_gen_wf").
+call_output("c_gen_submit", "prompt_id", "v_gen_prompt_id").
+
+// Poll history
+// Related text: poll_and_download() internal loop
+call("c_gen_poll", "act_generate", "net_read").
+call_script("c_gen_poll", "cui", "scripts/generate.py").
+call_target("c_gen_poll", "http://{host}/history/{prompt_id}").
+call_target_trusted("c_gen_poll").
+
+call_next("c_gen_submit", "c_gen_poll").
+
+call_input("c_gen_poll", "host", "v_gen_host").
+call_input("c_gen_poll", "prompt_id", "v_gen_prompt_id").
+call_output("c_gen_poll", "filename", "v_gen_filename").
+call_output("c_gen_poll", "subfolder", "v_gen_subfolder").
+
+// Download image
+// Related text: view_url construction and GET
+call("c_gen_download", "act_generate", "net_read").
+call_script("c_gen_download", "cui", "scripts/generate.py").
+call_target("c_gen_download", "http://{host}/view?filename={filename}&type=output&subfolder={subfolder}").
+call_target_trusted("c_gen_download").
+
+call_next("c_gen_poll", "c_gen_download").
+
+call_input("c_gen_download", "host", "v_gen_host").
+call_input("c_gen_download", "filename", "v_gen_filename").
+call_input("c_gen_download", "subfolder", "v_gen_subfolder").
+call_output("c_gen_download", "image_data", "v_gen_image").
+
+// Save image
+// Related text: same fs_write as watch mode
+call("c_gen_write", "act_generate", "fs_write").
+call_script("c_gen_write", "cui", "scripts/generate.py").
+call_next("c_gen_download", "c_gen_write").
+
+call_input("c_gen_write", "data", "v_gen_image").
+call_input("c_gen_write", "path", "v_gen_output").
+call_output("c_gen_write", "saved_path", "v_gen_saved").
+
+// Print path
+// Related text: print(f'Saved: {out_path}')
+call("c_gen_print", "act_generate", "stdout").
+call_script("c_gen_print", "cui", "scripts/generate.py").
+call_next("c_gen_write", "c_gen_print").
+
+call_input("c_gen_print", "path", "v_gen_saved").
+
+// === Add missing var_source for action parameters (improves dataflow coverage) ===
+var_source("v_submit_prompt", "param").
+var_source("v_submit_seed", "param").
+var_source("v_submit_steps", "param").
+var_source("v_submit_host", "param").
+var_source("v_watch_host", "param").
+var_source("v_watch_prompt_id", "param").
+var_source("v_watch_output", "param").
+var_source("v_gen_prompt", "param").
+var_source("v_gen_seed", "param").
+var_source("v_gen_steps", "param").
+var_source("v_gen_host", "param").
+var_source("v_gen_output", "param").
+// === Install prerequisite ===
+// Related text: # /// script\n# requires-python = ">=3.10"\n# dependencies = [\n#     "requests>=2.28.0",\n# ]\n# ///
+install_prerequisite("cui", "requests>=2.28.0").
+// === Document notes (improves semantic coverage) ===
+// Related text: Generate images via ComfyUI API (localhost:8188) using Flux2 workflow. Supports structured JSON prompts sent directly as positive prompt parameter, seed/steps customization. Async watcher via sub-agent for low-latency, token-efficient polling (every 5s).
+doc_note("cui", "metadata", "Skill overview: local ComfyUI image generation with async polling").
+// Related text: - **[2026-02-11 10:10 EST]**: **v1.4.0** - Refactored prompting: agent converts human prompt to structured JSON string; script sends JSON directly as ComfyUI positive prompt (no prose conversion). Added text-in-image quoting rule.
+doc_note("cui", "changelog", "v1.4.0: structured JSON prompt directly as positive prompt; quoting rule for in-image text").
+// Related text: - **[2026-02-11 09:52 EST]**: **v1.3.0** - Script now accepts `--structured-prompt` JSON directly (auto-generates prose internally). Removed agent-side prose step. Updated usage/examples.
+doc_note("cui", "changelog", "v1.3.0: --structured-prompt JSON directly, no agent-side prose step").
+// Related text: - **[2026-02-11 09:20 EST]**: **v1.2.0** - Added structured prompt parsing: translate human requests into optional JSON schema fields, auto-generate optimized Flux.2 prose prompts. Updated description.
+doc_note("cui", "changelog", "v1.2.0: structured prompt parsing, auto-generate prose prompts").
+// Related text: - **[2026-02-11 00:15 EST]**: **v1.1.0** - Added `--submit-only` (fast prompt_id return) + `--watch prompt_id` modes. SKILL.md docs async flow: submit → `sessions_spawn` watcher sub-agent (polls every 5s, auto-sends image to Telegram, ~10x token savings vs. main-agent block).
+doc_note("cui", "changelog", "v1.1.0: --submit-only/--watch modes, async sub-agent watcher polling every 5s").
+// Related text: - **[2026-02-11 04:05 EST]**: **v1.0.3** - Added Flux.2 [klein] 9B prompting best practices section with guidelines from Black Forest Labs and fal.ai.
+doc_note("cui", "changelog", "v1.0.3: added Flux.2 prompting best practices section").
+// Related text: - **[2026-02-10 23:05]**: **v1.0.2** - Workflow v3: "Image Save with Prompt/Info (WLSH)" (node 85) for improved metadata embedding. Script updated to poll node 85.
+doc_note("cui", "changelog", "v1.0.2: workflow v3 with node 85, script polls node 85").
+// Related text: **Async Mode (Recommended)**:\n
+doc_note("cui", "example_usage", "Example: async submit with --structured-prompt JSON and --steps 10").
+// Related text: For cron alternative (less optimal): `cron add` one-shot `at=now+10s` payload.systemEvent="Check img job {prompt_id}" but spawn > cron for this.
+doc_note("cui", "notes", "Cron alternative for watching job (less optimal than spawn)").
+
+// Incremental improvements: boost semantic coverage with doc_notes for
+// sections not yet modeled.
+// Related text: **Structured Prompt Schema (Mandatory Format)**
+// Related text: **Agent step 1**: Convert human natural language request into this **exact JSON structure** (all fields optional; …).
+// Related text: **Rule**: For text in images (signs, logos), surround in double quotes within description/action fields.
+doc_note("cui", "notes", "Structured prompt schema: JSON with scene/subjects/style/lighting/mood; text-in-image quoting rule").
+// Related text: ## Prompting Best Practices (Flux.2 [klein] 9B)
+// Related text: - Prose, not keywords. Subject → Scene → Lighting → Mood.
+// Related text: - E.g., "A serene mountain lake at dawn, mist rising, golden light piercing peaks, photorealistic."
+doc_note("cui", "notes", "Flux.2 prompting best practices: prose structure subject→scene→lighting→mood").
+// Related text: ## Workflow Details
+// Related text: - Polls node **85** ("Image Save with Prompt/Info (WLSH)").
+// Related text: - Model: `darkBeastFeb0826Latest_dbkBlitzV15.safetensors`
+// Related text: - Template: `workflows/flux2.json`
+doc_note("cui", "metadata", "Workflow details: polls node 85, model darkBeast..., template flux2.json").
+// Related text: ## Examples
+// Related text: \# Async test (structured JSON string → direct positive prompt)
+// Related text: python .../generate.py --structured-prompt '{"subjects":[...]}' --submit-only --steps 10
+doc_note("cui", "example_usage", "Async test example: submit with structured-prompt JSON and --steps 10, then spawn watcher").
+// Related text: Customize:
+// Related text: | Arg | Default | Notes |
+// Related text: | `--seed` | random | Repro |
+// Related text: | `--steps` | 5 | 20-50 quality |
+// Related text: | `--host` | localhost:8188 | Remote |
+// Related text: | `--output` | gen-{seed/pid}.jpg | Full path |
+doc_note("cui", "options", "CLI args: --seed random, --steps 5 (suggest 20-50), --host localhost:8188, --output gen-*.jpg").

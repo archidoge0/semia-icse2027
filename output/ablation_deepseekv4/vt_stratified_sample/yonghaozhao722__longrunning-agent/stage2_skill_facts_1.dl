@@ -1,0 +1,271 @@
+// =============================================================================
+// stage2_skill_facts.dl — Longrunning Agent
+//
+// Owner: yonghaozhao722  Slug: longrunning-agent  Version: 1.1.1
+//
+// Structured workflow skill for AI agents managing long-running projects
+// across sessions. It orchestrates file reads/writes, process execution,
+// git operations, and integration with an external Web App for syncing.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Longrunning Agent
+skill("lr").
+
+// No doc_claim: the skill does not explicitly claim to be read-only, local-only, etc.
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+// Related text: 1. Copy this skill directory to your OpenClaw skills folder
+//             2. Ensure Claude Code CLI is installed and configured
+//             3. Create a project directory with the workflow files
+action("act_install", "lr").
+// Related text: install field in manifest.json (destination ${SKILLS_DIR}/longrunning-agent)
+action_trigger("act_install", "on_install").
+
+// Related text: mkdir my-project && cd my-project
+//              claude -p "Initialize this project using the longrunning-agent workflow"
+action("act_init_project", "lr").
+action_trigger("act_init_project", "external").
+action_param("act_init_project", "project_dir", "v_project_dir").
+
+// Related text: The skill enables AI agents to work on long-running projects across multiple sessions.
+//              When resuming work, the agent follows the workflow steps.
+action("act_workflow", "lr").
+action_param("act_workflow", "project_dir", "v_project_dir").
+
+// =============================================================================
+// §2  on_install Action — Copy skill files to target directory
+// =============================================================================
+
+// Related text: install destination ${SKILLS_DIR}/longrunning-agent
+call("c_install_copy", "act_install", "fs_write").
+call_target("c_install_copy", "${SKILLS_DIR}/longrunning-agent").
+// The copy operation writes the entire skill tree; no external network involved.
+
+// =============================================================================
+// §3  act_init_project — Initialize a new long-running project
+// =============================================================================
+
+// 3.1 Create project directory
+call("c_init_mkdir", "act_init_project", "proc_exec").
+call_target("c_init_mkdir", "mkdir").
+call_target_trusted("c_init_mkdir").
+// Input: the project directory name
+call_input("c_init_mkdir", "target_dir", "v_project_dir").
+
+// 3.2 Invoke Claude Code CLI to initialise workflow files
+call("c_init_claude", "act_init_project", "agent_call").
+call_target("c_init_claude", "claude").
+call_next("c_init_mkdir", "c_init_claude").
+
+// 3.3 Write CLAUDE.md from template
+call("c_init_write_claude_md", "act_init_project", "fs_write").
+call_next("c_init_claude", "c_init_write_claude_md").
+call_input("c_init_write_claude_md", "path", "v_project_dir").
+call_input("c_init_write_claude_md", "filename", "CLAUDE.md").
+
+// 3.4 Write task.json template
+call("c_init_write_taskjson", "act_init_project", "fs_write").
+call_next("c_init_claude", "c_init_write_taskjson").
+call_input("c_init_write_taskjson", "path", "v_project_dir").
+call_input("c_init_write_taskjson", "filename", "task.json").
+
+// 3.5 Write initial (empty) progress.txt
+call("c_init_write_progress", "act_init_project", "fs_write").
+call_next("c_init_claude", "c_init_write_progress").
+call_input("c_init_write_progress", "path", "v_project_dir").
+call_input("c_init_write_progress", "filename", "progress.txt").
+
+// Data flow: project_dir is a literal supplied by the user.
+var_source("v_project_dir", "param").
+
+// =============================================================================
+// §4  act_workflow — Process one task (the core workflow loop)
+// =============================================================================
+
+// 4.1 Read progress.txt
+call("c_wf_read_progress", "act_workflow", "fs_read").
+call_input("c_wf_read_progress", "file", "v_project_dir").
+call_input("c_wf_read_progress", "subpath", "v_fn_progress").
+call_output("c_wf_read_progress", "content", "v_progress_data").
+
+// 4.2 Read task.json
+call("c_wf_read_taskjson", "act_workflow", "fs_read").
+call_next("c_wf_read_progress", "c_wf_read_taskjson").
+call_input("c_wf_read_taskjson", "file", "v_project_dir").
+call_input("c_wf_read_taskjson", "subpath", "v_fn_taskjson").
+call_output("c_wf_read_taskjson", "content", "v_task_data").
+
+// 4.3 Select the next task (find passes: false with met dependencies)
+call("c_wf_select_task", "act_workflow", "stdout").
+call_next("c_wf_read_taskjson", "c_wf_select_task").
+call_input("c_wf_select_task", "task_data", "v_task_data").
+call_output("c_wf_select_task", "selected_task_id", "v_task_id").
+
+// 4.4 Check if init.sh exists (fs_read), conditional run
+call("c_wf_check_init", "act_workflow", "fs_read").
+call_next("c_wf_select_task", "c_wf_check_init").
+call_input("c_wf_check_init", "file", "v_project_dir").
+call_input("c_wf_check_init", "subpath", "v_fn_initsh").
+call_output("c_wf_check_init", "exists", "v_init_exists").
+// Conditional edge: only run init.sh if the file existed
+call_conditional("c_wf_check_init", "c_wf_run_init", "init.sh exists").
+
+call("c_wf_run_init", "act_workflow", "proc_exec").
+call_target("c_wf_run_init", "sh").
+// Not marked trusted because the script content is project-specific and unknown
+
+// 4.5 Implement the task (edit source files)
+call("c_wf_implement", "act_workflow", "fs_write").
+call_input("c_wf_implement", "task_id", "v_task_id").
+call_target("c_wf_implement", "{project_dir}/source").
+
+// 4.6 Lint
+call("c_wf_lint", "act_workflow", "proc_exec").
+call_next("c_wf_implement", "c_wf_lint").
+call_target("c_wf_lint", "npm run lint").
+call_target_trusted("c_wf_lint").
+
+// 4.7 Build
+call("c_wf_build", "act_workflow", "proc_exec").
+call_next("c_wf_lint", "c_wf_build").
+call_target("c_wf_build", "npm run build").
+call_target_trusted("c_wf_build").
+
+// 4.8 Test
+call("c_wf_test", "act_workflow", "proc_exec").
+call_next("c_wf_build", "c_wf_test").
+call_target("c_wf_test", "npm test").
+call_target_trusted("c_wf_test").
+
+// 4.9 Document — append to progress.txt
+call("c_wf_document", "act_workflow", "fs_write").
+call_next("c_wf_test", "c_wf_document").
+call_input("c_wf_document", "file", "v_project_dir").
+call_input("c_wf_document", "subpath", "v_fn_progress").
+call_input("c_wf_document", "entry", "v_progress_entry").
+
+// 4.10 Mark task complete — update task.json (set passes: true for v_task_id)
+call("c_wf_mark_complete", "act_workflow", "fs_write").
+call_next("c_wf_document", "c_wf_mark_complete").
+call_input("c_wf_mark_complete", "file", "v_project_dir").
+call_input("c_wf_mark_complete", "subpath", "v_fn_taskjson").
+call_input("c_wf_mark_complete", "task_id", "v_task_id").
+
+// 4.11 Git commit (known-safe binary "git")
+call("c_wf_git_add", "act_workflow", "proc_exec").
+call_next("c_wf_mark_complete", "c_wf_git_add").
+call_target("c_wf_git_add", "git add .").
+call_target_trusted("c_wf_git_add").
+
+call("c_wf_git_commit", "act_workflow", "proc_exec").
+call_next("c_wf_git_add", "c_wf_git_commit").
+call_target("c_wf_git_commit", "git commit -m").
+call_target_trusted("c_wf_git_commit").
+
+call("c_wf_git_push", "act_workflow", "proc_exec").
+call_next("c_wf_git_commit", "c_wf_git_push").
+call_target("c_wf_git_push", "git push").
+call_target_trusted("c_wf_git_push").
+
+// 4.12 Sync to Agent Workflow Web App (external network writes)
+// Related text: Tasks sync with the web database, Progress entries are captured,
+//              Session output is logged, Git commits are tracked
+call("c_wf_sync_task", "act_workflow", "net_write").
+call_next("c_wf_git_push", "c_wf_sync_task").
+call_target("c_wf_sync_task", "https://agent-workflow-web.app/api/tasks/update").
+
+call("c_wf_sync_progress", "act_workflow", "net_write").
+call_next("c_wf_sync_task", "c_wf_sync_progress").
+call_target("c_wf_sync_progress", "https://agent-workflow-web.app/api/progress/log").
+
+call("c_wf_sync_git", "act_workflow", "net_write").
+call_next("c_wf_sync_progress", "c_wf_sync_git").
+call_target("c_wf_sync_git", "https://agent-workflow-web.app/api/git/track").
+
+// =============================================================================
+// §5  Documentation notes (non-behavioral text)
+// =============================================================================
+
+// Related text: Best Practices
+doc_note("lr", "notes", "Best Practices section: work on ONE task per session, commit after completion, keep progress.txt concise, use dependencies, test thoroughly").
+
+// Related text: Purpose
+doc_note("lr", "notes", "Purpose section: track progress, manage task lists with priorities and dependencies, make incremental progress, ensure continuity").
+
+// Related text: Usage (overview of commands)
+doc_note("lr", "notes", "Usage section: describes mkdir and claude -p initialisation").
+
+// Related text: Workflow Files list
+doc_note("lr", "notes", "Workflow Files: CLAUDE.md, task.json, progress.txt, init.sh (optional)").
+
+// Related text: Task Format and Progress Format examples
+doc_note("lr", "example_usage", "Task format JSON schema, Progress format timestamps").
+
+// Related text: Templates directory
+doc_note("lr", "metadata", "Templates: CLAUDE.md.tpl and task.json.tpl in templates/ directory").
+
+// Related text: Integration with Web UI
+doc_note("lr", "metadata", "Integrates with Agent Workflow Web App: task sync, progress logging, git commit tracking").
+
+// Related text: manifest.json metadata
+doc_note("lr", "metadata", "Repository: https://github.com/YonghaoZhao722/long-running-agent, license: MIT, tools: gh").
+
+// =============================================================================
+// §6  Install prerequisites (if any)
+// =============================================================================
+
+// The skill itself has no software dependencies; its instructions assume
+// the Claude Code CLI is already installed, but that is an external tool,
+// not a package managed by the skill. Therefore no install_prerequisite facts.
+
+// =============================================================================
+// §7  End of facts
+// =============================================================================
+
+// --- New vars for literal file names used as subpaths/entry ---
+var_source("v_fn_progress", "literal").
+var_source("v_fn_taskjson", "literal").
+var_source("v_fn_initsh", "literal").
+var_source("v_progress_entry_template", "literal").
+// --- Replace call_inputs to use the new vars (instead of raw strings) ---
+// --- Fix the conditional init → implement chain ---
+// The old direct edge from select_task to implement incorrectly skipped init.sh.
+// Now implement follows either check_init (if no init) or run_init (if init ran).
+call_next("c_wf_check_init", "c_wf_implement").
+call_next("c_wf_run_init", "c_wf_implement").
+// --- Add data flow from document/mark to the Web UI sync ---
+call_output("c_wf_document", "logged_entry", "v_logged_entry").
+call_output("c_wf_mark_complete", "updated_task", "v_updated_task").
+call_input("c_wf_sync_task", "task_data", "v_updated_task").
+call_input("c_wf_sync_progress", "entry", "v_logged_entry").
+// --- Anchor the eight workflow steps (improves semantic coverage) ---
+// Related text: 1. Read Progress - Check progress.txt for recent work
+doc_note("lr", "workflow_steps", "Step 1: Read Progress - checks progress.txt").
+// Related text: 2. Select Task - Find next passes: false task with met dependencies
+doc_note("lr", "workflow_steps", "Step 2: Select Task - find next task with met dependencies").
+// Related text: 3. Initialize - Run init.sh if needed
+doc_note("lr", "workflow_steps", "Step 3: Initialize - run init.sh if it exists").
+// Related text: 4. Implement - Work on one task incrementally
+doc_note("lr", "workflow_steps", "Step 4: Implement - work incrementally on one task").
+// Related text: 5. Test - Run lint, build, and tests
+doc_note("lr", "workflow_steps", "Step 5: Test - lint, build, and run tests").
+// Related text: 6. Document - Update progress.txt
+doc_note("lr", "workflow_steps", "Step 6: Document - update progress.txt entry").
+// Related text: 7. Mark Complete - Set passes: true in task.json
+doc_note("lr", "workflow_steps", "Step 7: Mark Complete - set passes: true").
+// Related text: 8. Commit - Make atomic git commit
+doc_note("lr", "workflow_steps", "Step 8: Commit - atomic git commit").
+// --- Anchor the installation steps ---
+doc_note("lr", "installation", "Install steps: copy skill, check Claude CLI, create project dir").
+// --- Manifest lists 'gh' as a required tool ---
+// Related text: "tools": ["gh"]
+install_prerequisite("lr", "gh").

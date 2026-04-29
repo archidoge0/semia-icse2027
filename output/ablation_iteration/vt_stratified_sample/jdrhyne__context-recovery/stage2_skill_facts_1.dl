@@ -1,0 +1,180 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("cr").
+
+// Related text: Automatically recover working context after session compaction or when continuation is implied but context is missing.
+// Related text: Works across Discord, Slack, Telegram, Signal, and other supported channels.
+
+// Related text: Automatic Triggers - Session begins with a `<summary>` tag (compaction detected)
+// Related text: Manual Triggers - User says "continue", "did this happen?", "where were we?"
+action("act_recover", "cr").
+
+// Related text: Step 1: Detect Active Channel
+// Related text: Step 2: Fetch Channel History (Adaptive Depth)
+call("c_msg_read", "act_recover", "net_read").
+call_target("c_msg_read", "message:read").
+
+// Related text: Thread-aware recovery (Slack/Discord)
+call("c_msg_read_thread", "act_recover", "net_read").
+call_target("c_msg_read_thread", "message:read (thread)").
+call_next("c_msg_read", "c_msg_read_thread").
+call_conditional("c_msg_read", "c_msg_read_thread", "threadId present").
+
+// Related text: Step 3: Fetch Session Logs (if available)
+// Related text: SESSION_DIR=$(ls -d ~/.clawdbot-*/agents/*/sessions 2>/dev/null | head -1)
+call("c_session_ls", "act_recover", "fs_list").
+call_next("c_msg_read", "c_session_ls").
+call_next("c_msg_read_thread", "c_session_ls").
+
+// Related text: jq -r 'select(.message.role == "user")' ... tail -20
+call("c_session_read", "act_recover", "proc_exec").
+call_target("c_session_read", "~/.clawdbot-*/agents/*/sessions/*.jsonl").
+call_next("c_session_ls", "c_session_read").
+
+// Related text: Step 4: Check Shared Memory
+// Related text: grep -ri "<keyword>" ~/clawd-*/memory/ 2>/dev/null
+call("c_memory_search", "act_recover", "proc_exec").
+call_target("c_memory_search", "~/clawd-*/memory/").
+call_next("c_session_read", "c_memory_search").
+
+// Related text: Step 5: Synthesize Context
+call("c_synthesize", "act_recover", "stdout").
+call_next("c_memory_search", "c_synthesize").
+
+// Related text: Step 6: Cache Recovered Context
+// Related text: Write to daily memory file
+// Related text: MEMORY_FILE=~/clawd-*/memory/$(date +%Y-%m-%d).md
+call("c_cache_write", "act_recover", "fs_write").
+call_target("c_cache_write", "~/clawd-*/memory/YYYY-MM-DD.md").
+call_next("c_synthesize", "c_cache_write").
+
+// Related text: Step 7: Respond with Context
+call("c_respond", "act_recover", "stdout").
+call_next("c_cache_write", "c_respond").
+
+// Data flow
+action_param("act_recover", "channelId", "v_channel_id").
+action_param("act_recover", "threadId", "v_thread_id").
+var_source("v_channel_id", "param").
+var_source("v_thread_id", "param").
+
+call_input("c_msg_read", "channelId", "v_channel_id").
+call_output("c_msg_read", "messages", "v_messages").
+call_input("c_msg_read_thread", "threadId", "v_thread_id").
+call_output("c_msg_read_thread", "messages", "v_thread_messages").
+call_output("c_session_read", "logs", "v_session_logs").
+call_output("c_memory_search", "entries", "v_memory_entries").
+call_input("c_synthesize", "messages", "v_messages").
+call_input("c_respond", "context", "v_memory_entries").
+
+// Related text: Constraints
+// Related text: MANDATORY: Execute this protocol before responding "insufficient data"
+// Related text: Adaptive depth: start with 50, expand to 100 max
+// Related text: Memory cache: append to daily file, do not overwrite
+doc_note("cr", "notes", "Max 100 messages, 2hr time goal, 3 session files max").
+
+// Related text: Channel-Specific Notes
+doc_note("cr", "notes", "Discord guild channels have full history; DMs limited").
+doc_note("cr", "notes", "Slack requires threadId check; workspace permissions needed").
+doc_note("cr", "notes", "Telegram/Signal same interface, varying history depth").
+
+// Related text: Auto-Trigger Detection
+doc_note("cr", "notes", "Proactive recovery on compaction detection without user request").
+
+// Related text: owner: jdrhyne, slug: context-recovery, version: 1.0.1
+doc_note("cr", "metadata", "owner jdrhyne, version 1.0.1").
+
+// --- Add channel param ---
+action_param("act_recover", "channel", "v_channel").
+var_source("v_channel", "param").
+call_input("c_msg_read", "channel", "v_channel").
+call_input("c_msg_read_thread", "channelId", "v_channel_id").
+// --- Add limit literal ---
+var_source("v_limit_50", "literal").
+call_input("c_msg_read", "limit", "v_limit_50").
+call_input("c_msg_read_thread", "limit", "v_limit_50").
+// --- Add proc_exec calls for session log extraction (jq) and memory grep ---
+// Related text: jq -r 'select(.message.role == "user") | .message.content[0].text // empty' "$SESSION" | tail -20
+call_target("c_session_read", "jq").
+call_target_trusted("c_session_read").
+// Related text: grep -ri "<keyword>" ~/clawd-*/memory/ 2>/dev/null | head -10
+call_target("c_memory_search", "grep").
+call_target_trusted("c_memory_search").
+// --- Add session_ls target ---
+call_target("c_session_ls", "~/.clawdbot-*/agents/*/sessions/").
+// --- Add keywords data flow from messages to memory search ---
+call_output("c_synthesize", "summary", "v_summary").
+call_input("c_memory_search", "keyword", "v_keywords").
+call_output("c_msg_read", "keywords", "v_keywords").
+call_input("c_cache_write", "context", "v_summary").
+call_input("c_respond", "summary", "v_summary").
+// --- Add session logs flow into synthesize ---
+call_input("c_synthesize", "session_logs", "v_session_logs").
+call_input("c_synthesize", "memory", "v_memory_entries").
+call_input("c_synthesize", "thread_messages", "v_thread_messages").
+// --- Additional Related text coverage ---
+// Related text: Use when: Session starts with truncated context, user references prior work without specifying details, or compaction indicators appear.
+doc_note("cr", "notes", "Use when session starts truncated or user references prior work").
+// Related text: User message contains compaction indicators: "Summary unavailable", "context limits", "truncated"
+// Related text: User references "the project", "the PR", "the branch", "the issue" without specifying which
+// Related text: User implies prior work exists but context is unclear
+// Related text: User asks "do you remember...?" or "we were working on..."
+doc_note("cr", "notes", "Triggers on compaction indicators and continuation patterns").
+// Related text: Extract from runtime context: channel, channelId, threadId
+doc_note("cr", "notes", "Runtime context provides channel, channelId, threadId").
+// Related text: If time span < 2 hours AND message count == limit
+// Related text: Repeat until time span >= 2 hours OR total messages >= 100
+// Related text: Hard cap: 100 messages maximum (token budget constraint)
+doc_note("cr", "notes", "Adaptive expansion: fetch more if timespan < 2hrs, cap at 100").
+// Related text: Parse for: Recent user requests, URLs, file paths, branch names, PR numbers
+doc_note("cr", "notes", "Parses messages for URLs, file paths, branches, PRs, incomplete actions").
+// Related text: Check for recent daily logs
+// Related text: ls -t ~/clawd-*/memory/202*.md 2>/dev/null | head -3
+doc_note("cr", "notes", "Checks recent daily memory logs for keyword matches").
+// Related text: Recovered Context - Channel, Time Range, Messages Analyzed
+// Related text: Active Project/Task - Repository, Branch, PR
+// Related text: Recent Work Timeline
+// Related text: Pending/Incomplete Actions
+// Related text: Key References
+// Related text: Last User Request
+// Related text: Confidence Level
+doc_note("cr", "notes", "Synthesized summary includes project, timeline, pending actions, confidence").
+// Related text: Persist to memory for future reference
+// Related text: This ensures context survives future compactions.
+doc_note("cr", "notes", "Cache ensures context survives future compactions").
+// Related text: Present the recovered context, then prompt
+// Related text: Context recovered. Your last request was [X]. This action [completed/did not complete].
+doc_note("cr", "notes", "Response includes last request status and offer to continue/retry/clarify").
+// Related text: If recovery fails, state what was attempted and what data sources were unavailable
+doc_note("cr", "notes", "On failure, report attempted sources and what was unavailable").
+// Related text: Do not wait for user to ask — if compaction is detected, proactively recover
+doc_note("cr", "notes", "Proactive: do not wait for user to ask").
+// Related text: Example - Session starts with compaction summary
+// Related text: Detects compaction via summary tag
+// Related text: message:read channel=discord channelId=1460342116516364533 limit=50
+// Related text: Parses messages, finds last action
+// Related text: Writes context summary to memory/YYYY-MM-DD.md
+doc_note("cr", "example_usage", "Compaction detected, fetches 50 msgs, recovers PR #137 context, writes to memory").
+// Related text: Discord - Use channelId from the incoming message metadata
+// Related text: DMs may have limited history
+doc_note("cr", "notes", "Discord: use channelId from message metadata").
+// Related text: Slack - Thread context requires threadId — always check for thread context first
+// Related text: Parent channel fetch provides surrounding conversation context
+// Related text: May need workspace-level permissions for full history
+doc_note("cr", "notes", "Slack: always check threadId first, then parent channel").
+// Related text: Telegram / Signal / Others - Same message:read interface
+// Related text: History depth may vary by platform
+// Related text: Group vs. DM context may differ
+doc_note("cr", "notes", "Telegram/Signal: same interface, group vs DM may differ").
+// Related text: Find most recent session files for this agent
+// Related text: Extract user requests
+// Related text: Extract assistant actions (look for tool calls and responses)
+doc_note("cr", "notes", "Session log extraction: user requests and assistant tool calls").
+// Related text: Search memory for relevant entries
+doc_note("cr", "notes", "Memory search uses keywords extracted from channel history").
+// Related text: Session log extraction: last 3 session files maximum
+doc_note("cr", "notes", "Session logs capped at 3 most recent files").
+// Related text: message contains "<summary>"
+// Related text: message contains any of ["Summary unavailable", "context limits", "truncated", "compacted"]
+// Related text: message matches continuation_patterns
+doc_note("cr", "notes", "Auto-trigger patterns: summary tag, compaction keywords, continuation phrases").

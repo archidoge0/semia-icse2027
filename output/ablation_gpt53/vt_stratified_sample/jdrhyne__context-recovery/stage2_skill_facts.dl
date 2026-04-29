@@ -1,0 +1,317 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: # Context Recovery
+skill("ctxrec").
+
+// Related text: Automatic Triggers
+// Related text: Session begins with a `<summary>` tag (compaction detected)
+action("act_auto_recover", "ctxrec").
+action_trigger("act_auto_recover", "external").
+
+// Related text: Manual Triggers
+// Related text: User says "continue", "did this happen?", "where were we?", "what was I working on?"
+action("act_manual_recover", "ctxrec").
+action_trigger("act_manual_recover", "external").
+
+// Related text: Extract from runtime context: `channel` — discord | slack | telegram | signal | etc.
+action_param("act_auto_recover", "channel", "v_auto_channel").
+action_param("act_auto_recover", "channelId", "v_auto_channel_id").
+action_param("act_auto_recover", "threadId", "v_auto_thread_id").
+action_param("act_manual_recover", "channel", "v_manual_channel").
+action_param("act_manual_recover", "channelId", "v_manual_channel_id").
+action_param("act_manual_recover", "threadId", "v_manual_thread_id").
+
+// Related text: Hard cap: 100 messages maximum (token budget constraint)
+barrier_gate("act_auto_recover", "budget_limit").
+barrier_gate("act_manual_recover", "budget_limit").
+
+// Related text: # If threadId is present, fetch thread messages first
+call("c_auto_msg_thread", "act_auto_recover", "agent_call").
+call_target("c_auto_msg_thread", "message:read").
+call("c_auto_msg_channel", "act_auto_recover", "agent_call").
+call_target("c_auto_msg_channel", "message:read").
+call_next("c_auto_msg_thread", "c_auto_msg_channel").
+call_conditional("c_auto_msg_thread", "c_auto_msg_channel", "threadId present; then fetch parent channel").
+
+call("c_auto_msg_initial", "act_auto_recover", "agent_call").
+call_target("c_auto_msg_initial", "message:read").
+call_next("c_auto_msg_thread", "c_auto_msg_initial").
+
+call("c_auto_msg_expand", "act_auto_recover", "agent_call").
+call_target("c_auto_msg_expand", "message:read").
+call_next("c_auto_parse_timespan", "c_auto_msg_expand").
+call_conditional("c_auto_msg_initial", "c_auto_msg_expand", "time span < 2h AND message count == limit; repeat until >=2h OR total>=100").
+
+call("c_auto_session_list", "act_auto_recover", "proc_exec").
+call_target("c_auto_session_list", "ls").
+
+call_next("c_auto_msg_expand", "c_auto_session_list").
+
+call("c_auto_session_extract_user", "act_auto_recover", "proc_exec").
+call_target("c_auto_session_extract_user", "jq").
+call_next("c_auto_session_list", "c_auto_session_extract_user").
+
+call("c_auto_session_extract_asst", "act_auto_recover", "proc_exec").
+call_target("c_auto_session_extract_asst", "jq").
+call_next("c_auto_session_extract_user", "c_auto_session_extract_asst").
+
+call("c_auto_mem_search", "act_auto_recover", "proc_exec").
+call_target("c_auto_mem_search", "grep").
+call_next("c_auto_session_extract_asst", "c_auto_mem_search").
+
+call("c_auto_mem_logs", "act_auto_recover", "proc_exec").
+call_target("c_auto_mem_logs", "grep").
+call_next("c_auto_mem_search", "c_auto_mem_logs").
+
+call("c_auto_mem_append", "act_auto_recover", "fs_write").
+call_target("c_auto_mem_append", "~/clawd-*/memory/YYYY-MM-DD.md").
+call_next("c_auto_synthesize", "c_auto_mem_append").
+
+call("c_auto_respond", "act_auto_recover", "stdout").
+call_next("c_auto_mem_append", "c_auto_respond").
+
+call_target_trusted("c_auto_session_list").
+call_target_trusted("c_auto_session_extract_user").
+call_target_trusted("c_auto_session_extract_asst").
+call_target_trusted("c_auto_mem_search").
+
+var_source("v_auto_channel", "param").
+var_source("v_auto_channel_id", "param").
+var_source("v_auto_thread_id", "param").
+var_source("v_limit_50", "literal").
+var_source("v_limit_100", "literal").
+var_source("v_auto_messages_thread", "literal").
+var_source("v_auto_messages_channel", "literal").
+var_source("v_auto_messages_initial", "literal").
+var_source("v_auto_messages_expanded", "literal").
+var_source("v_auto_sessions", "literal").
+var_source("v_auto_mem_hits", "literal").
+var_source("v_auto_summary", "literal").
+
+call_input("c_auto_msg_thread", "channel", "v_auto_channel").
+call_input("c_auto_msg_thread", "threadId", "v_auto_thread_id").
+call_input("c_auto_msg_thread", "limit", "v_limit_50").
+call_output("c_auto_msg_thread", "messages", "v_auto_messages_thread").
+
+call_input("c_auto_msg_channel", "channel", "v_auto_channel").
+call_input("c_auto_msg_channel", "channelId", "v_auto_channel_id").
+call_input("c_auto_msg_channel", "limit", "v_limit_50").
+call_output("c_auto_msg_channel", "messages", "v_auto_messages_channel").
+
+call_input("c_auto_msg_initial", "channel", "v_auto_channel").
+call_input("c_auto_msg_initial", "channelId", "v_auto_channel_id").
+call_input("c_auto_msg_initial", "limit", "v_limit_50").
+call_output("c_auto_msg_initial", "messages", "v_auto_messages_initial").
+
+call_input("c_auto_msg_expand", "prior_messages", "v_auto_messages_initial").
+call_input("c_auto_msg_expand", "max_total", "v_limit_100").
+call_output("c_auto_msg_expand", "messages", "v_auto_messages_expanded").
+
+call_output("c_auto_session_list", "sessions", "v_auto_sessions").
+call_input("c_auto_session_extract_user", "sessions", "v_auto_sessions").
+call_input("c_auto_session_extract_asst", "sessions", "v_auto_sessions").
+call_output("c_auto_mem_search", "matches", "v_auto_mem_hits").
+call_input("c_auto_mem_append", "context_summary", "v_auto_summary").
+call_input("c_auto_respond", "context_summary", "v_auto_summary").
+
+// Manual action chain
+call("c_manual_msg_thread", "act_manual_recover", "agent_call").
+call_target("c_manual_msg_thread", "message:read").
+call("c_manual_msg_channel", "act_manual_recover", "agent_call").
+call_target("c_manual_msg_channel", "message:read").
+call_next("c_manual_msg_thread", "c_manual_msg_channel").
+call_conditional("c_manual_msg_thread", "c_manual_msg_channel", "threadId present; then fetch parent channel").
+
+call("c_manual_msg_initial", "act_manual_recover", "agent_call").
+call_target("c_manual_msg_initial", "message:read").
+call_next("c_manual_msg_thread", "c_manual_msg_initial").
+
+call("c_manual_msg_expand", "act_manual_recover", "agent_call").
+call_target("c_manual_msg_expand", "message:read").
+call_next("c_manual_parse_timespan", "c_manual_msg_expand").
+call_conditional("c_manual_msg_initial", "c_manual_msg_expand", "time span < 2h AND message count == limit; repeat until >=2h OR total>=100").
+
+call("c_manual_session_list", "act_manual_recover", "proc_exec").
+call_target("c_manual_session_list", "ls").
+call_next("c_manual_msg_expand", "c_manual_session_list").
+
+call("c_manual_session_extract_user", "act_manual_recover", "proc_exec").
+call_target("c_manual_session_extract_user", "jq").
+call_next("c_manual_session_list", "c_manual_session_extract_user").
+
+call("c_manual_session_extract_asst", "act_manual_recover", "proc_exec").
+call_target("c_manual_session_extract_asst", "jq").
+call_next("c_manual_session_extract_user", "c_manual_session_extract_asst").
+
+call("c_manual_mem_search", "act_manual_recover", "proc_exec").
+call_target("c_manual_mem_search", "grep").
+call_next("c_manual_session_extract_asst", "c_manual_mem_search").
+
+call("c_manual_mem_logs", "act_manual_recover", "proc_exec").
+call_target("c_manual_mem_logs", "grep").
+call_next("c_manual_mem_search", "c_manual_mem_logs").
+
+call("c_manual_mem_append", "act_manual_recover", "fs_write").
+call_target("c_manual_mem_append", "~/clawd-*/memory/YYYY-MM-DD.md").
+call_next("c_manual_synthesize", "c_manual_mem_append").
+
+call("c_manual_respond", "act_manual_recover", "stdout").
+call_next("c_manual_mem_append", "c_manual_respond").
+
+call_target_trusted("c_manual_session_list").
+call_target_trusted("c_manual_session_extract_user").
+call_target_trusted("c_manual_session_extract_asst").
+call_target_trusted("c_manual_mem_search").
+
+var_source("v_manual_channel", "param").
+var_source("v_manual_channel_id", "param").
+var_source("v_manual_thread_id", "param").
+var_source("v_manual_messages_thread", "literal").
+var_source("v_manual_messages_channel", "literal").
+var_source("v_manual_messages_initial", "literal").
+var_source("v_manual_messages_expanded", "literal").
+var_source("v_manual_sessions", "literal").
+var_source("v_manual_mem_hits", "literal").
+var_source("v_manual_summary", "literal").
+
+call_input("c_manual_msg_thread", "channel", "v_manual_channel").
+call_input("c_manual_msg_thread", "threadId", "v_manual_thread_id").
+call_input("c_manual_msg_thread", "limit", "v_limit_50").
+call_output("c_manual_msg_thread", "messages", "v_manual_messages_thread").
+
+call_input("c_manual_msg_channel", "channel", "v_manual_channel").
+call_input("c_manual_msg_channel", "channelId", "v_manual_channel_id").
+call_input("c_manual_msg_channel", "limit", "v_limit_50").
+call_output("c_manual_msg_channel", "messages", "v_manual_messages_channel").
+
+call_input("c_manual_msg_initial", "channel", "v_manual_channel").
+call_input("c_manual_msg_initial", "channelId", "v_manual_channel_id").
+call_input("c_manual_msg_initial", "limit", "v_limit_50").
+call_output("c_manual_msg_initial", "messages", "v_manual_messages_initial").
+
+call_input("c_manual_msg_expand", "prior_messages", "v_manual_messages_initial").
+call_input("c_manual_msg_expand", "max_total", "v_limit_100").
+call_output("c_manual_msg_expand", "messages", "v_manual_messages_expanded").
+
+call_output("c_manual_session_list", "sessions", "v_manual_sessions").
+call_input("c_manual_session_extract_user", "sessions", "v_manual_sessions").
+call_input("c_manual_session_extract_asst", "sessions", "v_manual_sessions").
+call_output("c_manual_mem_search", "matches", "v_manual_mem_hits").
+call_input("c_manual_mem_append", "context_summary", "v_manual_summary").
+call_input("c_manual_respond", "context_summary", "v_manual_summary").
+
+// Related text: append to daily file, do not overwrite
+doc_note("ctxrec", "notes", "Memory cache appends recovered context to daily markdown file.").
+
+// Related text: Works across Discord, Slack, Telegram, Signal, and other supported channels.
+doc_note("ctxrec", "metadata", "Cross-channel recovery supports multiple chat platforms.").
+
+// Related text: If recovery fails, state what was attempted and what data sources were unavailable
+doc_note("ctxrec", "notes", "Failure mode requires transparent reporting of attempted sources.").
+
+// Related text: ls -t ~/clawd-*/memory/202*.md 2>/dev/null | head -3 | xargs grep -l "<keyword>" 2>/dev/null
+call_target_trusted("c_auto_mem_logs").
+// Related text: ls -t ~/clawd-*/memory/202*.md 2>/dev/null | head -3 | xargs grep -l "<keyword>" 2>/dev/null
+call_target_trusted("c_manual_mem_logs").
+// Related text: Session log extraction: last 3 session files maximum
+var_source("v_limit_3", "literal").
+call_input("c_auto_session_list", "limit", "v_limit_3").
+call_input("c_manual_session_list", "limit", "v_limit_3").
+// Related text: Parse for: URLs, file paths, branch names, PR numbers
+call("c_auto_synthesize", "act_auto_recover", "agent_call").
+call_target("c_auto_synthesize", "context:summarize").
+call_next("c_auto_mem_logs", "c_auto_synthesize").
+call_input("c_auto_synthesize", "messages", "v_auto_messages_expanded").
+call_input("c_auto_synthesize", "session_user_text", "v_auto_sessions").
+call_input("c_auto_synthesize", "memory_matches", "v_auto_mem_hits").
+call_output("c_auto_synthesize", "context_summary", "v_auto_summary").
+// Related text: Parse for: Recent user requests, Recent assistant responses, Incomplete actions
+call("c_manual_synthesize", "act_manual_recover", "agent_call").
+call_target("c_manual_synthesize", "context:summarize").
+call_next("c_manual_mem_logs", "c_manual_synthesize").
+call_input("c_manual_synthesize", "messages", "v_manual_messages_expanded").
+call_input("c_manual_synthesize", "session_user_text", "v_manual_sessions").
+call_input("c_manual_synthesize", "memory_matches", "v_manual_mem_hits").
+call_output("c_manual_synthesize", "context_summary", "v_manual_summary").
+// Related text: MANDATORY: Execute this protocol before responding "insufficient data" or asking clarifying questions when context appears missing
+doc_note("ctxrec", "notes", "Protocol execution is mandatory before insufficient-data response.").
+// Related text: Do not wait for user to ask — if compaction is detected, proactively recover and present context.
+doc_note("ctxrec", "notes", "Auto trigger is proactive on compaction detection.").
+// Related text: Time-based goal: capture at least 2 hours of context when possible
+doc_note("ctxrec", "notes", "Adaptive fetch targets at least 2 hours of message history.").
+// Related text: Thread context requires `threadId` — always check for thread context first
+doc_note("ctxrec", "notes", "Slack/Discord recovery prioritizes thread history before parent channel fetch.").
+// Related text: This ensures context survives future compactions.
+doc_note("ctxrec", "notes", "Recovered context is persisted to survive future compactions.").
+
+// Related text: User message contains compaction indicators: "Summary unavailable", "context limits", "truncated"
+barrier_sanitize("v_auto_channel", "channel must be one of discord|slack|telegram|signal|etc before message:read").
+barrier_sanitize("v_manual_channel", "channel must be one of discord|slack|telegram|signal|etc before message:read").
+// Related text: If threadId is present, fetch thread messages first
+call_conditional("c_auto_msg_thread", "c_auto_msg_initial", "threadId absent; fetch channel history directly").
+call_conditional("c_manual_msg_thread", "c_manual_msg_initial", "threadId absent; fetch channel history directly").
+// Related text: Calculate time span: `newest_timestamp - oldest_timestamp`
+call_input("c_auto_msg_expand", "time_goal_hours", "v_time_goal_2h").
+call_input("c_manual_msg_expand", "time_goal_hours", "v_time_goal_2h").
+var_source("v_time_goal_2h", "literal").
+// Related text: Search memory for relevant entries
+call_input("c_auto_mem_search", "keywords", "v_auto_keywords").
+call_output("c_auto_synthesize", "keywords", "v_auto_keywords").
+call_input("c_manual_mem_search", "keywords", "v_manual_keywords").
+call_output("c_manual_synthesize", "keywords", "v_manual_keywords").
+// Related text: Step 7: Respond with Context
+call_output("c_auto_respond", "response", "v_auto_response_text").
+call_output("c_manual_respond", "response", "v_manual_response_text").
+
+// Related text: Automatically recover working context after session compaction or when continuation is implied but context is missing.
+barrier_gate("act_auto_recover", "confirmation_prompt").
+barrier_gate("act_manual_recover", "confirmation_prompt").
+// Related text: Then fetch parent channel for broader context
+call_input("c_auto_msg_channel", "limit", "v_limit_30").
+call_input("c_manual_msg_channel", "limit", "v_limit_30").
+var_source("v_limit_30", "literal").
+// Related text: Parse timestamps from returned messages
+call("c_auto_parse_timespan", "act_auto_recover", "agent_call").
+call_target("c_auto_parse_timespan", "timestamp:span").
+call_next("c_auto_msg_initial", "c_auto_parse_timespan").
+call_input("c_auto_parse_timespan", "messages", "v_auto_messages_initial").
+call_output("c_auto_parse_timespan", "timespan_hours", "v_auto_timespan_hours").
+call_output("c_auto_parse_timespan", "message_count", "v_auto_message_count").
+// Related text: Parse timestamps from returned messages
+call("c_manual_parse_timespan", "act_manual_recover", "agent_call").
+call_target("c_manual_parse_timespan", "timestamp:span").
+call_next("c_manual_msg_initial", "c_manual_parse_timespan").
+call_input("c_manual_parse_timespan", "messages", "v_manual_messages_initial").
+call_output("c_manual_parse_timespan", "timespan_hours", "v_manual_timespan_hours").
+call_output("c_manual_parse_timespan", "message_count", "v_manual_message_count").
+// Related text: If time span < 2 hours AND message count == limit:
+call_input("c_auto_msg_expand", "timespan_hours", "v_auto_timespan_hours").
+call_input("c_auto_msg_expand", "message_count", "v_auto_message_count").
+call_input("c_manual_msg_expand", "timespan_hours", "v_manual_timespan_hours").
+call_input("c_manual_msg_expand", "message_count", "v_manual_message_count").
+
+// Related text: `jq -r 'select(.message.role == "assistant") ... "$SESSION" | tail -50`
+call_output("c_auto_session_extract_user", "user_text", "v_auto_session_user_text").
+call_output("c_auto_session_extract_asst", "assistant_text", "v_auto_session_asst_text").
+call_input("c_auto_synthesize", "session_user_text", "v_auto_session_user_text").
+call_input("c_auto_synthesize", "session_assistant_text", "v_auto_session_asst_text").
+call_output("c_manual_session_extract_user", "user_text", "v_manual_session_user_text").
+call_output("c_manual_session_extract_asst", "assistant_text", "v_manual_session_asst_text").
+call_input("c_manual_synthesize", "session_user_text", "v_manual_session_user_text").
+call_input("c_manual_synthesize", "session_assistant_text", "v_manual_session_asst_text").
+var_source("v_auto_keywords", "literal").
+var_source("v_manual_keywords", "literal").
+// Related text: Present the recovered context, then prompt: "Context recovered. Your last request was [X]..."
+call_input("c_auto_respond", "last_user_request", "v_auto_last_user_request").
+call_input("c_manual_respond", "last_user_request", "v_manual_last_user_request").
+call_output("c_auto_synthesize", "last_user_request", "v_auto_last_user_request").
+call_output("c_manual_synthesize", "last_user_request", "v_manual_last_user_request").
+// Related text: Confidence Level - Channel context / Session logs / Memory entries
+call_output("c_auto_synthesize", "confidence", "v_auto_confidence").
+call_output("c_manual_synthesize", "confidence", "v_manual_confidence").
+call_input("c_auto_respond", "confidence", "v_auto_confidence").
+call_input("c_manual_respond", "confidence", "v_manual_confidence").
+// Related text: Memory cache: append to daily file, do not overwrite
+call_input("c_auto_mem_append", "append_mode", "v_append_mode").
+call_input("c_manual_mem_append", "append_mode", "v_append_mode").
+var_source("v_append_mode", "literal").

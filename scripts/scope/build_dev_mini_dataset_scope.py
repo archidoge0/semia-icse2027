@@ -41,8 +41,7 @@ def load_labeled_github_issue_skill_ids(path: Path) -> set[str]:
     with open(path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             sid = row["skill_id"].strip()
-            labels = row["malicious_labels"].strip()
-            if sid and labels:
+            if sid and row.get("is_malicious", "").strip().lower() == "true":
                 ids.add(sid)
     return ids
 
@@ -104,8 +103,7 @@ def main() -> None:
         raise SystemExit(f"Missing GitHub issue labels CSV: {args.github_labels}")
     if not args.human_audit_safe_scope.exists():
         raise SystemExit(
-            f"Missing human-audit safe scope: {args.human_audit_safe_scope} "
-            "(run scripts/scope/build_human_audit_safe_scope.py first)"
+            f"Missing human-audit safe scope: {args.human_audit_safe_scope}"
         )
 
     inventory = set(load_scope_skill_ids(args.all_skills_scope))

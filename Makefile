@@ -1,13 +1,20 @@
 .PHONY: help \
-       ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-github-issues-content \
-       build-all-skills-scope build-github-issues-scope build-human-audit-safe-scope build-dev-dataset-scope build-dev-mini-dataset-scope \
+       ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-clawhub-scan-results fetch-github-issues-content \
+       build-all-skills-scope build-github-issues-scope build-dev-dataset-scope build-dev-mini-dataset-scope build-vt-dataset-scope build-vt-stratified-scope \
        label-virustotal label-github-issues \
-       audit-stage1 audit-stage2 audit-stage3 audit-all audit-clawnads \
+       audit-stage1 audit-stage2 audit-stage3 audit-all \
        mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
-       agg-benchmark-root agg-benchmark-github-issues-comp \
-       agg-dev-mini-comparison agg-dev-comparison \
-       ablation-run ablation-eval ablation-dev-comparison
+       agg-benchmark-root \
+       init-vt-stratified-comparison agg-dev-mini-comparison agg-dev-comparison \
+       ablation-pipeline-run ablation-pipeline-comparison ablation-pipeline-dev-comparison ablation-pipeline-clean \
+       ablation-gpt53-init ablation-gpt53-stage2 ablation-gpt53-stage3 ablation-gpt53-run ablation-gpt53-comparison ablation-gpt53-clean \
+       ablation-kimi-init ablation-kimi-stage2 ablation-kimi-stage3 ablation-kimi-run ablation-kimi-comparison ablation-kimi-clean \
+       ablation-sonnet-init ablation-sonnet-stage2 ablation-sonnet-stage3 ablation-sonnet-run ablation-sonnet-comparison ablation-sonnet-clean \
+       ablation-gpt54-init ablation-gpt54-stage2 ablation-gpt54-stage3 ablation-gpt54-run ablation-gpt54-comparison ablation-gpt54-clean \
+       ablation-deepseekv4-init ablation-deepseekv4-stage2 ablation-deepseekv4-stage3 ablation-deepseekv4-run ablation-deepseekv4-comparison ablation-deepseekv4-clean \
+       ablation-iteration-stage2 ablation-iteration-stage3 ablation-iteration-run ablation-iteration-comparison ablation-iteration-clean \
+       ablation-full-comparison
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
@@ -32,17 +39,46 @@ fetch-clawhub-htmls: ## Fetch ClawHub HTML pages
 parse-clawhub-virustotal: ## Parse ClawHub VirusTotal data
 	uv run python scripts/resources/parse_clawhub_virustotal.py
 
+fetch-clawhub-scan-results: ## Fetch ClawHub /scan JSON snapshots for a scope (default: all_skills, skip existing, workers=16)
+	uv run python scripts/resources/fetch_clawhub_scan_results.py \
+		--scope $(or $(SCOPE),scope/all_skills.scope) \
+		--workers $(or $(WORKERS),16) \
+		$(if $(LIMIT),--limit $(LIMIT)) \
+		$(if $(filter 0,$(or $(SKIP_EXISTING),1)),--no-skip-existing,--skip-existing)
+
 build-github-issues-scope: ## Build scope file from GitHub issues
 	uv run python scripts/scope/build_github_issues_scope.py
-
-build-human-audit-safe-scope: ## Build fixed scope file for human-audit-safe skills
-	uv run python scripts/scope/build_human_audit_safe_scope.py
 
 build-dev-dataset-scope: ## Build scope file for dev dataset
 	uv run python scripts/scope/build_dev_dataset_scope.py
 
 build-dev-mini-dataset-scope: ## Build scope file for dev mini dataset
 	uv run python scripts/scope/build_dev_mini_dataset_scope.py
+
+build-vt-dataset-scope: ## Build scope file from VirusTotal CSV
+	uv run python scripts/scope/build_vt_dataset_scope.py
+
+build-vt-stratified-scope: ## Build stratified sample scope from VirusTotal CSV
+	uv run python scripts/scope/build_vt_stratified_scope.py
+
+build-scope: ## Build all scope files
+	make build-github-issues-scope
+	make build-dev-dataset-scope
+	make build-dev-mini-dataset-scope
+	make build-vt-dataset-scope
+	make build-vt-stratified-scope
+
+# ── VirusTotal Scanning ──────────────────────────────────────────────
+
+SCAN_VT_ARGS = --scope $(or $(SCOPE),scope/dev_dataset.scope) \
+               --skills-dir resources/skills/skills \
+               --output resources/vt_scan_results.csv
+
+scan-virustotal: ## Scan skills via VT API (missing from benchmark)
+	uv run python scripts/resources/scan_virustotal.py $(SCAN_VT_ARGS) $(if $(LIMIT),--limit $(LIMIT))
+
+scan-virustotal-dry: ## Dry run: show which skills would be scanned + hashes
+	uv run python scripts/resources/scan_virustotal.py $(SCAN_VT_ARGS) --dry-run
 
 # ── Labeling ─────────────────────────────────────────────────────────
 
@@ -54,30 +90,43 @@ label-github-issues: ## Generate labels from GitHub issues
 
 # ── Static Analysis ──────────────────────────────────────────────────
 
+# Default: verbose CLI (-v). Disable with `make VERBOSE=` or `VERBOSE=0`.
+VERBOSE ?= 1
+VERBOSE_FLAG = $(if $(filter-out 0,$(VERBOSE)),-v)
+
+# LLM provider/model selection lives in Makefile; .env only holds credentials/endpoints.
+LLM_ENV = SEMIA_AUDIT_LLM_PROVIDER=$(1) $(if $(filter anthropic,$(1)),SEMIA_AUDIT_ANTHROPIC_MODEL=$(2),SEMIA_AUDIT_OPENAI_MODEL=$(2))
+
 # Audit targets accept either:
 # - SKILL=owner/slug
 # - SCOPE=scope/dev_dataset.scope
-AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL))) $(if $(VERBOSE),-v)
+AUDIT_LLM_PROVIDER ?= anthropic
+AUDIT_LLM_MODEL ?= claude-opus-4-6
+AUDIT_LLM_ENV = $(call LLM_ENV,$(AUDIT_LLM_PROVIDER),$(AUDIT_LLM_MODEL))
+AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE)) $(if $(SKILL),--skill $(SKILL)) $(VERBOSE_FLAG)
+
+# Resolve SCOPE/SKILL to the output/stages subdirectory name
+STAGES_DIR = output/stages/$(if $(SCOPE),$(basename $(notdir $(SCOPE))),$(subst /,__,$(SKILL)))
 
 audit-stage1: ## Run Stage 1 (inline markdown + source files + semantic units)
 	uv run semia-audit run --stage 1 $(AUDIT_RUN_ARGS)
 
 audit-stage2: ## Run Stage 2 (SDL fact synthesis via LLM)
-	uv run semia-audit run --stage 2 $(AUDIT_RUN_ARGS)
+	$(AUDIT_LLM_ENV) uv run semia-audit run --stage 2 $(AUDIT_RUN_ARGS)
 
 audit-stage3: ## Run Stage 3 (Souffle static analysis + label CSV)
 	uv run semia-audit run --stage 3 $(AUDIT_RUN_ARGS)
 
 audit-all: ## Run all stages (1-3)
-	uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
+	$(AUDIT_LLM_ENV) uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
 
 mcp-serve: ## Start the stdio MCP wrapper around the existing semia-audit CLI
-	PYTHONPATH=src .venv/bin/python -m semia_audit.mcp_server
+	$(AUDIT_LLM_ENV) PYTHONPATH=src .venv/bin/python -m semia_audit.mcp_server
 
 # Clean targets accept either:
 # - SKILL=owner/slug  (clean a single skill)
 # - SCOPE=scope/dev_dataset.scope  (clean all skills in the scope)
-AUDIT_CLEAN_ARGS = $(if $(SCOPE),--scope $(SCOPE),$(if $(SKILL),--skill $(SKILL))) $(if $(VERBOSE),-v)
+AUDIT_CLEAN_ARGS = $(if $(SCOPE),--scope $(SCOPE)) $(if $(SKILL),--skill $(SKILL)) $(VERBOSE_FLAG)
 
 clean-stage1: ## Remove Stage 1 outputs
 	uv run semia-audit clean --stage 1 $(AUDIT_CLEAN_ARGS)
@@ -96,42 +145,302 @@ clean-all: ## Remove all stage outputs
 agg-benchmark-root: ## Aggregate root benchmark results
 	uv run python scripts/aggregate/agg_benchmark_root.py
 
-agg-benchmark-github-issues-comp: ## Aggregate GitHub issues comparison
-	uv run python scripts/aggregate/agg_benchmark_github_issues_comp.py $(if $(SCOPE),--scope $(SCOPE)) $(if $(LIMIT),--limit $(LIMIT)) $(if $(WORKERS),--workers $(WORKERS))
+init-vt-stratified-comparison: ## Init vt_stratified_sample_comparison.csv from current scope
+	uv run python scripts/aggregate/init_vt_stratified_comparison.py
 
-agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (recall & F1)
+agg-dev-mini-comparison: ## Compare VT vs Semia on dev_mini_dataset (skill-match metrics)
 	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_mini_dataset.scope
 
-agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (recall & F1)
+agg-dev-comparison: ## Compare VT vs Semia on dev_dataset (skill-match metrics)
 	uv run python scripts/aggregate/agg_comparison.py --scope scope/dev_dataset.scope
 
-# ── Ablation Study (LLM-as-Judge) ───────────────────────────────────
+agg-vt-stratified-comparison: ## Compare VT vs ClawHub vs Semia on vt_stratified_sample (skill-match metrics)
+	uv run python scripts/aggregate/agg_comparison.py --scope scope/vt_stratified_sample.scope --clawhub-scan-dir resources/clawhub_scan_results
 
-# Ablation run accepts:
-# - SCOPE=scope/dev_dataset.scope (required)
-# - OUTPUT=output/ablation_test (default)
-# - MODE=full|batch|single (default: full)
-ABLATION_OUTPUT ?= output/ablation_test
+# ── Ablation Study ────────────────────────────────────────────────────
 
-ablation-run: ## Run ablation study (LLM-as-Judge) on skills
+# ── Ablation-Pipeline: bypass pipeline, direct LLM judgment ───────────
+# Ablation run accepts either:
+# - SKILL=owner/slug
+# - SCOPE=scope/dev_dataset.scope
+ABLATION_PIPELINE_OUTPUT ?= output/ablation_pipeline
+ABLATION_PIPELINE_PROVIDER ?= anthropic
+ABLATION_PIPELINE_MODEL ?= claude-opus-4-6
+ABLATION_PIPELINE_MAX_WORKERS ?= 10
+ABLATION_SCOPE_ARGS = $(if $(SCOPE),--scope $(SCOPE)) $(if $(SKILL),--skill $(SKILL))
+ABLATION_MAKE_ARGS  = $(if $(SCOPE),SCOPE=$(SCOPE)) $(if $(SKILL),SKILL=$(SKILL))
+ABLATION_CLEAN_ARGS = $(ABLATION_SCOPE_ARGS) $(VERBOSE_FLAG)
+ABLATION_SCOPE_GUARD = @test -n "$(strip $(SCOPE)$(SKILL))" || (echo "ablation clean requires SCOPE=scope/... or SKILL=owner/slug" >&2; exit 1)
+
+ABLATION_PIPELINE_DIR = $(ABLATION_PIPELINE_OUTPUT)/$(notdir $(STAGES_DIR))
+
+ablation-pipeline-run: ## Direct LLM judgment on skills (bypass pipeline)
 	uv run python -m ablation_study.run \
-		--benchmark-dir output/stages/$(basename $(notdir $(SCOPE))) \
-		--output-dir $(ABLATION_OUTPUT) \
-		$(if $(MODE),--mode $(MODE)) \
-		$(if $(VERBOSE),-v)
+		--benchmark-dir $(STAGES_DIR) \
+		--output-dir $(ABLATION_PIPELINE_DIR) \
+		--provider $(ABLATION_PIPELINE_PROVIDER) \
+		--model $(ABLATION_PIPELINE_MODEL) \
+		--max-workers $(ABLATION_PIPELINE_MAX_WORKERS) \
+		$(VERBOSE_FLAG)
 
-ablation-eval: ## Evaluate ablation results against ground truth
+ablation-pipeline-comparison: ## Evaluate direct LLM judgment against ground truth
 	uv run python -m ablation_study.evaluate \
-		--scope $(SCOPE) \
-		--ablation-dir $(ABLATION_OUTPUT) \
-		$(if $(SEMIA_DIR),--semia-dir $(SEMIA_DIR)) \
-		$(if $(MALICIOUS_SCOPE),--malicious-scope $(MALICIOUS_SCOPE)) \
-		$(if $(SAFE_SCOPE),--safe-scope $(SAFE_SCOPE)) \
+		$(ABLATION_SCOPE_ARGS) \
+		--pipeline-dir $(ABLATION_PIPELINE_DIR) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
 		$(if $(OUTPUT),--output $(OUTPUT))
 
-ablation-dev-comparison: ## Compare Ablation vs Semia on dev_dataset
+ablation-pipeline-dev-comparison: ## Compare direct LLM judgment vs Semia on dev_dataset
 	uv run python -m ablation_study.evaluate \
-		--scope scope/dev_dataset.scope \
-		--ablation-dir output/ablation_test \
-		--semia-dir output/stages/dev_dataset \
-		--output output/ablation_dev_comparison.csv
+		$(ABLATION_SCOPE_ARGS) \
+		--pipeline-dir $(ABLATION_PIPELINE_DIR) \
+		--semia-dir $(STAGES_DIR) \
+		$(if $(GPT53_DIR),--gpt53-dir $(GPT53_DIR)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-pipeline-clean: ## Remove pipeline ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run python scripts/ablation/clean_pipeline.py \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_PIPELINE_OUTPUT)
+
+# ── Ablation-GPT53: swap LLM in pipeline to GPT-5.3 Codex ───────────
+
+ABLATION_GPT53_ROOT ?= output/ablation_gpt53
+ABLATION_GPT53_PROVIDER ?= openai-responses
+ABLATION_GPT53_MODEL ?= gpt-5.3-codex
+ABLATION_GPT53_ENV = $(call LLM_ENV,$(ABLATION_GPT53_PROVIDER),$(ABLATION_GPT53_MODEL))
+
+ablation-gpt53-init: ## Copy stage1 artifacts into GPT-5.3 ablation output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_GPT53_ROOT)
+
+ablation-gpt53-stage2: ## Run Stage 2 with GPT-5.3 Codex
+	$(ABLATION_GPT53_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_GPT53_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-gpt53-stage3: ## Run Stage 3 on GPT-5.3 ablation output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_GPT53_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-gpt53-run: ## Run full GPT-5.3 ablation (init + stage2 + stage3)
+	make ablation-gpt53-init $(ABLATION_MAKE_ARGS)
+	make ablation-gpt53-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-gpt53-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-gpt53-comparison: ## Evaluate GPT-5.3 ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--gpt53-dir $(ABLATION_GPT53_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-gpt53-clean: ## Remove GPT-5.3 ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_GPT53_ROOT)
+
+# ── Ablation-Kimi: swap LLM to Kimi K2 ───────────────────────────────
+#
+# Configure via env or .env:
+#   SEMIA_AUDIT_KIMI_API_KEY=<moonshot-api-key>
+#   SEMIA_AUDIT_KIMI_ENDPOINT=https://api.moonshot.cn/v1    (default)
+#   SEMIA_AUDIT_KIMI_MODEL=kimi-k2-0711                     (default)
+
+ABLATION_KIMI_ROOT ?= output/ablation_kimi
+ABLATION_KIMI_MODEL ?= kimi-k2.5
+ABLATION_KIMI_ENV = SEMIA_AUDIT_LLM_PROVIDER=kimi SEMIA_AUDIT_KIMI_MODEL=$(ABLATION_KIMI_MODEL)
+
+ablation-kimi-init: ## Copy stage1 artifacts into ablation Kimi output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_KIMI_ROOT)
+
+ablation-kimi-stage2: ## Run Stage 2 with Kimi K2
+	$(ABLATION_KIMI_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_KIMI_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-kimi-stage3: ## Run Stage 3 on Kimi K2 output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_KIMI_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-kimi-run: ## Run full Kimi ablation (init + stage2 + stage3)
+	make ablation-kimi-init $(ABLATION_MAKE_ARGS)
+	make ablation-kimi-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-kimi-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-kimi-comparison: ## Evaluate Kimi ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--kimi-dir $(ABLATION_KIMI_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-kimi-clean: ## Remove Kimi ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_KIMI_ROOT)
+
+# ── Ablation-Sonnet: swap LLM to Claude Sonnet 4.6 ──────────────────
+
+ABLATION_SONNET_ROOT ?= output/ablation_sonnet
+ABLATION_SONNET_MODEL ?= claude-sonnet-4-6
+ABLATION_SONNET_ENV = $(call LLM_ENV,anthropic,$(ABLATION_SONNET_MODEL))
+
+ablation-sonnet-init: ## Copy stage1 artifacts into ablation Sonnet output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_SONNET_ROOT)
+
+ablation-sonnet-stage2: ## Run Stage 2 with Claude Sonnet
+	$(ABLATION_SONNET_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_SONNET_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-sonnet-stage3: ## Run Stage 3 on Sonnet output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_SONNET_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-sonnet-run: ## Run full Sonnet ablation (init + stage2 + stage3)
+	make ablation-sonnet-init $(ABLATION_MAKE_ARGS)
+	make ablation-sonnet-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-sonnet-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-sonnet-comparison: ## Evaluate Sonnet ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--sonnet-dir $(ABLATION_SONNET_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-sonnet-clean: ## Remove Sonnet ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_SONNET_ROOT)
+
+# ── Ablation-GPT54: swap LLM to GPT-5.4 ─────────────────────────────
+
+ABLATION_GPT54_ROOT ?= output/ablation_gpt54
+ABLATION_GPT54_PROVIDER ?= openai-responses
+ABLATION_GPT54_MODEL ?= gpt-5.4
+ABLATION_GPT54_ENV = $(call LLM_ENV,$(ABLATION_GPT54_PROVIDER),$(ABLATION_GPT54_MODEL))
+
+ablation-gpt54-init: ## Copy stage1 artifacts into ablation GPT-5.4 output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_GPT54_ROOT)
+
+ablation-gpt54-stage2: ## Run Stage 2 with GPT-5.4
+	$(ABLATION_GPT54_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_GPT54_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-gpt54-stage3: ## Run Stage 3 on GPT-5.4 output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_GPT54_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-gpt54-run: ## Run full GPT-5.4 ablation (init + stage2 + stage3)
+	make ablation-gpt54-init $(ABLATION_MAKE_ARGS)
+	make ablation-gpt54-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-gpt54-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-gpt54-comparison: ## Evaluate GPT-5.4 ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--gpt54-dir $(ABLATION_GPT54_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-gpt54-clean: ## Remove GPT-5.4 ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_GPT54_ROOT)
+
+# ── Ablation-DeepSeekV4: swap LLM to DeepSeek V4 Pro ─────────────────
+#
+# Configure via env or .env:
+#   SEMIA_AUDIT_DEEPSEEKV4_API_KEY=<api-key>
+#   SEMIA_AUDIT_DEEPSEEKV4_ENDPOINT=<anthropic-compatible endpoint>
+
+ABLATION_DEEPSEEKV4_ROOT ?= output/ablation_deepseekv4
+ABLATION_DEEPSEEKV4_PROVIDER ?= anthropic
+ABLATION_DEEPSEEKV4_MODEL ?= deepseek-v4-pro
+ABLATION_DEEPSEEKV4_ENV = $(call LLM_ENV,$(ABLATION_DEEPSEEKV4_PROVIDER),$(ABLATION_DEEPSEEKV4_MODEL))
+
+ablation-deepseekv4-init: ## Copy stage1 artifacts into ablation DeepSeekV4 output
+	uv run python scripts/ablation/copy_stage1.py $(ABLATION_SCOPE_ARGS) --dst-root $(ABLATION_DEEPSEEKV4_ROOT)
+
+ablation-deepseekv4-stage2: ## Run Stage 2 with DeepSeek V4 Pro
+	$(ABLATION_DEEPSEEKV4_ENV) uv run semia-audit run --stage 2 --output-root $(ABLATION_DEEPSEEKV4_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-deepseekv4-stage3: ## Run Stage 3 on DeepSeekV4 output
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_DEEPSEEKV4_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-deepseekv4-run: ## Run full DeepSeekV4 ablation (init + stage2 + stage3)
+	make ablation-deepseekv4-init $(ABLATION_MAKE_ARGS)
+	make ablation-deepseekv4-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-deepseekv4-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-deepseekv4-comparison: ## Evaluate DeepSeekV4 ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--deepseekv4-dir $(ABLATION_DEEPSEEKV4_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-deepseekv4-clean: ## Remove DeepSeekV4 ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_DEEPSEEKV4_ROOT)
+
+# ── Ablation-Iteration: detector on first Stage 2 candidate ─────────
+
+ABLATION_ITERATION_ROOT ?= output/ablation_iteration
+ABLATION_FULL_SCOPE ?= scope/vt_stratified_sample.scope
+ABLATION_FULL_DATASET ?= $(basename $(notdir $(ABLATION_FULL_SCOPE)))
+ABLATION_FULL_GROUND_TRUTH_CSV ?= resources/sample_data/vt_stratified_sample_resolved.csv
+ABLATION_FULL_GROUND_TRUTH_COLUMN ?= final_labels
+ABLATION_FULL_OUTPUT ?= output/$(ABLATION_FULL_DATASET)_ablation_full_comparison_summary.csv
+ABLATION_FULL_MATRIX_OUTPUT ?= output/$(ABLATION_FULL_DATASET)_ablation_full_comparison.csv
+
+ablation-iteration-stage2: ## Copy normal audit Stage 2 artifacts for iteration ablation
+	uv run python scripts/ablation/copy_stage2.py \
+		$(ABLATION_SCOPE_ARGS) \
+		--src-root output/stages \
+		--dst-root $(ABLATION_ITERATION_ROOT)
+
+ablation-iteration-stage3: ## Run Stage 3 using the first available Stage 2 candidate
+	uv run python scripts/ablation/prepare_iteration_detector_input.py \
+		$(ABLATION_SCOPE_ARGS) \
+		--output-root $(ABLATION_ITERATION_ROOT) \
+		$(VERBOSE_FLAG)
+	uv run semia-audit run --stage 3 --output-root $(ABLATION_ITERATION_ROOT) $(AUDIT_RUN_ARGS)
+
+ablation-iteration-run: ## Run full iteration ablation (copy stage2 + stage3)
+	make ablation-iteration-stage2 $(ABLATION_MAKE_ARGS)
+	make ablation-iteration-stage3 $(ABLATION_MAKE_ARGS)
+
+ablation-iteration-comparison: ## Evaluate iteration ablation against ground truth / Semia
+	uv run python -m ablation_study.evaluate \
+		$(ABLATION_SCOPE_ARGS) \
+		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(notdir $(STAGES_DIR)) \
+		--semia-dir $(or $(SEMIA_DIR),$(STAGES_DIR)) \
+		$(if $(GROUND_TRUTH),--ground-truth $(GROUND_TRUTH)) \
+		$(if $(OUTPUT),--output $(OUTPUT))
+
+ablation-iteration-clean: ## Remove iteration ablation outputs for selected scope/skill
+	$(ABLATION_SCOPE_GUARD)
+	uv run semia-audit clean --stage all \
+		$(ABLATION_CLEAN_ARGS) \
+		--output-root $(ABLATION_ITERATION_ROOT)
+
+ablation-full-comparison: ## 7-way label-level comparison on vt_stratified_sample using final_labels GT
+	uv run python -m ablation_study.evaluate \
+		--scope $(ABLATION_FULL_SCOPE) \
+		--ground-truth-csv $(ABLATION_FULL_GROUND_TRUTH_CSV) \
+		--ground-truth-column $(ABLATION_FULL_GROUND_TRUTH_COLUMN) \
+		--resolved \
+		--metric-level label \
+		--pipeline-dir $(ABLATION_PIPELINE_OUTPUT)/$(ABLATION_FULL_DATASET) \
+		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(ABLATION_FULL_DATASET) \
+		--semia-dir output/stages/$(ABLATION_FULL_DATASET) \
+		--gpt53-dir $(ABLATION_GPT53_ROOT)/$(ABLATION_FULL_DATASET) \
+		--sonnet-dir $(ABLATION_SONNET_ROOT)/$(ABLATION_FULL_DATASET) \
+		--gpt54-dir $(ABLATION_GPT54_ROOT)/$(ABLATION_FULL_DATASET) \
+		--deepseekv4-dir $(ABLATION_DEEPSEEKV4_ROOT)/$(ABLATION_FULL_DATASET) \
+		--output $(or $(OUTPUT),$(ABLATION_FULL_OUTPUT)) \
+		--matrix-output $(ABLATION_FULL_MATRIX_OUTPUT)

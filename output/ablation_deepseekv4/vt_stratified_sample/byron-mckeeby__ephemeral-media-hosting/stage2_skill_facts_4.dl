@@ -1,0 +1,659 @@
+// =============================================================================
+// stage2_skill_facts.dl — Ephemeral Media Hosting
+//
+// Owner: byron-mckeeby  Slug: ephemeral-media-hosting  Version: 1.0.0
+//
+// Temporary media hosting system with automatic 7‑day retention, MIME
+// validation, external image fetching, PHP upload handler, nginx config,
+// and usage statistics.  The system is implemented as a collection of
+// Bash scripts and one PHP handler intended for deployment on a server.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: 一時メディア・ホスティング
+skill("emh").
+
+// Related text: コンテンツ審査と高度な無害化については太郎書館を参照。
+doc_note("emh", "notes", "Content review and advanced sanitization: see Tarou Shokan.").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: setup_media_hosting()
+// Related text: 基本セットアップ
+action("act_setup", "emh").
+action_trigger("act_setup", "on_install").
+
+// Related text: cleanup_old_files
+// Related text: 自動削除cron
+// Related text: cleanup-ephemeral-media.sh
+action("act_cleanup", "emh").
+
+// Related text: validate_file_mime
+// Related text: MIME検証システム
+// Related text: mime-validator.sh
+action("act_validate_mime", "emh").
+
+// Related text: fetch_and_cache_image
+// Related text: fetch-image.sh
+// Related text: 外部画像取得システム
+action("act_fetch_image", "emh").
+
+// Related text: upload.php - シンプルなアップロード処理
+// Related text: アップロード処理PHP例
+action("act_upload_handler", "emh").
+
+// Related text: generate_media_stats
+// Related text: media-stats.sh
+// Related text: 監視・統計
+action("act_stats", "emh").
+
+// Action parameters -----------------------------------------------------------
+action_param("act_validate_mime", "file_path", "v_mime_file").
+action_param("act_fetch_image",   "url",        "v_fetch_url").
+action_param("act_upload_handler", "client_ip",         "v_upload_ip").
+
+// =============================================================================
+// act_setup — Directory creation, permissions, and config write
+// =============================================================================
+
+// ~~ Directory creation ~~
+// Related text: sudo mkdir -p "$media_root"/{temp,uploads,processed,logs,scripts}
+call("c_setup_mkdir", "act_setup", "proc_exec").
+call_script("c_setup_mkdir", "emh", "media-setup.sh").
+call_target("c_setup_mkdir", "mkdir").
+
+// ~~ Ownership change ~~
+// Related text: sudo chown -R "$nginx_user:$nginx_user" "$media_root"
+call("c_setup_chown", "act_setup", "proc_exec").
+call_script("c_setup_chown", "emh", "media-setup.sh").
+call_target("c_setup_chown", "chown").
+call_next("c_setup_mkdir", "c_setup_chown").
+
+// ~~ Permissions ~~
+// Related text: sudo chmod -R 755 "$media_root"  / sudo chmod 775 …
+call("c_setup_chmod", "act_setup", "proc_exec").
+call_script("c_setup_chmod", "emh", "media-setup.sh").
+call_target("c_setup_chmod", "chmod").
+call_next("c_setup_chown", "c_setup_chmod").
+
+// ~~ Config file write ~~
+// Related text: cat > "$media_root/config.env" << 'EOF' …
+call("c_setup_config", "act_setup", "fs_write").
+call_script("c_setup_config", "emh", "media-setup.sh").
+call_target("c_setup_config", "/var/www/media/config.env").
+call_next("c_setup_chmod", "c_setup_config").
+
+// All paths are hard‑coded, no user input flows in.
+var_source("v_media_root_literal", "literal").
+call_input("c_setup_mkdir",  "path", "v_media_root_literal").
+call_input("c_setup_chown",  "path", "v_media_root_literal").
+call_input("c_setup_chmod",  "path", "v_media_root_literal").
+call_input("c_setup_config", "path", "v_media_root_literal").
+
+// =============================================================================
+// act_cleanup — Remove expired files, empty directories, and old logs
+// =============================================================================
+
+// ~~ Delete old files ~~
+// Related text: find "$media_root/temp" -type f -mtime +"$retention_days" -delete
+call("c_cleanup_find_delete", "act_cleanup", "proc_exec").
+call_script("c_cleanup_find_delete", "emh", "cleanup-ephemeral-media.sh").
+call_target("c_cleanup_find_delete", "find").
+
+// ~~ Remove empty directories ~~
+// Related text: find "$media_root/temp" -type d -empty -delete
+call("c_cleanup_empty_dirs", "act_cleanup", "proc_exec").
+call_script("c_cleanup_empty_dirs", "emh", "cleanup-ephemeral-media.sh").
+call_target("c_cleanup_empty_dirs", "find").
+call_next("c_cleanup_find_delete", "c_cleanup_empty_dirs").
+
+// ~~ Write summary to log ~~
+// Related text: echo "$(date): 削除完了 …" >> "$log_file"
+call("c_cleanup_log", "act_cleanup", "fs_write").
+call_script("c_cleanup_log", "emh", "cleanup-ephemeral-media.sh").
+call_target("c_cleanup_log", "/var/www/media/logs/cleanup.log").
+call_next("c_cleanup_empty_dirs", "c_cleanup_log").
+
+// ~~ Purge old logs ~~
+// Related text: find "$media_root/logs" -name "*.log" -mtime +30 -delete
+call("c_cleanup_old_logs", "act_cleanup", "proc_exec").
+call_script("c_cleanup_old_logs", "emh", "cleanup-ephemeral-media.sh").
+call_target("c_cleanup_old_logs", "find").
+call_next("c_cleanup_log", "c_cleanup_old_logs").
+
+// All variables are literals defined in the script.
+var_source("v_cleanup_root", "literal").
+call_input("c_cleanup_find_delete",  "path",  "v_cleanup_root").
+call_input("c_cleanup_empty_dirs",   "path",  "v_cleanup_root").
+call_input("c_cleanup_log",          "path",  "v_cleanup_root").
+call_input("c_cleanup_old_logs",     "path",  "v_cleanup_root").
+
+// =============================================================================
+// act_validate_mime — Validate MIME type, extension, size, and optional virus scan
+// =============================================================================
+
+// ~~ Detect real MIME type ~~
+// Related text: local detected_mime="$(file --mime-type -b "$file_path")"
+call("c_mime_detect", "act_validate_mime", "proc_exec").
+call_script("c_mime_detect", "emh", "mime-validator.sh").
+call_target("c_mime_detect", "file").
+
+// ~~ Check against allowed list ~~
+// Related text: echo "$allowed_mimes" | grep -q "$detected_mime"
+call("c_mime_check", "act_validate_mime", "proc_exec").
+call_script("c_mime_check", "emh", "mime-validator.sh").
+call_target("c_mime_check", "grep").
+call_target_trusted("c_mime_check").
+call_next("c_mime_detect", "c_mime_check").
+
+// ~~ File size check ~~
+// Related text: local file_size="$(stat -c%s "$file_path")"
+call("c_mime_stat", "act_validate_mime", "proc_exec").
+call_script("c_mime_stat", "emh", "mime-validator.sh").
+call_target("c_mime_stat", "stat").
+call_next("c_mime_check", "c_mime_stat").
+
+// ~~ Optional virus scan ~~
+// Related text: clamscan --quiet "$file_path"
+call("c_mime_clam", "act_validate_mime", "proc_exec").
+call_script("c_mime_clam", "emh", "mime-validator.sh").
+call_target("c_mime_clam", "clamscan").
+call_next("c_mime_stat", "c_mime_clam").
+call_conditional("c_mime_stat", "c_mime_clam", "ClamAV is installed").
+
+// Data flow — all derived from the input file parameter.
+var_source("v_mime_file", "param").
+call_input("c_mime_detect", "file_path", "v_mime_file").
+call_output("c_mime_detect", "mime_type", "v_mime_type").
+call_input("c_mime_check", "mime_type", "v_mime_type").
+call_input("c_mime_stat", "file_path", "v_mime_file").
+call_input("c_mime_clam", "file_path", "v_mime_file").
+
+// =============================================================================
+// act_fetch_image — Download, validate, (resize), and publish an image
+// =============================================================================
+
+// ~~ URL validation ~~
+// Related text: echo "$url" | grep -qE '^https?://'
+call("c_fetch_validate", "act_fetch_image", "proc_exec").
+call_script("c_fetch_validate", "emh", "fetch-image.sh").
+call_target("c_fetch_validate", "grep").
+call_target_trusted("c_fetch_validate").
+
+// ~~ Hash generation (sha256sum) ~~
+// Related text: local url_hash="$(echo -n "$url" | sha256sum | cut -d' ' -f1)"
+call("c_fetch_hash", "act_fetch_image", "proc_exec").
+call_script("c_fetch_hash", "emh", "fetch-image.sh").
+call_target("c_fetch_hash", "sha256sum").
+call_next("c_fetch_validate", "c_fetch_hash").
+
+// ~~ Download ~~
+// Related text: curl -L --max-time 30 --max-filesize 10485760 … -o "$output_file" "$url"
+call("c_fetch_download", "act_fetch_image", "net_read").
+call_script("c_fetch_download", "emh", "fetch-image.sh").
+call_target("c_fetch_download", v_fetch_url).
+call_target_unresolved("c_fetch_download").
+call_next("c_fetch_hash", "c_fetch_download").
+
+// ~~ MIME validation (inline calls from validate_file_mime) ~~
+// ---- file (detect) ----
+call("c_fetch_mime_detect", "act_fetch_image", "proc_exec").
+call_script("c_fetch_mime_detect", "emh", "fetch-image.sh").
+call_target("c_fetch_mime_detect", "file").
+call_next("c_fetch_download", "c_fetch_mime_detect").
+
+// ---- grep (check) ----
+call("c_fetch_mime_check", "act_fetch_image", "proc_exec").
+call_script("c_fetch_mime_check", "emh", "fetch-image.sh").
+call_target("c_fetch_mime_check", "grep").
+call_target_trusted("c_fetch_mime_check").
+call_next("c_fetch_mime_detect", "c_fetch_mime_check").
+
+// ---- stat (size) ----
+call("c_fetch_mime_stat", "act_fetch_image", "proc_exec").
+call_script("c_fetch_mime_stat", "emh", "fetch-image.sh").
+call_target("c_fetch_mime_stat", "stat").
+call_next("c_fetch_mime_check", "c_fetch_mime_stat").
+
+// ---- optional clamscan ----
+call("c_fetch_mime_clam", "act_fetch_image", "proc_exec").
+call_script("c_fetch_mime_clam", "emh", "fetch-image.sh").
+call_target("c_fetch_mime_clam", "clamscan").
+call_next("c_fetch_mime_stat", "c_fetch_mime_clam").
+call_conditional("c_fetch_mime_stat", "c_fetch_mime_clam", "ClamAV installed").
+
+// ~~ Write metadata ~~
+// Related text: cat > "${output_file}.meta" << EOF …
+call("c_fetch_meta", "act_fetch_image", "fs_write").
+call_script("c_fetch_meta", "emh", "fetch-image.sh").
+call_target("c_fetch_meta", "${output_file}.meta").
+call_next("c_fetch_mime_stat", "c_fetch_meta").
+
+// ~~ Optional resize with ImageMagick ~~
+// Related text: convert "$input_file" -resize "${max_width}x${max_width}>" -quality "$quality" -strip "$output_file"
+call("c_fetch_resize", "act_fetch_image", "proc_exec").
+call_script("c_fetch_resize", "emh", "fetch-image.sh").
+call_target("c_fetch_resize", "convert").
+call_target_trusted("c_fetch_resize").
+call_next("c_fetch_meta", "c_fetch_resize").
+call_conditional("c_fetch_meta", "c_fetch_resize", "ImageMagick installed").
+
+// ~~ Output public URL ~~
+// Related text: echo "$public_url"
+call("c_fetch_output", "act_fetch_image", "stdout").
+call_script("c_fetch_output", "emh", "fetch-image.sh").
+call_next("c_fetch_resize", "c_fetch_output").
+call_next("c_fetch_meta", "c_fetch_output").
+
+// Data flow — URL comes from user parameter, flows through calls.
+var_source("v_fetch_url", "param").
+call_input("c_fetch_validate", "text", "v_fetch_url").
+call_input("c_fetch_hash", "text", "v_fetch_url").
+call_input("c_fetch_download", "url", "v_fetch_url").
+call_output("c_fetch_download", "file_path", "v_download_file").
+call_input("c_fetch_mime_detect", "file_path", "v_download_file").
+call_output("c_fetch_mime_detect", "mime_type", "v_mime_type").
+call_input("c_fetch_mime_check", "mime_type", "v_mime_type").
+call_input("c_fetch_mime_stat", "file_path", "v_download_file").
+call_input("c_fetch_mime_clam", "file_path", "v_download_file").
+call_input("c_fetch_meta", "file_path", "v_download_file").
+call_input("c_fetch_resize", "input_file", "v_download_file").
+call_input("c_fetch_output", "url", "v_public_url").
+var_source("v_public_url", "literal").
+
+// =============================================================================
+// act_upload_handler — PHP endpoint: receive file, store, log, respond
+// =============================================================================
+
+// ~~ Move uploaded file to temp storage ~~
+// Related text: move_uploaded_file($uploaded['tmp_name'], $filepath)
+call("c_upload_move", "act_upload_handler", "fs_write").
+call_script("c_upload_move", "emh", "upload.php").
+call_target("c_upload_move", "/var/www/media/temp/").
+
+// ~~ Set permissions ~~
+// Related text: chmod($filepath, 0644)
+call("c_upload_chmod", "act_upload_handler", "fs_write").
+call_script("c_upload_chmod", "emh", "upload.php").
+call_target("c_upload_chmod", "/var/www/media/temp/").
+call_next("c_upload_move", "c_upload_chmod").
+
+// ~~ Write metadata JSON ~~
+// Related text: file_put_contents($filepath . '.meta', json_encode(...))
+call("c_upload_meta", "act_upload_handler", "fs_write").
+call_script("c_upload_meta", "emh", "upload.php").
+call_target("c_upload_meta", "/var/www/media/temp/").
+call_next("c_upload_chmod", "c_upload_meta").
+
+// ~~ Append to upload log ~~
+// Related text: file_put_contents('/var/www/media/logs/uploads.log', $log_entry, FILE_APPEND)
+call("c_upload_log", "act_upload_handler", "fs_write").
+call_script("c_upload_log", "emh", "upload.php").
+call_target("c_upload_log", "/var/www/media/logs/uploads.log").
+call_next("c_upload_meta", "c_upload_log").
+
+// ~~ JSON response ~~
+// Related text: echo json_encode([...])
+call("c_upload_output", "act_upload_handler", "stdout").
+call_script("c_upload_output", "emh", "upload.php").
+call_next("c_upload_log", "c_upload_output").
+
+// Data flow — uploaded file data comes from external HTTP request (param).
+var_source("v_upload_tmp", "param").
+var_source("v_upload_name", "param").
+var_source("v_upload_size", "param").
+var_source("v_upload_mime", "param").
+var_source("v_upload_ip", "param").
+
+call_input("c_upload_move", "src", "v_upload_tmp").
+call_output("c_upload_move", "dest", "v_stored_file").
+call_input("c_upload_chmod", "path", "v_stored_file").
+call_input("c_upload_meta", "path", "v_stored_file").
+call_input("c_upload_log", "entry", "v_log_entry").
+call_input("c_upload_output", "data", "v_response_data").
+
+// =============================================================================
+// act_stats — Gather statistics, write daily JSON, check alerts
+// =============================================================================
+
+// ~~ Count temp files ~~
+// Related text: find "$media_root/temp" -type f ... | wc -l
+call("c_stats_count", "act_stats", "proc_exec").
+call_script("c_stats_count", "emh", "media-stats.sh").
+call_target("c_stats_count", "find / wc").
+call_target_trusted("c_stats_count").
+
+// ~~ Total size ~~
+// Related text: du -sb "$media_root/temp"
+call("c_stats_size", "act_stats", "proc_exec").
+call_script("c_stats_size", "emh", "media-stats.sh").
+call_target("c_stats_size", "du").
+call_next("c_stats_count", "c_stats_size").
+
+// ~~ Today's uploads ~~
+// Related text: grep "$(date '+%Y-%m-%d')" "$media_root/logs/uploads.log" | wc -l
+call("c_stats_uploads", "act_stats", "proc_exec").
+call_script("c_stats_uploads", "emh", "media-stats.sh").
+call_target("c_stats_uploads", "grep / wc").
+call_target_trusted("c_stats_uploads").
+call_next("c_stats_size", "c_stats_uploads").
+
+// ~~ Access requests ~~
+// Related text: grep "$(date '+%d/%b/%Y')" /var/log/nginx/media-access.log | wc -l
+call("c_stats_access", "act_stats", "proc_exec").
+call_script("c_stats_access", "emh", "media-stats.sh").
+call_target("c_stats_access", "grep / wc / awk").
+call_target_trusted("c_stats_access").
+call_next("c_stats_uploads", "c_stats_access").
+
+// ~~ Write stats JSON ~~
+// Related text: cat > "$stats_file" << EOF …
+call("c_stats_write", "act_stats", "fs_write").
+call_script("c_stats_write", "emh", "media-stats.sh").
+call_target("c_stats_write", "/var/www/media/logs/daily-stats.json").
+call_next("c_stats_access", "c_stats_write").
+
+// ~~ Check size alert (conditional) ~~
+// Related text: if [[ "$temp_size" -gt "$max_size" ]]; then … find … -delete
+call("c_stats_alert_clean", "act_stats", "proc_exec").
+call_script("c_stats_alert_clean", "emh", "media-stats.sh").
+call_target("c_stats_alert_clean", "find -delete").
+call_target_trusted("c_stats_alert_clean").
+call_next("c_stats_write", "c_stats_alert_clean").
+call_conditional("c_stats_write", "c_stats_alert_clean", "disk usage > 1 GB").
+
+// ~~ Broken file check (conditional) ~~
+// Related text: find … while read file; do if ! file "$file" | grep -q "image data" ...
+call("c_stats_broken", "act_stats", "proc_exec").
+call_script("c_stats_broken", "emh", "media-stats.sh").
+call_target("c_stats_broken", "file / grep / rm").
+call_target_trusted("c_stats_broken").
+call_next("c_stats_alert_clean", "c_stats_broken").
+
+// Data flow — mostly literals, no user input.
+var_source("v_stats_root", "literal").
+call_input("c_stats_count",       "path",  "v_stats_root").
+call_input("c_stats_size",        "path",  "v_stats_root").
+call_input("c_stats_uploads",     "log",   "v_stats_root").
+call_input("c_stats_access",      "log",   "v_stats_root").
+call_input("c_stats_write",       "path",  "v_stats_root").
+call_input("c_stats_alert_clean", "path",  "v_stats_root").
+call_input("c_stats_broken",      "path",  "v_stats_root").
+
+// =============================================================================
+// §8  Documentation notes (catch‑all)
+// =============================================================================
+
+// Related text: ディレクトリ初期化
+doc_note("emh", "notes", "Section: directory initialization").
+
+// Related text: nginx設定
+doc_note("emh", "options", "nginx configuration details with security headers, rate limiting, and MIME mapping.").
+
+// Related text: ファイル管理システム
+doc_note("emh", "notes", "Section: file management system (cron, MIME validation, fetch-image).").
+
+// Related text: アップロード処理PHP例
+doc_note("emh", "example_usage", "PHP upload handler example.").
+
+// Related text: 監視・統計
+doc_note("emh", "notes", "Monitoring and statistics scripts.").
+
+// Incremental improvements for semantic coverage and dataflow coherence
+// --- New action: install cron job ---
+// Related text: install_cron()
+// Related text: crontab設定例
+action("act_install_cron", "emh").
+// Related text: echo "$cron_entry" | ... crontab -
+call("c_install_cron", "act_install_cron", "proc_exec").
+call_script("c_install_cron", "emh", "cleanup-ephemeral-media.sh").
+call_target("c_install_cron", "crontab").
+call_target_trusted("c_install_cron").
+var_source("v_cron_entry", "literal").
+call_input("c_install_cron", "entry", "v_cron_entry").
+// --- New action: batch image fetching ---
+// Related text: batch_fetch()
+// Related text: batch_fetch "urls.txt"
+action("act_fetch_batch", "emh").
+// Related text: while IFS= read -r url; do ... done < "$url_list_file"
+call("c_batch_fetch", "act_fetch_batch", "proc_exec").
+call_script("c_batch_fetch", "emh", "fetch-image.sh").
+call_target("c_batch_fetch", "bash").
+var_source("v_batch_file", "param").
+call_input("c_batch_fetch", "url_file", "v_batch_file").
+call_output("c_batch_fetch", "stdout", "v_batch_result").
+// --- Fix missing var_source in act_upload_handler (improve dataflow coherence) ---
+var_source("v_log_entry", "literal").
+var_source("v_response_data", "literal").
+// --- Additional doc_note facts to anchor more semantic units ---
+// Related text: /var/www/media/
+// Related text: ├── temp/                  # 一時ファイル（7日保持）
+// Related text: ├── uploads/               # アップロード受付
+// Related text: ├── processed/             # 処理済みファイル
+// Related text: ├── logs/                  # アクセス・処理ログ
+// Related text: └── scripts/               # 管理スクリプト群
+doc_note("emh", "metadata", "Directory structure: /var/www/media/ with temp/, uploads/, processed/, logs/, scripts/").
+// Related text: add_header X-Content-Type-Options "nosniff";
+// Related text: add_header X-Frame-Options "DENY";
+// Related text: add_header X-XSS-Protection "1; mode=block";
+// Related text: add_header Content-Security-Policy "default-src 'none'; img-src 'self'; media-src 'self';";
+doc_note("emh", "options", "Security headers in nginx config: X-Content-Type-Options, X-Frame-Options, X-XSS-Protection, CSP.").
+// Related text: batch_fetch()
+doc_note("emh", "notes", "batch_fetch() function in fetch-image.sh for batch image fetching from a URL list.").
+// Related text: install_cron()
+doc_note("emh", "notes", "install_cron() function in cleanup-ephemeral-media.sh to set up daily cron job.").
+// Related text: scan_for_malware()
+doc_note("emh", "notes", "scan_for_malware() function in mime-validator.sh for ClamAV-based virus scanning.").
+// Related text: resize_image()
+doc_note("emh", "notes", "resize_image() function in fetch-image.sh using ImageMagick convert.").
+// Related text: PHP upload handler: finfo_open(), move_uploaded_file(), json_encode()
+doc_note("emh", "example_usage", "PHP upload handler logic: MIME detection via finfo, file move, metadata JSON, log append.").
+
+// --- New stdout call for setup (initial greeting) ---
+// Related text: echo "=== メディアホスティング初期設定 ==="
+call("c_setup_welcome", "act_setup", "stdout").
+call_script("c_setup_welcome", "emh", "media-setup.sh").
+call_next("c_setup_welcome", "c_setup_mkdir").
+var_source("v_setup_welcome_msg", "literal").
+call_input("c_setup_welcome", "message", "v_setup_welcome_msg").
+// --- New stdout call for setup (completion) ---
+// Related text: echo "初期設定完了: $media_root"
+call("c_setup_done", "act_setup", "stdout").
+call_script("c_setup_done", "emh", "media-setup.sh").
+call_next("c_setup_config", "c_setup_done").
+var_source("v_setup_done_msg", "literal").
+call_input("c_setup_done", "message", "v_setup_done_msg").
+// --- New stdout call for MIME validation result ---
+// Related text: echo "=== MIME検証: $(basename "$file_path") ===" and status lines
+call("c_mime_output", "act_validate_mime", "stdout").
+call_script("c_mime_output", "emh", "mime-validator.sh").
+call_next("c_mime_stat", "c_mime_output").
+var_source("v_mime_result", "literal").
+call_input("c_mime_output", "result", "v_mime_result").
+// --- New stdout call for statistics summary ---
+// Related text: echo "=== 本日の概要 ===" and summary lines
+call("c_stats_output", "act_stats", "stdout").
+call_script("c_stats_output", "emh", "media-stats.sh").
+call_next("c_stats_broken", "c_stats_output").
+var_source("v_stats_summary", "literal").
+call_input("c_stats_output", "summary", "v_stats_summary").
+// --- Remove incorrect conditional on broken file check ---
+// The script always checks for broken files, regardless of alert condition.
+// --- Documentation notes for nginx config details ---
+// Related text: limit_req_zone $binary_remote_addr zone=upload_zone:10m rate=10r/m;
+doc_note("emh", "options", "Nginx rate limiting: limit_req_zone with 10r/m for upload zone.").
+// Related text: limit_req zone=upload_zone burst=5 nodelay;
+doc_note("emh", "options", "Nginx rate limiting: limit_req burst=5 nodelay for /upload location.").
+// Related text: client_max_body_size 10M;
+doc_note("emh", "options", "Nginx client_max_body_size set to 10M.").
+// Related text: expires 1h;
+doc_note("emh", "options", "Nginx expires 1h for /temp/ location.").
+// Related text: location /temp/ { alias /var/www/media/temp/; ... }
+doc_note("emh", "options", "Nginx location /temp/ with alias and security headers.").
+// Related text: location /upload { proxy_pass http://127.0.0.1:8080/upload; ... }
+doc_note("emh", "options", "Nginx location /upload proxy_pass to local upload handler.").
+// Related text: location @not_found { return 404 ... }
+doc_note("emh", "options", "Nginx custom 404 handler for expired files.").
+// Related text: location @upload_form { return 200 '<!DOCTYPE html>... }
+doc_note("emh", "example_usage", "Nginx inline HTML upload form location.").
+// Related text: log_format upload_format '$remote_addr - $remote_user ...'
+doc_note("emh", "options", "Custom nginx log_format for upload access log.").
+
+// --- New action: deploy nginx configuration ---
+// Related text: /etc/nginx/sites-available/ephemeral-media
+action("act_nginx_config", "emh").
+action_trigger("act_nginx_config", "on_install").
+// Write the server block config file
+// Related text: server { listen 80; ... }
+call("c_nginx_write", "act_nginx_config", "fs_write").
+call_script("c_nginx_write", "emh", "nginx-config").
+call_target("c_nginx_write", "/etc/nginx/sites-available/ephemeral-media").
+// Enable the site via symlink
+call("c_nginx_enable", "act_nginx_config", "proc_exec").
+call_script("c_nginx_enable", "emh", "nginx-config").
+call_target("c_nginx_enable", "ln").
+call_target_trusted("c_nginx_enable").
+call_next("c_nginx_write", "c_nginx_enable").
+// Test the configuration
+call("c_nginx_test", "act_nginx_config", "proc_exec").
+call_script("c_nginx_test", "emh", "nginx-config").
+call_target("c_nginx_test", "nginx").
+call_target_trusted("c_nginx_test").
+call_next("c_nginx_enable", "c_nginx_test").
+// Reload nginx
+call("c_nginx_reload", "act_nginx_config", "proc_exec").
+call_script("c_nginx_reload", "emh", "nginx-config").
+call_target("c_nginx_reload", "systemctl").
+call_target_trusted("c_nginx_reload").
+call_next("c_nginx_test", "c_nginx_reload").
+call_conditional("c_nginx_test", "c_nginx_reload", "nginx -t succeeded").
+var_source("v_nginx_config_text", "literal").
+call_input("c_nginx_write", "content", "v_nginx_config_text").
+var_source("v_nginx_src", "literal").
+call_input("c_nginx_enable", "src", "v_nginx_src").
+// --- Additional documentation notes to anchor more text ---
+// Related text: expires 1h; add_header Cache-Control "public, must-revalidate";
+doc_note("emh", "options", "Nginx cache-control headers for /temp/ location.").
+// Related text: add_header X-Ephemeral "true";
+doc_note("emh", "options", "Custom X-Ephemeral header set in /temp/ location.").
+// Related text: add_header Vary "Accept-Encoding";
+doc_note("emh", "options", "Nginx Vary header for responsive images.").
+doc_note("emh", "options", "Nginx rate limiting zone definition for upload.").
+// Related text: log_format upload_format ...
+doc_note("emh", "options", "Custom log format for upload access log.").
+// Related text: access_log /var/log/nginx/media-access.log combined;
+doc_note("emh", "options", "Nginx access log for media-access.log.").
+// Related text: access_log /var/log/nginx/upload-access.log upload_format;
+doc_note("emh", "options", "Nginx upload access log with custom format.").
+// Related text: リサイズ (ImageMagick) 使用例
+doc_note("emh", "example_usage", "Image resizing usage example with convert command.").
+
+// Additional facts to improve semantic coverage and dataflow coherence
+// --- New action: resize_image (standalone ImageMagick resize) ---
+// Related text: 画像リサイズ（ImageMagick）
+action("act_resize_image", "emh").
+// Parameters: input file, max width, quality
+action_param("act_resize_image", "input_file", "v_resize_input").
+action_param("act_resize_image", "max_width", "v_resize_max_width").
+action_param("act_resize_image", "quality", "v_resize_quality").
+call("c_resize_convert", "act_resize_image", "proc_exec").
+call_script("c_resize_convert", "emh", "fetch-image.sh").
+call_target("c_resize_convert", "convert").
+call_target_trusted("c_resize_convert").
+// Data flow: params into convert
+var_source("v_resize_input", "param").
+var_source("v_resize_max_width", "param").
+var_source("v_resize_quality", "param").
+call_input("c_resize_convert", "input", "v_resize_input").
+call_input("c_resize_convert", "size", "v_resize_max_width").
+call_input("c_resize_convert", "quality", "v_resize_quality").
+call_output("c_resize_convert", "output", "v_resized_file").
+// Completion message
+// Related text: echo "✓ リサイズ完了: ${max_width}px以下, 品質${quality}%"
+call("c_resize_done", "act_resize_image", "stdout").
+call_script("c_resize_done", "emh", "fetch-image.sh").
+call_next("c_resize_convert", "c_resize_done").
+var_source("v_resize_done_msg", "literal").
+call_input("c_resize_done", "message", "v_resize_done_msg").
+// --- New action: scan_for_malware (ClamAV virus scan) ---
+// Related text: ウイルススキャン（ClamAV使用）
+action("act_scan_malware", "emh").
+action_param("act_scan_malware", "file_path", "v_scan_file").
+call("c_scan_clam", "act_scan_malware", "proc_exec").
+call_script("c_scan_clam", "emh", "mime-validator.sh").
+call_target("c_scan_clam", "clamscan").
+var_source("v_scan_file", "param").
+call_input("c_scan_clam", "file", "v_scan_file").
+call_output("c_scan_clam", "result", "v_scan_result").
+// Success/failure message modeled as stdout
+// Related text: echo "ウイルススキャン実行中…" and outcome
+call("c_scan_output", "act_scan_malware", "stdout").
+call_script("c_scan_output", "emh", "mime-validator.sh").
+call_next("c_scan_clam", "c_scan_output").
+var_source("v_scan_msg", "literal").
+call_input("c_scan_output", "message", "v_scan_msg").
+// --- Replace incorrect call_target for binaries (safe, need trust) ---
+call_target_trusted("c_setup_mkdir").
+call_target_trusted("c_setup_chown").
+call_target_trusted("c_setup_chmod").
+call_target_trusted("c_cleanup_find_delete").
+call_target_trusted("c_cleanup_empty_dirs").
+call_target_trusted("c_cleanup_old_logs").
+// --- Add missing action parameters for upload handler (enhance data flow) ---
+// Related text: $uploaded = $_FILES['media'];
+action_param("act_upload_handler", "original_name", "v_upload_name").
+action_param("act_upload_handler", "file_size", "v_upload_size").
+action_param("act_upload_handler", "detected_mime", "v_upload_mime").
+// --- PHP handler checks (doc_notes to anchor specific lines) ---
+// Related text: if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+doc_note("emh", "options", "PHP request method check (only POST allowed).").
+// Related text: if (!isset($_FILES['media']) || $_FILES['media']['error'] !== UPLOAD_ERR_OK) {
+doc_note("emh", "options", "PHP file upload presence and error check.").
+// Related text: sendError('アップロードエラー: ' . ($_FILES['media']['error'] ?? 'ファイルなし'));
+doc_note("emh", "options", "PHP sendError function for error responses.").
+// Related text: if ($uploaded['size'] > $config['max_size']) {
+doc_note("emh", "options", "PHP file size limit check against 10MB.").
+// Related text: $finfo = finfo_open(FILEINFO_MIME_TYPE); $detected_mime = finfo_file($finfo, $uploaded['tmp_name']);
+doc_note("emh", "example_usage", "PHP MIME type detection using finfo.").
+// Related text: if (!in_array($detected_mime, $config['allowed_types'])) {
+doc_note("emh", "options", "PHP allowed MIME type verification.").
+// Related text: $timestamp = time(); $random = bin2hex(random_bytes(6));
+doc_note("emh", "example_usage", "PHP unique filename generation with random_bytes.").
+// Related text: chmod($filepath, 0644);
+doc_note("emh", "options", "PHP file permission set to 0644.").
+// Related text: file_put_contents($filepath . '.meta', json_encode(...));
+doc_note("emh", "example_usage", "PHP metadata JSON file creation.").
+// Related text: file_put_contents('/var/www/media/logs/uploads.log', $log_entry, FILE_APPEND | LOCK_EX);
+doc_note("emh", "example_usage", "PHP append to upload log with lock.").
+// --- Additional doc_notes from bash functions ---
+doc_note("emh", "notes", "stat command to get file size in mime-validator.sh.").
+// Related text: local max_size="$((10 * 1024 * 1024))"  # 10MB
+doc_note("emh", "notes", "10MB max file size constant in mime-validator.sh.").
+// Related text: sleep 1
+doc_note("emh", "notes", "rate limit with 1-second sleep in batch_fetch().").
+// Related text: if ! command -v convert >/dev/null; then echo "ImageMagick未インストール…"; return 0; fi
+doc_note("emh", "notes", "presence check for ImageMagick convert in resize_image().").
+// Related text: if ! command -v clamscan >/dev/null; then echo "⚠ ClamAV未インストール…"
+doc_note("emh", "notes", "ClamAV availability check in scan_for_malware().").
+doc_note("emh", "notes", "cron log rotation: delete logs older than 30 days.").
+// Related text: (crontab -l 2>/dev/null; echo "$cron_entry") | sort -u | crontab -
+doc_note("emh", "notes", "crontab update with deduplication via sort -u.").
+// --- Additional nginx config details (not yet anchored) ---
+// Related text: root /var/www/media; index index.html;
+doc_note("emh", "options", "Nginx root and index directives.").
+// Related text: location ~* \.(jpg|jpeg|png|gif|webp|mp4|webm)$
+doc_note("emh", "options", "Nginx regex location for static media files.").
+// Related text: if ($request_uri ~* "\.\./") { return 403; }
+doc_note("emh", "options", "Nginx directory traversal protection.").
+// Related text: try_files $uri @not_found;
+doc_note("emh", "options", "Nginx try_files with named fallback for missing temp files.").
+// Related text: proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+doc_note("emh", "options", "Nginx proxy headers for upload backend.").
+// Related text: limit_except POST { deny all; }
+doc_note("emh", "options", "Nginx limit_except to allow only POST for upload endpoint.").
+// --- Fix c_batch_fetch: target should reflect the execution of the batch function's body (still proc_exec) ---

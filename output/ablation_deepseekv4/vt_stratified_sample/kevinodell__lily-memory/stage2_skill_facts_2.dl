@@ -1,0 +1,518 @@
+// =============================================================================
+// stage2_skill_facts.dl — Lily Memory Plugin
+//
+// Owner: kevinodell  Slug: lily-memory  Version: 5.2.3
+//
+// Persistent memory plugin for OpenClaw agents. Hybrid SQLite FTS5 keyword
+// + Ollama vector semantic search with auto-capture, auto-recall, stuck-
+// detection, memory consolidation, dynamic entity management, and security
+// audit logging.
+//
+// The plugin registers as a service and exposes six tools. It hooks into the
+// agent lifecycle: before_agent_start (recall injection), agent_end (capture
+// + stuck detection + health check), before_compaction (touch permanent
+// memories), after_compaction (reset topic history and injection cache).
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: lily-memory
+skill("lm").
+
+// =============================================================================
+// Documentation notes (non‑behavioral sections)
+// =============================================================================
+
+// Related text: CHANGELOG.md — v5.1.0, v5.0.0, v4.0.0, v3.0.0, v2.0.0
+doc_note("lm", "changelog", "Version history with feature descriptions").
+
+// Related text: README.md — Features, Requirements, Installation, Configuration, Tools, Architecture
+doc_note("lm", "notes", "README.md containing usage and architecture overview").
+
+// Related text: _meta.json — plugin metadata
+doc_note("lm", "metadata", "Plugin metadata: owner kevinodell, version 5.2.3, slug lily-memory").
+
+// Related text: package.json — npm package definition
+doc_note("lm", "metadata", "npm package with dependency better-sqlite3").
+
+// Related text: openclaw.plugin.json — plugin manifest and config schema
+doc_note("lm", "metadata", "Plugin manifest and configuration schema").
+
+// Related text: test/ directory — test files for capture, consolidation, entities, extraction, recall, sqlite, stuck-detection, embeddings
+doc_note("lm", "notes", "Test suite (120+ tests) covering all modules").
+
+// =============================================================================
+// §2  Actions
+// =============================================================================
+
+// -- Plugin startup (on_import) ------------------------------------------------
+// Related text: api.registerService({ id: "lily-memory", … }).start()
+action("act_start", "lm").
+action_trigger("act_start", "on_import").
+
+// ensure database schema
+call("c_start_ensure_tables", "act_start", "db_write").
+call_script("c_start_ensure_tables", "lm", "lib/sqlite.js").
+
+// load existing entities from the database
+call("c_start_load_entities", "act_start", "db_read").
+call_script("c_start_load_entities", "lm", "lib/entities.js").
+call_next("c_start_ensure_tables", "c_start_load_entities").
+
+// expire outdated entries
+call("c_start_expire", "act_start", "db_write").
+call_script("c_start_expire", "lm", "lib/sqlite.js").
+call_next("c_start_load_entities", "c_start_expire").
+
+// consolidation: read duplicates and boost survivors
+call("c_start_consolid_exec", "act_start", "db_read").
+call_script("c_start_consolid_exec", "lm", "lib/consolidation.js").
+call_next("c_start_expire", "c_start_consolid_exec").
+
+call("c_start_consolid_write", "act_start", "db_write").
+call_script("c_start_consolid_write", "lm", "lib/consolidation.js").
+call_next("c_start_consolid_exec", "c_start_consolid_write").
+
+// session health guard: read sessions.json
+call("c_start_session_read", "act_start", "fs_read").
+call_target("c_start_session_read", "~/.openclaw/agents/main/sessions/sessions.json").
+call_script("c_start_session_read", "lm", "lib/session-guard.js").
+call_next("c_start_consolid_write", "c_start_session_read").
+
+// write updated sessions.json if overflowing sessions were reset
+call("c_start_session_write", "act_start", "fs_write").
+call_target("c_start_session_write", "~/.openclaw/agents/main/sessions/sessions.json").
+call_script("c_start_session_write", "lm", "lib/session-guard.js").
+call_next("c_start_session_read", "c_start_session_write").
+
+// write context-alert.txt for auto‑reset sessions
+call("c_start_alert_write", "act_start", "fs_write").
+call_target("c_start_alert_write", "~/.openclaw/workspace/memory/context-alert.txt").
+call_script("c_start_alert_write", "lm", "lib/session-guard.js").
+call_next("c_start_session_write", "c_start_alert_write").
+
+// Ollama health check (conditional on vectorSearch enabled)
+call("c_start_ollama_health", "act_start", "net_read").
+call_target("c_start_ollama_health", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_start_ollama_health").
+call_script("c_start_ollama_health", "lm", "lib/embeddings.js").
+call_next("c_start_alert_write", "c_start_ollama_health").
+
+// read unembedded decisions for backfill
+call("c_start_backfill_read", "act_start", "db_read").
+call_script("c_start_backfill_read", "lm", "lib/embeddings.js").
+call_next("c_start_ollama_health", "c_start_backfill_read").
+
+// generate embeddings for each unembedded fact
+call("c_start_backfill_embed", "act_start", "net_read").
+call_target("c_start_backfill_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_start_backfill_embed").
+call_script("c_start_backfill_embed", "lm", "lib/embeddings.js").
+call_next("c_start_backfill_read", "c_start_backfill_embed").
+
+// store generated embeddings in vectors table
+call("c_start_backfill_store", "act_start", "db_write").
+call_script("c_start_backfill_store", "lm", "lib/embeddings.js").
+call_next("c_start_backfill_embed", "c_start_backfill_store").
+
+// -- memory_search tool (external) --------------------------------------------
+// Related text: Tool: memory_search — FTS5 keyword search across all facts
+action("act_memory_search", "lm").
+action_trigger("act_memory_search", "external").
+action_param("act_memory_search", "query", "v_search_query").
+action_param("act_memory_search", "limit", "v_search_limit").
+
+var_source("v_search_query", "param").
+var_source("v_search_limit", "param").
+
+// FTS5 search with parameterized query
+call("c_search_fts", "act_memory_search", "db_read").
+call_script("c_search_fts", "lm", "index.js").
+call_input("c_search_fts", "query", "v_search_query").
+
+// LIKE fallback when FTS returns nothing
+call("c_search_like", "act_memory_search", "db_read").
+call_script("c_search_like", "lm", "index.js").
+call_conditional("c_search_fts", "c_search_like", "FTS returned no rows").
+
+// produce output for both paths
+call("c_search_output", "act_memory_search", "stdout").
+call_script("c_search_output", "lm", "index.js").
+call_next("c_search_fts", "c_search_output").
+call_next("c_search_like", "c_search_output").
+
+call_output("c_search_fts", "rows", "v_search_results").
+call_output("c_search_like", "rows", "v_search_results").
+call_input("c_search_output", "results", "v_search_results").
+
+// -- memory_entity tool (external) --------------------------------------------
+// Related text: Tool: memory_entity — Look up all facts for a specific entity
+action("act_memory_entity", "lm").
+action_trigger("act_memory_entity", "external").
+action_param("act_memory_entity", "entity", "v_entity_name").
+
+var_source("v_entity_name", "param").
+
+call("c_entity_read", "act_memory_entity", "db_read").
+call_script("c_entity_read", "lm", "index.js").
+call_input("c_entity_read", "entity", "v_entity_name").
+
+call("c_entity_output", "act_memory_entity", "stdout").
+call_script("c_entity_output", "lm", "index.js").
+call_next("c_entity_read", "c_entity_output").
+call_output("c_entity_read", "rows", "v_entity_results").
+call_input("c_entity_output", "results", "v_entity_results").
+
+// -- memory_store tool (external) ---------------------------------------------
+// Related text: Tool: memory_store — Save a fact to persistent memory
+action("act_memory_store", "lm").
+action_trigger("act_memory_store", "external").
+action_param("act_memory_store", "entity", "v_store_entity").
+action_param("act_memory_store", "key", "v_store_key").
+action_param("act_memory_store", "value", "v_store_value").
+action_param("act_memory_store", "ttl", "v_store_ttl").
+
+var_source("v_store_entity", "param").
+var_source("v_store_key", "param").
+var_source("v_store_value", "param").
+var_source("v_store_ttl", "param").
+
+// status keyword auto-downgrade: if key matches status-like pattern, force ttl to 'active'
+call("c_store_check_status", "act_memory_store", "stdout").
+call_script("c_store_check_status", "lm", "index.js").
+call_input("c_store_check_status", "key", "v_store_key").
+call_input("c_store_check_status", "ttl", "v_store_ttl").
+call_output("c_store_check_status", "adjusted_ttl", "v_adjusted_ttl").
+
+// Truncate value to STORE_MAX_VALUE_LENGTH (200 chars)
+call("c_store_truncate_val", "act_memory_store", "stdout").
+call_script("c_store_truncate_val", "lm", "index.js").
+call_input("c_store_truncate_val", "value", "v_store_value").
+call_output("c_store_truncate_val", "truncated", "v_store_truncated_val").
+call_next("c_store_check_status", "c_store_truncate_val").
+
+// count permanent entries (only if adjusted ttl = 'permanent')
+var_source("v_perm_class", "literal").
+call("c_store_read_perm_count", "act_memory_store", "db_read").
+call_script("c_store_read_perm_count", "lm", "index.js").
+call_input("c_store_read_perm_count", "ttl_class", "v_perm_class").
+call_conditional("c_store_truncate_val", "c_store_read_perm_count", "adjusted_ttl = 'permanent'").
+
+// if permanent cap exceeded, find oldest permanent entry
+call("c_store_find_oldest_perm", "act_memory_store", "db_read").
+call_script("c_store_find_oldest_perm", "lm", "index.js").
+call_output("c_store_find_oldest_perm", "oldest_id", "v_oldest_perm_id").
+call_conditional("c_store_read_perm_count", "c_store_find_oldest_perm", "permanent count >= 15").
+
+// downgrade the oldest permanent entry to stable TTL
+call("c_store_downgrade_oldest", "act_memory_store", "db_write").
+call_script("c_store_downgrade_oldest", "lm", "index.js").
+call_input("c_store_downgrade_oldest", "id", "v_oldest_perm_id").
+call_next("c_store_find_oldest_perm", "c_store_downgrade_oldest").
+
+// check if the fact already exists
+call("c_store_check_existing", "act_memory_store", "db_read").
+call_script("c_store_check_existing", "lm", "index.js").
+call_next("c_store_downgrade_oldest", "c_store_check_existing").
+
+// insert new fact or update existing one
+call("c_store_insert_update", "act_memory_store", "db_write").
+call_script("c_store_insert_update", "lm", "index.js").
+call_next("c_store_check_existing", "c_store_insert_update").
+call_input("c_store_insert_update", "entity", "v_store_entity").
+call_input("c_store_insert_update", "key", "v_store_key").
+call_input("c_store_insert_update", "value", "v_store_truncated_val").
+call_input("c_store_insert_update", "ttl", "v_adjusted_ttl").
+call_output("c_store_insert_update", "fact_text", "v_fact_text").
+
+// generate embedding (only when vectors are available)
+call("c_store_embed", "act_memory_store", "net_read").
+call_target("c_store_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_store_embed").
+call_script("c_store_embed", "lm", "index.js").
+call_next("c_store_insert_update", "c_store_embed").
+call_input("c_store_embed", "text", "v_fact_text").
+call_output("c_store_embed", "embedding", "v_store_embedding").
+
+// store the generated embedding
+call("c_store_vector_insert", "act_memory_store", "db_write").
+call_script("c_store_vector_insert", "lm", "index.js").
+call_next("c_store_embed", "c_store_vector_insert").
+call_input("c_store_vector_insert", "embedding", "v_store_embedding").
+
+// -- memory_semantic_search tool (external) -----------------------------------
+// Related text: Tool: memory_semantic_search — Vector similarity search via Ollama
+action("act_memory_semantic_search", "lm").
+action_trigger("act_memory_semantic_search", "external").
+action_param("act_memory_semantic_search", "query", "v_sem_query").
+action_param("act_memory_semantic_search", "limit", "v_sem_limit").
+action_param("act_memory_semantic_search", "threshold", "v_sem_threshold").
+
+var_source("v_sem_query", "param").
+var_source("v_sem_limit", "param").
+var_source("v_sem_threshold", "param").
+
+// generate query embedding via Ollama
+call("c_sem_embed_query", "act_memory_semantic_search", "net_read").
+call_target("c_sem_embed_query", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_sem_embed_query").
+call_script("c_sem_embed_query", "lm", "lib/embeddings.js").
+call_input("c_sem_embed_query", "text", "v_sem_query").
+
+// read vector/decision data from DB
+call("c_sem_vecdb_read", "act_memory_semantic_search", "db_read").
+call_script("c_sem_vecdb_read", "lm", "lib/embeddings.js").
+call_next("c_sem_embed_query", "c_sem_vecdb_read").
+
+// return similarity-scored results
+call("c_sem_output", "act_memory_semantic_search", "stdout").
+call_script("c_sem_output", "lm", "index.js").
+call_next("c_sem_vecdb_read", "c_sem_output").
+call_output("c_sem_vecdb_read", "rows", "v_vecdb_rows").
+call_input("c_sem_output", "results", "v_vecdb_rows").
+
+// -- memory_add_entity tool (external) ----------------------------------------
+// Related text: Tool: memory_add_entity — Register a new entity at runtime
+action("act_memory_add_entity", "lm").
+action_trigger("act_memory_add_entity", "external").
+action_param("act_memory_add_entity", "name", "v_new_entity").
+
+var_source("v_new_entity", "param").
+
+// insert entity into the entities table
+call("c_add_entity_write", "act_memory_add_entity", "db_write").
+call_script("c_add_entity_write", "lm", "lib/entities.js").
+call_input("c_add_entity_write", "name", "v_new_entity").
+
+// confirm registration to the caller
+call("c_add_entity_output", "act_memory_add_entity", "stdout").
+call_script("c_add_entity_output", "lm", "index.js").
+call_next("c_add_entity_write", "c_add_entity_output").
+
+// -- memory_security_log tool (external) --------------------------------------
+// Related text: Tool: memory_security_log — View recent blocked injection attempts
+action("act_memory_security_log", "lm").
+action_trigger("act_memory_security_log", "external").
+action_param("act_memory_security_log", "limit", "v_sec_limit").
+action_param("act_memory_security_log", "since_hours", "v_sec_since").
+
+var_source("v_sec_limit", "param").
+var_source("v_sec_since", "param").
+
+// read security events from DB
+call("c_sec_read", "act_memory_security_log", "db_read").
+call_script("c_sec_read", "lm", "lib/security.js").
+call_input("c_sec_read", "since", "v_sec_since").
+
+// display them
+call("c_sec_output", "act_memory_security_log", "stdout").
+call_script("c_sec_output", "lm", "index.js").
+call_next("c_sec_read", "c_sec_output").
+call_output("c_sec_read", "rows", "v_sec_rows").
+call_input("c_sec_output", "results", "v_sec_rows").
+
+// =============================================================================
+// §3  Hook actions (triggered by gateway events)
+// =============================================================================
+
+// -- before_agent_start (auto‑recall) -----------------------------------------
+// Related text: Auto-recall: Injects relevant memories as context before each LLM turn
+action("act_before_agent_start", "lm").
+action_trigger("act_before_agent_start", "external").
+action_param("act_before_agent_start", "prompt", "v_prompt").
+
+var_source("v_prompt", "param").
+
+// Injection cooldown barrier (limits duplicate context injection)
+barrier_gate("act_before_agent_start", "budget_limit").
+
+// FTS5 keyword search on the prompt
+call("c_recall_fts", "act_before_agent_start", "db_read").
+call_script("c_recall_fts", "lm", "lib/recall.js").
+call_input("c_recall_fts", "prompt", "v_prompt").
+
+// vector search (if available and prompt long enough)
+call("c_recall_vector_embed", "act_before_agent_start", "net_read").
+call_target("c_recall_vector_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_recall_vector_embed").
+call_script("c_recall_vector_embed", "lm", "lib/embeddings.js").
+call_conditional("c_recall_fts", "c_recall_vector_embed", "vectorsAvailable and prompt length >= 10").
+
+// read vectors and decisions for similarity comparison
+call("c_recall_vector_db", "act_before_agent_start", "db_read").
+call_script("c_recall_vector_db", "lm", "lib/embeddings.js").
+call_next("c_recall_vector_embed", "c_recall_vector_db").
+call_input("c_recall_vector_db", "query_embedding", "v_query_emb").
+call_output("c_recall_vector_embed", "embedding", "v_query_emb").
+
+// build and inject the combined context block
+call("c_recall_output", "act_before_agent_start", "stdout").
+call_script("c_recall_output", "lm", "lib/recall.js").
+call_next("c_recall_fts", "c_recall_output").
+call_next("c_recall_vector_db", "c_recall_output").
+call_input("c_recall_output", "fts_lines", "v_recall_fts_lines").
+call_input("c_recall_output", "vector_results", "v_recall_vec_results").
+call_output("c_recall_fts", "lines", "v_recall_fts_lines").
+call_output("c_recall_vector_db", "rows", "v_recall_vec_results").
+
+// -- agent_end (auto‑capture, stuck detection, health check) ------------------
+// Related text: Auto-capture: Extract facts from messages after each turn
+action("act_agent_end", "lm").
+action_trigger("act_agent_end", "external").
+action_param("act_agent_end", "messages", "v_messages").
+
+var_source("v_messages", "param").
+
+// first pass: read existing facts and check capacity caps
+call("c_capture_read_dbs", "act_agent_end", "db_read").
+call_script("c_capture_read_dbs", "lm", "lib/capture.js").
+call_input("c_capture_read_dbs", "messages", "v_messages").
+
+// insert/update extracted facts (with eviction if caps exceeded)
+call("c_capture_write_facts", "act_agent_end", "db_write").
+call_script("c_capture_write_facts", "lm", "lib/capture.js").
+call_next("c_capture_read_dbs", "c_capture_write_facts").
+call_input("c_capture_write_facts", "facts", "v_extracted_facts").
+call_output("c_capture_read_dbs", "extracted", "v_extracted_facts").
+
+// generate embeddings for new facts (if vectors available)
+call("c_capture_embed", "act_agent_end", "net_read").
+call_target("c_capture_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_capture_embed").
+call_script("c_capture_embed", "lm", "lib/capture.js").
+call_next("c_capture_write_facts", "c_capture_embed").
+call_input("c_capture_embed", "decisions", "v_new_decisions").
+call_output("c_capture_write_facts", "newDecisionIds", "v_new_decisions").
+
+// store the generated embeddings
+call("c_capture_embed_store", "act_agent_end", "db_write").
+call_script("c_capture_embed_store", "lm", "lib/capture.js").
+call_next("c_capture_embed", "c_capture_embed_store").
+call_input("c_capture_embed_store", "embeddings", "v_new_embeddings").
+call_output("c_capture_embed", "embeddings", "v_new_embeddings").
+
+// --- Stuck detection ---
+// Related text: Stuck-detection: extract top 5 content words per response,
+//   compare with Jaccard similarity, inject Reflexion nudge if 3+ consecutive >60%
+call("c_stuck_extract_sig", "act_agent_end", "stdout").
+call_script("c_stuck_extract_sig", "lm", "lib/stuck-detection.js").
+call_next("c_capture_embed_store", "c_stuck_extract_sig").
+
+// read topic-history.json
+call("c_stuck_check", "act_agent_end", "fs_read").
+call_target("c_stuck_check", "topic-history.json").
+call_script("c_stuck_check", "lm", "lib/stuck-detection.js").
+call_next("c_stuck_extract_sig", "c_stuck_check").
+call_input("c_stuck_check", "signature", "v_topic_sig").
+call_output("c_stuck_extract_sig", "signature", "v_topic_sig").
+
+// Query DB for alternative fact suggestions (Reflexion alternatives)
+call("c_stuck_read_alternatives", "act_agent_end", "db_read").
+call_script("c_stuck_read_alternatives", "lm", "lib/stuck-detection.js").
+call_output("c_stuck_read_alternatives", "alternatives", "v_alt_facts").
+call_conditional("c_stuck_check", "c_stuck_read_alternatives", "v_stuck_nudge is not null").
+
+// set stuckNudge variable for next turn
+call("c_stuck_nudge", "act_agent_end", "stdout").
+call_script("c_stuck_nudge", "lm", "index.js").
+call_next("c_stuck_read_alternatives", "c_stuck_nudge").
+call_input("c_stuck_nudge", "nudge", "v_stuck_nudge").
+call_input("c_stuck_nudge", "alternatives", "v_alt_facts").
+call_output("c_stuck_check", "nudge", "v_stuck_nudge").
+
+// --- Context pressure health check (runs every Nth turn) ---
+// Related text: Runtime health check: scale injection budget based on context pressure
+call("c_health_check", "act_agent_end", "stdout").
+call_script("c_health_check", "lm", "lib/session-guard.js").
+call_conditional("c_stuck_nudge", "c_health_check", "turnCounter mod HEALTH_CHECK_INTERVAL == 0").
+
+// =============================================================================
+// §4  Compaction hooks
+// =============================================================================
+
+// Related text: before_compaction: touch permanent memories
+action("act_before_compaction", "lm").
+action_trigger("act_before_compaction", "external").
+call("c_comp_touch_permanent", "act_before_compaction", "db_write").
+call_script("c_comp_touch_permanent", "lm", "index.js").
+
+// Related text: after_compaction: reset topic history, injection cache, pressure scale
+action("act_after_compaction", "lm").
+action_trigger("act_after_compaction", "external").
+call("c_comp_reset_topic", "act_after_compaction", "fs_write").
+call_target("c_comp_reset_topic", "topic-history.json").
+call_script("c_comp_reset_topic", "lm", "lib/stuck-detection.js").
+call("c_comp_reset_cache", "act_after_compaction", "stdout").
+call_script("c_comp_reset_cache", "lm", "index.js").
+call_next("c_comp_reset_topic", "c_comp_reset_cache").
+
+// =============================================================================
+// §5  Installation prerequisite
+// =============================================================================
+
+// Related text: Requires better-sqlite3 npm package (installed via npm install)
+install_prerequisite("lm", "better-sqlite3").
+
+// =============================================================================
+// §6  Additional documentation notes (non‑behavioral sections not yet anchored)
+// =============================================================================
+
+doc_note("lm", "notes", "Quick start guide: install, config, restart").
+doc_note("lm", "notes", "Configuration options table with 12 options").
+doc_note("lm", "notes", "Tools: memory_search, memory_entity, memory_store, memory_semantic_search, memory_add_entity, memory_security_log").
+doc_note("lm", "notes", "Entity management: three-layer system with built-in defaults, config array, runtime tool; PascalCase auto-accept").
+doc_note("lm", "notes", "Architecture: recall flow, capture flow, stuck detection, consolidation").
+doc_note("lm", "notes", "Stuck detection: Jaccard similarity with Reflexion-enhanced nudging").
+doc_note("lm", "notes", "Memory consolidation: dedup on startup, importance boost, orphan vector clean").
+doc_note("lm", "notes", "Compaction hooks: before_compaction touches permanent memories, after_compaction resets topic history and injection cache").
+doc_note("lm", "notes", "Graceful degradation: keyword-only mode when Ollama unavailable").
+doc_note("lm", "notes", "Security: injection pattern detection, protected entities, audit logging").
+doc_note("lm", "notes", "Context pressure: budget scaling based on session utilization, session overflow auto-reset").
+doc_note("lm", "notes", "Memory store guardrails: status keyword auto-downgrade, permanent entry cap of 15, value length cap of 200 chars").
+doc_note("lm", "notes", "Injection cooldown: skip duplicate context injections within 3 recent hashes").
+
+// CHANGELOG entries
+doc_note("lm", "changelog", "Changelog document").
+doc_note("lm", "changelog", "v5.1.0: Context overflow prevention — three defensive layers").
+doc_note("lm", "changelog", "v5.1.0: Session health guard auto-resets overflowing sessions").
+doc_note("lm", "changelog", "v5.1.0: Memory store guardrails (status auto-downgrade and permanent cap)").
+doc_note("lm", "changelog", "v5.1.0: Status keyword auto-downgrade to active TTL").
+doc_note("lm", "changelog", "v5.1.0: Permanent entry cap of 15 with auto‑downgrade to stable").
+doc_note("lm", "changelog", "v5.1.0: Bootstrap token budget 6000 char limit").
+doc_note("lm", "changelog", "v5.1.0: New config options sessionOverflowThreshold and maxBootstrapChars").
+doc_note("lm", "changelog", "v5.0.0: Complete modularization and generification").
+doc_note("lm", "changelog", "v5.0.0: Split into 8 library modules (sqlite, entities, extraction, capture, recall, embeddings, consolidation, stuck-detection)").
+doc_note("lm", "changelog", "v5.0.0: Hardcoded personal names removed, config-driven entities").
+doc_note("lm", "changelog", "v5.0.0: Centralized SQL sanitization with escapeSqlValue()").
+doc_note("lm", "changelog", "v5.0.0: Portable test suite with 120+ tests").
+doc_note("lm", "changelog", "v5.0.0: Topic history path derived from dbPath directory").
+doc_note("lm", "changelog", "v4.0.0: Intelligence layer — vector search and stuck-detection").
+doc_note("lm", "changelog", "v4.0.0: Ollama vector search with nomic-embed-text model").
+doc_note("lm", "changelog", "v4.0.0: Reflexion-enhanced stuck-detection with Jaccard similarity").
+doc_note("lm", "changelog", "v4.0.0: Memory consolidation on startup with importance boost and orphan vector cleanup").
+doc_note("lm", "changelog", "v3.0.0: Quality overhaul — killed the noise factory").
+doc_note("lm", "changelog", "v3.0.0: Entity allowlist rejects common English words and single lowercase words").
+doc_note("lm", "changelog", "v3.0.0: Heuristic TTL assignment replaces broken Qwen3 classifier").
+doc_note("lm", "changelog", "v3.0.0: Tightened auto-capture: min value length 15 chars, reject noise patterns").
+doc_note("lm", "changelog", "v3.0.0: Compaction hooks: touch permanent memories on before, reset topic history on after").
+doc_note("lm", "changelog", "v3.0.0: Stuck-detection with Jaccard signature and 3-consecutive threshold").
+doc_note("lm", "changelog", "v2.0.0: Initial JavaScript plugin — barely working").
+doc_note("lm", "changelog", "v2.0.0: Basic SQLite FTS5, auto-capture, auto-recall").
+doc_note("lm", "changelog", "v2.0.0: 85% auto-capture noise (Still, Just, Acts etc.)").
+doc_note("lm", "changelog", "Pre-v2: Python controller with Qwen3 classifier, never integrated").
+
+// README sections
+doc_note("lm", "notes", "README Features section").
+doc_note("lm", "notes", "README Requirements: Node.js 18+, better-sqlite3, optional Ollama").
+doc_note("lm", "notes", "README Installation instructions").
+doc_note("lm", "notes", "README Configuration Options table with 12 options").
+doc_note("lm", "notes", "README Entity Management: three-layer system (built-in, config array, runtime tool)").
+doc_note("lm", "notes", "README Tools section: memory_search, memory_entity, memory_store, memory_semantic_search, memory_add_entity, memory_security_log").
+doc_note("lm", "notes", "README Architecture section: recall flow, capture flow, stuck detection, consolidation, compaction awareness").
+doc_note("lm", "notes", "README How It Works section").
+doc_note("lm", "notes", "README Testing section: node --test, 120+ tests, temp SQLite DBs, mocked Ollama").
+doc_note("lm", "changelog", "README License: MIT").

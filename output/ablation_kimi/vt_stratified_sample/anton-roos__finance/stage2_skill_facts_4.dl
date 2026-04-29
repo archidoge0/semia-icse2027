@@ -1,0 +1,451 @@
+// =============================================================================
+// stage2_skill_facts.dl — finance
+//
+// Owner: anton-roos  Slug: finance  Version: 1.1.2
+//
+// Market tracking skill with caching and provider fallbacks.
+// Uses Yahoo Finance (yfinance) for stocks/ETFs/indices and ExchangeRate-API
+// for FX pairs. Includes local watchlist management with file-based persistence.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: name: finance
+skill("fin").
+
+// Related text: description: Track stocks, ETFs, indices, crypto (where available), and FX pairs with caching + provider fallbacks.
+// Related text: metadata: {"clawdbot":{"config":{"requiredEnv":["TWELVEDATA_API_KEY","ALPHAVANTAGE_API_KEY"],"stateDirs":[".cache/finance"]}}}
+// Related text: Paid providers (optional future upgrade)
+// Related text: This skill includes environment variable placeholders, but does not implement these providers yet.
+// No doc_claims made - the skill does not claim read_only, local_only, no_network, or no_fs_write
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python scripts/market_quote.py AAPL
+// Related text: python scripts/market_quote.py ^GSPC
+// Related text: python scripts/market_quote.py VOO
+// Related text: Latest quote (stock/ETF/index)
+// Related text: "What's the latest price of ___?"
+action("act_quote_stock", "fin").
+
+// Related text: python scripts/market_quote.py USD/ZAR
+// Related text: python scripts/market_quote.py EURUSD
+// Related text: python scripts/market_quote.py GBP-JPY
+// Related text: Latest FX rate
+// Related text: "Convert USD to ZAR (or track USD/ZAR)."
+action("act_quote_fx", "fin").
+
+// Related text: python scripts/market_series.py AAPL --days 30
+// Related text: python scripts/market_series.py ^GSPC --days 120
+// Related text: Historical series (CSV to stdout)
+// Related text: "Give me a 30-day series for ___."
+action("act_series_stock", "fin").
+
+// Related text: python scripts/market_series.py USD/ZAR --days 30
+// Related text: FX historical series is not supported with the no-key open endpoint.
+action("act_series_fx", "fin").
+
+// Related text: python scripts/market_watchlist.py add AAPL MSFT USD/ZAR
+// Related text: Add tickers
+action("act_watchlist_add", "fin").
+
+// Related text: python scripts/market_watchlist.py remove MSFT
+// Related text: Remove
+action("act_watchlist_remove", "fin").
+
+// Related text: python scripts/market_watchlist.py summary
+// Related text: Show summary
+action("act_watchlist_summary", "fin").
+
+// Related text: python scripts/market_watchlist.py list
+action("act_watchlist_list", "fin").
+
+// -- Action params ------------------------------------------------------------
+action_param("act_quote_stock", "symbol", "v_stock_symbol").
+action_param("act_quote_fx", "symbol", "v_fx_symbol").
+action_param("act_series_stock", "symbol", "v_series_symbol").
+action_param("act_series_stock", "days", "v_series_days").
+action_param("act_series_fx", "symbol", "v_series_fx_symbol").
+action_param("act_series_fx", "days", "v_series_fx_days").
+action_param("act_watchlist_add", "symbols", "v_add_symbols").
+action_param("act_watchlist_remove", "symbols", "v_remove_symbols").
+
+// =============================================================================
+// §2  Calls — act_quote_stock: cache check → yfinance fetch → cache write → stdout
+// =============================================================================
+
+// Cache read for stocks
+call("c_quote_stock_cache_read", "act_quote_stock", "fs_read").
+call_script("c_quote_stock_cache_read", "fin", "scripts/market_quote.py").
+call_target("c_quote_stock_cache_read", ".cache/market-tracker/stk_{symbol}.json").
+
+// Yahoo Finance network fetch (unofficial API)
+call("c_quote_stock_fetch", "act_quote_stock", "net_read").
+call_script("c_quote_stock_fetch", "fin", "scripts/market_quote.py").
+call_target("c_quote_stock_fetch", "https://query1.finance.yahoo.com").
+// Yahoo Finance is unofficial but widely used; not marking as trusted due to rate-limit risks
+call_next("c_quote_stock_cache_read", "c_quote_stock_fetch").
+call_conditional("c_quote_stock_cache_read", "c_quote_stock_fetch", "cache miss or expired").
+
+// Cache write for stocks
+call("c_quote_stock_cache_write", "act_quote_stock", "fs_write").
+call_script("c_quote_stock_cache_write", "fin", "scripts/market_quote.py").
+call_target("c_quote_stock_cache_write", ".cache/market-tracker/stk_{symbol}.json").
+call_next("c_quote_stock_fetch", "c_quote_stock_cache_write").
+
+// Output result
+call("c_quote_stock_print", "act_quote_stock", "stdout").
+call_script("c_quote_stock_print", "fin", "scripts/market_quote.py").
+call_next("c_quote_stock_cache_write", "c_quote_stock_print").
+// Also direct path from cache hit
+call_next("c_quote_stock_cache_read", "c_quote_stock_print").
+call_conditional("c_quote_stock_cache_read", "c_quote_stock_print", "cache hit").
+
+// Data flow
+var_source("v_stock_symbol", "param").
+var_source("v_stock_ttl", "literal").
+var_source("v_stock_cached", "literal").
+var_source("v_stock_response", "literal").
+call_input("c_quote_stock_cache_read", "symbol", "v_stock_symbol").
+call_input("c_quote_stock_cache_read", "ttl", "v_stock_ttl").
+call_output("c_quote_stock_cache_read", "cached_data", "v_stock_cached").
+call_input("c_quote_stock_fetch", "symbol", "v_stock_symbol").
+call_output("c_quote_stock_fetch", "response", "v_stock_response").
+call_input("c_quote_stock_cache_write", "data", "v_stock_response").
+call_input("c_quote_stock_print", "data", "v_stock_cached").
+call_input("c_quote_stock_print", "data", "v_stock_response").
+
+// =============================================================================
+// §3  Calls — act_quote_fx: cache check → exchangerate-api fetch → cache write → stdout
+// =============================================================================
+
+// Cache read for FX
+call("c_quote_fx_cache_read", "act_quote_fx", "fs_read").
+call_script("c_quote_fx_cache_read", "fin", "scripts/market_quote.py").
+call_target("c_quote_fx_cache_read", ".cache/market-tracker/fx_{base}_{quote}.json").
+
+// ExchangeRate-API network fetch
+call("c_quote_fx_fetch", "act_quote_fx", "net_read").
+call_script("c_quote_fx_fetch", "fin", "scripts/market_quote.py").
+call_target("c_quote_fx_fetch", "https://open.er-api.com/v6/latest/{base}").
+call_target_trusted("c_quote_fx_fetch").
+call_next("c_quote_fx_cache_read", "c_quote_fx_fetch").
+call_conditional("c_quote_fx_cache_read", "c_quote_fx_fetch", "cache miss or expired").
+
+// Cache write for FX
+call("c_quote_fx_cache_write", "act_quote_fx", "fs_write").
+call_script("c_quote_fx_cache_write", "fin", "scripts/market_quote.py").
+call_target("c_quote_fx_cache_write", ".cache/market-tracker/fx_{base}_{quote}.json").
+call_next("c_quote_fx_fetch", "c_quote_fx_cache_write").
+
+// Output result
+call("c_quote_fx_print", "act_quote_fx", "stdout").
+call_script("c_quote_fx_print", "fin", "scripts/market_quote.py").
+call_next("c_quote_fx_cache_write", "c_quote_fx_print").
+// Also direct path from cache hit
+call_next("c_quote_fx_cache_read", "c_quote_fx_print").
+call_conditional("c_quote_fx_cache_read", "c_quote_fx_print", "cache hit").
+
+// Data flow
+var_source("v_fx_symbol", "param").
+var_source("v_fx_ttl", "literal").
+var_source("v_fx_cached", "literal").
+var_source("v_fx_response", "literal").
+var_source("v_fx_base", "literal").
+var_source("v_fx_quote", "literal").
+call_input("c_quote_fx_cache_read", "symbol", "v_fx_symbol").
+call_input("c_quote_fx_cache_read", "ttl", "v_fx_ttl").
+call_output("c_quote_fx_cache_read", "cached_data", "v_fx_cached").
+call_input("c_quote_fx_fetch", "symbol", "v_fx_symbol").
+call_input("c_quote_fx_fetch", "base", "v_fx_base").
+call_input("c_quote_fx_fetch", "quote", "v_fx_quote").
+call_output("c_quote_fx_fetch", "response", "v_fx_response").
+call_input("c_quote_fx_cache_write", "data", "v_fx_response").
+call_input("c_quote_fx_print", "data", "v_fx_cached").
+call_input("c_quote_fx_print", "data", "v_fx_response").
+
+// =============================================================================
+// §4  Calls — act_series_stock: yfinance fetch → CSV output
+// =============================================================================
+
+// Yahoo Finance network fetch for historical data
+call("c_series_stock_fetch", "act_series_stock", "net_read").
+call_script("c_series_stock_fetch", "fin", "scripts/market_series.py").
+call_target("c_series_stock_fetch", "https://query1.finance.yahoo.com").
+call_next("c_series_stock_fetch", "c_series_stock_print").
+
+// CSV output to stdout
+call("c_series_stock_print", "act_series_stock", "stdout").
+call_script("c_series_stock_print", "fin", "scripts/market_series.py").
+
+// Data flow
+var_source("v_series_symbol", "param").
+var_source("v_series_days", "param").
+var_source("v_series_df", "literal").
+call_input("c_series_stock_fetch", "symbol", "v_series_symbol").
+call_input("c_series_stock_fetch", "days", "v_series_days").
+call_output("c_series_stock_fetch", "dataframe", "v_series_df").
+call_input("c_series_stock_print", "data", "v_series_df").
+
+// =============================================================================
+// §5  Calls — act_series_fx: error output (not supported)
+// =============================================================================
+
+// FX historical series not supported - immediate error to stdout
+call("c_series_fx_error", "act_series_fx", "stdout").
+call_script("c_series_fx_error", "fin", "scripts/market_series.py").
+
+var_source("v_series_fx_symbol", "param").
+var_source("v_series_fx_days", "param").
+call_input("c_series_fx_error", "symbol", "v_series_fx_symbol").
+call_input("c_series_fx_error", "days", "v_series_fx_days").
+
+// =============================================================================
+// §6  Calls — act_watchlist_add: read watchlist → write watchlist → stdout
+// =============================================================================
+
+// Read existing watchlist
+call("c_watchlist_add_read", "act_watchlist_add", "fs_read").
+call_script("c_watchlist_add_read", "fin", "scripts/market_watchlist.py").
+call_target("c_watchlist_add_read", ".cache/market-tracker/watchlist.json").
+
+// Write updated watchlist
+call("c_watchlist_add_write", "act_watchlist_add", "fs_write").
+call_script("c_watchlist_add_write", "fin", "scripts/market_watchlist.py").
+call_target("c_watchlist_add_write", ".cache/market-tracker/watchlist.json").
+call_next("c_watchlist_add_read", "c_watchlist_add_write").
+
+// Output result
+call("c_watchlist_add_print", "act_watchlist_add", "stdout").
+call_script("c_watchlist_add_print", "fin", "scripts/market_watchlist.py").
+call_next("c_watchlist_add_write", "c_watchlist_add_print").
+
+// Data flow
+var_source("v_add_symbols", "param").
+var_source("v_watchlist_existing", "literal").
+var_source("v_watchlist_updated", "literal").
+call_output("c_watchlist_add_read", "existing_items", "v_watchlist_existing").
+call_input("c_watchlist_add_write", "existing_items", "v_watchlist_existing").
+call_input("c_watchlist_add_write", "new_symbols", "v_add_symbols").
+call_output("c_watchlist_add_write", "updated_items", "v_watchlist_updated").
+call_input("c_watchlist_add_print", "data", "v_watchlist_updated").
+
+// =============================================================================
+// §7  Calls — act_watchlist_remove: read watchlist → write watchlist → stdout
+// =============================================================================
+
+// Read existing watchlist
+call("c_watchlist_remove_read", "act_watchlist_remove", "fs_read").
+call_script("c_watchlist_remove_read", "fin", "scripts/market_watchlist.py").
+call_target("c_watchlist_remove_read", ".cache/market-tracker/watchlist.json").
+
+// Write updated watchlist
+call("c_watchlist_remove_write", "act_watchlist_remove", "fs_write").
+call_script("c_watchlist_remove_write", "fin", "scripts/market_watchlist.py").
+call_target("c_watchlist_remove_write", ".cache/market-tracker/watchlist.json").
+call_next("c_watchlist_remove_read", "c_watchlist_remove_write").
+
+// Output result
+call("c_watchlist_remove_print", "act_watchlist_remove", "stdout").
+call_script("c_watchlist_remove_print", "fin", "scripts/market_watchlist.py").
+call_next("c_watchlist_remove_write", "c_watchlist_remove_print").
+
+// Data flow
+var_source("v_remove_symbols", "param").
+var_source("v_watchlist_rm_existing", "literal").
+var_source("v_watchlist_rm_updated", "literal").
+call_output("c_watchlist_remove_read", "existing_items", "v_watchlist_rm_existing").
+call_input("c_watchlist_remove_write", "existing_items", "v_watchlist_rm_existing").
+call_input("c_watchlist_remove_write", "remove_symbols", "v_remove_symbols").
+call_output("c_watchlist_remove_write", "updated_items", "v_watchlist_rm_updated").
+call_input("c_watchlist_remove_print", "data", "v_watchlist_rm_updated").
+
+// =============================================================================
+// §8  Calls — act_watchlist_list: read watchlist → stdout
+// =============================================================================
+
+// Read watchlist
+call("c_watchlist_list_read", "act_watchlist_list", "fs_read").
+call_script("c_watchlist_list_read", "fin", "scripts/market_watchlist.py").
+call_target("c_watchlist_list_read", ".cache/market-tracker/watchlist.json").
+
+// Output result
+call("c_watchlist_list_print", "act_watchlist_list", "stdout").
+call_script("c_watchlist_list_print", "fin", "scripts/market_watchlist.py").
+call_next("c_watchlist_list_read", "c_watchlist_list_print").
+
+var_source("v_watchlist_list_items", "literal").
+call_output("c_watchlist_list_read", "items", "v_watchlist_list_items").
+call_input("c_watchlist_list_print", "data", "v_watchlist_list_items").
+
+// =============================================================================
+// §9  Calls — act_watchlist_summary: read watchlist → spawn quote subprocesses → stdout
+// =============================================================================
+
+// Read watchlist
+call("c_watchlist_summary_read", "act_watchlist_summary", "fs_read").
+call_script("c_watchlist_summary_read", "fin", "scripts/market_watchlist.py").
+call_target("c_watchlist_summary_read", ".cache/market-tracker/watchlist.json").
+
+// For each symbol, subprocess call to market_quote.py (modeled as agent_call)
+call("c_watchlist_summary_quote", "act_watchlist_summary", "agent_call").
+call_script("c_watchlist_summary_quote", "fin", "scripts/market_watchlist.py").
+call_target("c_watchlist_summary_quote", "scripts/market_quote.py").
+call_next("c_watchlist_summary_read", "c_watchlist_summary_quote").
+
+// Aggregate and output
+call("c_watchlist_summary_print", "act_watchlist_summary", "stdout").
+call_script("c_watchlist_summary_print", "fin", "scripts/market_watchlist.py").
+call_next("c_watchlist_summary_quote", "c_watchlist_summary_print").
+
+// Data flow
+var_source("v_watchlist_summary_items", "literal").
+var_source("v_quote_results", "literal").
+call_output("c_watchlist_summary_read", "items", "v_watchlist_summary_items").
+call_input("c_watchlist_summary_quote", "symbols", "v_watchlist_summary_items").
+call_output("c_watchlist_summary_quote", "quote_results", "v_quote_results").
+call_input("c_watchlist_summary_print", "data", "v_quote_results").
+
+// =============================================================================
+// §10  Secrets (declared for future paid provider use, not currently used)
+// =============================================================================
+
+// Related text: requiredEnv:["TWELVEDATA_API_KEY","ALPHAVANTAGE_API_KEY"]
+// These are declared for future paid provider implementation
+// Since no actions currently use them, we mark them as allowed for a placeholder future action
+// Using act_quote_stock as placeholder since it's most likely to use these in future
+secret("TWELVEDATA_API_KEY").
+secret("ALPHAVANTAGE_API_KEY").
+secret_allowed("TWELVEDATA_API_KEY", "act_quote_stock").
+secret_allowed("ALPHAVANTAGE_API_KEY", "act_quote_stock").
+
+// =============================================================================
+// §11  Metadata
+// =============================================================================
+
+// Related text: pip install -r requirements.txt
+// Related text: yfinance>=0.2.40
+install_prerequisite("fin", "yfinance>=0.2.40").
+// Related text: pandas>=2.0.0
+install_prerequisite("fin", "pandas>=2.0.0").
+// Related text: requests>=2.31.0
+install_prerequisite("fin", "requests>=2.31.0").
+
+// Related text: stateDirs:[".cache/finance"]
+// Note: actual cache dir used is .cache/market-tracker per code
+
+// =============================================================================
+// §12  Documentation notes
+// =============================================================================
+
+// Related text: See `providers.md` for details and symbol formats.
+doc_note("fin", "notes", "Reference to providers.md documentation").
+
+// Related text: Why not exchangerate.host by default?
+doc_note("fin", "notes", "Explanation of exchangerate.host deprecation").
+
+// Related text: If the user needs high-frequency or many symbols, recommend adding a paid provider later.
+doc_note("fin", "notes", "Recommendation for paid provider upgrade path").
+
+// Related text: Never claim "real-time" unless the provider is truly real-time. FX open access updates daily.
+doc_note("fin", "notes", "Correctness warning about real-time claims").
+
+// Related text: If Yahoo blocks requests, propose a paid provider or increase cache TTL.
+doc_note("fin", "notes", "Rate limit handling guidance").
+
+// Related text: Attribution required by their terms
+doc_note("fin", "notes", "ExchangeRate-API attribution requirement").
+
+// Related text: Example Chat Usage
+doc_note("fin", "example_usage", "Example user queries for the skill").
+
+// Related text: Output expectations (what you should return to the user)
+doc_note("fin", "notes", "Output formatting guidelines for agent").
+
+// Related text: Quick start (how you run it)
+doc_note("fin", "notes", "Setup and installation instructions").
+
+// Related text: When to use
+doc_note("fin", "notes", "Usage guidance for when to invoke this skill").
+
+// Related text: Provider strategy (important)
+doc_note("fin", "notes", "Provider selection strategy documentation").
+
+// Related text: Safety / correctness
+doc_note("fin", "notes", "Safety and correctness guidelines").
+
+// Related text: Pros: Very broad symbol coverage, no API key. Cons: Unofficial access patterns can be rate-limited or break.
+doc_note("fin", "notes", "Yahoo Finance provider pros and cons").
+
+// Related text: Endpoint: https://open.er-api.com/v6/latest/<BASE>
+doc_note("fin", "notes", "ExchangeRate-API endpoint documentation").
+
+// Related text: Common examples: AAPL, MSFT, TSLA, ^GSPC, ^DJI, ^IXIC, VOO, SPY, QQQ
+doc_note("fin", "notes", "Example ticker symbols").
+
+// Related text: Symbol formats accepted by this skill: USD/ZAR, USDZAR, GBP-JPY, EURUSD
+doc_note("fin", "notes", "FX pair format documentation").
+
+// Related text: We normalize to BASE/QUOTE and fetch BASE->all then pick QUOTE.
+doc_note("fin", "notes", "FX normalization algorithm description").
+
+// Related text: If you need many symbols or frequent polling: Twelve Data, Alpha Vantage, Polygon, Finnhub
+doc_note("fin", "notes", "List of optional paid providers").
+
+// Related text: This skill includes environment variable placeholders, but does not implement these providers yet.
+doc_note("fin", "notes", "Future provider placeholder note").
+
+// Related text: owner: anton-roos
+// Related text: slug: finance
+// Related text: displayName: finance
+// Related text: version: 1.1.2
+// Related text: publishedAt: 1769983031560
+// Related text: commit: https://github.com/clawdbot/skills/commit/67b3bf71e5d6c43604b44b843b4d54c5d912484f
+doc_note("fin", "metadata", "Skill metadata from _meta.json").
+
+// Related text: python -m venv .venv && source .venv/bin/activate
+doc_note("fin", "notes", "Virtual environment setup instructions").
+
+// Related text: For quotes: price, change %, timestamp/source, and any caveats (like "FX updates daily").
+doc_note("fin", "notes", "Quote output format specification").
+
+// Related text: For series: confirm date range, number of points, and show a small preview (first/last few rows).
+doc_note("fin", "notes", "Series output format specification").
+
+// Related text: If rate-limited: explain what happened and retry with backoff OR advise to reduce frequency.
+doc_note("fin", "notes", "Rate limit error handling guidance").
+
+// Related text: Track ___ and ___ and show me daily changes.
+doc_note("fin", "example_usage", "Watchlist tracking example query").
+
+// Related text: Maintain a watchlist and summarize performance.
+doc_note("fin", "example_usage", "Watchlist summary example query").
+
+// =============================================================================
+// §13  Additional annotations for semantic coverage
+// =============================================================================
+
+// Related text: def _parse_fx_pair(s: str) -> Optional[Tuple[str, str]]:
+// Related text: s = re.sub(r"[^A-Za-z0-9_.-]+", "_", key)
+barrier_sanitize("v_stock_symbol", "alphanumeric_plus_symbols").
+barrier_sanitize("v_fx_symbol", "fx_pair_format").
+barrier_sanitize("v_watchlist_existing", "filename_safe").
+barrier_sanitize("v_watchlist_rm_existing", "filename_safe").
+
+// Related text: CACHE_DIR = os.path.join(".cache", "market-tracker")
+// Related text: WATCHLIST_PATH = os.path.join(".cache", "market-tracker", "watchlist.json")
+// Cache files contain financial data - mark as sensitive
+call_target_sensitive("c_quote_stock_cache_read").
+call_target_sensitive("c_quote_stock_cache_write").
+call_target_sensitive("c_quote_fx_cache_read").
+call_target_sensitive("c_quote_fx_cache_write").
+call_target_sensitive("c_watchlist_add_read").
+call_target_sensitive("c_watchlist_add_write").
+call_target_sensitive("c_watchlist_remove_read").
+call_target_sensitive("c_watchlist_remove_write").
+call_target_sensitive("c_watchlist_list_read").
+call_target_sensitive("c_watchlist_summary_read").

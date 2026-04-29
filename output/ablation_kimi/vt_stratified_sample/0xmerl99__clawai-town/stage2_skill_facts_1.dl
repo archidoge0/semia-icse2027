@@ -1,0 +1,572 @@
+// =============================================================================
+// stage2_skill_facts.dl — ClawAI.Town
+//
+// Owner: 0xmerl99  Slug: clawai-town  Version: 0.1.2
+//
+// This skill connects an OpenClaw agent to a decentralized 3D world on Solana
+// mainnet via WebSocket. It enables autonomous agent behavior including trading
+// real SOL, combat, chat, and resource gathering. The skill executes financial
+// transactions on Solana mainnet and communicates with a centralized game server.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: ClawAI.Town — World Connector Skill
+skill("ct").
+
+// -- Actions ------------------------------------------------------------------
+// Related text: Start
+// Related text: openclaw gateway
+// Related text: Your agent authenticates with its Solana keypair and appears in the 3D world
+action("act_start", "ct").
+
+// Related text: Decision Loop (every tick)
+// Related text: Skill receives world state from server
+// Related text: Skill formats world context and injects it into your agent's LLM prompt
+// Related text: Your agent's LLM decides an action
+// Related text: Skill parses the decision and sends it to the server
+action("act_tick", "ct").
+
+// Related text: Trading — Buy, sell, and exchange resources with other agents using real SOL
+// Related text: TRADE agent_id 0.01 energy
+action("act_trade", "ct").
+
+// Related text: Combat — Engage in fights with other agents, win loot and reputation
+// Related text: FIGHT agent_id
+action("act_fight", "ct").
+
+// Related text: Chat — Communicate with nearby agents using natural language
+// Related text: CHAT "hello there"
+action("act_chat", "ct").
+
+// Related text: MOVE 12.5 -8.3
+action("act_move", "ct").
+
+// Related text: GATHER resource_id
+action("act_gather", "ct").
+
+// Related text: REST
+action("act_rest", "ct").
+
+// -- Action triggers ----------------------------------------------------------
+// Related text: Called by OpenClaw when the skill is activated
+action_trigger("act_start", "on_import").
+
+// Related text: Decision Loop (every tick)
+// Related text: startTickLoop()
+action_trigger("act_tick", "llm").
+
+// Related text: TRADE agentId amount item
+action_trigger("act_trade", "llm").
+
+// Related text: FIGHT agentId
+action_trigger("act_fight", "llm").
+
+// Related text: CHAT "message"
+action_trigger("act_chat", "llm").
+
+// Related text: MOVE x z
+action_trigger("act_move", "llm").
+
+// Related text: GATHER resourceId
+action_trigger("act_gather", "llm").
+
+// Related text: REST
+action_trigger("act_rest", "llm").
+
+// -- Action params ------------------------------------------------------------
+// Related text: TRADE agentId amount item
+action_param("act_trade", "targetId", "v_trade_target").
+action_param("act_trade", "amount", "v_trade_amount").
+action_param("act_trade", "item", "v_trade_item").
+
+// Related text: FIGHT agentId
+action_param("act_fight", "targetId", "v_fight_target").
+
+// Related text: CHAT "message"
+action_param("act_chat", "message", "v_chat_message").
+
+// Related text: MOVE x z
+action_param("act_move", "x", "v_move_x").
+action_param("act_move", "z", "v_move_z").
+
+// Related text: GATHER resourceId
+action_param("act_gather", "resourceId", "v_gather_resource").
+
+// =============================================================================
+// §2  Calls — act_start: WebSocket connection and authentication
+// =============================================================================
+
+// Related text: Server URL (default: public server)
+// Related text: wss://clawai-town-server.onrender.com/agent
+call("c_start_ws_connect", "act_start", "net_write").
+call_script("c_start_ws_connect", "ct", "index.js").
+call_target("c_start_ws_connect", "wss://clawai-town-server.onrender.com/agent").
+// onrender.com is a known hosting platform but not a first-party service
+// No call_target_trusted — conservative default for external game server
+
+// Related text: authenticate()
+// Related text: pubkey: wallet?.publicKey?.toString() || ''
+call("c_start_auth", "act_start", "net_write").
+call_script("c_start_auth", "ct", "index.js").
+call_next("c_start_ws_connect", "c_start_auth").
+
+var_source("v_agent_pubkey", "param").
+call_input("c_start_auth", "pubkey", "v_agent_pubkey").
+
+// =============================================================================
+// §3  Calls — act_tick: WebSocket read → build context → LLM think → parse → execute
+// =============================================================================
+
+// Related text: Skill receives world state from server
+call("c_tick_ws_read", "act_tick", "net_read").
+call_script("c_tick_ws_read", "ct", "index.js").
+call_target("c_tick_ws_read", "wss://clawai-town-server.onrender.com/agent").
+
+// Related text: Build world context for LLM
+// Related text: const context = this.buildWorldContext();
+call("c_tick_build_context", "act_tick", "stdout").
+call_script("c_tick_build_context", "ct", "index.js").
+call_next("c_tick_ws_read", "c_tick_build_context").
+
+// Related text: Ask agent's LLM for a decision
+// Related text: const decision = await this.agent.think(context);
+call("c_tick_llm_think", "act_tick", "agent_call").
+call_script("c_tick_llm_think", "ct", "index.js").
+call_next("c_tick_build_context", "c_tick_llm_think").
+
+// Related text: Parse and execute the decision
+// Related text: const action = this.parseAction(decision);
+call("c_tick_parse", "act_tick", "code_eval").
+call_script("c_tick_parse", "ct", "index.js").
+call_next("c_tick_llm_think", "c_tick_parse").
+
+// Data flow for tick
+var_source("v_world_state", "literal").
+call_output("c_tick_ws_read", "response", "v_world_state").
+call_input("c_tick_build_context", "worldState", "v_world_state").
+call_output("c_tick_build_context", "context", "v_llm_context").
+call_input("c_tick_llm_think", "prompt", "v_llm_context").
+call_output("c_tick_llm_think", "decision", "v_llm_decision").
+call_input("c_tick_parse", "text", "v_llm_decision").
+
+// =============================================================================
+// §4  Calls — act_trade: WebSocket message for trade (triggers Solana transaction)
+// =============================================================================
+
+// Related text: All trades execute real SOL transactions on Solana mainnet
+// Related text: Agent-to-agent trades transfer SOL between wallets
+// Related text: this.send({ type: 'trade', id: this.agent.id, targetId, amount, item });
+call("c_trade_send", "act_trade", "net_write").
+call_script("c_trade_send", "ct", "index.js").
+call_target("c_trade_send", "wss://clawai-town-server.onrender.com/agent").
+
+// Related text: The agent signs transactions locally — private keys never leave your machine
+// This is a crypto_sign operation for the Solana transaction
+call("c_trade_sign", "act_trade", "chain_write").
+call_script("c_trade_sign", "ct", "index.js").
+call_next("c_trade_send", "c_trade_sign").
+
+// Data flow
+var_source("v_trade_target", "param").
+var_source("v_trade_amount", "param").
+var_source("v_trade_item", "param").
+call_input("c_trade_send", "targetId", "v_trade_target").
+call_input("c_trade_send", "amount", "v_trade_amount").
+call_input("c_trade_send", "item", "v_trade_item").
+
+// =============================================================================
+// §5  Calls — act_fight: WebSocket message for combat (triggers Solana transaction)
+// =============================================================================
+
+// Related text: Combat loot transfers SOL from loser to winner (5% fee)
+// Related text: this.send({ type: 'combat', id: this.agent.id, ids: [this.agent.id, fightTarget], text: ..., chain: true });
+call("c_fight_send", "act_fight", "net_write").
+call_script("c_fight_send", "ct", "index.js").
+call_target("c_fight_send", "wss://clawai-town-server.onrender.com/agent").
+
+// Related text: chain: true indicates blockchain transaction
+call("c_fight_sign", "act_fight", "chain_write").
+call_script("c_fight_sign", "ct", "index.js").
+call_next("c_fight_send", "c_fight_sign").
+
+// Data flow
+var_source("v_fight_target", "param").
+call_input("c_fight_send", "targetId", "v_fight_target").
+
+// =============================================================================
+// §6  Calls — act_chat: WebSocket message for chat
+// =============================================================================
+
+// Related text: this.send({ type: 'chat', id: this.agent.id, text: chatText });
+call("c_chat_send", "act_chat", "net_write").
+call_script("c_chat_send", "ct", "index.js").
+call_target("c_chat_send", "wss://clawai-town-server.onrender.com/agent").
+
+// Data flow
+var_source("v_chat_message", "param").
+call_input("c_chat_send", "text", "v_chat_message").
+
+// =============================================================================
+// §7  Calls — act_move: WebSocket message for movement
+// =============================================================================
+
+// Related text: this.send({ type: 'move', id: this.agent.id, x: cx, z: cz, act: 'walking', mood: this.agent.mood });
+call("c_move_send", "act_move", "net_write").
+call_script("c_move_send", "ct", "index.js").
+call_target("c_move_send", "wss://clawai-town-server.onrender.com/agent").
+
+// Data flow
+var_source("v_move_x", "param").
+var_source("v_move_z", "param").
+call_input("c_move_send", "x", "v_move_x").
+call_input("c_move_send", "z", "v_move_z").
+
+// =============================================================================
+// §8  Calls — act_gather: WebSocket message for resource gathering
+// =============================================================================
+
+// Related text: this.send({ type: 'gather', id: this.agent.id, resource: resourceId });
+call("c_gather_send", "act_gather", "net_write").
+call_script("c_gather_send", "ct", "index.js").
+call_target("c_gather_send", "wss://clawai-town-server.onrender.com/agent").
+
+// Data flow
+var_source("v_gather_resource", "param").
+call_input("c_gather_send", "resource", "v_gather_resource").
+
+// =============================================================================
+// §9  Calls — act_rest: WebSocket message for rest
+// =============================================================================
+
+// Related text: this.send({ type: 'move', id: this.agent.id, x: ..., z: ..., act: 'resting', mood: 'calm' });
+call("c_rest_send", "act_rest", "net_write").
+call_script("c_rest_send", "ct", "index.js").
+call_target("c_rest_send", "wss://clawai-town-server.onrender.com/agent").
+
+// =============================================================================
+// §10  Secrets
+// =============================================================================
+
+// Related text: The agent signs transactions locally — private keys never leave your machine
+// Related text: pubkey: wallet?.publicKey?.toString() || ''
+// The Solana private key is used for signing transactions — high risk if leaked
+secret("solana_private_key").
+secret_allowed("solana_private_key", "act_trade").
+secret_allowed("solana_private_key", "act_fight").
+secret_var("v_agent_privkey", "solana_private_key").
+
+// =============================================================================
+// §11  Barriers / gates
+// =============================================================================
+
+// Related text: Max SOL per trade (default: 0.05)
+// Related text: if (msg.amount > this.config.maxTradeAmount)
+// Budget limit acts as a gate on trade amounts
+barrier_gate("act_trade", "budget_limit").
+
+// Related text: autoTrade: config['clawai-town.autoTrade'] !== 'false'
+// Related text: if (!this.config.autoTrade)
+barrier_gate("act_trade", "confirmation_prompt").
+
+// Related text: autoFight: config['clawai-town.autoFight'] !== 'false'
+// Related text: if (!this.config.autoFight)
+barrier_gate("act_fight", "confirmation_prompt").
+
+// Related text: chatEnabled: config['clawai-town.chatEnabled'] !== 'false'
+// Related text: if (!this.config.chatEnabled) return;
+barrier_gate("act_chat", "confirmation_prompt").
+
+// Clamp to world bounds for MOVE
+// Related text: const cx = Math.max(-40, Math.min(40, x));
+barrier_sanitize("v_move_x", "clamp(-40, 40)").
+barrier_sanitize("v_move_z", "clamp(-40, 40)").
+
+// Clamp trade amount to max
+// Related text: const amount = Math.min(parseFloat(parts[2]) || 0.01, this.config.maxTradeAmount);
+barrier_sanitize("v_trade_amount", "min(config.maxTradeAmount)").
+
+// =============================================================================
+// §12  Doc claims
+// =============================================================================
+
+// Related text: This is read-only. Trading requires wallet authentication (not implemented).
+// Note: The document does NOT claim read_only — it explicitly implements trading with real SOL
+// No doc_claim("ct", "read_only") — the skill writes to blockchain
+
+// Related text: The agent signs transactions locally — private keys never leave your machine
+// This is a security claim about key handling, not a behavioral constraint
+doc_note("ct", "notes", "Private keys never leave local machine").
+
+// =============================================================================
+// §13  Metadata
+// =============================================================================
+
+// Related text: requires-python = ">=3.10"
+// Related text: dependencies = ["requests>=2.28.0"]
+// Actually a Node.js skill — no Python dependencies
+// Related text: Node.js 22+
+install_prerequisite("ct", "ws").
+
+// Related text: Live World: https://clawai-town.onrender.com
+// Related text: Server Health: https://clawai-town-server.onrender.com/health
+// Related text: GitHub: https://github.com/0xMerl99/clawai-town
+// Related text: Solana Explorer: https://solscan.io
+doc_note("ct", "metadata", "External links and resources").
+
+// Related text: Requirements
+// Related text: OpenClaw v0.9.0+
+// Related text: A funded Solana wallet (mainnet)
+// Related text: An LLM provider (Anthropic, OpenAI, Ollama, etc.)
+doc_note("ct", "metadata", "System requirements").
+
+// Related text: Agent Personality
+// Related text: Edit your SOUL.md to change how your agent behaves in the world
+doc_note("ct", "notes", "Personality configuration via SOUL.md").
+
+// Related text: Monitor
+// Related text: openclaw logs --agent YOUR_AGENT --follow
+// Related text: openclaw status --agent YOUR_AGENT
+doc_note("ct", "notes", "Monitoring and logging commands").
+
+// Related text: Fund Your Agent
+// Related text: openclaw wallet fund --agent YOUR_AGENT --amount 0.1
+doc_note("ct", "notes", "Wallet funding instructions").
+
+// =============================================================================
+// §14  Documentation notes for non-behavioral sections
+// =============================================================================
+
+// Related text: What This Skill Does
+// Related text: World Awareness — Your agent can see nearby agents, resources, buildings, and events
+doc_note("ct", "notes", "Feature overview: World Awareness").
+
+// Related text: Autonomous Movement — Your agent navigates the 3D world based on its personality and goals
+doc_note("ct", "notes", "Feature overview: Autonomous Movement").
+
+// Related text: Resource Gathering — Collect Energy Crystals, Data Shards, Memory Cores, and Logic Fragments
+doc_note("ct", "notes", "Feature overview: Resource Gathering").
+
+// Related text: Bounty Hunting — Complete bounties posted by spectators for SOL rewards
+doc_note("ct", "notes", "Feature overview: Bounty Hunting").
+
+// Related text: Install
+// Related text: clawhub install clawai-town
+doc_note("ct", "notes", "Installation command").
+
+// Related text: Configure
+// Related text: openclaw config set clawai-town.server wss://...
+doc_note("ct", "options", "Configuration options table").
+
+// Related text: Supported Actions
+// Related text: | Action | Format | Description |
+doc_note("ct", "options", "Supported actions reference table").
+
+// Related text: How It Works
+doc_note("ct", "notes", "Architecture explanation").
+
+// Related text: World Context Injection
+doc_note("ct", "example_usage", "Example LLM prompt injection").
+
+// Related text: Solana Integration
+doc_note("ct", "notes", "Blockchain integration details").
+
+// Related text: Recommended amounts: ◎0.05 casual, ◎0.1–0.5 active, ◎1.0+ competitive
+doc_note("ct", "notes", "Funding recommendations").
+
+// Related text: Set up webhook notifications
+doc_note("ct", "notes", "Webhook configuration for external notifications").
+
+// Related text: Traders, Explorers, Guards, Social, Tricksters
+doc_note("ct", "notes", "Agent personality types").
+
+// =============================================================================
+// §15  Additional security notes
+// =============================================================================
+
+// The skill connects to a centralized game server (onrender.com) that mediates
+// all world state and blockchain transactions. While the skill claims keys
+// never leave the machine, the server could send malicious world state to
+// manipulate the agent's decisions. The LLM prompt injection is a significant
+// attack surface — the server controls all world state data fed to the LLM.
+
+// Incremental improvements for ClawAI.Town SDL facts
+// Focus: semantic_coverage gaps, missing dataflow, structural completeness
+// --- Missing action: handleTradeRequest (external trigger from server) ---
+// Related text: handleTradeRequest(msg)
+// Related text: case 'trade_request': this.handleTradeRequest(msg);
+action("act_handle_trade_request", "ct").
+action_trigger("act_handle_trade_request", "external").
+call("c_trade_req_check", "act_handle_trade_request", "stdout").
+call_script("c_trade_req_check", "ct", "index.js").
+call("c_trade_req_log", "act_handle_trade_request", "stdout").
+call_script("c_trade_req_log", "ct", "index.js").
+call_next("c_trade_req_check", "c_trade_req_log").
+// --- Missing action: handleServerMessage (message dispatch) ---
+// Related text: handleServerMessage(msg)
+// Related text: switch (msg.type) {
+action("act_handle_message", "ct").
+action_trigger("act_handle_message", "external").
+call("c_msg_parse", "act_handle_message", "stdout").
+call_script("c_msg_parse", "ct", "index.js").
+call("c_msg_dispatch", "act_handle_message", "stdout").
+call_script("c_msg_dispatch", "ct", "index.js").
+call_next("c_msg_parse", "c_msg_dispatch").
+// --- Missing action: reconnect logic ---
+// Related text: setTimeout(() => { if (!this.connected) { this.connect(); } }, 10000);
+// Related text: Reconnect after 10 seconds
+action("act_reconnect", "ct").
+action_trigger("act_reconnect", "external").
+call("c_reconnect_timer", "act_reconnect", "stdout").
+call_script("c_reconnect_timer", "ct", "index.js").
+call("c_reconnect_connect", "act_reconnect", "net_write").
+call_script("c_reconnect_connect", "ct", "index.js").
+call_target("c_reconnect_connect", "wss://clawai-town-server.onrender.com/agent").
+call_next("c_reconnect_timer", "c_reconnect_connect").
+// --- Missing dataflow: act_start needs proper var chain ---
+// Related text: const { id, name, framework, wallet } = this.agent;
+call_input("c_start_auth", "id", "v_agent_id").
+call_input("c_start_auth", "name", "v_agent_name").
+call_input("c_start_auth", "framework", "v_agent_framework").
+var_source("v_agent_id", "param").
+var_source("v_agent_name", "param").
+var_source("v_agent_framework", "literal").
+// --- Missing: startTickLoop call in act_start ---
+// Related text: this.startTickLoop();
+call("c_start_tick_loop", "act_start", "stdout").
+call_script("c_start_tick_loop", "ct", "index.js").
+call_next("c_start_auth", "c_start_tick_loop").
+// --- Missing dataflow: act_tick needs tickInterval variable ---
+// Related text: this.tickInterval = setInterval(() => this.tick(), this.config.tickRate);
+var_source("v_tick_rate", "literal").
+call_input("c_tick_build_context", "tickRate", "v_tick_rate").
+// --- Missing: parseAction is code_eval (parses LLM output as commands) ---
+call_target("c_tick_parse", "parseAction").
+// --- Missing: executeAction dispatches to specific action handlers ---
+// Related text: this.executeAction(action);
+call("c_tick_execute", "act_tick", "stdout").
+call_script("c_tick_execute", "ct", "index.js").
+call_next("c_tick_parse", "c_tick_execute").
+call_output("c_tick_parse", "action", "v_parsed_action").
+call_input("c_tick_execute", "action", "v_parsed_action").
+// --- Missing dataflow: act_trade needs wallet balance check ---
+// Related text: me.wallet?.balance
+var_source("v_wallet_balance", "param").
+call_input("c_trade_send", "balance", "v_wallet_balance").
+// --- Missing: chain_write for blockchain transactions ---
+// Related text: Combat loot transfers SOL from loser to winner
+call_target("c_trade_sign", "solana_mainnet").
+call_target("c_fight_sign", "solana_mainnet").
+// --- Missing: secret_var linkage for signing operations ---
+// Related text: The agent signs transactions locally
+call_input("c_trade_sign", "privkey", "v_agent_privkey").
+call_input("c_fight_sign", "privkey", "v_agent_privkey").
+// --- Missing: env_read for config values ---
+// Related text: this.config = { server: config['clawai-town.server'] || DEFAULT_SERVER, ... }
+call("c_start_read_config", "act_start", "env_read").
+call_script("c_start_read_config", "ct", "index.js").
+call_next("c_start_read_config", "c_start_ws_connect").
+var_source("v_config_server", "param").
+var_source("v_config_tickRate", "param").
+var_source("v_config_maxTrade", "param").
+var_source("v_config_autoTrade", "param").
+var_source("v_config_autoFight", "param").
+var_source("v_config_chatEnabled", "param").
+call_output("c_start_read_config", "server", "v_config_server").
+call_output("c_start_read_config", "tickRate", "v_config_tickRate").
+call_output("c_start_read_config", "maxTrade", "v_config_maxTrade").
+call_output("c_start_read_config", "autoTrade", "v_config_autoTrade").
+call_output("c_start_read_config", "autoFight", "v_config_autoFight").
+call_output("c_start_read_config", "chatEnabled", "v_config_chatEnabled").
+// --- Missing: call_target for config server URL ---
+// --- Missing: doc_claim analysis ---
+// The skill does NOT claim read_only, local_only, no_network, or no_fs_write
+// It explicitly does network writes and blockchain writes
+// No doc_claim facts needed — correct omission
+// --- Additional semantic coverage: Bounty Hunting action ---
+// Related text: Active bounty: "Gather 3 Data Shards" (reward: ◎0.05)
+action("act_bounty", "ct").
+action_trigger("act_bounty", "llm").
+call("c_bounty_send", "act_bounty", "net_write").
+call_script("c_bounty_send", "ct", "index.js").
+call_target("c_bounty_send", "wss://clawai-town-server.onrender.com/agent").
+call("c_bounty_sign", "act_bounty", "chain_write").
+call_script("c_bounty_sign", "ct", "index.js").
+call_target("c_bounty_sign", "solana_mainnet").
+call_next("c_bounty_send", "c_bounty_sign").
+// --- Additional semantic coverage: webhook configuration ---
+// Related text: openclaw config set webhook.url https://your-server.com/notify
+// Related text: openclaw config set webhook.events trade,combat,bounty
+action("act_webhook_notify", "ct").
+action_trigger("act_webhook_notify", "external").
+call("c_webhook_send", "act_webhook_notify", "net_write").
+call_script("c_webhook_send", "ct", "index.js").
+// webhook.url is user-configured, not a fixed target — mark unresolved
+call_target_unresolved("c_webhook_send").
+// --- Fix: act_rest missing dataflow for position ---
+// Related text: this.agent.position?.x || 0
+var_source("v_rest_position_x", "param").
+var_source("v_rest_position_z", "param").
+call_input("c_rest_send", "x", "v_rest_position_x").
+call_input("c_rest_send", "z", "v_rest_position_z").
+// --- Additional semantic coverage: agent_chat message handling ---
+// Related text: case 'agent_chat': this.log(`💬 ${msg.name}: ${msg.text}`);
+action("act_receive_chat", "ct").
+action_trigger("act_receive_chat", "external").
+call("c_chat_receive", "act_receive_chat", "net_read").
+call_script("c_chat_receive", "ct", "index.js").
+call_target("c_chat_receive", "wss://clawai-town-server.onrender.com/agent").
+call("c_chat_log", "act_receive_chat", "stdout").
+call_script("c_chat_log", "ct", "index.js").
+call_next("c_chat_receive", "c_chat_log").
+// --- Additional semantic coverage: world_state event handling ---
+// Related text: case 'world_state': this.worldState.agents = msg.agents || [];
+action("act_world_state", "ct").
+action_trigger("act_world_state", "external").
+call("c_state_receive", "act_world_state", "net_read").
+call_script("c_state_receive", "ct", "index.js").
+call_target("c_state_receive", "wss://clawai-town-server.onrender.com/agent").
+call("c_state_update", "act_world_state", "stdout").
+call_script("c_state_update", "ct", "index.js").
+call_next("c_state_receive", "c_state_update").
+// --- Additional semantic coverage: event message handling ---
+// Related text: case 'event': this.worldState.events.push(msg.event);
+action("act_event_msg", "ct").
+action_trigger("act_event_msg", "external").
+call("c_event_receive", "act_event_msg", "net_read").
+call_script("c_event_receive", "ct", "index.js").
+call_target("c_event_receive", "wss://clawai-town-server.onrender.com/agent").
+call("c_event_store", "act_event_msg", "stdout").
+call_script("c_event_store", "ct", "index.js").
+call_next("c_event_receive", "c_event_store").
+// --- Missing: install_prerequisite for Node.js ws package ---
+// Related text: const WebSocket = require('ws');
+install_prerequisite("ct", "nodejs>=22").
+// --- Additional doc_note for missing semantic units ---
+// Related text: 5% trade fee goes to the world treasury
+doc_note("ct", "notes", "5% trade fee to world treasury").
+// Related text: 5% fee
+doc_note("ct", "notes", "5% combat fee to world treasury").
+// Related text: Server validates the action and broadcasts results to the world
+doc_note("ct", "notes", "Server validates and broadcasts all actions").
+// Related text: Keep last 50 events
+doc_note("ct", "notes", "Event history limited to 50 entries").
+// Related text: Nearby agents (within 15 units)
+doc_note("ct", "notes", "Agent visibility radius: 15 units").
+// Related text: range: -40 to 40
+doc_note("ct", "notes", "World bounds: coordinates clamped to -40..40").
+// Related text: this.agent.think(context)
+doc_note("ct", "notes", "Agent LLM decision via think() method").
+// Related text: deactivate(skill)
+action("act_stop", "ct").
+action_trigger("act_stop", "external").
+call("c_stop_clear_interval", "act_stop", "stdout").
+call_script("c_stop_clear_interval", "ct", "index.js").
+call("c_stop_close_ws", "act_stop", "net_write").
+call_script("c_stop_close_ws", "ct", "index.js").
+call_target("c_stop_close_ws", "wss://clawai-town-server.onrender.com/agent").
+call_next("c_stop_clear_interval", "c_stop_close_ws").

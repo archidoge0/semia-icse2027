@@ -1,0 +1,192 @@
+// =============================================================================
+// stage2_skill_facts.dl — Context Recovery
+//
+// Owner: jdrhyne  Slug: context-recovery  Version: 1.0.1
+//
+// Automatic context recovery after session compaction or when continuation
+// is implied but context is missing. Works across multiple chat platforms.
+//
+// Triggered externally by compaction indicators or continuation prompts.
+// Protocol: detect channel → fetch messages (adaptive + thread-aware) →
+// extract session logs → grep memory → synthesize context → cache to file →
+// respond to user.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: context-recovery
+skill("cr").
+
+// Related text: Automatically recover working context after session compaction or when continuation is implied but context is missing.
+action("act_recover", "cr").
+action_trigger("act_recover", "external").
+
+// Parameters provided from the calling agent context.
+// Related text: Step 1: Detect Active Channel
+action_param("act_recover", "channel", "v_channel").
+action_param("act_recover", "channelId", "v_channel_id").
+action_param("act_recover", "threadId", "v_thread_id").
+action_param("act_recover", "triggering_message", "v_msg").
+
+// =============================================================================
+// §2  Intra-Action SSA — root call and branching
+// =============================================================================
+
+// Start of the action (placeholder, no real output).
+call("c_init", "act_recover", "stdout").
+
+// =============================================================================
+// §3  Channel history fetch — thread-aware
+// =============================================================================
+
+// If threadId is present, fetch thread messages first.
+// Related text: If threadId is present, fetch thread messages first
+call("c_fetch_thread", "act_recover", "net_read").
+call_target_trusted("c_fetch_thread").
+call_input("c_fetch_thread", "channel", "v_channel").
+call_input("c_fetch_thread", "channelId", "v_channel_id").
+call_input("c_fetch_thread", "threadId", "v_thread_id").
+call_input("c_fetch_thread", "limit", "v_fifty").
+var_source("v_fifty", "literal").
+call_output("c_fetch_thread", "messages", "v_thread_messages").
+
+// Then fetch parent channel for broader context.
+// Related text: Then fetch parent channel for broader context
+call("c_fetch_parent", "act_recover", "net_read").
+call_target_trusted("c_fetch_parent").
+call_input("c_fetch_parent", "channel", "v_channel").
+call_input("c_fetch_parent", "channelId", "v_parent_channel_id").
+call_input("c_fetch_parent", "limit", "v_thirty").
+var_source("v_thirty", "literal").
+call_output("c_fetch_parent", "messages", "v_parent_messages").
+call_next("c_fetch_thread", "c_fetch_parent").
+
+// Direct channel fetch when no threadId.
+// Related text: message:read channel: <detected-channel> channelId: <detected-channel-id> limit: 50
+call("c_fetch_channel", "act_recover", "net_read").
+call_target_trusted("c_fetch_channel").
+call_input("c_fetch_channel", "channel", "v_channel").
+call_input("c_fetch_channel", "channelId", "v_channel_id").
+call_input("c_fetch_channel", "limit", "v_fifty").
+call_output("c_fetch_channel", "messages", "v_channel_messages").
+
+// Branch from init
+// Related text: If threadId is present, fetch thread messages first
+call_next("c_init", "c_fetch_thread").
+call_conditional("c_init", "c_fetch_thread", "threadId present").
+call_next("c_init", "c_fetch_channel").
+call_conditional("c_init", "c_fetch_channel", "threadId absent").
+
+// =============================================================================
+// §4  Adaptive expansion
+// =============================================================================
+
+// Related text: Adaptive expansion logic: ... Fetch additional 50 messages
+call("c_expand_fetch", "act_recover", "net_read").
+call_target_trusted("c_expand_fetch").
+call_input("c_expand_fetch", "channel", "v_channel").
+call_input("c_expand_fetch", "channelId", "v_channel_id").
+call_input("c_expand_fetch", "before", "v_oldest_ts").
+call_input("c_expand_fetch", "limit", "v_fifty").
+call_output("c_expand_fetch", "messages", "v_expanded_messages").
+
+// Path from thread branch: after parent fetch, conditionally expand
+call_next("c_fetch_parent", "c_expand_fetch").
+call_next("c_fetch_parent", "c_session_list").
+
+// Path from direct channel fetch: conditionally expand
+call_next("c_fetch_channel", "c_expand_fetch").
+call_next("c_fetch_channel", "c_session_list").
+
+// After expansion always go to session extraction
+call_next("c_expand_fetch", "c_session_list").
+
+// =============================================================================
+// §5  Session log extraction
+// =============================================================================
+
+// Related text: Find most recent session files for this agent
+// Related text: SESSION_DIR=$(ls -d ~/.clawdbot-*/agents/*/sessions ...)
+call("c_session_list", "act_recover", "fs_list").
+call_target("c_session_list", "~/.clawdbot-*/agents/*/sessions").
+call_target_trusted("c_session_list").
+call_output("c_session_list", "dirs", "v_session_dir").
+
+// Related text: SESSIONS=$(ls -t "$SESSION_DIR"/*.jsonl 2>/dev/null | head -3)
+call("c_session_get_files", "act_recover", "proc_exec").
+call_target("c_session_get_files", "ls -t ... | head -3").
+call_target_trusted("c_session_get_files").
+call_input("c_session_get_files", "dir", "v_session_dir").
+call_output("c_session_get_files", "files", "v_session_files").
+call_next("c_session_list", "c_session_get_files").
+
+// Related text: for SESSION in $SESSIONS; do ... jq ... done
+call("c_session_read", "act_recover", "proc_exec").
+call_target("c_session_read", "jq extraction on session files").
+call_target_trusted("c_session_read").
+call_input("c_session_read", "files", "v_session_files").
+call_output("c_session_read", "user_requests", "v_user_requests").
+call_output("c_session_read", "assistant_actions", "v_assistant_actions").
+call_next("c_session_get_files", "c_session_read").
+
+// =============================================================================
+// §6  Memory check
+// =============================================================================
+
+// Related text: grep -ri "<keyword>" ~/clawd-*/memory/ 2>/dev/null
+call("c_memory_search", "act_recover", "proc_exec").
+call_target("c_memory_search", "grep -ri <keyword> ~/clawd-*/memory/").
+call_target_trusted("c_memory_search").
+call_input("c_memory_search", "keyword", "v_channel_messages").
+call_output("c_memory_search", "matches", "v_memory_matches").
+call_next("c_session_read", "c_memory_search").
+
+// Related text: Check for recent daily logs ... ls -t ... | xargs grep -l
+call("c_daily_logs", "act_recover", "proc_exec").
+call_target("c_daily_logs", "ls -t ~/clawd-*/memory/202*.md | xargs grep -l").
+call_target_trusted("c_daily_logs").
+call_input("c_daily_logs", "keyword", "v_channel_messages").
+call_output("c_daily_logs", "daily_matches", "v_daily_log_matches").
+call_next("c_memory_search", "c_daily_logs").
+
+// =============================================================================
+// §7  Context synthesis
+// =============================================================================
+
+// Related text: Compile a structured summary
+call("c_synthesize", "act_recover", "stdout").
+call_input("c_synthesize", "channel_data", "v_channel_messages").
+call_input("c_synthesize", "session_data", "v_user_requests").
+call_input("c_synthesize", "assistant_data", "v_assistant_actions").
+call_input("c_synthesize", "memory_data", "v_memory_matches").
+call_output("c_synthesize", "summary", "v_summary").
+call_next("c_daily_logs", "c_synthesize").
+
+// =============================================================================
+// §8  Cache to memory file
+// =============================================================================
+
+// Related text: Write to daily memory file ... append ...
+call("c_cache_context", "act_recover", "fs_write").
+call_input("c_cache_context", "data", "v_summary").
+call_next("c_synthesize", "c_cache_context").
+
+// =============================================================================
+// §9  Respond to user
+// =============================================================================
+
+// Related text: Context recovered. Your last request was [X]. ...
+call("c_respond", "act_recover", "stdout").
+call_input("c_respond", "context", "v_summary").
+call_next("c_cache_context", "c_respond").
+
+// =============================================================================
+// §10  Documentation notes
+// =============================================================================
+
+// Related text: Channel-Specific Notes
+doc_note("cr", "notes", "Channel-specific behaviour for Discord, Slack, Telegram, Signal").

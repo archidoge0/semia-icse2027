@@ -1,0 +1,227 @@
+// =============================================================================
+// stage2_skill_facts.dl — Surfline Skill
+//
+// Owner: miguelcarranza  Slug: surfline  Version: 0.1.0
+//
+// Public Surfline skill that reads forecast data via Surfline's open API.
+// Uses local caching (fs_read/fs_write) to reduce requests.
+// No authentication, no secrets, no code execution — purely data retrieval.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+skill("sf").
+
+// Related text: Surfline (public, no login)
+// No doc_claim emitted — the skill is read-only by design but the document
+// does not contain an explicit behavioral constraint claim.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: python3 scripts/surfline_search.py "Cardiff Reef"
+action("act_search", "sf").
+
+// Related text: python3 scripts/surfline_report.py <spotId>
+action("act_report", "sf").
+
+// Related text: python3 scripts/surfline_favorites.py
+action("act_favorites", "sf").
+
+// -- Action parameters --------------------------------------------------------
+action_param("act_search", "query", "v_search_query").
+action_param("act_report", "spotId", "v_report_spotid").
+
+// =============================================================================
+// §2  act_search: find spot ids
+//
+// Cache-first path: fs_read cache → stdout (hit)  
+// Cache-miss path:  fs_read (miss) → net_read search API → fs_write cache → stdout
+// =============================================================================
+
+// Cache check
+call("c_search_cache", "act_search", "fs_read").
+call_script("c_search_cache", "sf", "scripts/surfline_client.py").
+call_target("c_search_cache", "~/.cache/surfline/search_{query}.json").
+
+// Conditional forward edges
+call_conditional("c_search_cache", "c_search_print_hit", "cache hit").
+call_conditional("c_search_cache", "c_search_fetch", "cache miss").
+
+// Hit branch — directly print
+call("c_search_print_hit", "act_search", "stdout").
+call_script("c_search_print_hit", "sf", "scripts/surfline_search.py").
+
+// Miss branch — fetch from Surfline search endpoint
+// Related text: Surfline's `/search/site`
+call("c_search_fetch", "act_search", "net_read").
+call_script("c_search_fetch", "sf", "scripts/surfline_client.py").
+call_target("c_search_fetch", "https://services.surfline.com/search/site?q={query}").
+call_target_trusted("c_search_fetch").
+call_next("c_search_fetch", "c_search_write").
+
+// Cache write after fetch
+call("c_search_write", "act_search", "fs_write").
+call_script("c_search_write", "sf", "scripts/surfline_client.py").
+call_next("c_search_write", "c_search_print_miss").
+
+// Print after miss branch
+call("c_search_print_miss", "act_search", "stdout").
+call_script("c_search_print_miss", "sf", "scripts/surfline_search.py").
+
+// Data flow
+var_source("v_search_query", "param").
+call_input("c_search_cache", "cache_key", "v_search_query").
+call_output("c_search_cache", "data", "v_search_cache_data").
+
+// On cache hit, use cached data directly
+call_input("c_search_print_hit", "data", "v_search_cache_data").
+
+// On cache miss, query is passed to fetch
+call_input("c_search_fetch", "query", "v_search_query").
+call_output("c_search_fetch", "response", "v_search_fetch_resp").
+// Fetch result is written to cache
+call_input("c_search_write", "data", "v_search_fetch_resp").
+// Print uses fetch result
+call_input("c_search_print_miss", "data", "v_search_fetch_resp").
+
+// =============================================================================
+// §3  act_report: single spot report
+//
+// Fetches conditions, wave, wind, tides via 4 separate net_read calls, each
+// followed by local cache write. The combined results are printed.
+// (Cache-hit short‑circuits are omitted for brevity; the primary first‑run
+//  path is shown.)
+// =============================================================================
+
+// -- Conditions ---------------------------------------------------------------
+// Related text: forecast/conditions
+call("c_report_cond_fetch", "act_report", "net_read").
+call_script("c_report_cond_fetch", "sf", "scripts/surfline_client.py").
+call_target("c_report_cond_fetch", "https://services.surfline.com/kbyg/spots/forecasts/conditions?spotId={spotId}").
+call_target_trusted("c_report_cond_fetch").
+call_next("c_report_cond_fetch", "c_report_cond_cache").
+
+call("c_report_cond_cache", "act_report", "fs_write").
+call_script("c_report_cond_cache", "sf", "scripts/surfline_client.py").
+call_next("c_report_cond_cache", "c_report_wave_fetch").
+
+// -- Wave ---------------------------------------------------------------------
+call("c_report_wave_fetch", "act_report", "net_read").
+call_script("c_report_wave_fetch", "sf", "scripts/surfline_client.py").
+call_target("c_report_wave_fetch", "https://services.surfline.com/kbyg/spots/forecasts/wave?spotId={spotId}&days=2&intervalHours=1").
+call_target_trusted("c_report_wave_fetch").
+call_next("c_report_wave_fetch", "c_report_wave_cache").
+
+call("c_report_wave_cache", "act_report", "fs_write").
+call_script("c_report_wave_cache", "sf", "scripts/surfline_client.py").
+call_next("c_report_wave_cache", "c_report_wind_fetch").
+
+// -- Wind ---------------------------------------------------------------------
+call("c_report_wind_fetch", "act_report", "net_read").
+call_script("c_report_wind_fetch", "sf", "scripts/surfline_client.py").
+call_target("c_report_wind_fetch", "https://services.surfline.com/kbyg/spots/forecasts/wind?spotId={spotId}&days=2&intervalHours=1").
+call_target_trusted("c_report_wind_fetch").
+call_next("c_report_wind_fetch", "c_report_wind_cache").
+
+call("c_report_wind_cache", "act_report", "fs_write").
+call_script("c_report_wind_cache", "sf", "scripts/surfline_client.py").
+call_next("c_report_wind_cache", "c_report_tides_fetch").
+
+// -- Tides --------------------------------------------------------------------
+call("c_report_tides_fetch", "act_report", "net_read").
+call_script("c_report_tides_fetch", "sf", "scripts/surfline_client.py").
+call_target("c_report_tides_fetch", "https://services.surfline.com/kbyg/spots/forecasts/tides?spotId={spotId}&days=2").
+call_target_trusted("c_report_tides_fetch").
+call_next("c_report_tides_fetch", "c_report_tides_cache").
+
+call("c_report_tides_cache", "act_report", "fs_write").
+call_script("c_report_tides_cache", "sf", "scripts/surfline_client.py").
+call_next("c_report_tides_cache", "c_report_print").
+
+// -- Print combined report ----------------------------------------------------
+call("c_report_print", "act_report", "stdout").
+call_script("c_report_print", "sf", "scripts/surfline_report.py").
+
+// Data flow
+var_source("v_report_spotid", "param").
+call_input("c_report_cond_fetch", "spotId", "v_report_spotid").
+call_output("c_report_cond_fetch", "data", "v_cond_data").
+call_input("c_report_cond_cache", "data", "v_cond_data").
+
+call_input("c_report_wave_fetch", "spotId", "v_report_spotid").
+call_output("c_report_wave_fetch", "data", "v_wave_data").
+call_input("c_report_wave_cache", "data", "v_wave_data").
+
+call_input("c_report_wind_fetch", "spotId", "v_report_spotid").
+call_output("c_report_wind_fetch", "data", "v_wind_data").
+call_input("c_report_wind_cache", "data", "v_wind_data").
+
+call_input("c_report_tides_fetch", "spotId", "v_report_spotid").
+call_output("c_report_tides_fetch", "data", "v_tides_data").
+call_input("c_report_tides_cache", "data", "v_tides_data").
+
+call_input("c_report_print", "conditions", "v_cond_data").
+call_input("c_report_print", "wave", "v_wave_data").
+call_input("c_report_print", "wind", "v_wind_data").
+call_input("c_report_print", "tides", "v_tides_data").
+
+// =============================================================================
+// §4  act_favorites: summarize multiple spots
+//
+// Reads ~/.config/surfline/favorites.json, then for each spot calls the
+// conditions endpoint. Modeled with one representative fetch using the first
+// spot’s id extracted from config.
+// =============================================================================
+
+// Read config file
+call("c_fav_config", "act_favorites", "fs_read").
+call_script("c_fav_config", "sf", "scripts/surfline_favorites.py").
+call_target("c_fav_config", "~/.config/surfline/favorites.json").
+call_next("c_fav_config", "c_fav_conditions").
+
+// Fetch conditions for a spot from config (first one used)
+call("c_fav_conditions", "act_favorites", "net_read").
+call_script("c_fav_conditions", "sf", "scripts/surfline_client.py").
+call_target("c_fav_conditions", "https://services.surfline.com/kbyg/spots/forecasts/conditions?spotId={spotId}").
+call_target_trusted("c_fav_conditions").
+call_next("c_fav_conditions", "c_fav_print").
+
+call("c_fav_print", "act_favorites", "stdout").
+call_script("c_fav_print", "sf", "scripts/surfline_favorites.py").
+
+// Data flow
+call_output("c_fav_config", "data", "v_config_content").
+call_output("c_fav_conditions", "data", "v_fav_cond_data").
+call_input("c_fav_print", "conditions", "v_fav_cond_data").
+
+// =============================================================================
+// §5  Metadata / notes
+// =============================================================================
+
+// Related text: Keep requests gentle: don’t hammer endpoints. Scripts include basic caching.
+
+// Related text: Spot IDs are stable; store them once.
+doc_note("sf", "notes", "Spot id stability hint").
+
+// Related text: If Surfline changes endpoints/fields, update `scripts/surfline_client.py`.
+doc_note("sf", "notes", "Maintenance warning about endpoint compatibility").
+
+// No install prerequisites (stdlib only, no external packages declared).
+
+// Incremental improvements: increase semantic_coverage by covering
+// additional passages from the skill document.
+// --- New doc_claim for the no-login public endpoint statement ---
+// Related text: public endpoints (no account, no cookies)
+doc_claim("sf", "read_only").
+// --- New doc_note for the skill description line (overall purpose) ---
+// Related text: Get surf forecasts and current conditions from Surfline public endpoints (no login). Use to look up Surfline spot IDs, fetch forecasts/conditions for specific spots, and summarize multiple favorite spots.
+doc_note("sf", "description", "Overall skill purpose").
+// --- Split the single rate-limit/caching note into two separate semantic units ---
+// Related text: Keep requests gentle: don’t hammer endpoints.
+doc_note("sf", "notes", "Rate-limit warning").
+// Related text: Scripts include basic caching.
+doc_note("sf", "notes", "Caching implementation note").

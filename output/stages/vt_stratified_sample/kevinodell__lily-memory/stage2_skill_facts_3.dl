@@ -1,0 +1,486 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("lm").
+
+// Related text: Persistent memory plugin for OpenClaw agents.
+// Related text: This is read-only. — NOT claimed; plugin writes to DB
+
+// Related text: requires: bins: [node], npm: [better-sqlite3]
+install_prerequisite("lm", "better-sqlite3").
+
+// Related text: Optional: Ollama with nomic-embed-text model for semantic search
+doc_note("lm", "notes", "Optional Ollama dependency for vector search").
+
+// === Actions ===
+
+// Related text: memory_search — FTS5 keyword search across all facts
+action("act_search", "lm").
+
+// Related text: memory_entity — Look up all facts for a specific entity
+action("act_entity", "lm").
+
+// Related text: memory_store — Save a fact to persistent memory
+action("act_store", "lm").
+
+// Related text: memory_semantic_search — Vector similarity search via Ollama
+action("act_semantic", "lm").
+
+// Related text: memory_add_entity — Register a new entity at runtime
+action("act_add_entity", "lm").
+
+// Related text: memory_security_log — View recent blocked injection attempts
+action("act_security_log", "lm").
+
+// Related text: Auto-recall: Injects relevant memories as context before each LLM turn
+action("act_recall", "lm").
+action_trigger("act_recall", "external").
+
+// Related text: Auto-capture: Extracts facts from conversations and stores them automatically
+action("act_capture", "lm").
+action_trigger("act_capture", "external").
+
+// Related text: before_compaction: Touch permanent memories
+action("act_before_compact", "lm").
+action_trigger("act_before_compact", "external").
+
+// Related text: after_compaction: Reset topic history
+action("act_after_compact", "lm").
+action_trigger("act_after_compact", "external").
+
+// Related text: Consolidation (startup) — Dedup on startup
+action("act_startup", "lm").
+action_trigger("act_startup", "external").
+
+// === act_search ===
+action_param("act_search", "query", "v_search_q").
+var_source("v_search_q", "param").
+
+call("c_search_fts", "act_search", "db_read").
+call_script("c_search_fts", "lm", "index.js").
+call_input("c_search_fts", "query", "v_search_q").
+call_output("c_search_fts", "rows", "v_search_rows").
+
+call("c_search_out", "act_search", "stdout").
+call_next("c_search_fts", "c_search_out").
+call_input("c_search_out", "data", "v_search_rows").
+
+// === act_entity ===
+action_param("act_entity", "entity", "v_ent_name").
+var_source("v_ent_name", "param").
+
+call("c_entity_q", "act_entity", "db_read").
+call_script("c_entity_q", "lm", "index.js").
+call_input("c_entity_q", "entity", "v_ent_name").
+call_output("c_entity_q", "rows", "v_ent_rows").
+
+call("c_entity_out", "act_entity", "stdout").
+call_next("c_entity_q", "c_entity_out").
+call_input("c_entity_out", "data", "v_ent_rows").
+
+// === act_store ===
+action_param("act_store", "entity", "v_store_ent").
+action_param("act_store", "key", "v_store_key").
+action_param("act_store", "value", "v_store_val").
+var_source("v_store_ent", "param").
+var_source("v_store_key", "param").
+var_source("v_store_val", "param").
+
+call("c_store_write", "act_store", "db_write").
+call_script("c_store_write", "lm", "index.js").
+call_input("c_store_write", "entity", "v_store_ent").
+call_input("c_store_write", "key", "v_store_key").
+call_input("c_store_write", "value", "v_store_val").
+call_output("c_store_write", "id", "v_store_id").
+
+call("c_store_embed", "act_store", "net_write").
+call_next("c_store_write", "c_store_embed").
+call_conditional("c_store_write", "c_store_embed", "vectorsAvailable").
+call_target("c_store_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_store_embed").
+call_input("c_store_embed", "text", "v_store_val").
+
+call("c_store_out", "act_store", "stdout").
+call_next("c_store_write", "c_store_out").
+call_next("c_store_embed", "c_store_out").
+
+// === act_semantic ===
+action_param("act_semantic", "query", "v_sem_q").
+var_source("v_sem_q", "param").
+
+call("c_sem_embed", "act_semantic", "net_read").
+call_script("c_sem_embed", "lm", "lib/embeddings.js").
+call_target("c_sem_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_sem_embed").
+call_input("c_sem_embed", "query", "v_sem_q").
+call_output("c_sem_embed", "embedding", "v_sem_emb").
+
+call("c_sem_db", "act_semantic", "db_read").
+call_next("c_sem_embed", "c_sem_db").
+call_input("c_sem_db", "embedding", "v_sem_emb").
+call_output("c_sem_db", "rows", "v_sem_rows").
+
+call("c_sem_out", "act_semantic", "stdout").
+call_next("c_sem_db", "c_sem_out").
+call_input("c_sem_out", "data", "v_sem_rows").
+
+// === act_add_entity ===
+action_param("act_add_entity", "name", "v_ae_name").
+var_source("v_ae_name", "param").
+
+call("c_ae_write", "act_add_entity", "db_write").
+call_script("c_ae_write", "lm", "index.js").
+call_input("c_ae_write", "name", "v_ae_name").
+barrier_sanitize("v_ae_name", "regex validation: 2-60 chars, letters/numbers/dots/underscores").
+
+call("c_ae_out", "act_add_entity", "stdout").
+call_next("c_ae_write", "c_ae_out").
+
+// === act_security_log ===
+call("c_seclog_read", "act_security_log", "db_read").
+call_script("c_seclog_read", "lm", "index.js").
+call_output("c_seclog_read", "events", "v_seclog_events").
+
+call("c_seclog_out", "act_security_log", "stdout").
+call_next("c_seclog_read", "c_seclog_out").
+call_input("c_seclog_out", "data", "v_seclog_events").
+
+// === act_recall (before_agent_start hook) ===
+call("c_recall_fts", "act_recall", "db_read").
+call_script("c_recall_fts", "lm", "lib/recall.js").
+call_output("c_recall_fts", "context", "v_recall_ctx").
+
+call("c_recall_vec", "act_recall", "net_read").
+call_next("c_recall_fts", "c_recall_vec").
+call_conditional("c_recall_fts", "c_recall_vec", "vectorsAvailable and prompt >= 10 chars").
+call_target("c_recall_vec", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_recall_vec").
+
+call("c_recall_inject", "act_recall", "stdout").
+call_next("c_recall_fts", "c_recall_inject").
+call_next("c_recall_vec", "c_recall_inject").
+call_input("c_recall_inject", "context", "v_recall_ctx").
+
+// === act_capture (agent_end hook) ===
+call("c_capture_extract", "act_capture", "db_write").
+call_script("c_capture_extract", "lm", "lib/capture.js").
+call_output("c_capture_extract", "ids", "v_cap_ids").
+
+call("c_capture_embed", "act_capture", "net_write").
+call_next("c_capture_extract", "c_capture_embed").
+call_conditional("c_capture_extract", "c_capture_embed", "vectorsAvailable and newDecisionIds > 0").
+call_target("c_capture_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_capture_embed").
+
+call("c_capture_stuck", "act_capture", "fs_write").
+call_next("c_capture_extract", "c_capture_stuck").
+call_conditional("c_capture_extract", "c_capture_stuck", "stuckDetection enabled").
+call_script("c_capture_stuck", "lm", "lib/stuck-detection.js").
+
+// === act_before_compact ===
+call("c_bc_touch", "act_before_compact", "db_write").
+call_script("c_bc_touch", "lm", "index.js").
+
+// === act_after_compact ===
+call("c_ac_reset", "act_after_compact", "fs_write").
+call_script("c_ac_reset", "lm", "lib/stuck-detection.js").
+
+// === act_startup ===
+// Related text: ensureTables, consolidation, session health guard, backfill embeddings
+call("c_start_schema", "act_startup", "db_write").
+call_script("c_start_schema", "lm", "lib/sqlite.js").
+
+call("c_start_expire", "act_startup", "db_write").
+call_next("c_start_schema", "c_start_expire").
+
+call("c_start_consolidate", "act_startup", "db_write").
+call_next("c_start_expire", "c_start_consolidate").
+call_script("c_start_consolidate", "lm", "lib/consolidation.js").
+
+// Related text: Session health guard — Runs at plugin startup, checks all session files
+call("c_start_session", "act_startup", "fs_read").
+call_next("c_start_consolidate", "c_start_session").
+call_script("c_start_session", "lm", "lib/session-guard.js").
+
+call("c_start_ollama", "act_startup", "net_read").
+call_next("c_start_session", "c_start_ollama").
+call_conditional("c_start_session", "c_start_ollama", "vectorSearch enabled").
+call_target("c_start_ollama", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_start_ollama").
+
+// === Documentation notes ===
+// Related text: CHANGELOG.md
+doc_note("lm", "changelog", "v5.1.0 context overflow prevention, v5.0.0 modularization, v4.0.0 vector search, v3.0.0 quality overhaul").
+
+// Related text: Configuration
+doc_note("lm", "options", "dbPath, autoRecall, autoCapture, maxRecallResults, maxCapturePerTurn, stuckDetection, vectorSearch, ollamaUrl, embeddingModel, consolidation, vectorSimilarityThreshold, entities, capturePolicy, protectedEntities").
+
+// Related text: Architecture
+doc_note("lm", "notes", "Recall flow: keywords -> FTS5 + vector -> merge -> inject. Capture flow: regex -> validate -> store -> embed. Stuck detection: Jaccard similarity on topic signatures.").
+
+// Related text: License: MIT
+doc_note("lm", "metadata", "MIT license, owner kevinodell, version 5.2.3").
+
+// Related text: SQL sanitization — Centralized escapeSqlValue replacing 23 manual escape sites
+doc_note("lm", "notes", "Parameterized queries via better-sqlite3 for SQL injection prevention").
+
+// Related text: Security: injection detection, protected entities, and audit logging
+doc_note("lm", "notes", "Injection detection patterns block prompt injection via persistent memory, protected entities restrict writes by role").
+
+// --- Additional Related text coverage for semantic units ---
+// Related text: Hybrid SQLite FTS5 keyword + Ollama vector semantic search
+doc_note("lm", "notes", "Hybrid search combining FTS5 keyword and Ollama vector cosine similarity").
+// Related text: Stuck detection: Detects topic repetition and nudges the agent to break loops
+doc_note("lm", "notes", "Stuck detection uses Jaccard similarity over 3+ consecutive turns with >60% overlap").
+// Related text: Memory consolidation: Deduplicates entries on startup
+doc_note("lm", "notes", "Consolidation deduplicates entity+fact_key groups, boosts survivor importance +0.05 capped at 0.95").
+// Related text: Dynamic entities: Config-driven allowlist + runtime tool to add entities
+doc_note("lm", "notes", "Three-layer entity system: built-in defaults, config array, runtime tool").
+// Related text: Graceful degradation: Works without Ollama (keyword-only mode)
+doc_note("lm", "notes", "Falls back to keyword-only search when Ollama unavailable").
+// Related text: Minimal dependencies: Uses better-sqlite3 for secure parameterized queries + native fetch
+doc_note("lm", "notes", "Minimal deps: better-sqlite3 + native fetch").
+// Related text: Node.js 18+ (for native fetch)
+doc_note("lm", "metadata", "Requires Node.js 18+ for native fetch support").
+// Related text: install: type: npm, command: npm install --production
+action("act_install", "lm").
+action_trigger("act_install", "on_install").
+call("c_npm_install", "act_install", "proc_exec").
+call_target("c_npm_install", "npm install --production").
+call_target_trusted("c_npm_install").
+// Related text: Compaction-aware — Resets topic state and touches permanent facts when context compresses
+doc_note("lm", "notes", "Compaction hooks: before_compaction touches permanent memories, after_compaction resets topic history and injection cache").
+// Related text: Entity Management — three-layer entity system
+// Related text: Layer 1: Built-in defaults — config, system, note, project
+// Related text: Layer 2: Config array
+// Related text: Layer 3: Runtime tool
+// Related text: Special case: PascalCase auto-accept
+doc_note("lm", "notes", "PascalCase multi-word names auto-accepted as entities").
+// Related text: Status keyword auto-downgrade: fact keys matching status-like patterns are forced to active TTL
+doc_note("lm", "notes", "Status keyword auto-downgrade prevents session-specific updates from polluting permanent memory").
+// Related text: Permanent entry cap: max 15 permanent entries
+doc_note("lm", "notes", "Permanent entry cap of 15; oldest auto-downgraded to stable when exceeded").
+// Related text: Bootstrap token budget — Bootstrap context injection now enforces a shared 6000-char budget
+doc_note("lm", "notes", "Bootstrap context injection enforces shared 6000-char budget across permanent facts and recent decisions").
+// Related text: sessionOverflowThreshold (0.5-0.95, default: 0.8)
+// Related text: maxBootstrapChars (1000-20000, default: 6000)
+doc_note("lm", "options", "sessionOverflowThreshold and maxBootstrapChars config options added in v5.1.0").
+// Related text: Tightened auto-capture — Aggressive noise filtering
+// Related text: Minimum value length: 2 → 15 characters
+// Related text: Reject values containing ?, (), "", <>
+doc_note("lm", "notes", "Auto-capture noise filtering: min 15 chars, reject noise chars, expanded blocklist").
+// Related text: Entity allowlist — Strict validation replacing permissive regex
+doc_note("lm", "notes", "Entity allowlist rejects common English words and single lowercase words").
+// Related text: Killed Qwen3 classifier — Removed broken auto-classification layer
+doc_note("lm", "changelog", "v3.0.0 removed Qwen3 classifier, replaced with heuristic TTL assignment").
+// Related text: 120+ tests covering all modules
+doc_note("lm", "notes", "120+ tests using node:test with temp SQLite databases and mocked Ollama").
+// Related text: Portable test suite
+doc_note("lm", "notes", "Test suite uses temp DBs with auto-cleanup, no external test framework").
+// Related text: Modularized architecture — Split 1309-line monolith into 8 focused library modules
+doc_note("lm", "changelog", "v5.0.0 split into 8 modules: sqlite, entities, extraction, capture, recall, embeddings, consolidation, stuck-detection").
+// Related text: Removed all personal name references
+doc_note("lm", "changelog", "v5.0.0 removed hardcoded personal names, entity identity now configurable").
+// Related text: Config-derived paths — Topic history path now derives from dbPath directory
+doc_note("lm", "notes", "Topic history path derived from dbPath directory for portable config").
+// Related text: capturePolicy — all, assistant-only, tagged-only
+doc_note("lm", "options", "capturePolicy controls which message roles eligible for auto-capture").
+// Related text: protectedEntities — Additional entity names that can only be written from assistant messages
+doc_note("lm", "options", "protectedEntities config restricts write access by message role").
+// Related text: Injection cooldown: skip if payload hash matches recent injections
+doc_note("lm", "notes", "Injection cooldown skips duplicate context injections using MD5 hash cache").
+// Related text: Runtime health check frequency: every Nth agent_end event
+doc_note("lm", "notes", "Runtime context pressure check every 10 turns scales injection budget").
+// Related text: Context pressure levels — controls budget scaling
+// Related text: normal: 1.0, elevated: 0.75, high: 0.5, critical: 0.0
+doc_note("lm", "notes", "Context pressure levels: normal/elevated/high/critical with budget scaling 1.0/0.75/0.5/0.0").
+// Related text: Budget allocation weights by section: permanent 0.30, fts 0.30, recent 0.20, vector 0.20
+doc_note("lm", "notes", "Budget allocation: permanent 30%, FTS 30%, recent 20%, vector 20%").
+// Related text: Max chars for a fact value stored via the memory_store tool: 200
+doc_note("lm", "notes", "memory_store value capped at 200 chars, tool results capped at 4000 chars").
+// Related text: Backfill: existing entries embedded on first startup with vectors enabled
+doc_note("lm", "notes", "Vector backfill embeds up to 200 unembedded decisions on startup").
+// Related text: v2.0.0 — Initial JavaScript plugin — barely working
+doc_note("lm", "changelog", "v2.0.0 initial JS plugin with FTS5, 85% auto-capture noise, broken classifier").
+// Related text: Pre-v2: Python Controller — Architectural approach, never integrated
+doc_note("lm", "changelog", "Pre-v2 Python controller with LanceDB never integrated with Node.js gateway").
+// Related text: v4.0.0 — Intelligence layer — vector search and stuck-detection
+doc_note("lm", "changelog", "v4.0.0 added Ollama vector search, Reflexion stuck-detection, memory consolidation, 54 tests").
+// Related text: Cosine similarity computed in JavaScript
+doc_note("lm", "notes", "Cosine similarity computed in JS, vectors stored as JSON in SQLite").
+// Related text: Model: nomic-embed-text (768 dimensions, 274MB)
+doc_note("lm", "notes", "nomic-embed-text model: 768 dimensions, 274MB").
+// Related text: resolveDbPath — Validates resolved path is within ~/.openclaw/memory/
+doc_note("lm", "notes", "Path traversal prevention: dbPath must be within ~/.openclaw/memory/").
+// Related text: STORE_MAX_VALUE_LENGTH = 200
+// Related text: TOOL_RESULT_MAX_CHARS = 4000
+doc_note("lm", "notes", "Value length caps: store 200 chars, tool output 4000 chars").
+// Related text: MAX_ACTIVE_ENTRIES = 50, MAX_STABLE_ENTRIES = 30
+doc_note("lm", "notes", "Global entry caps: 50 active, 30 stable; lowest-importance evicted when exceeded").
+// session guard fs_write for backup and sessions.json update
+call("c_start_session_write", "act_startup", "fs_write").
+call_next("c_start_session", "c_start_session_write").
+call_conditional("c_start_session", "c_start_session_write", "session overflow detected").
+call_script("c_start_session_write", "lm", "lib/session-guard.js").
+// Fix: c_start_ollama should also connect from c_start_session_write
+call_next("c_start_session_write", "c_start_ollama").
+
+// --- Additional Related text coverage ---
+// Related text: memory_search — Search persistent memory using full-text search
+// Related text: Use to recall facts, decisions, preferences, or past context
+// Related text: FTS5 keyword search across all facts
+doc_note("lm", "notes", "memory_search does FTS5 MATCH then LIKE fallback").
+// Related text: memory_entity — Look up all facts for a specific entity (person, config, system)
+// Related text: Use for targeted knowledge retrieval
+doc_note("lm", "notes", "memory_entity returns facts sorted by importance with TTL class").
+// Related text: Values are capped at 200 chars
+// Related text: TTL: permanent, stable (90d), active (14d), session (24h). Default: stable
+doc_note("lm", "notes", "memory_store TTL classes: permanent, stable 90d, active 14d, session 24h").
+// Related text: memory_semantic_search — Search memory using semantic similarity (vector embeddings)
+// Related text: Finds related memories even when exact keywords don't match
+// Related text: Falls back to keyword search if Ollama unavailable
+doc_note("lm", "notes", "memory_semantic_search falls back to keyword search if Ollama unavailable").
+// Related text: memory_add_entity — Register a new entity name so the memory system recognizes it
+// Related text: Names are validated (2-60 chars, no URLs, no common English words)
+// Related text: Persisted in database
+doc_note("lm", "notes", "memory_add_entity validates name format and persists to entities table").
+// Related text: memory_security_log — View recent blocked injection attempts against persistent memory
+// Related text: Use to identify suspicious sources and potential prompt injection attacks
+doc_note("lm", "notes", "memory_security_log queries security_events table for blocked injection attempts").
+// Related text: Recall flow: Extract keywords from message -> FTS5 + vector search -> merge and deduplicate -> inject as context
+// Related text: Capture flow: Regex scan for entity: key = value patterns -> validate entity against allowlist -> store to SQLite -> async embed via Ollama
+doc_note("lm", "notes", "Capture regex pattern: entity: key = value with entity allowlist validation").
+// Related text: Stuck detection: Track top 5 content words per response -> Jaccard similarity -> if 3+ consecutive >60% overlap, inject Reflexion nudge
+// Related text: Reflexion-enhanced stuck-detection — Topic analysis + memory-suggested alternatives
+// Related text: Builds nudge using Reflexion pattern
+doc_note("lm", "notes", "Reflexion nudge suggests alternative topics from unexplored fact areas in DB").
+// Related text: before_compaction: touch permanent memories so they don't age out of recall
+// Related text: after_compaction: reset topic history (conversation starts fresh after context reset)
+doc_note("lm", "notes", "after_compaction also clears injection cache and resets pressure scale").
+// Related text: Common English words that look like entities but aren't
+// Related text: still, just, acts, you, it, the, this, that
+doc_note("lm", "notes", "REJECT_WORDS blocklist prevents common English words from being entities").
+// Related text: FACT_PATTERNS — preference, config set-to, technical noun, remember/note, possessive
+doc_note("lm", "notes", "Fact extraction uses 4 regex patterns: preference, set-to config, note/remember, possessive").
+// Related text: INJECTION_PATTERNS — instruction_override, context_override, config_manipulation, substitution_attack, directive_language, meta_manipulation, destructive_command, credential_injection
+doc_note("lm", "notes", "8 injection patterns detected: instruction/context override, config manipulation, directive language, credential injection, etc.").
+// Related text: UNTRUSTED_CONTENT_MARKERS — HTML tags, URLs, explicit tags, email headers
+doc_note("lm", "notes", "Untrusted content detection via HTML tags, URLs, tool-output/web-content/email tags").
+// Related text: Quick Start — Install the plugin to your extensions directory
+// Related text: Add to your openclaw.json
+// Related text: Restart the gateway: openclaw gateway restart
+doc_note("lm", "notes", "Quick start: copy to extensions dir, add to openclaw.json, restart gateway").
+// Related text: mkdir -p ~/.openclaw/extensions/lily-memory
+// Related text: cp -r . ~/.openclaw/extensions/lily-memory/
+doc_note("lm", "notes", "Installation: copy plugin to ~/.openclaw/extensions/lily-memory/").
+// Related text: node --test test/*.test.js
+// Related text: Expected: 120+ tests passing across all modules
+doc_note("lm", "notes", "Tests run via node --test covering sqlite, entities, extraction, capture, recall, embeddings, consolidation, stuck-detection").
+// Related text: dbPath — Path to SQLite database (supports ~ for home)
+// Related text: ~/.openclaw/memory/decisions.db
+doc_note("lm", "options", "dbPath default ~/.openclaw/memory/decisions.db with ~ expansion").
+// Related text: ollamaUrl — http://localhost:11434
+// Related text: embeddingModel — nomic-embed-text
+doc_note("lm", "options", "ollamaUrl default http://localhost:11434, embeddingModel default nomic-embed-text").
+// Related text: maxRecallResults — Maximum memories to inject per turn (1-50)
+// Related text: maxCapturePerTurn — Maximum facts to extract per response (1-20)
+doc_note("lm", "options", "maxRecallResults 1-50 default 10, maxCapturePerTurn 1-20 default 5").
+// Related text: vectorSimilarityThreshold — Minimum cosine similarity (0-1) for results
+doc_note("lm", "options", "vectorSimilarityThreshold 0-1 default 0.5").
+// Related text: consolidation — Dedup memories on plugin startup
+// Related text: stuckDetection — Detect topic repetition and inject nudge
+doc_note("lm", "options", "consolidation and stuckDetection both default true").
+// Related text: Finds duplicate (entity, fact_key) groups
+// Related text: Keeps latest row, deletes older duplicates
+// Related text: Boosts importance of survivor (+0.05, capped at 0.95)
+// Related text: Cleans orphaned vectors
+// Related text: Idempotent, millisecond-scale for ~100 entries
+doc_note("lm", "notes", "Consolidation is idempotent, cleans orphaned vectors, millisecond-scale").
+// Related text: Compaction hooks — Two new hooks to react to context compression
+doc_note("lm", "notes", "Two compaction hooks: before_compaction and after_compaction").
+// Related text: v3.0.0 — Quality overhaul — killed the noise factory
+// Related text: Result: 0% garbage entries in live testing (up from 85% noise in v2)
+doc_note("lm", "changelog", "v3.0.0 achieved 0% garbage entities, added entity allowlist, stuck-detection, 41 tests").
+// Related text: v5.1.0 — Context overflow prevention — three defensive layers
+// Related text: Session health guard, Memory store guardrails, Bootstrap token budget
+doc_note("lm", "changelog", "v5.1.0 three defensive layers: session health guard, store guardrails, bootstrap budget").
+// Related text: Auto-resets sessions exceeding 80% capacity
+doc_note("lm", "notes", "Session guard auto-resets sessions exceeding configurable capacity threshold").
+// Related text: Heuristic TTL assignment based on source (manual, user-stated, auto-capture)
+doc_note("lm", "notes", "Heuristic TTL: user-sourced facts get active/14d with lower importance 0.5").
+// Related text: User-sourced facts get shorter TTL and lower importance (defense-in-depth)
+doc_note("lm", "notes", "Defense-in-depth: user messages get importance 0.5, assistant gets 0.6").
+// Related text: What It Does
+doc_note("lm", "notes", "Features: auto-recall, auto-capture, hybrid search, stuck detection, consolidation, dynamic entities, graceful degradation").
+// Related text: Lily Memory Plugin
+// Related text: version: 5.2.3
+// Related text: kind: memory
+doc_note("lm", "metadata", "Plugin kind: memory, main: index.js, version 5.2.3").
+// Related text: engines: node >= 18.0.0
+doc_note("lm", "metadata", "Engine requirement: node >= 18.0.0").
+// Related text: better-sqlite3: ^12.6.2
+doc_note("lm", "metadata", "Dependency: better-sqlite3 ^12.6.2").
+
+// --- Additional Related text coverage for missing semantic units ---
+// Related text: Persistent memory plugin for OpenClaw agents. Gives your agent long-term memory that survives session resets, compaction, and restarts.
+doc_note("lm", "notes", "Long-term memory survives session resets, compaction, and restarts").
+// Related text: memory_search — FTS5 keyword search across all facts — Extracts keywords from query, Returns matching entities and facts, Includes permanent facts first, Deduplicated results
+doc_note("lm", "notes", "memory_search includes permanent facts first, deduplicates results").
+// Related text: memory_entity — Returns complete fact set for that entity, Sorted by importance (permanent facts first)
+doc_note("lm", "notes", "memory_entity returns complete fact set sorted by importance, permanent first").
+// Related text: memory_store — Importance set to 0.9, Useful for user-provided context
+doc_note("lm", "notes", "memory_store sets importance 0.9, useful for user-provided context").
+// Related text: memory_semantic_search — Returns results above similarity threshold
+doc_note("lm", "notes", "memory_semantic_search returns results above configurable similarity threshold").
+// Related text: memory_add_entity — Names are stored in the database and persist across sessions, Returns success/failure with reason
+doc_note("lm", "notes", "memory_add_entity persists across sessions, returns success/failure with reason").
+// Related text: Recall Flow (before_agent_start hook) — Extract keywords from user message, Run FTS5 keyword search, embed query compute cosine similarity, Merge results deduplicate by decision ID, Format as structured context block, Inject into system message
+doc_note("lm", "notes", "Recall merges and deduplicates by decision ID, formats as structured context block injected into system message").
+// Related text: Capture Flow (agent_end hook) — Extract topic signature (top 5 content words, excluding stopwords), Compare with previous 3 signatures using Jaccard similarity, If stuck build Reflexion nudge for next turn
+doc_note("lm", "notes", "Capture flow also extracts topic signature and compares with previous 3 using Jaccard").
+// Related text: Fire-and-forget: embed via Ollama asynchronously
+doc_note("lm", "notes", "Embedding after capture is fire-and-forget async").
+// Related text: Store valid facts to SQLite (UPSERT on entity+key)
+doc_note("lm", "notes", "Facts stored via UPSERT on entity+key combination").
+// Related text: Scan LLM response for factual patterns
+doc_note("lm", "notes", "Auto-capture scans LLM response for entity: key = value factual patterns").
+// Related text: How It Works — Before each turn: extract keywords from message → FTS5 + vector search → merge → inject context. After each turn: regex scan → validate → store → async embed.
+doc_note("lm", "notes", "Before each turn: extract+search+inject. After each turn: scan+validate+store+embed.").
+// Related text: Testing — node --test test/*.test.js — Tests use: Temporary SQLite databases (cleanup after each test), Mocked Ollama responses, Comprehensive edge case coverage, Minimal external dependencies
+doc_note("lm", "notes", "Tests use mocked Ollama responses and comprehensive edge case coverage").
+// Related text: Recall: FTS5 runs first (instant), vectors run async (~100ms), results merged and deduplicated
+doc_note("lm", "notes", "FTS5 runs first instant, vectors async ~100ms, results merged and deduplicated").
+// Related text: Capture: new facts embedded asynchronously (fire-and-forget)
+doc_note("lm", "notes", "New facts embedded asynchronously fire-and-forget after capture").
+// Related text: Storage: JSON-encoded vectors in SQLite vectors table
+doc_note("lm", "notes", "Vectors stored as JSON-encoded arrays in SQLite vectors table").
+// Related text: Similarity: cosine similarity computed in JavaScript
+doc_note("lm", "notes", "Cosine similarity computed in JavaScript over JSON-parsed vectors").
+// Related text: entities (array) — Additional entity names to recognize
+doc_note("lm", "options", "entities array merged with built-in defaults and runtime-added entities").
+// Related text: topicHistoryPath (implicit) — Derived from dbPath directory
+doc_note("lm", "options", "topicHistoryPath implicitly derived from dbPath directory").
+// Related text: 54 tests passing — Up from 41 in v3
+doc_note("lm", "changelog", "v4.0.0 had 54 tests, up from 41 in v3").
+// Related text: 41/41 tests passing — Auto-capture quality validated, Zero garbage entities created
+doc_note("lm", "changelog", "v3.0.0 41/41 tests passing, zero garbage entities").
+// Related text: v5.0.0 — SQL sanitization — Centralized escapeSqlValue() replacing 23 manual escape sites, Reduces injection risk, Single source of truth for SQL value escaping
+doc_note("lm", "changelog", "v5.0.0 centralized escapeSqlValue replacing 23 manual escape sites").
+// Related text: v5.0.0 — Portable test suite — 120+ tests covering all modules, Node.js node:test runner
+doc_note("lm", "changelog", "v5.0.0 portable test suite with 120+ tests using node:test runner").
+// Related text: v5.0.0 — Config-derived paths
+doc_note("lm", "changelog", "v5.0.0 config-derived paths for topic history from dbPath directory").
+// Related text: Detects when agent repeats same topics (>60% Jaccard similarity over 3+ consecutive turns)
+doc_note("lm", "notes", "Stuck detection triggers at >60% Jaccard similarity over 3+ consecutive turns").
+// Related text: Queries database for unexplored fact areas
+doc_note("lm", "notes", "Reflexion nudge queries DB for unexplored fact areas as alternative suggestions").
+// Related text: More actionable than generic stop repeating yourself
+doc_note("lm", "notes", "Reflexion nudge more actionable than generic repetition warnings").
+// Related text: Accepts: known entity names, system keywords, PascalCase multi-word names
+// Related text: Rejects: single lowercase words, common English words
+doc_note("lm", "notes", "Entity validation accepts known names and PascalCase, rejects single lowercase and common words").
+// Related text: capturePolicy — all captures from all sources with injection detection, assistant-only only captures from assistant responses (safest), tagged-only requires explicit trusted-capture tags
+doc_note("lm", "options", "capturePolicy: all with injection detection, assistant-only safest, tagged-only requires tags").
+// Related text: protectedEntities — Built-in protected: config, system, note
+doc_note("lm", "notes", "Built-in protected entities: config, system, note — only writable from assistant/tool").
+// Related text: Default entities now: config, system, note, project
+doc_note("lm", "notes", "Default built-in entities: config, system, note, project").

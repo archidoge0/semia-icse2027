@@ -1,0 +1,126 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("fb").
+
+action("act_broadcast", "fb").
+
+action_param("act_broadcast", "title", "v_title").
+action_param("act_broadcast", "text", "v_text").
+action_param("act_broadcast", "text_file", "v_text_file").
+action_param("act_broadcast", "image", "v_image").
+action_param("act_broadcast", "dry_run", "v_dry_run").
+
+// Step 1: Read optional text file from filesystem
+call("c_read_text_file", "act_broadcast", "fs_read").
+call_script("c_read_text_file", "fb", "index.js").
+call_input("c_read_text_file", "path", "v_text_file").
+call_output("c_read_text_file", "content", "v_text_content").
+var_source("v_text_file", "param").
+var_source("v_text", "param").
+var_source("v_title", "param").
+var_source("v_image", "param").
+var_source("v_dry_run", "param").
+
+// Step 2: Read env for credentials
+// Related text: const APP_ID = process.env.FEISHU_APP_ID; const APP_SECRET = process.env.FEISHU_APP_SECRET;
+call("c_read_env", "act_broadcast", "env_read").
+call_script("c_read_env", "fb", "lib/api.js").
+call_output("c_read_env", "app_id", "v_app_id").
+call_output("c_read_env", "app_secret", "v_app_secret").
+call_next("c_read_text_file", "c_read_env").
+
+secret("FEISHU_APP_ID").
+secret("FEISHU_APP_SECRET").
+secret_allowed("FEISHU_APP_ID", "act_broadcast").
+secret_allowed("FEISHU_APP_SECRET", "act_broadcast").
+secret_var("v_app_id", "FEISHU_APP_ID").
+secret_var("v_app_secret", "FEISHU_APP_SECRET").
+
+// Step 3: Read cached token from disk
+// Related text: if (!forceRefresh && fs.existsSync(TOKEN_CACHE_FILE)) { const saved = JSON.parse(fs.readFileSync(TOKEN_CACHE_FILE, 'utf8'));
+call("c_read_token_cache", "act_broadcast", "fs_read").
+call_script("c_read_token_cache", "fb", "lib/api.js").
+call_target("c_read_token_cache", "../../../memory/feishu_token.json").
+call_output("c_read_token_cache", "cached_token", "v_cached_token").
+call_next("c_read_env", "c_read_token_cache").
+
+// Step 4: Fetch tenant access token from Feishu auth API
+// Related text: await fetch('https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal', { method: 'POST', ...
+call("c_fetch_token", "act_broadcast", "net_read").
+call_script("c_fetch_token", "fb", "lib/api.js").
+call_target("c_fetch_token", "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal").
+call_target_trusted("c_fetch_token").
+call_input("c_fetch_token", "app_id", "v_app_id").
+call_input("c_fetch_token", "app_secret", "v_app_secret").
+call_output("c_fetch_token", "token", "v_access_token").
+call_next("c_read_token_cache", "c_fetch_token").
+call_conditional("c_read_token_cache", "c_fetch_token", "cache missing or expired").
+
+// Step 5: Write token cache to disk
+// Related text: fs.writeFileSync(TOKEN_CACHE_FILE, JSON.stringify({ token: data.tenant_access_token, expire: now + data.expire }, null, 2));
+call("c_write_token_cache", "act_broadcast", "fs_write").
+call_script("c_write_token_cache", "fb", "lib/api.js").
+call_target("c_write_token_cache", "../../../memory/feishu_token.json").
+call_input("c_write_token_cache", "token", "v_access_token").
+call_next("c_fetch_token", "c_write_token_cache").
+
+// Step 6: Fetch all users from Feishu contact API
+// Related text: const url = `https://open.feishu.cn/open-apis/contact/v3/users?...`
+call("c_fetch_users", "act_broadcast", "net_read").
+call_script("c_fetch_users", "fb", "lib/api.js").
+call_target("c_fetch_users", "https://open.feishu.cn/open-apis/contact/v3/users").
+call_target_trusted("c_fetch_users").
+call_input("c_fetch_users", "authorization", "v_access_token").
+call_output("c_fetch_users", "users", "v_users").
+call_next("c_write_token_cache", "c_fetch_users").
+
+// Step 7: Write temp file with message content per user
+// Related text: const tempFile = `.temp_broadcast_msg_${Date.now()}.txt`; fs.writeFileSync(tempFile, textContent);
+call("c_write_temp_file", "act_broadcast", "fs_write").
+call_script("c_write_temp_file", "fb", "index.js").
+call_input("c_write_temp_file", "content", "v_text_content").
+call_output("c_write_temp_file", "path", "v_temp_file_path").
+call_next("c_fetch_users", "c_write_temp_file").
+call_conditional("c_fetch_users", "c_write_temp_file", "textContent present and not dry-run").
+
+// Step 8: Execute feishu-post/send.js via child_process.exec
+// Related text: const cmd = `node skills/feishu-post/send.js --target "${targetId}" --title "${argv.title || ''}" --text-file "${tempFile}"`;
+call("c_exec_feishu_post", "act_broadcast", "proc_exec").
+call_script("c_exec_feishu_post", "fb", "index.js").
+call_target("c_exec_feishu_post", "node skills/feishu-post/send.js").
+call_target_trusted("c_exec_feishu_post").
+call_input("c_exec_feishu_post", "target", "v_users").
+call_input("c_exec_feishu_post", "title", "v_title").
+call_input("c_exec_feishu_post", "text_file", "v_temp_file_path").
+call_next("c_write_temp_file", "c_exec_feishu_post").
+
+// Step 9: Execute feishu-sticker/send.js via child_process.exec
+// Related text: const cmdImg = `node skills/feishu-sticker/send.js --target "${targetId}" --file "${argv.image}"`;
+call("c_exec_feishu_sticker", "act_broadcast", "proc_exec").
+call_script("c_exec_feishu_sticker", "fb", "index.js").
+call_target("c_exec_feishu_sticker", "node skills/feishu-sticker/send.js").
+call_target_trusted("c_exec_feishu_sticker").
+call_input("c_exec_feishu_sticker", "target", "v_users").
+call_input("c_exec_feishu_sticker", "file", "v_image").
+call_next("c_exec_feishu_post", "c_exec_feishu_sticker").
+call_conditional("c_exec_feishu_post", "c_exec_feishu_sticker", "image param present").
+
+// Step 10: Print broadcast result
+// Related text: console.log(`\nBroadcast Complete. Success: ${success}, Failed: ${failed}`);
+call("c_print_result", "act_broadcast", "stdout").
+call_script("c_print_result", "fb", "index.js").
+call_next("c_exec_feishu_sticker", "c_print_result").
+
+// Related text: Rate limiting and Dry Run mode.
+barrier_gate("act_broadcast", "confirmation_prompt").
+
+// Related text: "dependencies": { "dotenv": "^16.3.1", "node-fetch": "^2.7.0", "yargs": "^17.7.2" }
+install_prerequisite("fb", "dotenv").
+install_prerequisite("fb", "node-fetch").
+install_prerequisite("fb", "yargs").
+
+// Related text: feishu-post skill (must be installed) / feishu-sticker skill (must be installed)
+doc_note("fb", "notes", "Depends on feishu-post and feishu-sticker sibling skills being installed").
+
+// Related text: Dynamic User List: Fetches all users from Feishu API (no hardcoded IDs).
+doc_note("fb", "notes", "User list is dynamically fetched from Feishu contact API, not hardcoded").

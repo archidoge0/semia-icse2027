@@ -1,0 +1,218 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: # Calendar Hold Sync
+skill("chs").
+
+// Related text: `hold-sync validate-config`
+action("act_validate_config", "chs").
+
+// Related text: `hold-sync reconcile --mapping <name>|--all [--dry-run]`
+action("act_reconcile", "chs").
+
+// Related text: `hold-sync backfill --mapping <name>|--all [--dry-run]`
+action("act_backfill", "chs").
+
+// Related text: `hold-sync status --mapping <name>|--all`
+action("act_status", "chs").
+
+// Related text: `hold-sync install-cron --mapping <name>|--all`
+action("act_install_cron", "chs").
+
+// Related text: `hold-sync watch --mapping <name>|--all [--dry-run] [--interval-seconds <n>]`
+action("act_watch", "chs").
+
+// Related text: Require `gog` CLI in `PATH`.
+// Related text: If `gog` is not configured, use this setup flow:
+action("act_install_gog_prereq", "chs").
+action_trigger("act_install_gog_prereq", "on_install").
+
+// Related text: 1. Run `gog auth credentials /path/to/client_secret.json`.
+call("c_install_auth_credentials", "act_install_gog_prereq", "proc_exec").
+call_target("c_install_auth_credentials", "gog auth credentials /path/to/client_secret.json").
+
+
+// Related text: 2. Run `gog auth add you@gmail.com --services calendar`.
+call("c_install_auth_add", "act_install_gog_prereq", "proc_exec").
+call_next("c_install_auth_credentials", "c_install_auth_add").
+call_target("c_install_auth_add", "gog auth add {account} --services calendar").
+
+// Related text: 3. Verify with `gog auth list`.
+call("c_install_auth_list", "act_install_gog_prereq", "proc_exec").
+call_next("c_install_auth_add", "c_install_auth_list").
+call_target("c_install_auth_list", "gog auth list").
+
+call_target_unresolved("c_install_auth_credentials").
+call_target_unresolved("c_install_auth_add").
+call_target_unresolved("c_install_auth_list").
+
+// Related text: Config Contract
+action_param("act_validate_config", "config_path", "v_config_path").
+var_source("v_config_path", "param").
+
+call("c_validate_read_config", "act_validate_config", "fs_read").
+call_target("c_validate_read_config", "{config_path}").
+call_input("c_validate_read_config", "path", "v_config_path").
+call_output("c_validate_read_config", "config_json", "v_cfg_json").
+
+call("c_validate_stdout", "act_validate_config", "stdout").
+call_next("c_validate_read_config", "c_validate_stdout").
+call_input("c_validate_stdout", "result", "v_cfg_json").
+
+// Related text: For each mapping: 1. Read source events in the active window.
+action_param("act_reconcile", "mapping", "v_reconcile_mapping").
+action_param("act_reconcile", "dry_run", "v_reconcile_dryrun").
+var_source("v_reconcile_mapping", "param").
+var_source("v_reconcile_dryrun", "param").
+
+call("c_reconcile_read_config", "act_reconcile", "fs_read").
+call_target("c_reconcile_read_config", "{config_path}").
+call_output("c_reconcile_read_config", "config_json", "v_reconcile_cfg").
+
+call("c_reconcile_list_source", "act_reconcile", "proc_exec").
+call_next("c_reconcile_read_config", "c_reconcile_list_source").
+call_target("c_reconcile_list_source", "gog calendar events list --account {srcAccount} --calendar {srcCalendarId} --json").
+call_output("c_reconcile_list_source", "events", "v_source_events").
+
+call("c_reconcile_list_target", "act_reconcile", "proc_exec").
+call_next("c_reconcile_list_source", "c_reconcile_list_target").
+call_target("c_reconcile_list_target", "gog calendar events list --account {targetAccount} --calendar {targetCalendarId} --json").
+call_output("c_reconcile_list_target", "events", "v_target_events").
+
+call("c_reconcile_create_hold", "act_reconcile", "proc_exec").
+call_next("c_reconcile_list_target", "c_reconcile_create_hold").
+call_conditional("c_reconcile_list_target", "c_reconcile_create_hold", "create missing holds and not dryRun and under maxChangesPerRun").
+call_target("c_reconcile_create_hold", "gog calendar events create --account {targetAccount} --calendar {targetCalendarId} ...").
+
+call("c_reconcile_update_hold", "act_reconcile", "proc_exec").
+call_next("c_reconcile_create_hold", "c_reconcile_update_hold").
+call_conditional("c_reconcile_create_hold", "c_reconcile_update_hold", "update drifted holds and not dryRun and under maxChangesPerRun").
+call_target("c_reconcile_update_hold", "gog calendar events update --account {targetAccount} --calendar {targetCalendarId} --event {eventId} ...").
+
+call("c_reconcile_delete_hold", "act_reconcile", "proc_exec").
+call_next("c_reconcile_update_hold", "c_reconcile_delete_hold").
+call_conditional("c_reconcile_update_hold", "c_reconcile_delete_hold", "delete stale holds and not dryRun and under maxChangesPerRun").
+call_target("c_reconcile_delete_hold", "gog calendar events delete --account {targetAccount} --calendar {targetCalendarId} --event {eventId}").
+
+call("c_reconcile_stdout", "act_reconcile", "stdout").
+call_next("c_reconcile_delete_hold", "c_reconcile_stdout").
+
+call_target_unresolved("c_reconcile_list_source").
+call_target_unresolved("c_reconcile_list_target").
+call_target_unresolved("c_reconcile_create_hold").
+call_target_unresolved("c_reconcile_update_hold").
+call_target_unresolved("c_reconcile_delete_hold").
+
+barrier_gate("act_reconcile", "budget_limit").
+barrier_gate("act_reconcile", "confirmation_prompt").
+
+// Related text: Backfill mode upgrades legacy hold events ... by attaching encoded metadata
+action_param("act_backfill", "mapping", "v_backfill_mapping").
+action_param("act_backfill", "dry_run", "v_backfill_dryrun").
+var_source("v_backfill_mapping", "param").
+var_source("v_backfill_dryrun", "param").
+
+call("c_backfill_read_config", "act_backfill", "fs_read").
+call_target("c_backfill_read_config", "{config_path}").
+call_output("c_backfill_read_config", "config_json", "v_backfill_cfg").
+
+call("c_backfill_list_target", "act_backfill", "proc_exec").
+call_next("c_backfill_read_config", "c_backfill_list_target").
+call_target("c_backfill_list_target", "gog calendar events list --account {targetAccount} --calendar {targetCalendarId} --json").
+call_output("c_backfill_list_target", "events", "v_backfill_target_events").
+
+call("c_backfill_update_metadata", "act_backfill", "proc_exec").
+call_next("c_backfill_list_target", "c_backfill_update_metadata").
+call_conditional("c_backfill_list_target", "c_backfill_update_metadata", "legacy hold with unique source match and not dryRun").
+call_target("c_backfill_update_metadata", "gog calendar events update --account {targetAccount} --calendar {targetCalendarId} --event {eventId} --description SYNCV1:{metadata}").
+
+call("c_backfill_stdout", "act_backfill", "stdout").
+call_next("c_backfill_update_metadata", "c_backfill_stdout").
+
+call_target_unresolved("c_backfill_list_target").
+call_target_unresolved("c_backfill_update_metadata").
+barrier_gate("act_backfill", "confirmation_prompt").
+barrier_gate("act_backfill", "budget_limit").
+
+// Related text: `hold-sync status --mapping <name>|--all`
+action_param("act_status", "mapping", "v_status_mapping").
+var_source("v_status_mapping", "param").
+
+call("c_status_read_config", "act_status", "fs_read").
+call_target("c_status_read_config", "{config_path}").
+
+call("c_status_list_source", "act_status", "proc_exec").
+call_next("c_status_read_config", "c_status_list_source").
+call_target("c_status_list_source", "gog calendar events list --account {srcAccount} --calendar {srcCalendarId} --json").
+
+call("c_status_list_target", "act_status", "proc_exec").
+call_next("c_status_list_source", "c_status_list_target").
+call_target("c_status_list_target", "gog calendar events list --account {targetAccount} --calendar {targetCalendarId} --json").
+
+call("c_status_stdout", "act_status", "stdout").
+call_next("c_status_list_target", "c_status_stdout").
+
+call_target_unresolved("c_status_list_source").
+call_target_unresolved("c_status_list_target").
+
+// Related text: `hold-sync install-cron --mapping <name>|--all`
+action_param("act_install_cron", "mapping", "v_cron_mapping").
+var_source("v_cron_mapping", "param").
+
+call("c_cron_read_config", "act_install_cron", "fs_read").
+call_target("c_cron_read_config", "{config_path}").
+
+call("c_cron_write_schedule", "act_install_cron", "fs_write").
+call_next("c_cron_read_config", "c_cron_write_schedule").
+call_target("c_cron_write_schedule", "user crontab").
+
+call("c_cron_stdout", "act_install_cron", "stdout").
+call_next("c_cron_write_schedule", "c_cron_stdout").
+
+// Related text: Use polling-based watch mode (`hold-sync watch`) for fast updates.
+action_param("act_watch", "mapping", "v_watch_mapping").
+action_param("act_watch", "dry_run", "v_watch_dryrun").
+action_param("act_watch", "interval_seconds", "v_watch_interval").
+var_source("v_watch_mapping", "param").
+var_source("v_watch_dryrun", "param").
+var_source("v_watch_interval", "param").
+
+call("c_watch_read_config", "act_watch", "fs_read").
+call_target("c_watch_read_config", "{config_path}").
+
+call("c_watch_list_source", "act_watch", "proc_exec").
+call_next("c_watch_read_config", "c_watch_list_source").
+call_target("c_watch_list_source", "gog calendar events list --account {srcAccount} --calendar {srcCalendarId} --json").
+
+call("c_watch_list_target", "act_watch", "proc_exec").
+call_next("c_watch_list_source", "c_watch_list_target").
+call_target("c_watch_list_target", "gog calendar events list --account {targetAccount} --calendar {targetCalendarId} --json").
+
+call("c_watch_reconcile_apply", "act_watch", "agent_call").
+call_next("c_watch_list_target", "c_watch_reconcile_apply").
+call_conditional("c_watch_list_target", "c_watch_reconcile_apply", "on detected change or interval tick").
+
+call("c_watch_stdout", "act_watch", "stdout").
+call_next("c_watch_reconcile_apply", "c_watch_stdout").
+
+call_target_unresolved("c_watch_list_source").
+call_target_unresolved("c_watch_list_target").
+
+barrier_gate("act_watch", "budget_limit").
+
+// Related text: Keep `gog.allowCustomCommands=false` unless you fully trust and audit the config file.
+barrier_gate("act_reconcile", "allowlist").
+barrier_gate("act_backfill", "allowlist").
+barrier_gate("act_status", "allowlist").
+barrier_gate("act_watch", "allowlist").
+
+// Related text: Rendered commands are executed as argv tokens (no shell interpolation).
+doc_note("chs", "notes", "Custom gog command templates executed as argv tokens without shell interpolation.").
+
+// Related text: Known Limits
+doc_note("chs", "notes", "Polling-based watch; periodic scheduled reconcile recommended as fallback.").
+
+// Related text: Required Tests
+doc_note("chs", "notes", "Required tests include metadata encode/decode, overlap detection, and idempotent reconcile behavior.").
+
+// Related text: Require `gog` CLI in `PATH`.
+install_prerequisite("chs", "gog").

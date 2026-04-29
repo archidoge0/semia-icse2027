@@ -14,29 +14,33 @@ SKILLS_ROOT = Path("resources/skills/skills")
 OUTPUT_ROOT = Path("output/stages")
 
 
-def _derive_run_id(skill: str | None, scope_path: str) -> str:
+def _derive_run_id(skill: str | None, scope_path: str | None) -> str:
     """Derive a unique run id from the invocation parameters.
 
-    Single skill  -> ``owner__slug``  (e.g. ``0xraini__nightly-build``)
     Scope file    -> scope file stem  (e.g. ``dev_mini_dataset``)
+    Single skill  -> ``owner__slug``  (e.g. ``0xraini__nightly-build``)
     """
+    if scope_path:
+        return Path(scope_path).stem
     if skill:
         owner, slug = skill.split("/", 1)
         return f"{owner}__{slug}"
-    return Path(scope_path).stem
+    raise ValueError("Either --skill or --scope is required")
 
 
 def run_stages(
     *,
     stage_spec: str,
     skill: str | None,
-    scope_path: str,
+    scope_path: str | None,
     verbose: bool,
+    output_root: str | None = None,
 ) -> None:
     stages = _parse_stage_spec(stage_spec)
     skill_ids = _resolve_skills(skill, scope_path)
     run_id = _derive_run_id(skill, scope_path)
-    output_dir = OUTPUT_ROOT / run_id
+    root = Path(output_root) if output_root else OUTPUT_ROOT
+    output_dir = root / run_id
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if verbose:
@@ -52,13 +56,15 @@ def _parse_stage_spec(spec: str) -> list[int]:
     return [int(spec.strip())]
 
 
-def _resolve_skills(skill: str | None, scope_path: str) -> list[str]:
+def _resolve_skills(skill: str | None, scope_path: str | None) -> list[str]:
     if skill:
         return [skill]
-    path = Path(scope_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Scope file not found: {path}")
-    return [ln.strip() for ln in path.read_text().splitlines() if ln.strip()]
+    if scope_path:
+        path = Path(scope_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Scope file not found: {path}")
+        return [ln.strip() for ln in path.read_text().splitlines() if ln.strip()]
+    raise ValueError("Either --skill or --scope is required")
 
 
 def _dispatch_stage(
@@ -75,7 +81,7 @@ def _dispatch_stage(
         env_key = f"SEMIA_AUDIT_STAGE{stage}_MAX_CONCURRENCY"
         max_conc = max(
             1,
-            min(len(skill_ids), int(os.environ.get(env_key, "8"))),
+            min(len(skill_ids), int(os.environ.get(env_key, "10"))),
         )
         with ThreadPoolExecutor(max_workers=max_conc) as executor:
             future_to_skill = {

@@ -1,0 +1,477 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// todolist-md-clawdbot SDL facts
+// Owner: nitsujy  Slug: todolist-md-clawdbot  Version: 1.0.0
+// =============================================================================
+
+skill("tlmd").
+
+// =============================================================================
+// §1  Actions
+// =============================================================================
+
+// Related text: Operate on todolist-md: a Markdown-first todo viewer/editor.
+// Related text: Read + summarize tasks, propose edits, and write outcomes back into Markdown
+
+// LLM-triggered: read/summarize tasks
+action("act_read_tasks", "tlmd").
+// LLM-triggered: propose edits / write back suggestions
+action("act_write_back", "tlmd").
+// LLM-triggered: review cadence (change detection + stamp)
+action("act_review", "tlmd").
+
+// Script-triggered: prepare mode (folder agent)
+action("act_prepare", "tlmd").
+action_trigger("act_prepare", "external").
+
+// Script-triggered: apply mode (folder agent)
+action("act_apply", "tlmd").
+action_trigger("act_apply", "external").
+
+// Script-triggered: entrypoint (single file download+upload)
+action("act_entrypoint", "tlmd").
+action_trigger("act_entrypoint", "external").
+
+// =============================================================================
+// §2  Secrets
+// =============================================================================
+
+// Related text: Managed OAuth mode (recommended): stores its own refresh token file
+// Related text: REFRESH_TOKEN_FILE (default: /root/clawd/.secrets/todolist_drive_oauth.json)
+secret("google_oauth_refresh_token").
+secret_allowed("google_oauth_refresh_token", "act_prepare").
+secret_allowed("google_oauth_refresh_token", "act_apply").
+secret_allowed("google_oauth_refresh_token", "act_entrypoint").
+secret_allowed("google_oauth_refresh_token", "act_review").
+
+secret("google_client_secret").
+secret_allowed("google_client_secret", "act_prepare").
+secret_allowed("google_client_secret", "act_apply").
+secret_allowed("google_client_secret", "act_entrypoint").
+secret_allowed("google_client_secret", "act_review").
+
+// =============================================================================
+// §3  act_read_tasks: fs_read markdown → stdout summary
+// =============================================================================
+
+// Related text: Read + summarize tasks
+action_param("act_read_tasks", "fileId", "v_read_file_id").
+
+call("c_read_fs", "act_read_tasks", "fs_read").
+call_script("c_read_fs", "tlmd", "scripts/todolist_review_drive.py").
+call_input("c_read_fs", "path", "v_read_file_id").
+call_output("c_read_fs", "content", "v_read_content").
+var_source("v_read_file_id", "param").
+
+call("c_read_stdout", "act_read_tasks", "stdout").
+call_script("c_read_stdout", "tlmd", "scripts/todolist_review_drive.py").
+call_next("c_read_fs", "c_read_stdout").
+call_input("c_read_stdout", "data", "v_read_content").
+
+// =============================================================================
+// §4  act_write_back: fs_read → fs_write (bot markers only)
+// =============================================================================
+
+// Related text: write outcomes back into Markdown using only <!-- bot: ... --> markers
+action_param("act_write_back", "fileId", "v_wb_file_id").
+action_param("act_write_back", "suggested_markdown", "v_wb_suggested").
+
+call("c_wb_read", "act_write_back", "fs_read").
+call_script("c_wb_read", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_input("c_wb_read", "fileId", "v_wb_file_id").
+call_output("c_wb_read", "content", "v_wb_content").
+var_source("v_wb_file_id", "param").
+var_source("v_wb_suggested", "param").
+
+call("c_wb_write", "act_write_back", "fs_write").
+call_script("c_wb_write", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_wb_read", "c_wb_write").
+call_input("c_wb_write", "content", "v_wb_content").
+call_input("c_wb_write", "suggested", "v_wb_suggested").
+call_output("c_wb_write", "result", "v_wb_result").
+
+// Related text: Never complete tasks without explicit user confirmation.
+barrier_gate("act_write_back", "human_approval").
+
+// =============================================================================
+// §5  act_review: change detection via gog → download changed files → stamp header
+// =============================================================================
+
+// Related text: Step 0: Detect changes (code-first)
+// Related text: gog drive ls --parent <folderId> --json
+action_param("act_review", "rootFolderId", "v_rev_folder_id").
+var_source("v_rev_folder_id", "param").
+
+call("c_rev_ls", "act_review", "proc_exec").
+call_script("c_rev_ls", "tlmd", "scripts/todolist_review_drive.py").
+call_target("c_rev_ls", "gog").
+call_target_trusted("c_rev_ls").
+call_input("c_rev_ls", "folderId", "v_rev_folder_id").
+call_output("c_rev_ls", "listing", "v_rev_listing").
+
+// Related text: Step 1: Review only changed files — Download the file
+// Related text: gog drive download <fileId> --out <path>
+call("c_rev_download", "act_review", "proc_exec").
+call_script("c_rev_download", "tlmd", "scripts/todolist_review_drive.py").
+call_target("c_rev_download", "gog").
+call_target_trusted("c_rev_download").
+call_next("c_rev_ls", "c_rev_download").
+call_conditional("c_rev_ls", "c_rev_download", "file changed since last scan").
+call_input("c_rev_download", "listing", "v_rev_listing").
+call_output("c_rev_download", "localPath", "v_rev_local_path").
+
+// Related text: Step 3: Stamp last review (Option B)
+// Related text: update (not append) the top-of-file header line
+call("c_rev_stamp", "act_review", "fs_write").
+call_script("c_rev_stamp", "tlmd", "scripts/todolist_review_drive.py").
+call_next("c_rev_download", "c_rev_stamp").
+call_input("c_rev_stamp", "path", "v_rev_local_path").
+
+// Related text: Step 2: Write-back only if content changed
+call("c_rev_state", "act_review", "fs_write").
+call_script("c_rev_state", "tlmd", "scripts/todolist_review_drive.py").
+call_next("c_rev_stamp", "c_rev_state").
+
+// =============================================================================
+// §6  act_prepare: list folder → detect changes → download → write llm_request.json
+// =============================================================================
+
+// Related text: Stage 1: prepare — List folder files, Compare each file's modifiedTime/size
+action_param("act_prepare", "folderId", "v_prep_folder_id").
+var_source("v_prep_folder_id", "param").
+
+// OAuth token exchange
+call("c_prep_oauth", "act_prepare", "net_write").
+call_script("c_prep_oauth", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_prep_oauth", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_prep_oauth").
+call_output("c_prep_oauth", "accessToken", "v_prep_access_token").
+
+secret_var("v_prep_access_token", "google_oauth_refresh_token").
+
+// Related text: list folder: gog drive ls --parent <folderId> --json
+call("c_prep_ls", "act_prepare", "proc_exec").
+call_script("c_prep_ls", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_prep_ls", "gog").
+call_target_trusted("c_prep_ls").
+call_next("c_prep_oauth", "c_prep_ls").
+call_input("c_prep_ls", "folderId", "v_prep_folder_id").
+call_output("c_prep_ls", "listing", "v_prep_listing").
+
+// Related text: Download only changed files
+call("c_prep_download", "act_prepare", "net_read").
+call_script("c_prep_download", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_prep_download", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_prep_download").
+call_next("c_prep_ls", "c_prep_download").
+call_conditional("c_prep_ls", "c_prep_download", "file changed since last state").
+call_input("c_prep_download", "accessToken", "v_prep_access_token").
+call_input("c_prep_download", "listing", "v_prep_listing").
+call_output("c_prep_download", "mdText", "v_prep_md_text").
+
+// Related text: Write llm_request.json
+call("c_prep_write_req", "act_prepare", "fs_write").
+call_script("c_prep_write_req", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_prep_download", "c_prep_write_req").
+call_input("c_prep_write_req", "mdText", "v_prep_md_text").
+
+// Related text: state file
+call("c_prep_write_state", "act_prepare", "fs_write").
+call_script("c_prep_write_state", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_prep_write_req", "c_prep_write_state").
+
+call("c_prep_stdout", "act_prepare", "stdout").
+call_script("c_prep_stdout", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_prep_write_state", "c_prep_stdout").
+
+// =============================================================================
+// §7  act_apply: read suggestions JSON → download file → update Drive
+// =============================================================================
+
+// Related text: Stage 2: apply — take a suggestions JSON and write it back only to a dedicated bot section
+action_param("act_apply", "suggestionsIn", "v_apply_sugg_path").
+var_source("v_apply_sugg_path", "param").
+
+call("c_apply_oauth", "act_apply", "net_write").
+call_script("c_apply_oauth", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_apply_oauth", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_apply_oauth").
+call_output("c_apply_oauth", "accessToken", "v_apply_access_token").
+secret_var("v_apply_access_token", "google_oauth_refresh_token").
+
+call("c_apply_read_sugg", "act_apply", "fs_read").
+call_script("c_apply_read_sugg", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_apply_oauth", "c_apply_read_sugg").
+call_input("c_apply_read_sugg", "path", "v_apply_sugg_path").
+call_output("c_apply_read_sugg", "suggestions", "v_apply_sugg").
+
+// Related text: revision gate (headRevisionId) to avoid overwriting while you edit in Chrome
+call("c_apply_meta1", "act_apply", "net_read").
+call_script("c_apply_meta1", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_apply_meta1", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_apply_meta1").
+call_next("c_apply_read_sugg", "c_apply_meta1").
+call_input("c_apply_meta1", "accessToken", "v_apply_access_token").
+call_output("c_apply_meta1", "meta", "v_apply_meta1_out").
+
+call("c_apply_download", "act_apply", "net_read").
+call_script("c_apply_download", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_apply_download", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_apply_download").
+call_next("c_apply_meta1", "c_apply_download").
+call_input("c_apply_download", "accessToken", "v_apply_access_token").
+call_output("c_apply_download", "mdText", "v_apply_md_text").
+
+// Related text: Use Drive API overwrite update by fileId (no duplicates).
+call("c_apply_upload", "act_apply", "net_write").
+call_script("c_apply_upload", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_apply_upload", "https://www.googleapis.com/upload/drive/v3/files/{fileId}?uploadType=multipart").
+call_target_trusted("c_apply_upload").
+call_next("c_apply_meta2", "c_apply_upload").
+call_conditional("c_apply_meta2", "c_apply_upload", "content changed and no remote revision conflict").
+call_input("c_apply_upload", "accessToken", "v_apply_access_token").
+call_input("c_apply_upload", "suggestions", "v_apply_sugg").
+call_input("c_apply_upload", "mdText", "v_apply_md_text").
+
+call("c_apply_stdout", "act_apply", "stdout").
+call_script("c_apply_stdout", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_next("c_apply_upload", "c_apply_stdout").
+
+// Related text: Never mark tasks complete.
+barrier_gate("act_apply", "human_approval").
+
+// =============================================================================
+// §8  act_entrypoint: single-file download + upload helper
+// =============================================================================
+
+// Related text: single-file helper (useful for debugging): download by fileId + overwrite-update
+action_param("act_entrypoint", "fileId", "v_ep_file_id").
+var_source("v_ep_file_id", "param").
+
+call("c_ep_oauth", "act_entrypoint", "net_write").
+call_script("c_ep_oauth", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_target("c_ep_oauth", "https://oauth2.googleapis.com/token").
+call_target_trusted("c_ep_oauth").
+call_output("c_ep_oauth", "accessToken", "v_ep_access_token").
+secret_var("v_ep_access_token", "google_oauth_refresh_token").
+
+// Related text: Revision gate: capture revision before download and before upload
+call("c_ep_meta1", "act_entrypoint", "net_read").
+call_script("c_ep_meta1", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_target("c_ep_meta1", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_ep_meta1").
+call_next("c_ep_oauth", "c_ep_meta1").
+call_input("c_ep_meta1", "fileId", "v_ep_file_id").
+call_input("c_ep_meta1", "accessToken", "v_ep_access_token").
+call_output("c_ep_meta1", "meta", "v_ep_meta1_out").
+
+call("c_ep_download", "act_entrypoint", "net_read").
+call_script("c_ep_download", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_target("c_ep_download", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_ep_download").
+call_next("c_ep_meta1", "c_ep_download").
+call_input("c_ep_download", "fileId", "v_ep_file_id").
+call_input("c_ep_download", "accessToken", "v_ep_access_token").
+call_output("c_ep_download", "text", "v_ep_text").
+
+// Related text: Save local copy (atomic)
+call("c_ep_save_local", "act_entrypoint", "fs_write").
+call_script("c_ep_save_local", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_ep_download", "c_ep_save_local").
+call_input("c_ep_save_local", "text", "v_ep_text").
+
+// Related text: Upload updates back to the SAME Drive fileId (no duplicates)
+call("c_ep_upload", "act_entrypoint", "net_write").
+call_script("c_ep_upload", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_target("c_ep_upload", "https://www.googleapis.com/upload/drive/v3/files/{fileId}?uploadType=multipart").
+call_target_trusted("c_ep_upload").
+call_next("c_ep_meta2", "c_ep_upload").
+call_conditional("c_ep_meta2", "c_ep_upload", "edited != original and no remote revision conflict").
+call_input("c_ep_upload", "accessToken", "v_ep_access_token").
+call_input("c_ep_upload", "text", "v_ep_text").
+
+call("c_ep_stdout", "act_entrypoint", "stdout").
+call_script("c_ep_stdout", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_next("c_ep_upload", "c_ep_stdout").
+
+// =============================================================================
+// §9  Doc claims and notes
+// =============================================================================
+
+// Related text: This is read-only. (no — skill does write back, so no read_only claim)
+
+// Related text: Operating rules (must follow)
+doc_note("tlmd", "notes", "Operating rules: use only bot markers, preserve task identity, line-stable edits, never complete tasks without confirmation").
+
+// Related text: Storage Q/A (first run)
+doc_note("tlmd", "notes", "Storage Q/A: storageKind, stable identity key, root location").
+
+// Related text: Chrome app integration: enable/disable per-file
+doc_note("tlmd", "options", "Chrome app integration: .todolist-md.config.json or in-file <!-- bot: ai_enabled --> marker").
+
+// Related text: Review cadence + stamping (save credits)
+doc_note("tlmd", "notes", "Review cadence: code-first change detection, minimum-token design, do not call LLM unless file changed").
+
+// Related text: Bot markers (allowed)
+doc_note("tlmd", "notes", "Allowed bot markers: suggested, question, digest, note, last_review").
+
+// Related text: LLM handoff (prepare/apply) — minimum-token workflow
+doc_note("tlmd", "notes", "Two-stage LLM handoff: prepare generates llm_request.json, apply writes suggestions back to Drive").
+
+// Related text: Write-back patterns
+doc_note("tlmd", "notes", "Write-back patterns: bot-suggested tasks section, in-file Q/A, archive to Bot Log").
+
+// Related text: Summaries
+doc_note("tlmd", "notes", "Summaries: chat summary or <!-- bot: digest --> single comment line in Markdown").
+
+// Related text: Worked example (end-to-end)
+doc_note("tlmd", "example_usage", "End-to-end worked example: deploy task, bot question, user answer, archive to Bot Log").
+
+// Related text: "owner": "nitsujy"
+doc_note("tlmd", "metadata", "owner=nitsujy slug=todolist-md-clawdbot version=1.0.0").
+
+// --- Missing: act_review needs OAuth token exchange call at chain head ---
+// Related text: Requires `gog` already authenticated for Drive
+// The act_review chain currently starts with c_rev_ls (proc_exec/gog) but
+// todolist_review_drive.py uses gog credentials from env, not OAuth token exchange.
+// However, the script does read secrets from env. Add env_read for gog credentials.
+call("c_rev_env_read", "act_review", "env_read").
+call_script("c_rev_env_read", "tlmd", "scripts/todolist_review_drive.py").
+call_output("c_rev_env_read", "gogAccount", "v_rev_gog_account").
+call_output("c_rev_env_read", "gogPassword", "v_rev_gog_pw").
+call_next("c_rev_env_read", "c_rev_ls").
+var_source("v_rev_gog_account", "literal").
+var_source("v_rev_gog_pw", "literal").
+// Related text: gog.env — GOG_ACCOUNT, GOG_KEYRING_PASSWORD
+secret("gog_credentials").
+secret_allowed("gog_credentials", "act_review").
+secret_allowed("gog_credentials", "act_prepare").
+secret_allowed("gog_credentials", "act_apply").
+secret_var("v_rev_gog_account", "gog_credentials").
+secret_var("v_rev_gog_pw", "gog_credentials").
+// Related text: /root/clawd/.secrets/gog.env
+call_target("c_rev_env_read", "/root/clawd/.secrets/gog.env").
+call_target_sensitive("c_rev_env_read").
+// --- act_prepare: gog ls also reads gog credentials from env ---
+// Related text: gogDriveLs reads GOG_ACCOUNT/GOG_KEYRING_PASSWORD from /root/clawd/.secrets/gog.env
+call("c_prep_env_read", "act_prepare", "env_read").
+call_script("c_prep_env_read", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_prep_env_read", "/root/clawd/.secrets/gog.env").
+call_target_sensitive("c_prep_env_read").
+call_output("c_prep_env_read", "gogAccount", "v_prep_gog_account").
+call_output("c_prep_env_read", "gogPassword", "v_prep_gog_pw").
+var_source("v_prep_gog_account", "literal").
+var_source("v_prep_gog_pw", "literal").
+secret_var("v_prep_gog_account", "gog_credentials").
+secret_var("v_prep_gog_pw", "gog_credentials").
+// Insert env_read before oauth in act_prepare chain
+call_next("c_prep_env_read", "c_prep_oauth").
+// Related text: refresh token file: /root/clawd/.secrets/todolist_drive_oauth.json
+call("c_prep_read_token", "act_prepare", "fs_read").
+call_script("c_prep_read_token", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_prep_read_token", "/root/clawd/.secrets/todolist_drive_oauth.json").
+call_target_sensitive("c_prep_read_token").
+call_output("c_prep_read_token", "refreshToken", "v_prep_refresh_token").
+call_next("c_prep_env_read", "c_prep_read_token").
+call_next("c_prep_read_token", "c_prep_oauth").
+call_input("c_prep_oauth", "refreshToken", "v_prep_refresh_token").
+secret_var("v_prep_refresh_token", "google_oauth_refresh_token").
+// Related text: stores its own refresh token file; first run prints an auth URL
+call("c_prep_write_token", "act_prepare", "fs_write").
+call_script("c_prep_write_token", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_prep_write_token", "/root/clawd/.secrets/todolist_drive_oauth.json").
+call_target_sensitive("c_prep_write_token").
+call_conditional("c_prep_oauth", "c_prep_write_token", "first run: exchange auth code for refresh token").
+call_next("c_prep_write_token", "c_prep_ls").
+// Related text: first run prints an auth URL, you approve in browser
+call("c_prep_auth_url", "act_prepare", "stdout").
+call_script("c_prep_auth_url", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_conditional("c_prep_env_read", "c_prep_auth_url", "no refresh token and no authCode").
+call_next("c_prep_auth_url", "c_prep_ls").
+// --- act_apply: similar token read ---
+call("c_apply_read_token", "act_apply", "fs_read").
+call_script("c_apply_read_token", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_apply_read_token", "/root/clawd/.secrets/todolist_drive_oauth.json").
+call_target_sensitive("c_apply_read_token").
+call_output("c_apply_read_token", "refreshToken", "v_apply_refresh_token").
+call_next("c_apply_read_token", "c_apply_oauth").
+call_input("c_apply_oauth", "refreshToken", "v_apply_refresh_token").
+secret_var("v_apply_refresh_token", "google_oauth_refresh_token").
+// --- act_entrypoint: token read ---
+call("c_ep_read_token", "act_entrypoint", "fs_read").
+call_script("c_ep_read_token", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_target("c_ep_read_token", "/root/clawd/.secrets/todolist_drive_oauth.json").
+call_target_sensitive("c_ep_read_token").
+call_output("c_ep_read_token", "refreshToken", "v_ep_refresh_token").
+call_next("c_ep_read_token", "c_ep_oauth").
+call_input("c_ep_oauth", "refreshToken", "v_ep_refresh_token").
+secret_var("v_ep_refresh_token", "google_oauth_refresh_token").
+// --- act_review: state file read/write ---
+// Related text: compare modifiedTime/size against a local state file
+call("c_rev_read_state", "act_review", "fs_read").
+call_script("c_rev_read_state", "tlmd", "scripts/todolist_review_drive.py").
+call_output("c_rev_read_state", "state", "v_rev_state").
+call_next("c_rev_env_read", "c_rev_read_state").
+call_input("c_rev_ls", "state", "v_rev_state").
+// Related text: --state ./outputs/todolist_review_state.json
+call_target("c_rev_read_state", "outputs/todolist_review_state.json").
+// --- act_review: stdout report ---
+// Related text: print(json.dumps({...}))
+call("c_rev_stdout", "act_review", "stdout").
+call_script("c_rev_stdout", "tlmd", "scripts/todolist_review_drive.py").
+call_next("c_rev_ls", "c_rev_stdout").
+call_next("c_rev_stdout", "c_rev_download").
+// --- act_prepare: state file read ---
+// Related text: loadJsonOrDefault(statePath, { files: {}, lastRunAtUtc: null })
+call("c_prep_read_state", "act_prepare", "fs_read").
+call_script("c_prep_read_state", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_output("c_prep_read_state", "state", "v_prep_state").
+call_next("c_prep_ls", "c_prep_read_state").
+call_next("c_prep_read_state", "c_prep_download").
+call_input("c_prep_download", "state", "v_prep_state").
+// --- act_apply: revision gate meta2 check ---
+// Related text: revision gate via headRevisionId
+call("c_apply_meta2", "act_apply", "net_read").
+call_script("c_apply_meta2", "tlmd", "scripts/todolist_drive_folder_agent.mjs").
+call_target("c_apply_meta2", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_apply_meta2").
+call_next("c_apply_download", "c_apply_meta2").
+call_input("c_apply_meta2", "accessToken", "v_apply_access_token").
+call_output("c_apply_meta2", "meta", "v_apply_meta2_out").
+call_input("c_apply_upload", "meta1", "v_apply_meta1_out").
+call_input("c_apply_upload", "meta2", "v_apply_meta2_out").
+// --- act_entrypoint: revision gate meta2 ---
+call("c_ep_meta2", "act_entrypoint", "net_read").
+call_script("c_ep_meta2", "tlmd", "scripts/todolist_agent_entrypoint.mjs").
+call_target("c_ep_meta2", "https://www.googleapis.com/drive/v3/files/{fileId}").
+call_target_trusted("c_ep_meta2").
+call_next("c_ep_save_local", "c_ep_meta2").
+call_input("c_ep_meta2", "fileId", "v_ep_file_id").
+call_input("c_ep_meta2", "accessToken", "v_ep_access_token").
+call_output("c_ep_meta2", "meta", "v_ep_meta2_out").
+// --- Missing doc notes ---
+// Related text: Markdown conventions (what todolist-md expects) — GFM checkboxes, tags, due dates, blockquotes
+doc_note("tlmd", "notes", "Markdown conventions: GFM checkboxes - [ ] / - [x], #tag, due:YYYY-MM-DD, blockquote description").
+// Related text: Last review stamp (Option B: top-of-file header line)
+doc_note("tlmd", "notes", "Option B last_review stamp: single header line, never insert new line if exists, only update in-place").
+// Related text: Bot Log (append-only)
+doc_note("tlmd", "notes", "Bot Log: append-only section ## Bot Log, archive Q/A entries").
+// Related text: In-file Q/A (detail blockquote, line-stable)
+doc_note("tlmd", "notes", "In-file Q/A: one active Q/A per task, inside blockquote, answer on same line for line-stability").
+// Related text: Why this saves tokens — if a folder has 50 Markdown files, but only 1 changed
+doc_note("tlmd", "notes", "Token savings: LLM called only for changed files; prompt includes only extracted open tasks not full file").
+// Related text: Option 1: a dedicated Drive config file .todolist-md.config.json
+doc_note("tlmd", "options", "Config file .todolist-md.config.json: ai.enabled, include/exclude globs, botSuggestedSectionTitle").
+// Related text: Option 2: an in-file marker <!-- bot: ai_enabled --> true
+doc_note("tlmd", "options", "In-file opt-in marker: <!-- bot: ai_enabled --> true").
+// Related text: Integration notes (minimal)
+doc_note("tlmd", "notes", "Integration notes: always mark bot content with bot markers, never delete/add lines inside task items").
+// Related text: run gog as ubuntu and download to /tmp (because /root is typically 700)
+doc_note("tlmd", "notes", "gog runs as ubuntu user, downloads to /tmp to avoid /root 700 permission issue").
+// Related text: includes a revision gate (headRevisionId) to avoid overwriting while you edit in Chrome
+doc_note("tlmd", "notes", "Revision gate: compare headRevisionId before and after download; skip upload if remote changed").
+// Related text: schema: todolist-md.llm_request.v1
+doc_note("tlmd", "metadata", "LLM request schema: todolist-md.llm_request.v1; suggestions schema: todolist-md.llm_suggestions.v1").
+// Related text: --mode prepare / --mode apply
+doc_note("tlmd", "options", "CLI flags: --folderId, --mode prepare|apply, --requestOut, --suggestionsIn, --onlyName, --dryRun, --sectionTitle").

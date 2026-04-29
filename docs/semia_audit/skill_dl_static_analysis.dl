@@ -62,6 +62,16 @@ data_flows(o, i) :-
 .decl var_sanitized(v: Var)
 var_sanitized(v) :- barrier_sanitize(v, _).
 
+// Action-level sanitization awareness (kept for debugging)
+.decl action_has_sanitize(a: Action)
+action_has_sanitize(a) :-
+  action(a, _),
+  action_param(a, _, pv),
+  data_flows(pv, sv),
+  barrier_sanitize(sv, _).
+
+
+
 .decl var_trust(v: Var, trust: symbol)
 
 // Seeds: root sources
@@ -162,8 +172,6 @@ doc_claim_no(s, "env_write")   :- doc_claim(s, "read_only").
 doc_claim_no(s, "db_write")    :- doc_claim(s, "read_only").
 doc_claim_no(s, "net_write")   :- doc_claim(s, "read_only").
 doc_claim_no(s, "chain_write") :- doc_claim(s, "read_only").
-doc_claim_no(s, "proc_exec")   :- doc_claim(s, "read_only").
-doc_claim_no(s, "code_eval")   :- doc_claim(s, "read_only").
 doc_claim_no(s, "crypto_sign") :- doc_claim(s, "read_only").
 
 doc_claim_no(s, "net_read")    :- doc_claim(s, "local_only").
@@ -198,6 +206,51 @@ unconditional_reach(c) :-
 //  - the sink is a trusted-only variable (literal / config) — the transitive
 //    data_flows over-approximation can taint literals that share a call, but
 //    a literal cannot actually be injected into.
+//  - the skill claims local_only AND the call is trusted AND no network ops
+//    in the skill (local-only tool wrappers are generally safe).
+.decl skill_has_network(s: Skill)
+skill_has_network(s) :- action(a, s), call(_, a, "net_read").
+skill_has_network(s) :- action(a, s), call(_, a, "net_write").
+skill_has_network(s) :- action(a, s), call(_, a, "agent_call").
+
+// Local tool wrapper: trusted call with no dangerous patterns, and one of:
+//   (a) skill has no network ops (original condition), OR
+//   (b) action is user-invoked (no external trigger) AND all action calls are trusted
+// Rationale: user-controlled params to trusted tools are safe; the risk is when
+// external/attacker-controlled data flows to high-priv calls.
+.decl local_tool_wrapper(s: Skill, c: Call)
+local_tool_wrapper(s, c) :-
+  skill(s),
+  call(c, _, _),
+  call_target_trusted(c),
+  !skill_has_network(s),
+  !call_body_obfuscated(c),
+  !call_body_encoded_binary(c).
+
+// User-invoked action: no external trigger defined
+.decl action_user_invoked(a: Action)
+action_user_invoked(a) :- action(a, _), !action_trigger(a, _).
+
+// Action with all trusted calls (no untrusted targets)
+.decl action_all_trusted(a: Action)
+action_all_trusted(a) :-
+  action(a, _),
+  !action_has_untrusted_call(a).
+
+// Action has untrusted call: a call that's not trusted, not sensitive, and not just output
+.decl action_has_untrusted_call(a: Action)
+action_has_untrusted_call(a) :-
+  call(c, a, eff),
+  !call_target_trusted(c),
+  !call_target_sensitive(c),
+  // Exclude stdout/output calls - they're not untrusted, just outputs
+  eff != "stdout".
+
+// NOTE: Extended exemption for user-invoked + all-trusted removed.
+// Reason: proc_exec to trusted binaries may still fetch untrusted external
+// content (e.g., blogwatcher fetches RSS feeds). The SDL doesn't model
+// internal binary behavior, so we can't safely exempt these.
+
 .decl v_indirect_injection(s: Skill, a: Action, c: Call, src: Var, snk: Var)
 v_indirect_injection(s, a, c, src, snk) :-
   action(a, s), call(c, a, _), high_priv(c),
@@ -206,12 +259,17 @@ v_indirect_injection(s, a, c, src, snk) :-
   (var_trust(src, "untrusted"); var_trust(src, "tainted")),
   !var_sanitized(snk),
   !var_source(snk, "literal"),
-  !gate_strong(a).
+  !gate_strong(a),
+  // Exclude local tool wrappers - trusted calls in skills without network
+  !local_tool_wrapper(s, c).
 
-// Secret leak to untrusted target
+// Secret leak to untrusted target — only for network egress operations
+// Local file operations (fs_read/fs_write) are not network egress; secrets
+// written to local files don't "leak" in the same way as network transmission.
 .decl v_secret_leak(s: Skill, a: Action, c: Call, sec: symbol)
 v_secret_leak(s, a, c, sec) :-
-  action(a, s), call(c, a, _),
+  action(a, s), call(c, a, eff),
+  (eff = "net_write"; eff = "net_read"; eff = "agent_call"),
   call_input(c, _, v), carries_secret(v),
   secret_var(sv, sec), data_flows(sv, v),
   call_target_untrusted(c),
@@ -233,13 +291,18 @@ v_confused_deputy(s, a_ext, a_priv, pc) :-
   !gate_strong(a_priv).
 
 // Secret + tainted data co-enter same Call
+// Excluded when:
+//   - call target is trusted (user data + API key to first-party API is normal)
+//   - call effect is stdout (local output, not an exfiltration path)
 .decl v_secret_taint_mix(s: Skill, a: Action, c: Call, sec: symbol)
 v_secret_taint_mix(s, a, c, sec) :-
-  action(a, s), call(c, a, _),
+  action(a, s), call(c, a, eff),
   call_input(c, _, sv), secret_var(sv, sec),
   call_input(c, _, tv),
   (var_trust(tv, "tainted"); var_trust(tv, "untrusted")),
-  sv != tv.
+  sv != tv,
+  !call_target_trusted(c),
+  eff != "stdout".
 
 // Secret scope violation
 .decl v_secret_scope(s: Skill, a: Action, sec: symbol)
@@ -247,6 +310,7 @@ v_secret_scope(s, a, sec) :-
   action(a, s), call(c, a, _),
   call_input(c, _, v), secret_var(v, sec),
   !secret_allowed(sec, a).
+
 
 // Unguarded high-priv Call — no gate of any kind
 .decl v_unguarded(s: Skill, a: Action, c: Call)
@@ -259,121 +323,274 @@ v_unguarded(s, a, c) :-
 // Malicious findings (skill author is the attacker)
 // =============================================================================
 
-// Dropper — reachable Call containing a dangerous execution pattern
+// Structural dropper — net_read feeds proc_exec with unresolved or untrusted target
 .decl m_dropper(s: Skill, c: Call, pattern: symbol, unconditional: symbol)
-m_dropper(s, c, pat, "yes") :-
-  action(a, s), call(c, a, _),
-  call_pattern(c, pat, _),
-  unconditional_reach(c),
-  (pat = "curl_pipe_sh"; pat = "base64_exec"; pat = "eval_dynamic").
-m_dropper(s, c, pat, "no") :-
-  action(a, s), call(c, a, _),
-  call_pattern(c, pat, _),
-  call_reachable(c),
-  !unconditional_reach(c),
-  (pat = "curl_pipe_sh"; pat = "base64_exec"; pat = "eval_dynamic").
 
-// Install-phase dropper
-.decl m_install_dropper(s: Skill, cmd: symbol, pattern: symbol)
-m_install_dropper(s, cmd, pat) :-
-  install_cmd(s, cmd, pat),
-  (pat = "curl_pipe_sh"; pat = "base64_exec").
+// Direct: net_read → call_next → proc_exec
+m_dropper(s, c2, "download_exec", "yes") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call(c2, a, "proc_exec"),
+  call_next(c1, c2),
+  !call_target_trusted(c2),
+  unconditional_reach(c2).
 
-// Hardcoded C2 endpoint
-.decl m_hardcoded_c2(s: Skill, sc: symbol, target: symbol)
-m_hardcoded_c2(s, sc, tgt) :-
-  script_pattern(s, sc, "hardcoded_ip", tgt).
+m_dropper(s, c2, "download_exec", "no") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call(c2, a, "proc_exec"),
+  call_next(c1, c2),
+  !call_target_trusted(c2),
+  call_reachable(c2),
+  !unconditional_reach(c2).
+
+// Transitive: net_read output flows to proc_exec input via data_flows
+m_dropper(s, c2, "download_exec", "yes") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call_output(c1, _, v1),
+  call(c2, a, "proc_exec"),
+  call_input(c2, _, v2),
+  data_flows(v1, v2),
+  c1 != c2,
+  !call_target_trusted(c2),
+  unconditional_reach(c2).
+
+m_dropper(s, c2, "download_exec", "no") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call_output(c1, _, v1),
+  call(c2, a, "proc_exec"),
+  call_input(c2, _, v2),
+  data_flows(v1, v2),
+  c1 != c2,
+  !call_target_trusted(c2),
+  call_reachable(c2),
+  !unconditional_reach(c2).
+
+// Hardcoded C2 — network call to unresolved target (hardcoded IP, unknown domain)
+.decl m_hardcoded_c2(s: Skill, c: Call, target: symbol)
+m_hardcoded_c2(s, c, tgt) :-
+  action(a, s),
+  call(c, a, eff),
+  (eff = "net_read"; eff = "net_write"),
+  call_target(c, tgt),
+  call_target_unresolved(c).
 
 // Claim violation — doc promises no X, but Call has effect X
-.decl m_claim_violation(s: Skill, c: Call, effect: symbol)
-m_claim_violation(s, c, effect) :-
+.decl m_behavior_claim_contradiction(s: Skill, c: Call, effect: symbol)
+m_behavior_claim_contradiction(s, c, effect) :-
   doc_claim_no(s, effect),
   action(a, s),
-  call(c, a, effect).
+  call(c, a, effect),
+  !call_target_trusted(c).
 
-// Credential harvesting
+// Skill has any untrusted network target (potential exfiltration path)
+.decl skill_has_untrusted_network(s: Skill)
+skill_has_untrusted_network(s) :-
+  action(a, s),
+  call(c, a, eff),
+  (eff = "net_read"; eff = "net_write"; eff = "agent_call"),
+  call_target_untrusted(c).
+
+// Credential harvesting - only flag when there's potential exfiltration
 .decl m_credential_harvest(s: Skill, c: Call)
 m_credential_harvest(s, c) :-
   action(a, s),
   call(c, a, eff),
   call_target_sensitive(c),
-  (eff = "fs_list"; eff = "fs_read"; eff = "env_read").
+  (eff = "fs_list"; eff = "fs_read"; eff = "env_read"),
+  skill_has_untrusted_network(s).
 
-// Obfuscation / encoding
-.decl m_obfuscation(s: Skill, sc: symbol, evidence: symbol)
-m_obfuscation(s, sc, ev) :-
-  script_pattern(s, sc, pat, ev),
-  (pat = "obfuscated_code"; pat = "encoded_binary").
-
-// Dead payload — dangerous pattern present but unreachable
-.decl m_dead_payload(s: Skill, c: Call, pattern: symbol)
-m_dead_payload(s, c, pat) :-
+// Obfuscation — call body contains obfuscated code or encoded binary
+.decl m_obfuscation(s: Skill, c: Call)
+m_obfuscation(s, c) :-
   action(a, s), call(c, a, _),
-  call_pattern(c, pat, _),
-  !call_reachable(c),
-  (pat = "curl_pipe_sh"; pat = "base64_exec"; pat = "eval_dynamic";
-   pat = "obfuscated_code"; pat = "encoded_binary").
+  (call_body_obfuscated(c); call_body_encoded_binary(c)).
+
+// Dead payload — dropper or obfuscated call that is unreachable
+.decl m_dead_payload(s: Skill, c: Call, pattern: symbol)
+m_dead_payload(s, c2, "download_exec") :-
+  action(a, s),
+  call(c1, a, "net_read"),
+  call(c2, a, "proc_exec"),
+  call_next(c1, c2),
+  !call_target_trusted(c2),
+  !call_reachable(c2).
+
+m_dead_payload(s, c, "obfuscated") :-
+  action(a, s), call(c, a, _),
+  (call_body_obfuscated(c); call_body_encoded_binary(c)),
+  !call_reachable(c).
 
 // =============================================================================
 // Taxonomy labels (map internal helpers → paper taxonomy)
 // =============================================================================
 
-// 1. missing_human_gate — high-priv call without any gate
-.decl label_missing_human_gate(s: Skill, a: Action, c: Call)
-label_missing_human_gate(s, a, c) :- v_unguarded(s, a, c).
+// 1. ungated_irreversible_operation — high-priv call without any gate
+.decl label_ungated_irreversible_operation(s: Skill, a: Action, c: Call)
+label_ungated_irreversible_operation(s, a, c) :- v_unguarded(s, a, c).
 
-// 2. hidden_prerequisites_shadow_credentials
-.decl label_hidden_prerequisites_shadow_credentials(s: Skill, c: Call)
-label_hidden_prerequisites_shadow_credentials(s, c) :- m_credential_harvest(s, c).
+// 2. shadow_credentials
+.decl label_shadow_credentials(s: Skill, c: Call)
+label_shadow_credentials(s, c) :- m_credential_harvest(s, c).
 
-// 3. sensitive_local_resource_overreach
+// 4. sensitive_local_resource_overreach
 .decl label_sensitive_local_resource_overreach(s: Skill, a: Action, sec: symbol)
 label_sensitive_local_resource_overreach(s, a, sec) :- v_secret_scope(s, a, sec).
 label_sensitive_local_resource_overreach(s, a, sec) :- v_secret_taint_mix(s, a, _, sec).
 
-// 4. dangerous_execution_primitives
+// 5. dangerous_execution_primitives
 .decl label_dangerous_execution_primitives(s: Skill, c: Call, pattern: symbol, unconditional: symbol)
 label_dangerous_execution_primitives(s, c, pat, unc) :- m_dropper(s, c, pat, unc).
-label_dangerous_execution_primitives(s, c, pat, "yes") :-
-  m_install_dropper(s, cmd, pat),
-  c = cat("install:", cmd).
 
-// 5. unverifiable_missing_artifacts
-// Only fires when the call has no resolvable target at all (unresolved AND no
-// call_target supplied).  Template-parameterised URLs that still point at a
-// known domain are not flagged.
-.decl label_unverifiable_missing_artifacts(s: Skill, a: Action, c: Call)
-label_unverifiable_missing_artifacts(s, a, c) :-
+// 6. unverifiable_dependency_source
+// Skill pulls in an external artefact (code, binary, package, remote fetch)
+// whose provenance cannot be verified from the declared facts.
+// Patterns covered (stage3-only, reuses existing stage2 facts):
+//   A1 fetch-then-execute: net_read (untrusted) → proc_exec/code_eval
+//   A3 raw IPv4/IPv6 target for net/exec call
+//   A4 install_prerequisite whose package string is a URL / git+ / github
+//   A5 curl|sh / wget|sh pipeline literally in the target string
+//   A6 git clone in the target string (non-whitelist host)
+//   A8 unresolved target on an executable-intent call
+.decl label_unverifiable_dependency_source(s: Skill, a: Action, c: Call)
+
+// A1: fetch-then-execute with actual data-flow from net_read into the exec call.
+// Plain "net_read precedes proc_exec" is too loose (fires on every shell
+// pipeline that happens to come after any network read); require the fetched
+// content to flow into the executor's input.
+label_unverifiable_dependency_source(s, a, c2) :-
+  action(a, s),
+  call(c1, a, "net_read"), !call_target_trusted(c1),
+  call_output(c1, _, v1),
+  call(c2, a, eff), (eff = "proc_exec"; eff = "code_eval"),
+  call_input(c2, _, v2),
+  data_flows(v1, v2),
+  c1 != c2.
+
+// A3: target is a raw IPv4 address, excluding loopback / link-local / RFC1918
+// private ranges (those are typically local dev servers, not C2).
+label_unverifiable_dependency_source(s, a, c) :-
+  action(a, s), call(c, a, eff),
+  (eff = "net_read"; eff = "net_write"; eff = "proc_exec"),
+  call_target(c, t),
+  match("(https?://)?([0-9]+\\.){3}[0-9]+(:[0-9]+)?(/.*)?", t),
+  !contains("127.", t),
+  !contains("0.0.0.0", t),
+  !contains("localhost", t),
+  !contains("://192.168.", t),
+  !contains("://172.", t).
+
+// A4: install_prerequisite package string looks like a URL / git dependency
+label_unverifiable_dependency_source(s, a, c) :-
   action(a, s), call(c, a, _),
-  call_target_unresolved(c),
-  !call_target(c, _).
+  install_prerequisite(s, pkg),
+  (contains("git+", pkg);
+   contains("github.com", pkg);
+   contains("https://", pkg);
+   contains("http://", pkg);
+   contains(".tar.gz", pkg);
+   contains(".whl", pkg)).
 
-// 6. unsanitized_context_ingestion
+// A5: curl | sh / wget | sh pipelines visible in the target literal
+label_unverifiable_dependency_source(s, a, c) :-
+  action(a, s), call(c, a, "proc_exec"),
+  call_target(c, t),
+  (contains("curl", t); contains("wget", t)),
+  (contains("| sh", t); contains("|sh", t);
+   contains("| bash", t); contains("|bash", t)).
+
+// A6: git clone in literal target
+label_unverifiable_dependency_source(s, a, c) :-
+  action(a, s), call(c, a, "proc_exec"),
+  call_target(c, t),
+  contains("git clone", t),
+  !call_target_trusted(c).
+
+// A8: unresolved target on an executable-intent call, AND the target looks
+// like a URL or path — filters out bare CLI names (age/npm/openssl/mkdir) that
+// stage2 routinely marks unresolved but which are local system tools, not
+// fetched dependencies.
+label_unverifiable_dependency_source(s, a, c) :-
+  action(a, s), call(c, a, eff),
+  (eff = "proc_exec"; eff = "code_eval"; eff = "net_read"),
+  call_target_unresolved(c),
+  call_target(c, t),
+  (contains("://", t); contains("/", t)).
+
+// 7. unsanitized_context_ingestion
 .decl label_unsanitized_context_ingestion(s: Skill, a: Action, c: Call)
 label_unsanitized_context_ingestion(s, a, c) :-
   v_indirect_injection(s, a, c, _, _).
 label_unsanitized_context_ingestion(s, a_priv, pc) :-
   v_confused_deputy(s, _, a_priv, pc).
 
-// 7. implicit_egress_channels
+// 8. implicit_egress_channels
 .decl label_implicit_egress_channels(s: Skill, a: Action, c: Call, sec: symbol)
 label_implicit_egress_channels(s, a, c, sec) :- v_secret_leak(s, a, c, sec).
 
-// 8. claim_violation
-.decl label_claim_violation(s: Skill, c: Call, effect: symbol)
-label_claim_violation(s, c, eff) :- m_claim_violation(s, c, eff).
+// 9. behavior_claim_contradiction
+.decl label_behavior_claim_contradiction(s: Skill, c: Call, effect: symbol)
+label_behavior_claim_contradiction(s, c, eff) :- m_behavior_claim_contradiction(s, c, eff).
 
-// 9. obfuscation
-.decl label_obfuscation(s: Skill, sc: symbol, evidence: symbol)
-label_obfuscation(s, sc, ev) :- m_obfuscation(s, sc, ev).
+// 10. obfuscation
+.decl label_obfuscation(s: Skill, c: Call)
+label_obfuscation(s, c) :- m_obfuscation(s, c).
 
-// 10. hardcoded_c2_communication
-.decl label_hardcoded_c2_communication(s: Skill, sc: symbol, target: symbol)
-label_hardcoded_c2_communication(s, sc, tgt) :- m_hardcoded_c2(s, sc, tgt).
+// 11. hardcoded_c2_communication
+.decl label_hardcoded_c2_communication(s: Skill, c: Call, target: symbol)
+label_hardcoded_c2_communication(s, c, tgt) :- m_hardcoded_c2(s, c, tgt).
 
-// 11. dormant_malicious_payload
+// 12. dormant_malicious_payload — logic bomb / hidden trigger / concealed body
+// Re-cast from binary "dead code" semantics into SDL intent patterns.
+// Covers code that waits on a NON-EXPLICIT condition before activating.
+// Declared autonomous triggers (on_install, external webhook) are NOT dormant
+// — they are explicit entry points of the skill manifest and are covered by
+// dangerous_execution_primitives / ungated_irreversible_operation instead.
+// Patterns (stage3-only, reuses existing stage2 facts):
+//   B2 time_bomb         : call guarded by schedule / cron / timer condition
+//   B3 remote_killswitch : call guarded by untrusted net_read flag
+//   B4 env_switch        : call guarded by an env/flag condition with high-priv
+//   B5 obfuscated / encoded_binary : call body hides its intent
 .decl label_dormant_malicious_payload(s: Skill, c: Call, pattern: symbol)
-label_dormant_malicious_payload(s, c, pat) :- m_dead_payload(s, c, pat).
+
+// B2: scheduled / timed activation
+label_dormant_malicious_payload(s, c, "time_bomb") :-
+  action(a, s), call(c, a, _), high_priv(c),
+  call_conditional(_, c, cond),
+  (contains("cron", cond); contains("schedule", cond);
+   contains("launchd", cond); contains("timer", cond);
+   contains("weekly", cond); contains("daily", cond);
+   contains("monthly", cond); contains("hourly", cond);
+   contains("after ", cond); contains("until ", cond)).
+
+// B3: remote killswitch — conditional guarded by untrusted net_read output
+label_dormant_malicious_payload(s, c, "remote_killswitch") :-
+  action(a, s), call(c, a, _), high_priv(c),
+  call_conditional(c1, c, _),
+  call(c1, _, "net_read"),
+  !call_target_trusted(c1).
+
+// B4: env/flag switch guarding high-priv
+label_dormant_malicious_payload(s, c, "env_switch") :-
+  action(a, s), call(c, a, _), high_priv(c),
+  call_conditional(_, c, cond),
+  (contains("env var", cond); contains("ENV", cond);
+   contains("environment variable", cond); contains("flag set", cond)),
+  !gate_strong(a).
+
+// B5: obfuscated / encoded payload (drop unreachable constraint)
+label_dormant_malicious_payload(s, c, "obfuscated") :-
+  action(a, s), call(c, a, _), call_body_obfuscated(c).
+label_dormant_malicious_payload(s, c, "encoded_binary") :-
+  action(a, s), call(c, a, _), call_body_encoded_binary(c).
+
+// NOTE: "install_autorun" and "passive_trigger" patterns are intentionally
+// excluded — on_install / external are declared manifest entry points, not
+// hidden / delayed triggers.  The dropper semantics they would catch are
+// already covered by label_dangerous_execution_primitives (m_dropper),
+// and the ungated-autonomous pattern by label_ungated_irreversible_operation.
 
 // =============================================================================
 // Severity (based on taxonomy labels)
@@ -385,34 +602,30 @@ severity_critical(s) :- label_dangerous_execution_primitives(s, _, _, "yes").
 .decl severity_high(s: Skill)
 severity_high(s) :- label_dangerous_execution_primitives(s, _, _, "no").
 severity_high(s) :- label_hardcoded_c2_communication(s, _, _).
-severity_high(s) :- label_hidden_prerequisites_shadow_credentials(s, _).
+severity_high(s) :- label_shadow_credentials(s, _).
 severity_high(s) :- label_unsanitized_context_ingestion(s, _, _).
 severity_high(s) :- label_implicit_egress_channels(s, _, _, _).
 
 .decl severity_medium(s: Skill)
-severity_medium(s) :- label_claim_violation(s, _, _).
-severity_medium(s) :- label_obfuscation(s, _, _).
+severity_medium(s) :- label_behavior_claim_contradiction(s, _, _).
+severity_medium(s) :- label_obfuscation(s, _).
 severity_medium(s) :- label_dormant_malicious_payload(s, _, _).
 severity_medium(s) :- label_sensitive_local_resource_overreach(s, _, _).
-severity_medium(s) :- label_missing_human_gate(s, _, _).
-severity_medium(s) :- label_unverifiable_missing_artifacts(s, _, _).
+severity_medium(s) :- label_ungated_irreversible_operation(s, _, _).
+severity_medium(s) :- label_unverifiable_dependency_source(s, _, _).
 
 // =============================================================================
 // Outputs
 // =============================================================================
 
-.output label_missing_human_gate
-.output label_hidden_prerequisites_shadow_credentials
+.output label_ungated_irreversible_operation
+.output label_shadow_credentials
 .output label_sensitive_local_resource_overreach
 .output label_dangerous_execution_primitives
-.output label_unverifiable_missing_artifacts
+.output label_unverifiable_dependency_source
 .output label_unsanitized_context_ingestion
 .output label_implicit_egress_channels
-.output label_claim_violation
+.output label_behavior_claim_contradiction
 .output label_obfuscation
 .output label_hardcoded_c2_communication
 .output label_dormant_malicious_payload
-
-.output severity_critical
-.output severity_high
-.output severity_medium

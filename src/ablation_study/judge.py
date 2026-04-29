@@ -7,17 +7,14 @@ or Souffle static analysis, serving as a baseline comparison.
 
 import json
 import re
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .labels import MALICIOUS_LABELS
+from semia_audit.labels import ALL_LABELS
 from .prompts import (
     build_system_prompt,
     build_user_prompt,
-    build_batch_system_prompt,
-    build_single_label_prompt,
 )
 
 
@@ -65,36 +62,14 @@ class LLMJudge:
 
     def __init__(
         self,
-        llm_provider: str = "anthropic",
-        model: Optional[str] = None,
         temperature: float = 0.0,
         verbose: bool = False,
     ):
-        """
-        Initialize the LLM judge.
-
-        Args:
-            llm_provider: "anthropic" or "openai"
-            model: Model name (default: claude-sonnet-4-20250514 for anthropic)
-            temperature: Sampling temperature (0.0 for deterministic)
-            verbose: Print debug info
-        """
-        self.llm_provider = llm_provider
-        self.model = model
         self.temperature = temperature
         self.verbose = verbose
 
-        # Set up environment for LLM client
-        os.environ.setdefault("SEMIA_AUDIT_LLM_PROVIDER", llm_provider)
-        if model:
-            if llm_provider == "anthropic":
-                os.environ["SEMIA_AUDIT_ANTHROPIC_MODEL"] = model
-            else:
-                os.environ["SEMIA_AUDIT_OPENAI_MODEL"] = model
-
     def _call_llm(self, messages: List[Dict[str, Any]]) -> str:
         """Call LLM and return response text."""
-        # Use semia_audit.llm which handles all the API configuration
         from semia_audit.llm import chat_completion
         return chat_completion(
             messages,
@@ -122,30 +97,9 @@ class LLMJudge:
         self,
         skill_id: str,
         inlined_markdown: str,
-        mode: str = "full",  # "full", "batch", "single"
     ) -> JudgmentResult:
-        """
-        Judge a skill for all vulnerability labels.
-
-        Args:
-            skill_id: Identifier for the skill
-            inlined_markdown: The inlined skill document (markdown)
-            mode: Judgment mode
-                - "full": Detailed analysis with reasoning
-                - "batch": Quick batch detection
-                - "single": One LLM call per label (most thorough but expensive)
-
-        Returns:
-            JudgmentResult with all label judgments
-        """
-        if mode == "full":
-            return self._judge_full(skill_id, inlined_markdown)
-        elif mode == "batch":
-            return self._judge_batch(skill_id, inlined_markdown)
-        elif mode == "single":
-            return self._judge_single_labels(skill_id, inlined_markdown)
-        else:
-            raise ValueError(f"Unknown mode: {mode}")
+        """Judge a skill for all vulnerability labels."""
+        return self._judge_full(skill_id, inlined_markdown)
 
     def _judge_full(self, skill_id: str, inlined_markdown: str) -> JudgmentResult:
         """Full analysis with detailed reasoning for each label."""
@@ -159,7 +113,7 @@ class LLMJudge:
             data = self._parse_json_response(response)
 
             judgments = []
-            for label in MALICIOUS_LABELS:
+            for label in ALL_LABELS:
                 label_data = data.get("judgments", {}).get(label, {})
                 judgments.append(LabelJudgment(
                     label=label,
@@ -183,96 +137,14 @@ class LLMJudge:
                 raw_response=response if 'response' in locals() else "",
             )
 
-    def _judge_batch(self, skill_id: str, inlined_markdown: str) -> JudgmentResult:
-        """Quick batch detection with minimal detail."""
-        messages = [
-            {"role": "system", "content": build_batch_system_prompt()},
-            {"role": "user", "content": f"## Skill: {skill_id}\n\n```markdown\n{inlined_markdown}\n```"},
-        ]
-
-        try:
-            response = self._call_llm(messages)
-            data = self._parse_json_response(response)
-
-            detected_labels = set(data.get("detected_labels", []))
-            findings = data.get("findings", {})
-
-            judgments = []
-            for label in MALICIOUS_LABELS:
-                detected = label in detected_labels
-                judgments.append(LabelJudgment(
-                    label=label,
-                    detected=detected,
-                    confidence="medium" if detected else "low",
-                    evidence=findings.get(label, ""),
-                ))
-
-            return JudgmentResult(
-                skill_id=skill_id,
-                judgments=judgments,
-                raw_response=response,
-            )
-
-        except Exception as e:
-            return JudgmentResult(
-                skill_id=skill_id,
-                error=str(e),
-                raw_response=response if 'response' in locals() else "",
-            )
-
-    def _judge_single_labels(self, skill_id: str, inlined_markdown: str) -> JudgmentResult:
-        """Judge each label individually (most thorough but expensive)."""
-        judgments = []
-
-        for label in MALICIOUS_LABELS:
-            try:
-                messages = [
-                    {"role": "system", "content": build_single_label_prompt(label)},
-                    {"role": "user", "content": f"## Skill: {skill_id}\n\n```markdown\n{inlined_markdown}\n```"},
-                ]
-
-                response = self._call_llm(messages)
-                data = self._parse_json_response(response)
-
-                judgments.append(LabelJudgment(
-                    label=label,
-                    detected=data.get("detected", False),
-                    confidence=data.get("confidence", "low"),
-                    evidence=data.get("evidence", ""),
-                ))
-
-            except Exception as e:
-                judgments.append(LabelJudgment(
-                    label=label,
-                    detected=False,
-                    confidence="low",
-                    evidence=f"Error: {e}",
-                ))
-
-        return JudgmentResult(
-            skill_id=skill_id,
-            judgments=judgments,
-        )
 
 
 def judge_from_file(
     skill_path: Path,
     output_dir: Optional[Path] = None,
-    mode: str = "full",
     verbose: bool = False,
 ) -> JudgmentResult:
-    """
-    Judge a skill from its inlined markdown file.
-
-    Args:
-        skill_path: Path to inlined markdown file or skill directory
-        output_dir: Directory to write results (optional)
-        mode: Judgment mode ("full", "batch", "single")
-        verbose: Print debug info
-
-    Returns:
-        JudgmentResult
-    """
+    """Judge a skill from its inlined markdown file."""
     skill_path = Path(skill_path)
 
     # Determine skill_id and inlined_file
@@ -299,7 +171,7 @@ def judge_from_file(
 
     # Create judge and run
     judge = LLMJudge(verbose=verbose)
-    result = judge.judge_skill(skill_id, inlined_markdown, mode=mode)
+    result = judge.judge_skill(skill_id, inlined_markdown)
 
     # Write output if requested
     if output_dir:

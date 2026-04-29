@@ -1,0 +1,178 @@
+// =============================================================================
+// stage2_skill_facts.dl — Close Loop
+//
+// Owner: clarezoe  Slug: close-loop  Version: 2.1.1
+//
+// End-of-session workflow: ship changes, consolidate memory, apply improvements,
+// and prepare publishable outputs with safety gates.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: close-loop
+skill("cl").
+
+// No doc_claim — skill performs network operations (push, deploy, publish) and writes to filesystem.
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Use this skill when the user says "wrap up", "close session", "end session", "close out this task", or invokes `/wrap-up`.
+action("act_wrap_up", "cl").
+
+// The skill supports both execute and dry-run modes.
+// Related text: Support `dry-run` mode to compute all actions and memory writes without side effects.
+action_param("act_wrap_up", "mode", "v_mode").
+var_source("v_mode", "param").
+
+// =============================================================================
+// §2  Phase 1 — Ship State
+// =============================================================================
+
+// Related text: 1. Find touched repos and run `git status` in each.
+call("c_find_repos", "act_wrap_up", "fs_list").
+call_target("c_find_repos", "repository_root").
+call_output("c_find_repos", "repos", "v_repos").
+
+call("c_git_status", "act_wrap_up", "proc_exec").
+call_target("c_git_status", "git status").
+call_target_trusted("c_git_status").
+call_input("c_git_status", "repo_paths", "v_repos").
+call_output("c_git_status", "status", "v_git_status_out").
+call_next("c_find_repos", "c_git_status").
+
+// Related text: 2. If uncommitted changes exist, commit with descriptive messages.
+call("c_git_commit", "act_wrap_up", "proc_exec").
+call_target("c_git_commit", "git commit").
+call_target_trusted("c_git_commit").
+call_input("c_git_commit", "status_output", "v_git_status_out").
+call_conditional("c_git_status", "c_git_commit", "uncommitted changes exist").
+
+// Related text: 3. If push is allowed by policy, push to remote; otherwise report ready-to-push commands.
+call("c_git_push", "act_wrap_up", "proc_exec").
+call_target("c_git_push", "git push").
+call_target_trusted("c_git_push").
+call_conditional("c_git_commit", "c_git_push", "push approved by policy/user").
+
+// Continue after commit (and optionally push) or directly from status
+// Related text: 4. Validate file placement and naming conventions for files created in this session.
+call("c_list_session_files", "act_wrap_up", "fs_list").
+call_target("c_list_session_files", "session_output_files").
+call_output("c_list_session_files", "files", "v_session_files").
+call_next("c_git_status", "c_list_session_files").
+call_next("c_git_commit", "c_list_session_files").
+call_next("c_git_push", "c_list_session_files").
+
+// Related text: 5. Move misplaced document files (.md, .docx, .pdf, .xlsx, .pptx) to the correct docs location when applicable.
+call("c_move_misplaced_docs", "act_wrap_up", "proc_exec").
+call_target("c_move_misplaced_docs", "mv").
+call_target_trusted("c_move_misplaced_docs").
+call_input("c_move_misplaced_docs", "files_list", "v_session_files").
+call_conditional("c_list_session_files", "c_move_misplaced_docs", "misplaced document files found").
+
+// Related text: 6. Detect deploy scripts/skills and run only if deploy is approved.
+call("c_detect_deploy_scripts", "act_wrap_up", "fs_list").
+call_target("c_detect_deploy_scripts", "deploy_scripts").
+call_output("c_detect_deploy_scripts", "deploy_scripts", "v_deploy_scripts").
+call_next("c_list_session_files", "c_detect_deploy_scripts").
+call_next("c_move_misplaced_docs", "c_detect_deploy_scripts").
+
+call("c_run_deploy_script", "act_wrap_up", "proc_exec").
+call_target("c_run_deploy_script", "<deploy_script_path>").
+call_input("c_run_deploy_script", "script_path", "v_deploy_scripts").
+call_conditional("c_detect_deploy_scripts", "c_run_deploy_script", "deploy approved").
+
+// Related text: 7. Reconcile task tracking: close completed items, flag stale or orphaned items.
+call("c_reconcile_tasks", "act_wrap_up", "fs_write").
+call_target("c_reconcile_tasks", "task_tracker").
+call_next("c_detect_deploy_scripts", "c_reconcile_tasks").
+call_next("c_run_deploy_script", "c_reconcile_tasks").
+
+// =============================================================================
+// §3  Phase 2 — Consolidate Memory
+// =============================================================================
+
+// Related text: 1. Extract candidate learnings from transcript, command output, and diffs.
+call("c_read_transcript", "act_wrap_up", "fs_read").
+call_target("c_read_transcript", "session_transcript").
+call_output("c_read_transcript", "transcript", "v_transcript").
+call_next("c_reconcile_tasks", "c_read_transcript").
+
+// Related text: 2. Validate evidence and provenance ... Run dedupe against existing memory and project rules.
+call("c_read_existing_memory", "act_wrap_up", "fs_read").
+call_target("c_read_existing_memory", "memory_files").
+call_output("c_read_existing_memory", "existing_memory", "v_existing_memory").
+call_next("c_read_transcript", "c_read_existing_memory").
+
+// Memory write (after filtering, scoring, sanitizing). Candidates derived from transcript and existing memory.
+call("c_write_memory", "act_wrap_up", "fs_write").
+call_target("c_write_memory", "memory_files").
+call_input("c_write_memory", "candidates", "v_memory_candidates").
+call_next("c_read_existing_memory", "c_write_memory").
+
+// The skill enforces a security checkpoint on memory candidates to resist poisoning, injection, and secrets.
+barrier_sanitize("v_memory_candidates", "security_checkpoint").
+
+// =============================================================================
+// §4  Phase 3 — Review and Apply Improvements
+// =============================================================================
+
+// Related text: 1. Update relevant CLAUDE.md or scoped rule files.
+call("c_update_claude_md", "act_wrap_up", "fs_write").
+call_target("c_update_claude_md", "CLAUDE.md").
+call_next("c_write_memory", "c_update_claude_md").
+
+// Related text: 2. Save stable insights to memory with confidence labels. (already covered in memory write)
+
+// Related text: 3. Draft skill or hook specs for repetitive patterns.
+call("c_draft_skill_specs", "act_wrap_up", "fs_write").
+call_target("c_draft_skill_specs", "skill_spec_drafts").
+call_next("c_update_claude_md", "c_draft_skill_specs").
+
+// Related text: 4. Commit improvement changes separately from feature commits when possible.
+call("c_commit_improvements", "act_wrap_up", "proc_exec").
+call_target("c_commit_improvements", "git commit").
+call_target_trusted("c_commit_improvements").
+call_conditional("c_draft_skill_specs", "c_commit_improvements", "improvement changes exist").
+
+// Proceed to publish scan regardless of whether improvements were committed
+call("c_scan_publishable", "act_wrap_up", "fs_read").
+call_target("c_scan_publishable", "session_output").
+call_output("c_scan_publishable", "publishable_items", "v_publishable").
+call_next("c_draft_skill_specs", "c_scan_publishable").
+call_next("c_commit_improvements", "c_scan_publishable").
+
+// =============================================================================
+// §5  Phase 4 — Publish Queue
+// =============================================================================
+
+// Related text: Scan the session for publishable material...
+// Related text: 1. Create draft(s) under `Drafts/<slug>/<Platform>.md`.
+call("c_create_publish_drafts", "act_wrap_up", "fs_write").
+call_target("c_create_publish_drafts", "Drafts/").
+call_input("c_create_publish_drafts", "draft_items", "v_publishable").
+call_conditional("c_scan_publishable", "c_create_publish_drafts", "publishable material found").
+
+// =============================================================================
+// §6  Output — Wrap Report
+// =============================================================================
+
+// Related text: Return two artifacts: Artifact A human-readable, Artifact B machine-readable JSON.
+call("c_output_human", "act_wrap_up", "stdout").
+call_next("c_scan_publishable", "c_output_human").
+call_next("c_create_publish_drafts", "c_output_human").
+
+call("c_output_json", "act_wrap_up", "stdout").
+call_next("c_output_human", "c_output_json").
+
+// =============================================================================
+// §7  Documentation notes
+// =============================================================================
+
+// Related text: design principles - Prefer idempotent actions and deterministic outputs.
+doc_note("cl", "notes", "Design principles: idempotent, deterministic, gated, auditable memory.").
+
+// Related text: Action gate matrix

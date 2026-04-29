@@ -1,0 +1,235 @@
+// =============================================================================
+// stage2_skill_facts.dl — Skill Auditor
+//
+// Owner: aiwithabidi  Slug: agxntsix-skill-auditor  Version: 1.0.0
+//
+// Security gatekeeper skill.  Two user-visible commands:
+//   1. quarantine.sh (quarantine + audit + conditional install)
+//   2. audit_skill.py (direct audit, no install)
+// All operations are local; no network access.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Security audit and quarantine system for third-party OpenClaw skills.
+skill("sa").
+
+// Related text: Uses only stdlib.  No external dependencies.
+doc_claim("sa", "no_network").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: ### 1. Quarantine First
+// Related text: bash skills/skill-auditor/scripts/quarantine.sh /path/to/skill-source
+// Related text: This copies the skill to a temp directory, runs the full audit, and only allows installation if the risk score is CLEAN or LOW.
+action("act_quarantine", "sa").
+
+// Related text: ### 2. Manual Audit (Python Script Directly)
+// Related text: python3 skills/skill-auditor/scripts/audit_skill.py /path/to/skill-dir
+action("act_audit_direct", "sa").
+
+// -- Action parameters --------------------------------------------------------
+action_param("act_quarantine", "source", "v_quarantine_source").
+action_param("act_quarantine", "dest", "v_prod_dest_path").
+
+action_param("act_audit_direct", "target", "v_direct_target").
+
+// =============================================================================
+// §2  act_quarantine — quarantine + audit + conditional install
+// =============================================================================
+
+// Step 1 — realpath resolves the source path
+// Related text: SOURCE="$(realpath "$1")"
+call("c_q_realpath", "act_quarantine", "proc_exec").
+call_script("c_q_realpath", "sa", "scripts/quarantine.sh").
+call_target("c_q_realpath", "realpath").
+
+// Step 2 — mktemp creates the quarantine directory
+// Related text: QUARANTINE_DIR=$(mktemp -d "/tmp/skill-quarantine-${SKILL_NAME}-XXXXXX")
+call("c_q_mktemp", "act_quarantine", "proc_exec").
+call_script("c_q_mktemp", "sa", "scripts/quarantine.sh").
+call_target("c_q_mktemp", "mktemp").
+
+// Step 3 — copy source tree to quarantine
+// Related text: cp -r "$SOURCE" "$QUARANTINE_DIR/$SKILL_NAME"
+call("c_q_cp_quarantine", "act_quarantine", "proc_exec").
+call_script("c_q_cp_quarantine", "sa", "scripts/quarantine.sh").
+call_target("c_q_cp_quarantine", "cp").
+call_target_trusted("c_q_cp_quarantine").
+
+// Step 4 — run the Python audit with human-readable output
+// Related text: python3 "$AUDIT_SCRIPT" "$QUARANTINE_DIR/$SKILL_NAME" --human
+call("c_q_audit_human", "act_quarantine", "proc_exec").
+call_script("c_q_audit_human", "sa", "scripts/audit_skill.py").
+call_target("c_q_audit_human", "python3").
+call_target_trusted("c_q_audit_human").
+
+// Step 5 — run the Python audit to capture JSON for the report file
+// Related text: python3 "$AUDIT_SCRIPT" "$QUARANTINE_DIR/$SKILL_NAME" --json > "$QUARANTINE_DIR/audit-report.json"
+call("c_q_audit_json_run", "act_quarantine", "proc_exec").
+call_script("c_q_audit_json_run", "sa", "scripts/audit_skill.py").
+call_target("c_q_audit_json_run", "python3").
+call_target_trusted("c_q_audit_json_run").
+
+// Step 6 — write the JSON output to the quarantine report file
+// Related text: > "$QUARANTINE_DIR/audit-report.json"
+call("c_q_save_json", "act_quarantine", "fs_write").
+call_script("c_q_save_json", "sa", "scripts/quarantine.sh").
+call_target("c_q_save_json", "{quarantine_dir}/audit-report.json").
+
+// Step 7 — conditional installation copy (only if audit passed AND user approved)
+// Related text: read -p "Install '$SKILL_NAME' ...?" ... cp -r "$QUARANTINE_DIR/$SKILL_NAME" "$PROD_DIR/$SKILL_NAME"
+// Related text: ✅ Skill passed audit (CLEAN/LOW).
+call("c_q_install_copy", "act_quarantine", "proc_exec").
+call_script("c_q_install_copy", "sa", "scripts/quarantine.sh").
+call_target("c_q_install_copy", "cp").
+call_target_trusted("c_q_install_copy").
+
+// -- Call chain ---------------------------------------------------------------
+
+call_next("c_q_realpath", "c_q_mktemp").
+call_next("c_q_mktemp", "c_q_cp_quarantine").
+call_next("c_q_cp_quarantine", "c_q_audit_human").
+call_next("c_q_audit_human", "c_q_audit_json_run").
+call_next("c_q_audit_json_run", "c_q_save_json").
+call_next("c_q_save_json", "c_q_install_copy").
+call_conditional("c_q_save_json", "c_q_install_copy", "audit_passed_and_user_approved").
+
+// -- Data flow ----------------------------------------------------------------
+
+var_source("v_quarantine_source", "param").
+call_input("c_q_realpath", "path", "v_quarantine_source").
+call_output("c_q_realpath", "resolved_path", "v_resolved_source").
+
+call_input("c_q_mktemp", "template", "v_mktemp_template").
+call_output("c_q_mktemp", "dir_path", "v_quarantine_dir").
+
+call_input("c_q_cp_quarantine", "source", "v_resolved_source").
+call_input("c_q_cp_quarantine", "dest", "v_quarantine_dir").
+
+call_input("c_q_audit_human", "target", "v_quarantine_dir").
+call_output("c_q_audit_human", "stdout", "v_human_report").
+
+call_input("c_q_audit_json_run", "target", "v_quarantine_dir").
+call_output("c_q_audit_json_run", "stdout", "v_json_report").
+
+call_input("c_q_save_json", "data", "v_json_report").
+call_output("c_q_save_json", "written", "v_json_file_path").
+
+call_input("c_q_install_copy", "source", "v_quarantine_dir").
+call_input("c_q_install_copy", "dest", "v_prod_dest_path").
+
+// =============================================================================
+// §3  act_audit_direct — manual audit scan, no install
+// =============================================================================
+
+// Related text: python3 skills/skill-auditor/scripts/audit_skill.py /path/to/skill-dir [--human|--json]
+// Related text: Outputs JSON report to stdout.
+
+// The audit script reads the target directory and prints a report.
+
+
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Related text: # Known Malicious Patterns in ClawHub Skills
+doc_note("sa", "references", "Known malicious patterns catalog in references/known-patterns.md").
+
+// Related text: # Prompt Injection Patterns
+doc_note("sa", "references", "Prompt injection signatures in references/prompt-injection-patterns.md").
+
+// Related text: If a skill scores MEDIUM or above, **always show Abidi the full findings** before taking any action.
+doc_note("sa", "notes", "Requires human review (show Abidi) for MEDIUM+ scores before any action").
+
+// Related text: This is the last line of defense before untrusted code enters the system.
+doc_note("sa", "notes", "Skill Auditor is the last line of defense before untrusted code enters the system").
+
+// Incremental improvements for semantic coverage, data flow completeness,
+// and barrier modeling.
+// --- Barrier for quarantine user confirmation ---
+// Related text: read -p "Install '$SKILL_NAME' to $PROD_DIR/$SKILL_NAME? [y/N]"
+barrier_gate("act_quarantine", "confirmation_prompt").
+// --- Action trigger for automatic installation interception ---
+// Related text: Automatically triggered before any skill installation.
+action_trigger("act_quarantine", "on_install").
+// --- Additional doc claim for local-only operation ---
+// Related text: Zero external dependencies (stdlib only).
+doc_claim("sa", "local_only").
+// --- Fix missing variable sources and action_param mapping ---
+var_source("v_mktemp_template", "literal").
+// Related text: PROD_DIR="${2:-/home/node/.openclaw/workspace/skills}"
+var_source("v_prod_dest_path", "param").
+// --- Quarantine echo statements for improved coverage ---
+// Related text: echo "📦 Quarantining '$SKILL_NAME' to: $QUARANTINE_DIR"
+call("c_q_echo_quarantining", "act_quarantine", "stdout").
+call_script("c_q_echo_quarantining", "sa", "scripts/quarantine.sh").
+// Related text: echo "📋 Files copied to quarantine."
+call("c_q_echo_copied", "act_quarantine", "stdout").
+call_script("c_q_echo_copied", "sa", "scripts/quarantine.sh").
+// Related text: echo "🔍 Running security audit..."
+call("c_q_echo_running_audit", "act_quarantine", "stdout").
+call_script("c_q_echo_running_audit", "sa", "scripts/quarantine.sh").
+// Update quarantine chain to include echoes
+// Replace: call_next("c_q_realpath", "c_q_mktemp").
+// We add echoes between existing steps.
+call_next("c_q_realpath", "c_q_echo_quarantining").
+call_next("c_q_echo_quarantining", "c_q_mktemp").
+call_next("c_q_mktemp", "c_q_echo_copied").
+call_next("c_q_echo_copied", "c_q_cp_quarantine").
+call_next("c_q_cp_quarantine", "c_q_echo_running_audit").
+call_next("c_q_echo_running_audit", "c_q_audit_human").
+// rest of chain unchanged
+// --- Replace act_audit_direct with granular scanning steps ---
+// --- New granular scan calls ---
+// Related text: All files: inventory, sizes, suspicious file types
+call("c_dir_inventory", "act_audit_direct", "fs_list").
+call_script("c_dir_inventory", "sa", "scripts/audit_skill.py").
+call_target("c_dir_inventory", "{target_dir}/**").
+// Related text: Code: shell commands, network calls, env access, filesystem escape, obfuscation, dynamic imports
+call("c_dir_code_scan", "act_audit_direct", "fs_read").
+call_script("c_dir_code_scan", "sa", "scripts/audit_skill.py").
+call_target("c_dir_code_scan", "{target_dir}/*.{py,js,ts,sh,bash,zsh,rb,pl,php,go,rs,java,c,cpp,h,html,css,yml,yaml,toml,json,cfg,ini,sql,r,lua,swift,kt}").
+// Related text: Dependencies: requirements.txt / package.json flagged packages
+call("c_dir_dep_scan", "act_audit_direct", "fs_read").
+call_script("c_dir_dep_scan", "sa", "scripts/audit_skill.py").
+call_target("c_dir_dep_scan", "{target_dir}/requirements.txt").
+call_target("c_dir_dep_scan", "{target_dir}/package.json").
+// Related text: SKILL.md: prompt injection patterns, permission scope requests
+call("c_dir_skillmd_scan", "act_audit_direct", "fs_read").
+call_script("c_dir_skillmd_scan", "sa", "scripts/audit_skill.py").
+call_target("c_dir_skillmd_scan", "{target_dir}/SKILL.md").
+call("c_dir_gen_report", "act_audit_direct", "stdout").
+call_script("c_dir_gen_report", "sa", "scripts/audit_skill.py").
+// Chain: inventory → code → dependencies → skillmd → report
+call_next("c_dir_inventory", "c_dir_code_scan").
+call_next("c_dir_code_scan", "c_dir_dep_scan").
+call_next("c_dir_dep_scan", "c_dir_skillmd_scan").
+call_next("c_dir_skillmd_scan", "c_dir_gen_report").
+// Data flow
+var_source("v_direct_target", "param").
+call_input("c_dir_inventory", "path", "v_direct_target").
+call_output("c_dir_inventory", "file_list", "v_inventory_files").
+call_input("c_dir_code_scan", "files", "v_inventory_files").
+call_output("c_dir_code_scan", "findings", "v_code_findings").
+call_input("c_dir_dep_scan", "dep_files", "v_inventory_files").
+call_output("c_dir_dep_scan", "dep_findings", "v_dep_findings").
+call_input("c_dir_skillmd_scan", "md_file", "v_skill_md_path").
+call_output("c_dir_skillmd_scan", "injection_findings", "v_injection_findings").
+call_input("c_dir_gen_report", "code_findings", "v_code_findings").
+call_input("c_dir_gen_report", "dep_findings", "v_dep_findings").
+call_input("c_dir_gen_report", "injection_findings", "v_injection_findings").
+// --- Additional documentation notes ---
+// Related text: | CLEAN | Safe to install | ... | CRITICAL | **Block immediately** – active threat indicators
+doc_note("sa", "options", "Risk rating table: CLEAN/LOW safe, MEDIUM manual review, HIGH/CRITICAL blocked").
+// Related text: - `0` = CLEAN or LOW (safe)  - `1` = MEDIUM (needs review)  - `2` = HIGH or CRITICAL (blocked)
+doc_note("sa", "options", "Exit codes: 0 safe, 1 needs review, 2 blocked (HIGH/CRITICAL)").
+// Related text: - All files: inventory, sizes, suspicious file types  - Code: shell commands, network calls, env access ...  - SKILL.md: prompt injection ...  - Dependencies: ...  - Encoding: base64 payloads, hex/unicode escapes, string manipulation tricks
+doc_note("sa", "description", "Scanning areas: inventory, code patterns, SKILL.md, dependencies, encoding obfuscation").
+// Related text: Before installing ANY skill from ClawHub or external sources
+doc_note("sa", "notes", "Skill Auditor applies before any third-party skill installation; also used for manual evaluation/review").

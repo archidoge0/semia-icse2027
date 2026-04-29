@@ -47,9 +47,10 @@ def run_stage1(
 
     skill_md = skill_md_path.read_text(encoding="utf-8", errors="replace")
 
-    # Mark the primary skill markdown as already inlined.
+    # Mark the primary skill markdown (and any case-variant duplicates) as already inlined.
+    skill_doc_names = {c.lower() for c in SKILL_DOC_CANDIDATES}
     for fe in inventory:
-        if fe.path == skill_md_path.name:
+        if fe.path.lower() in skill_doc_names:
             fe.disposition = "inlined"
 
     # Pass 1.2 — seed attributed lines from the primary skill markdown.

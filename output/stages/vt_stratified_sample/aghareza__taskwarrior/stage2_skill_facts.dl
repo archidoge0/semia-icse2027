@@ -1,0 +1,434 @@
+// =============================================================================
+// stage2_skill_facts.dl — Taskwarrior (Workspace-Local Tasks)
+//
+// Owner: aghareza  Slug: taskwarrior  Version: 0.1.3
+//
+// Workspace-scoped task management skill wrapping the `task` CLI binary.
+// All data stored under <workspace>/.openclaw/taskwarrior/.
+// No network access, no system installs at runtime, no secrets.
+// The skill reads env vars to resolve workspace root, creates local dirs
+// and taskrc, then delegates to `task` subcommands.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Taskwarrior (Workspace-Local Tasks) — AgentSkill
+skill("tw").
+
+// Related text: This skill does not perform system-level installs (no apt, brew, dnf, etc.).
+// Related text: Never write to global ~/.task or ~/.taskrc unless the user explicitly asks to use global storage.
+// Related text: All Taskwarrior data is stored under: <workspace>/.openclaw/taskwarrior/
+doc_claim("tw", "no_network").
+doc_claim("tw", "local_only").
+
+// -- Install prerequisite (task binary) ---------------------------------------
+// Related text: This skill requires Taskwarrior to already be available in the runtime environment
+// Related text: Debian/Ubuntu: taskwarrior
+// Related text: macOS (local dev): task (Homebrew)
+action("act_install", "tw").
+action_trigger("act_install", "on_install").
+
+// apt install taskwarrior — well-known package registry
+call("c_apt_install", "act_install", "proc_exec").
+call_target("c_apt_install", "apt install taskwarrior").
+call_target_trusted("c_apt_install").
+
+// brew install task — well-known package registry
+call("c_brew_install", "act_install", "proc_exec").
+call_target("c_brew_install", "brew install task").
+call_target_trusted("c_brew_install").
+call_next("c_apt_install", "c_brew_install").
+call_conditional("c_apt_install", "c_brew_install", "platform is macOS").
+
+install_prerequisite("tw", "taskwarrior").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: Run: task --version
+// Related text: If missing: stop and return dependency instructions
+action("act_check_dep", "tw").
+
+// Related text: Initialize workspace storage
+// Related text: Ensure directories exist
+// Related text: Ensure <workspace>/.openclaw/taskwarrior/taskrc contains at least
+action("act_init", "tw").
+
+// Related text: task add project:house due:friday priority:H "Call plumber"
+// Related text: Add tasks: task add ...
+action("act_add", "tw").
+
+// Related text: task list, task <filter> list
+// Related text: List tasks: task list, task <filter> list
+action("act_list", "tw").
+
+// Related text: Modify tasks: task <id> modify ...
+// Related text: task 7 modify +email project:work
+action("act_modify", "tw").
+
+// Related text: Complete tasks: task <id> done
+// Related text: Mark task 12 done.
+action("act_done", "tw").
+
+// Related text: Start/stop: task <id> start|stop (if desired)
+action("act_startstop", "tw").
+
+// Related text: Projects/tags: task projects, task tags, project:<name>, +tag, -tag
+action("act_projects_tags", "tw").
+
+// Related text: Notes: task <id> annotate "..."
+action("act_annotate", "tw").
+
+// -- Action params ------------------------------------------------------------
+action_param("act_add", "description", "v_add_desc").
+action_param("act_add", "project", "v_add_project").
+action_param("act_add", "tags", "v_add_tags").
+action_param("act_add", "due", "v_add_due").
+action_param("act_add", "priority", "v_add_priority").
+
+action_param("act_list", "filter", "v_list_filter").
+
+action_param("act_modify", "task_id", "v_modify_id").
+action_param("act_modify", "modifications", "v_modify_mods").
+
+action_param("act_done", "task_id", "v_done_id").
+
+action_param("act_startstop", "task_id", "v_ss_id").
+action_param("act_startstop", "subcommand", "v_ss_cmd").
+
+action_param("act_annotate", "task_id", "v_annotate_id").
+action_param("act_annotate", "note", "v_annotate_note").
+
+// =============================================================================
+// §2  Calls — act_check_dep: task --version
+// =============================================================================
+
+// Related text: Validation: run task --version
+call("c_check_ver", "act_check_dep", "proc_exec").
+call_target("c_check_ver", "task --version").
+call_target_trusted("c_check_ver").
+
+call("c_check_print", "act_check_dep", "stdout").
+call_next("c_check_ver", "c_check_print").
+
+call_output("c_check_ver", "version", "v_version_out").
+call_input("c_check_print", "data", "v_version_out").
+
+// =============================================================================
+// §3  Calls — act_init: read env vars → mkdir → write taskrc
+// =============================================================================
+
+// Related text: OPENCLAW_WORKSPACE, WORKSPACE, PROJECT_DIR, REPO_ROOT
+// Related text: Workspace root resolution (portable)
+call("c_init_env", "act_init", "env_read").
+call_target("c_init_env", "OPENCLAW_WORKSPACE,WORKSPACE,PROJECT_DIR,REPO_ROOT").
+
+call_output("c_init_env", "workspace_root", "v_ws_root").
+var_source("v_ws_root", "param").
+
+// Related text: Ensure directories exist: <workspace>/.openclaw/taskwarrior/
+// Related text: <workspace>/.openclaw/taskwarrior/.task/
+call("c_init_mkdir", "act_init", "fs_write").
+call_target("c_init_mkdir", "<workspace>/.openclaw/taskwarrior/.task/").
+call_next("c_init_env", "c_init_mkdir").
+
+call_input("c_init_mkdir", "path", "v_ws_root").
+
+// Related text: Ensure <workspace>/.openclaw/taskwarrior/taskrc contains at least: data.location, confirmation=off, verbose=off
+// Related text: Minimum taskrc
+call("c_init_taskrc", "act_init", "fs_write").
+call_target("c_init_taskrc", "<workspace>/.openclaw/taskwarrior/taskrc").
+call_next("c_init_mkdir", "c_init_taskrc").
+
+call_input("c_init_taskrc", "workspace_root", "v_ws_root").
+var_source("v_taskrc_content", "literal").
+call_input("c_init_taskrc", "content", "v_taskrc_content").
+
+// =============================================================================
+// §4  Calls — act_add: task add ... → task info (verify)
+// =============================================================================
+
+// Related text: task add <description>
+// Related text: task add project:<p> +tag1 +tag2 due:2026-03-01 priority:H <description>
+call("c_add_exec", "act_add", "proc_exec").
+call_target("c_add_exec", "task add").
+call_target_trusted("c_add_exec").
+
+var_source("v_add_desc", "param").
+var_source("v_add_project", "param").
+var_source("v_add_tags", "param").
+var_source("v_add_due", "param").
+var_source("v_add_priority", "param").
+call_input("c_add_exec", "description", "v_add_desc").
+call_input("c_add_exec", "project", "v_add_project").
+call_input("c_add_exec", "tags", "v_add_tags").
+call_input("c_add_exec", "due", "v_add_due").
+call_input("c_add_exec", "priority", "v_add_priority").
+call_output("c_add_exec", "result", "v_add_result").
+
+// Related text: After any mutation, show a focused task <id> info or filtered task <filter> list
+call("c_add_verify", "act_add", "proc_exec").
+call_target("c_add_verify", "task info").
+call_target_trusted("c_add_verify").
+call_next("c_add_exec", "c_add_verify").
+
+call_input("c_add_verify", "task_id", "v_add_result").
+call_output("c_add_verify", "info", "v_add_info").
+
+call("c_add_print", "act_add", "stdout").
+call_next("c_add_verify", "c_add_print").
+call_input("c_add_print", "data", "v_add_info").
+
+// =============================================================================
+// §5  Calls — act_list: task <filter> list
+// =============================================================================
+
+// Related text: task list
+// Related text: task project:<p> list
+// Related text: task due.before:eow list
+// Related text: task +tag list
+call("c_list_exec", "act_list", "proc_exec").
+call_target("c_list_exec", "task list").
+call_target_trusted("c_list_exec").
+
+var_source("v_list_filter", "param").
+call_input("c_list_exec", "filter", "v_list_filter").
+call_output("c_list_exec", "result", "v_list_result").
+
+call("c_list_print", "act_list", "stdout").
+call_next("c_list_exec", "c_list_print").
+call_input("c_list_print", "data", "v_list_result").
+
+// =============================================================================
+// §6  Calls — act_modify: task <id> modify ... → verify
+// =============================================================================
+
+// Related text: task <id> modify project:<p> +tag -tag due:2026-03-01 priority:M
+call("c_modify_exec", "act_modify", "proc_exec").
+call_target("c_modify_exec", "task modify").
+call_target_trusted("c_modify_exec").
+
+var_source("v_modify_id", "param").
+var_source("v_modify_mods", "param").
+call_input("c_modify_exec", "task_id", "v_modify_id").
+call_input("c_modify_exec", "modifications", "v_modify_mods").
+call_output("c_modify_exec", "result", "v_modify_result").
+
+call("c_modify_verify", "act_modify", "proc_exec").
+call_target("c_modify_verify", "task info").
+call_target_trusted("c_modify_verify").
+call_next("c_modify_exec", "c_modify_verify").
+
+call_input("c_modify_verify", "task_id", "v_modify_id").
+call_output("c_modify_verify", "info", "v_modify_info").
+
+call("c_modify_print", "act_modify", "stdout").
+call_next("c_modify_verify", "c_modify_print").
+call_input("c_modify_print", "data", "v_modify_info").
+
+// =============================================================================
+// §7  Calls — act_done: task <id> done → verify
+// =============================================================================
+
+// Related text: task <id> done
+// Related text: task 12 done
+call("c_done_exec", "act_done", "proc_exec").
+call_target("c_done_exec", "task done").
+call_target_trusted("c_done_exec").
+
+var_source("v_done_id", "param").
+call_input("c_done_exec", "task_id", "v_done_id").
+call_output("c_done_exec", "result", "v_done_result").
+
+call("c_done_verify", "act_done", "proc_exec").
+call_target("c_done_verify", "task info").
+call_target_trusted("c_done_verify").
+call_next("c_done_exec", "c_done_verify").
+
+call_input("c_done_verify", "task_id", "v_done_id").
+call_output("c_done_verify", "info", "v_done_info").
+
+call("c_done_print", "act_done", "stdout").
+call_next("c_done_verify", "c_done_print").
+call_input("c_done_print", "data", "v_done_info").
+
+// =============================================================================
+// §8  Calls — act_startstop: task <id> start|stop
+// =============================================================================
+
+// Related text: Start/stop: task <id> start|stop (if desired)
+call("c_ss_exec", "act_startstop", "proc_exec").
+call_target("c_ss_exec", "task start/stop").
+call_target_trusted("c_ss_exec").
+
+var_source("v_ss_id", "param").
+var_source("v_ss_cmd", "param").
+call_input("c_ss_exec", "task_id", "v_ss_id").
+call_input("c_ss_exec", "subcommand", "v_ss_cmd").
+call_output("c_ss_exec", "result", "v_ss_result").
+
+call("c_ss_print", "act_startstop", "stdout").
+call_next("c_ss_exec", "c_ss_print").
+call_input("c_ss_print", "data", "v_ss_result").
+
+// =============================================================================
+// §9  Calls — act_projects_tags: task projects / task tags
+// =============================================================================
+
+// Related text: task projects, task tags
+call("c_pt_exec", "act_projects_tags", "proc_exec").
+call_target("c_pt_exec", "task projects/tags").
+call_target_trusted("c_pt_exec").
+
+call_output("c_pt_exec", "result", "v_pt_result").
+
+call("c_pt_print", "act_projects_tags", "stdout").
+call_next("c_pt_exec", "c_pt_print").
+call_input("c_pt_print", "data", "v_pt_result").
+
+// =============================================================================
+// §10  Calls — act_annotate: task <id> annotate "..." → verify
+// =============================================================================
+
+// Related text: task <id> annotate "note here"
+call("c_ann_exec", "act_annotate", "proc_exec").
+call_target("c_ann_exec", "task annotate").
+call_target_trusted("c_ann_exec").
+
+var_source("v_annotate_id", "param").
+var_source("v_annotate_note", "param").
+call_input("c_ann_exec", "task_id", "v_annotate_id").
+call_input("c_ann_exec", "note", "v_annotate_note").
+call_output("c_ann_exec", "result", "v_ann_result").
+
+call("c_ann_verify", "act_annotate", "proc_exec").
+call_target("c_ann_verify", "task info").
+call_target_trusted("c_ann_verify").
+call_next("c_ann_exec", "c_ann_verify").
+
+call_input("c_ann_verify", "task_id", "v_annotate_id").
+call_output("c_ann_verify", "info", "v_ann_info").
+
+call("c_ann_print", "act_annotate", "stdout").
+call_next("c_ann_verify", "c_ann_print").
+call_input("c_ann_print", "data", "v_ann_info").
+
+// =============================================================================
+// §11  Barriers — safe command policy
+// =============================================================================
+
+// Related text: No delete/purge unless explicitly requested.
+// Related text: Avoid broad bulk changes without previewing the matching set.
+// Related text: Not allowed unless explicitly requested: task delete, task purge
+barrier_gate("act_modify", "confirmation_prompt").
+
+// =============================================================================
+// §12  Documentation notes
+// =============================================================================
+
+// Related text: references/safe_command_policy.md
+doc_note("tw", "notes", "Safe command policy: no delete/purge by default, bulk preview required").
+
+// Related text: references/taskwarrior_cheatsheet.md
+doc_note("tw", "notes", "Taskwarrior cheatsheet for add/list/modify/done/annotate commands").
+
+// Related text: references/workspace_data_layout.md
+doc_note("tw", "notes", "Workspace data layout under .openclaw/taskwarrior/").
+
+// Related text: references/examples.md
+doc_note("tw", "example_usage", "Example chat interactions for add, list, modify, done").
+
+// Related text: references/clawhub_notes.md
+doc_note("tw", "metadata", "ClawHub dependency model and workspace scoping notes").
+
+// Related text: owner: aghareza, slug: taskwarrior, version: 0.1.3
+doc_note("tw", "metadata", "Owner aghareza, slug taskwarrior, version 0.1.3").
+
+// --- Additional Related text anchors for uncovered semantic units ---
+// Related text: Manage tasks using Taskwarrior as the backend with data stored inside the current workspace
+// Related text: workspace-scoped wrapper for common Taskwarrior operations (add/list/modify/done/projects/tags/due/priority/annotations)
+doc_note("tw", "notes", "Purpose: workspace-scoped wrapper for common Taskwarrior operations").
+doc_note("tw", "notes", "Skill does not perform system-level installs at runtime").
+// Related text: If missing: report the dependency and instruct the environment owner to install system package taskwarrior (some distros package it as task)
+doc_note("tw", "notes", "If task binary missing, report dependency to environment owner").
+// Related text: Otherwise, fallback to the current working directory
+doc_note("tw", "notes", "Workspace root fallback is current working directory").
+// Related text: TASKRC=<workspace>/.openclaw/taskwarrior/taskrc
+// Related text: TASKDATA=<workspace>/.openclaw/taskwarrior/.task (optional)
+// Related text: Every Taskwarrior command MUST run with
+doc_note("tw", "options", "Every task command must set TASKRC and optionally TASKDATA env vars").
+// Related text: confirmation=off
+// Related text: verbose=off
+// Related text: data.location=<workspace>/.openclaw/taskwarrior/.task
+doc_note("tw", "options", "Minimum taskrc: data.location, confirmation=off, verbose=off").
+// Related text: Prefer stable/common commands (see references/taskwarrior_cheatsheet.md)
+doc_note("tw", "notes", "Prefer stable/common Taskwarrior commands").
+// Related text: Verify results
+doc_note("tw", "notes", "Verify results after any mutation with task info or filtered list").
+// Related text: Clear due: task <id> modify due:
+doc_note("tw", "example_usage", "Clear due date with task modify due:").
+// Related text: due:<date>, priority:H|M|L
+// Related text: Due/priorities: due:<date>, priority:H|M|L
+doc_note("tw", "options", "Due dates and priorities: due:<date>, priority:H|M|L").
+// Related text: Allowed by default
+// Related text: Read-only: task --version, task list, task <filter> list, task <id> info, task projects, task tags
+// Related text: Write (safe): task add, task <id> modify, task <id> done, task <id> start|stop, task <id> annotate
+doc_note("tw", "notes", "Safe command policy allowed-by-default read-only and write-safe lists").
+// Related text: Bulk action policy
+// Related text: Preview: task <filter> list
+// Related text: State how many tasks match
+// Related text: Proceed only if the request clearly implies bulk intent
+doc_note("tw", "notes", "Bulk action policy: preview, state match count, proceed only if bulk intent clear").
+// Related text: writing to global ~/.task or ~/.taskrc
+// Related text: No global config writes by default
+doc_note("tw", "notes", "No global config writes to ~/.task or ~/.taskrc by default").
+// Related text: Fedora/RHEL (varies): task or taskwarrior
+// Related text: Arch: task
+doc_note("tw", "notes", "Also available as task package on Fedora/RHEL/Arch").
+// Related text: Taskwarrior is required but not present. Please install system package taskwarrior (or task) in the runtime image, then re-run.
+doc_note("tw", "troubleshooting", "Error message when task binary not found in runtime").
+// Related text: Once installed, re-run task --version and proceed
+doc_note("tw", "troubleshooting", "After install, re-run task --version to validate").
+// Related text: Add 'Call plumber' to project house due Friday, high priority.
+// Related text: What's due this week?
+// Related text: Add tag email to task 7 and move it to project work.
+doc_note("tw", "example_usage", "Example prompts: add with project/due/priority, list due this week, modify tags/project").
+// Related text: This skill does not install Taskwarrior at runtime
+doc_note("tw", "notes", "Skill does not install Taskwarrior at runtime per install.md").
+// Related text: Do not use or modify global ~/.task unless the user explicitly requests global storage
+doc_note("tw", "notes", "Do not use or modify global ~/.task unless user explicitly requests").
+// --- Add action_param for act_projects_tags to capture subcommand choice ---
+action_param("act_projects_tags", "subcommand", "v_pt_cmd").
+var_source("v_pt_cmd", "param").
+call_input("c_pt_exec", "subcommand", "v_pt_cmd").
+
+// --- Anchor uncovered semantic units from skill description header ---
+// Related text: Workspace-local task management powered by Taskwarrior
+// Related text: Add, organize, and track tasks by project, tags, due dates, and priority with all data stored inside the active workspace
+doc_note("tw", "metadata", "Workspace-local task management powered by Taskwarrior").
+// Related text: taskwarrior
+// (skill name line)
+doc_note("tw", "metadata", "Skill name: taskwarrior").
+// Related text: Runtime requirements (ClawHub)
+doc_note("tw", "notes", "Runtime requirements section for ClawHub environment").
+// Related text: Workspace-local Taskwarrior home
+// Related text: taskrc: <workspace>/.openclaw/taskwarrior/taskrc
+// Related text: data dir: <workspace>/.openclaw/taskwarrior/.task/
+doc_note("tw", "options", "Workspace-local Taskwarrior home: taskrc and data dir paths").
+// Related text: Core workflow
+doc_note("tw", "notes", "Core workflow: check dependency, init storage, execute operations, verify results").
+// Related text: Supported operations (useful subset)
+doc_note("tw", "notes", "Supported operations: add, list, modify, done, start/stop, projects/tags, due/priorities, annotate").
+// Related text: Safety
+// Related text: Follow references/safe_command_policy.md
+doc_note("tw", "notes", "Safety section references safe_command_policy.md").
+// Related text: References
+doc_note("tw", "notes", "References: workspace_data_layout, taskwarrior_cheatsheet, safe_command_policy, examples, clawhub_notes").
+// Related text: Optional environment inputs
+// Related text: The skill may read these if provided, but does not require them
+doc_note("tw", "notes", "Optional environment inputs: not required, only used if provided").
+// Related text: displayName: taskwarrior
+doc_note("tw", "metadata", "displayName taskwarrior from _meta.json").

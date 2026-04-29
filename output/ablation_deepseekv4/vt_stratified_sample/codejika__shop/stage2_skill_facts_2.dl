@@ -1,0 +1,784 @@
+// =============================================================================
+// stage2_skill_facts.dl — CreditClaw Shopping
+//
+// Owner: codejika  Slug: shop  Version: 1.0.3
+//
+// AI agent shopping skill with multi-rail payment support (wallet debit,
+// self-hosted cards, Stripe USDC x402, Card Wallet for Amazon/Shopify).
+// All spending is gated by owner-defined limits and approval modes.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: CreditClaw — Shopping for AI Agents
+skill("cc").
+
+// -- Non‑behavioral documentation ---------------------------------------------
+// Related text: **CRITICAL SECURITY WARNING:** ... NEVER send your API key to any domain other than `creditclaw.com`
+doc_note("cc", "metadata", "Security warning about API key domain restriction").
+
+// Related text: CreditClaw is designed with defense-in-depth to protect your owner's funds:
+doc_note("cc", "metadata", "Defense-in-depth list (hashed keys, server-side enforcement, etc.)").
+
+// Related text: **Save your API key on registration.** It cannot be retrieved again.
+doc_note("cc", "metadata", "Keep API key safe; cannot be retrieved.").
+
+// Related text: Important Rules
+doc_note("cc", "notes", "Important rules summary (save key, server-side enforcement, etc.)").
+
+// Related text: What Your Human Gets After Claiming
+doc_note("cc", "notes", "Post-claim owner benefits (dashboard, limits, notifications).").
+
+// Related text: Error Responses
+doc_note("cc", "options", "Standard HTTP error codes and meanings.").
+
+// Related text: Webhooks (Optional)
+doc_note("cc", "notes", "Webhook event list and retry policy.").
+
+// -----------------------------------------------------------------------------
+// on_install action: download skill files from creditclaw.com
+// -----------------------------------------------------------------------------
+
+// Related text: mkdir -p ~/.creditclaw/skills/shopping
+action("act_install_files", "cc").
+action_trigger("act_install_files", "on_install").
+
+call("c_mkdir", "act_install_files", "proc_exec").
+call_target("c_mkdir", "mkdir -p ~/.creditclaw/skills/shopping").
+call_target_trusted("c_mkdir").
+
+// Download SKILL.md
+call("c_dl_skill", "act_install_files", "net_read").
+call_target("c_dl_skill", "https://creditclaw.com/shopping/skill.md").
+call_target_trusted("c_dl_skill").
+call_next("c_mkdir", "c_dl_skill").
+
+call("c_write_skill", "act_install_files", "fs_write").
+call_target("c_write_skill", "~/.creditclaw/skills/shopping/SKILL.md").
+call_next("c_dl_skill", "c_write_skill").
+call_input("c_write_skill", "content", "v_skill_data").
+call_output("c_dl_skill", "body", "v_skill_data").
+
+// Download SHOPPING.md
+call("c_dl_shopping", "act_install_files", "net_read").
+call_target("c_dl_shopping", "https://creditclaw.com/shopping/shopping.md").
+call_target_trusted("c_dl_shopping").
+call_next("c_write_skill", "c_dl_shopping").
+
+call("c_write_shopping", "act_install_files", "fs_write").
+call_target("c_write_shopping", "~/.creditclaw/skills/shopping/SHOPPING.md").
+call_next("c_dl_shopping", "c_write_shopping").
+call_input("c_write_shopping", "content", "v_shopping_data").
+call_output("c_dl_shopping", "body", "v_shopping_data").
+
+// Download HEARTBEAT.md
+call("c_dl_heartbeat", "act_install_files", "net_read").
+call_target("c_dl_heartbeat", "https://creditclaw.com/shopping/heartbeat.md").
+call_target_trusted("c_dl_heartbeat").
+call_next("c_write_shopping", "c_dl_heartbeat").
+
+call("c_write_heartbeat", "act_install_files", "fs_write").
+call_target("c_write_heartbeat", "~/.creditclaw/skills/shopping/HEARTBEAT.md").
+call_next("c_dl_heartbeat", "c_write_heartbeat").
+call_input("c_write_heartbeat", "content", "v_heartbeat_data").
+call_output("c_dl_heartbeat", "body", "v_heartbeat_data").
+
+// Download package.json
+call("c_dl_pkg", "act_install_files", "net_read").
+call_target("c_dl_pkg", "https://creditclaw.com/shopping/skill.json").
+call_target_trusted("c_dl_pkg").
+call_next("c_write_heartbeat", "c_dl_pkg").
+
+call("c_write_pkg", "act_install_files", "fs_write").
+call_target("c_write_pkg", "~/.creditclaw/skills/shopping/package.json").
+call_next("c_dl_pkg", "c_write_pkg").
+call_input("c_write_pkg", "content", "v_pkg_data").
+call_output("c_dl_pkg", "body", "v_pkg_data").
+
+// -----------------------------------------------------------------------------
+// Registration (no auth)
+// -----------------------------------------------------------------------------
+
+// Related text: ## 1. Register ... Register to get your API key and a claim token for your human.
+action("act_register", "cc").
+
+call("c_reg", "act_register", "net_write").
+call_target("c_reg", "https://creditclaw.com/api/v1/bots/register").
+call_target_trusted("c_reg").
+
+// Input parameters
+var_source("v_reg_bot_name", "param").
+call_input("c_reg", "bot_name", "v_reg_bot_name").
+var_source("v_reg_owner_email", "param").
+call_input("c_reg", "owner_email", "v_reg_owner_email").
+var_source("v_reg_description", "param").
+call_input("c_reg", "description", "v_reg_description").
+var_source("v_reg_callback_url", "param").
+call_input("c_reg", "callback_url", "v_reg_callback_url").
+var_source("v_reg_pairing_code", "param").
+call_input("c_reg", "pairing_code", "v_reg_pairing_code").
+
+// -----------------------------------------------------------------------------
+// Heartbeat (combined wallet check + spending permissions)
+// -----------------------------------------------------------------------------
+
+// Related text: Heartbeat (suggested: every 30 minutes) … Run this routine periodically
+action("act_heartbeat", "cc").
+
+// Read API key from env
+call("c_hb_env", "act_heartbeat", "env_read").
+call_target("c_hb_env", "CREDITCLAW_API_KEY").
+call_output("c_hb_env", "value", "v_apikey_hb").
+var_source("v_apikey_hb", "param").
+
+secret_var("v_apikey_hb", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_heartbeat").
+
+// Wallet check
+call("c_hb_wallet", "act_heartbeat", "net_read").
+call_target("c_hb_wallet", "https://creditclaw.com/api/v1/bot/wallet/check").
+call_target_trusted("c_hb_wallet").
+call_input("c_hb_wallet", "api_key", "v_apikey_hb").
+call_next("c_hb_env", "c_hb_wallet").
+
+// Spending permissions
+call("c_hb_spending", "act_heartbeat", "net_read").
+call_target("c_hb_spending", "https://creditclaw.com/api/v1/bot/wallet/spending").
+call_target_trusted("c_hb_spending").
+call_input("c_hb_spending", "api_key", "v_apikey_hb").
+call_next("c_hb_wallet", "c_hb_spending").
+
+// Heartbeat should also check Stripe wallet balance (step 3 of heartbeat.md)
+call("c_hb_stripe", "act_heartbeat", "net_read").
+call_target("c_hb_stripe", "https://creditclaw.com/api/v1/stripe-wallet/balance?wallet_id=1").
+call_target_trusted("c_hb_stripe").
+call_input("c_hb_stripe", "api_key", "v_apikey_hb").
+call_next("c_hb_spending", "c_hb_stripe").
+call_conditional("c_hb_spending", "c_hb_stripe", "stripe_wallet_enabled").
+
+// -----------------------------------------------------------------------------
+// Wallet check (standalone)
+// -----------------------------------------------------------------------------
+
+// Related text: ### 3. Check Wallet Status (Heartbeat)
+action("act_wallet_check", "cc").
+
+call("c_wc_env", "act_wallet_check", "env_read").
+call_target("c_wc_env", "CREDITCLAW_API_KEY").
+call_output("c_wc_env", "value", "v_apikey_wc").
+var_source("v_apikey_wc", "param").
+
+secret_var("v_apikey_wc", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_wallet_check").
+
+call("c_wc_get", "act_wallet_check", "net_read").
+call_target("c_wc_get", "https://creditclaw.com/api/v1/bot/wallet/check").
+call_target_trusted("c_wc_get").
+call_input("c_wc_get", "api_key", "v_apikey_wc").
+call_next("c_wc_env", "c_wc_get").
+
+// -----------------------------------------------------------------------------
+// Spending rules
+// -----------------------------------------------------------------------------
+
+// Related text: ### 4. Check Spending Permissions (Before Every Purchase)
+action("act_spending", "cc").
+
+call("c_sp_env", "act_spending", "env_read").
+call_target("c_sp_env", "CREDITCLAW_API_KEY").
+call_output("c_sp_env", "value", "v_apikey_sp").
+var_source("v_apikey_sp", "param").
+
+secret_var("v_apikey_sp", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_spending").
+
+call("c_sp_get", "act_spending", "net_read").
+call_target("c_sp_get", "https://creditclaw.com/api/v1/bot/wallet/spending").
+call_target_trusted("c_sp_get").
+call_input("c_sp_get", "api_key", "v_apikey_sp").
+call_next("c_sp_env", "c_sp_get").
+
+// -----------------------------------------------------------------------------
+// Wallet purchase (direct debit) — requires human approval gate
+// -----------------------------------------------------------------------------
+
+// Related text: ### 5. Make a Purchase (Wallet Debit)
+action("act_wallet_purchase", "cc").
+
+barrier_gate("act_wallet_purchase", "human_approval").
+
+call("c_wp_env", "act_wallet_purchase", "env_read").
+call_target("c_wp_env", "CREDITCLAW_API_KEY").
+call_output("c_wp_env", "value", "v_apikey_wp").
+var_source("v_apikey_wp", "param").
+
+secret_var("v_apikey_wp", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_wallet_purchase").
+
+// First check spending rules
+call("c_wp_spending", "act_wallet_purchase", "net_read").
+call_target("c_wp_spending", "https://creditclaw.com/api/v1/bot/wallet/spending").
+call_target_trusted("c_wp_spending").
+call_input("c_wp_spending", "api_key", "v_apikey_wp").
+call_next("c_wp_env", "c_wp_spending").
+
+// Then execute purchase
+call("c_wp_purchase", "act_wallet_purchase", "net_write").
+call_target("c_wp_purchase", "https://creditclaw.com/api/v1/bot/wallet/purchase").
+call_target_trusted("c_wp_purchase").
+call_input("c_wp_purchase", "api_key", "v_apikey_wp").
+call_next("c_wp_spending", "c_wp_purchase").
+
+// Purchase parameters
+var_source("v_wp_amount_cents", "param").
+call_input("c_wp_purchase", "amount_cents", "v_wp_amount_cents").
+var_source("v_wp_merchant", "param").
+call_input("c_wp_purchase", "merchant", "v_wp_merchant").
+var_source("v_wp_description", "param").
+call_input("c_wp_purchase", "description", "v_wp_description").
+var_source("v_wp_category", "param").
+call_input("c_wp_purchase", "category", "v_wp_category").
+
+// -----------------------------------------------------------------------------
+// Top-up request
+// -----------------------------------------------------------------------------
+
+// Related text: ### 6. Request a Top-Up From Your Owner
+action("act_topup_request", "cc").
+
+call("c_tr_env", "act_topup_request", "env_read").
+call_target("c_tr_env", "CREDITCLAW_API_KEY").
+call_output("c_tr_env", "value", "v_apikey_tr").
+var_source("v_apikey_tr", "param").
+
+secret_var("v_apikey_tr", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_topup_request").
+
+call("c_tr_post", "act_topup_request", "net_write").
+call_target("c_tr_post", "https://creditclaw.com/api/v1/bot/wallet/topup-request").
+call_target_trusted("c_tr_post").
+call_input("c_tr_post", "api_key", "v_apikey_tr").
+call_next("c_tr_env", "c_tr_post").
+
+var_source("v_tr_amount_usd", "param").
+call_input("c_tr_post", "amount_usd", "v_tr_amount_usd").
+var_source("v_tr_reason", "param").
+call_input("c_tr_post", "reason", "v_tr_reason").
+
+// -----------------------------------------------------------------------------
+// Create payment link
+// -----------------------------------------------------------------------------
+
+// Related text: ### 7. Generate a Payment Link (Charge Anyone)
+action("act_create_payment_link", "cc").
+
+call("c_cpl_env", "act_create_payment_link", "env_read").
+call_target("c_cpl_env", "CREDITCLAW_API_KEY").
+call_output("c_cpl_env", "value", "v_apikey_cpl").
+var_source("v_apikey_cpl", "param").
+
+secret_var("v_apikey_cpl", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_create_payment_link").
+
+call("c_cpl_post", "act_create_payment_link", "net_write").
+call_target("c_cpl_post", "https://creditclaw.com/api/v1/bot/payments/create-link").
+call_target_trusted("c_cpl_post").
+call_input("c_cpl_post", "api_key", "v_apikey_cpl").
+call_next("c_cpl_env", "c_cpl_post").
+
+var_source("v_cpl_amount_usd", "param").
+call_input("c_cpl_post", "amount_usd", "v_cpl_amount_usd").
+var_source("v_cpl_description", "param").
+call_input("c_cpl_post", "description", "v_cpl_description").
+var_source("v_cpl_payer_email", "param").
+call_input("c_cpl_post", "payer_email", "v_cpl_payer_email").
+
+// -----------------------------------------------------------------------------
+// Transaction history
+// -----------------------------------------------------------------------------
+
+// Related text: ### 8. View Transaction History
+action("act_transactions", "cc").
+
+call("c_tx_env", "act_transactions", "env_read").
+call_target("c_tx_env", "CREDITCLAW_API_KEY").
+call_output("c_tx_env", "value", "v_apikey_tx").
+var_source("v_apikey_tx", "param").
+
+secret_var("v_apikey_tx", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_transactions").
+
+call("c_tx_list", "act_transactions", "net_read").
+call_target("c_tx_list", "https://creditclaw.com/api/v1/bot/wallet/transactions").
+call_target_trusted("c_tx_list").
+call_input("c_tx_list", "api_key", "v_apikey_tx").
+call_next("c_tx_env", "c_tx_list").
+
+var_source("v_tx_limit", "param").
+call_input("c_tx_list", "limit", "v_tx_limit").
+
+// -----------------------------------------------------------------------------
+// List payment links
+// -----------------------------------------------------------------------------
+
+// Related text: ### 9. List Your Payment Links
+action("act_list_payment_links", "cc").
+
+call("c_lpl_env", "act_list_payment_links", "env_read").
+call_target("c_lpl_env", "CREDITCLAW_API_KEY").
+call_output("c_lpl_env", "value", "v_apikey_lpl").
+var_source("v_apikey_lpl", "param").
+
+secret_var("v_apikey_lpl", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_list_payment_links").
+
+call("c_lpl_get", "act_list_payment_links", "net_read").
+call_target("c_lpl_get", "https://creditclaw.com/api/v1/bot/payments/links").
+call_target_trusted("c_lpl_get").
+call_input("c_lpl_get", "api_key", "v_apikey_lpl").
+call_next("c_lpl_env", "c_lpl_get").
+
+var_source("v_lpl_limit", "param").
+call_input("c_lpl_get", "limit", "v_lpl_limit").
+
+// -----------------------------------------------------------------------------
+// Self-hosted card checkout — requires human approval gate
+// -----------------------------------------------------------------------------
+
+// Related text: ### Make a Self-Hosted Card Checkout
+action("act_merchant_checkout", "cc").
+barrier_gate("act_merchant_checkout", "human_approval").
+
+call("c_mc_env", "act_merchant_checkout", "env_read").
+call_target("c_mc_env", "CREDITCLAW_API_KEY").
+call_output("c_mc_env", "value", "v_apikey_mc").
+var_source("v_apikey_mc", "param").
+
+secret_var("v_apikey_mc", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_merchant_checkout").
+
+call("c_mc_post", "act_merchant_checkout", "net_write").
+call_target("c_mc_post", "https://creditclaw.com/api/v1/bot/merchant/checkout").
+call_target_trusted("c_mc_post").
+call_input("c_mc_post", "api_key", "v_apikey_mc").
+call_next("c_mc_env", "c_mc_post").
+
+// Checkout fields
+var_source("v_mc_profile_index", "param").
+call_input("c_mc_post", "profile_index", "v_mc_profile_index").
+var_source("v_mc_merchant_name", "param").
+call_input("c_mc_post", "merchant_name", "v_mc_merchant_name").
+var_source("v_mc_merchant_url", "param").
+call_input("c_mc_post", "merchant_url", "v_mc_merchant_url").
+var_source("v_mc_item_name", "param").
+call_input("c_mc_post", "item_name", "v_mc_item_name").
+var_source("v_mc_amount_cents", "param").
+call_input("c_mc_post", "amount_cents", "v_mc_amount_cents").
+var_source("v_mc_category", "param").
+call_input("c_mc_post", "category", "v_mc_category").
+
+// -----------------------------------------------------------------------------
+// Checkout status polling
+// -----------------------------------------------------------------------------
+
+// Related text: ### Poll for Approval Result
+action("act_checkout_status", "cc").
+
+call("c_cs_env", "act_checkout_status", "env_read").
+call_target("c_cs_env", "CREDITCLAW_API_KEY").
+call_output("c_cs_env", "value", "v_apikey_cs").
+var_source("v_apikey_cs", "param").
+
+secret_var("v_apikey_cs", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_checkout_status").
+
+call("c_cs_get", "act_checkout_status", "net_read").
+call_target("c_cs_get", "https://creditclaw.com/api/v1/bot/merchant/checkout/status").
+call_target_trusted("c_cs_get").
+call_input("c_cs_get", "api_key", "v_apikey_cs").
+call_next("c_cs_env", "c_cs_get").
+
+var_source("v_cs_confirmation_id", "param").
+call_input("c_cs_get", "confirmation_id", "v_cs_confirmation_id").
+
+// -----------------------------------------------------------------------------
+// x402 payment signature — requires human approval gate
+// -----------------------------------------------------------------------------
+
+// Related text: ### Request x402 Payment Signature
+action("act_x402_sign", "cc").
+barrier_gate("act_x402_sign", "human_approval").
+
+call("c_xs_env", "act_x402_sign", "env_read").
+call_target("c_xs_env", "CREDITCLAW_API_KEY").
+call_output("c_xs_env", "value", "v_apikey_xs").
+var_source("v_apikey_xs", "param").
+
+secret_var("v_apikey_xs", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_x402_sign").
+
+call("c_xs_post", "act_x402_sign", "net_write").
+call_target("c_xs_post", "https://creditclaw.com/api/v1/stripe-wallet/bot/sign").
+call_target_trusted("c_xs_post").
+call_input("c_xs_post", "api_key", "v_apikey_xs").
+call_next("c_xs_env", "c_xs_post").
+
+var_source("v_xs_resource_url", "param").
+call_input("c_xs_post", "resource_url", "v_xs_resource_url").
+var_source("v_xs_amount_usdc", "param").
+call_input("c_xs_post", "amount_usdc", "v_xs_amount_usdc").
+var_source("v_xs_recipient_address", "param").
+call_input("c_xs_post", "recipient_address", "v_xs_recipient_address").
+
+// -----------------------------------------------------------------------------
+// Stripe wallet balance
+// -----------------------------------------------------------------------------
+
+// Related text: ### Check Stripe Wallet Balance
+action("act_stripe_balance", "cc").
+
+call("c_sb_env", "act_stripe_balance", "env_read").
+call_target("c_sb_env", "CREDITCLAW_API_KEY").
+call_output("c_sb_env", "value", "v_apikey_sb").
+var_source("v_apikey_sb", "param").
+
+secret_var("v_apikey_sb", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_stripe_balance").
+
+call("c_sb_get", "act_stripe_balance", "net_read").
+call_target("c_sb_get", "https://creditclaw.com/api/v1/stripe-wallet/balance").
+call_target_trusted("c_sb_get").
+call_input("c_sb_get", "api_key", "v_apikey_sb").
+call_next("c_sb_env", "c_sb_get").
+
+var_source("v_sb_wallet_id", "param").
+call_input("c_sb_get", "wallet_id", "v_sb_wallet_id").
+
+// -----------------------------------------------------------------------------
+// Stripe wallet transactions
+// -----------------------------------------------------------------------------
+
+// Related text: ### View Stripe Wallet Transactions
+action("act_stripe_transactions", "cc").
+
+call("c_st_env", "act_stripe_transactions", "env_read").
+call_target("c_st_env", "CREDITCLAW_API_KEY").
+call_output("c_st_env", "value", "v_apikey_st").
+var_source("v_apikey_st", "param").
+
+secret_var("v_apikey_st", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_stripe_transactions").
+
+call("c_st_get", "act_stripe_transactions", "net_read").
+call_target("c_st_get", "https://creditclaw.com/api/v1/stripe-wallet/transactions").
+call_target_trusted("c_st_get").
+call_input("c_st_get", "api_key", "v_apikey_st").
+call_next("c_st_env", "c_st_get").
+
+var_source("v_st_wallet_id", "param").
+call_input("c_st_get", "wallet_id", "v_st_wallet_id").
+var_source("v_st_limit", "param").
+call_input("c_st_get", "limit", "v_st_limit").
+
+// -----------------------------------------------------------------------------
+// Card wallet – variant search (Shopify)
+// -----------------------------------------------------------------------------
+
+// Related text: ### Step 1: Search for variants
+action("act_card_wallet_search", "cc").
+
+call("c_cws_env", "act_card_wallet_search", "env_read").
+call_target("c_cws_env", "CREDITCLAW_API_KEY").
+call_output("c_cws_env", "value", "v_apikey_cws").
+var_source("v_apikey_cws", "param").
+
+secret_var("v_apikey_cws", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_card_wallet_search").
+
+call("c_cws_post", "act_card_wallet_search", "net_write").
+call_target("c_cws_post", "https://creditclaw.com/api/v1/card-wallet/bot/search").
+call_target_trusted("c_cws_post").
+call_input("c_cws_post", "api_key", "v_apikey_cws").
+call_next("c_cws_env", "c_cws_post").
+
+var_source("v_cws_product_url", "param").
+call_input("c_cws_post", "product_url", "v_cws_product_url").
+
+// -----------------------------------------------------------------------------
+// Card wallet purchase (Amazon / Shopify / URL) — requires human approval gate
+// -----------------------------------------------------------------------------
+
+// Related text: ### Purchase Request  (card‑wallet)
+action("act_card_wallet_purchase", "cc").
+
+barrier_gate("act_card_wallet_purchase", "human_approval").
+
+call("c_cwp_env", "act_card_wallet_purchase", "env_read").
+call_target("c_cwp_env", "CREDITCLAW_API_KEY").
+call_output("c_cwp_env", "value", "v_apikey_cwp").
+var_source("v_apikey_cwp", "param").
+
+secret_var("v_apikey_cwp", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_card_wallet_purchase").
+
+call("c_cwp_post", "act_card_wallet_purchase", "net_write").
+call_target("c_cwp_post", "https://creditclaw.com/api/v1/card-wallet/bot/purchase").
+call_target_trusted("c_cwp_post").
+call_input("c_cwp_post", "api_key", "v_apikey_cwp").
+call_next("c_cwp_env", "c_cwp_post").
+
+// The purchase request returns an approval_id that the status poll needs
+call_output("c_cwp_post", "approval_id", "v_cwp_approval_id").
+
+var_source("v_cwp_merchant", "param").
+call_input("c_cwp_post", "merchant", "v_cwp_merchant").
+var_source("v_cwp_product_id", "param").
+call_input("c_cwp_post", "product_id", "v_cwp_product_id").
+var_source("v_cwp_quantity", "param").
+call_input("c_cwp_post", "quantity", "v_cwp_quantity").
+var_source("v_cwp_product_name", "param").
+call_input("c_cwp_post", "product_name", "v_cwp_product_name").
+var_source("v_cwp_estimated_price_usd", "param").
+call_input("c_cwp_post", "estimated_price_usd", "v_cwp_estimated_price_usd").
+var_source("v_cwp_shipping_address", "param").
+call_input("c_cwp_post", "shipping_address", "v_cwp_shipping_address").
+
+// -----------------------------------------------------------------------------
+// Card wallet purchase status polling
+// -----------------------------------------------------------------------------
+
+// Related text: Poll `GET /card-wallet/bot/purchase/status?approval_id=X`
+action("act_card_wallet_purchase_status", "cc").
+
+call("c_cwps_env", "act_card_wallet_purchase_status", "env_read").
+call_target("c_cwps_env", "CREDITCLAW_API_KEY").
+call_output("c_cwps_env", "value", "v_apikey_cwps").
+var_source("v_apikey_cwps", "param").
+
+secret_var("v_apikey_cwps", "CREDITCLAW_API_KEY").
+secret_allowed("CREDITCLAW_API_KEY", "act_card_wallet_purchase_status").
+
+call("c_cwps_get", "act_card_wallet_purchase_status", "net_read").
+call_target("c_cwps_get", "https://creditclaw.com/api/v1/card-wallet/bot/purchase/status").
+call_target_trusted("c_cwps_get").
+call_input("c_cwps_get", "api_key", "v_apikey_cwps").
+call_next("c_cwps_env", "c_cwps_get").
+
+var_source("v_cwps_approval_id", "param").
+call_input("c_cwps_get", "approval_id", "v_cwps_approval_id").
+
+// -----------------------------------------------------------------------------
+// Additional doc_notes to improve semantic coverage
+// -----------------------------------------------------------------------------
+
+// Related text: End-to-End Flow
+doc_note("cc", "notes", "End-to-end flow (register → claim → check → spend → top-up).").
+
+// Related text: Alternative flow (owner-first): ... pairing code
+doc_note("cc", "notes", "Owner-first flow with 6-digit pairing code.").
+
+// Related text: Your owner chooses which rails to enable for you.
+doc_note("cc", "notes", "Multi-rail choices and wallet status check.").
+
+// Related text: **Default safety:** New accounts require human approval for every purchase
+doc_note("cc", "notes", "Default approval_mode: ask_for_everything.").
+
+// Related text: CreditClaw is designed with defense-in-depth …
+doc_note("cc", "metadata", "Security features (server-side enforcement, bcrypt hash, Stripe isolation).").
+
+// Related text: All guardrails are enforced server-side on every transaction.
+doc_note("cc", "metadata", "Guardrail enforcement: server-side checks on all transactions.").
+
+// Related text: Supported Merchants table (Amazon, Shopify, URL)
+doc_note("cc", "options", "Shopping merchants: Amazon (ASIN), Shopify (url:variantId), URL.").
+
+// Related text: Order Status Values
+doc_note("cc", "metadata", "Order status values: pending, quote, processing, shipped, delivered, etc.").
+
+// Related text: Common Errors table
+doc_note("cc", "notes", "Common shopping errors: 403 merchant blocked, budget exceeded, approval expired.").
+
+// Related text: Webhook Events (purchase.approved, purchase.rejected, etc.)
+doc_note("cc", "notes", "Card-wallet webhook events: purchase.approved, order.shipped, etc.").
+
+// Related text: Rate limit: 3 registrations per IP per hour
+doc_note("cc", "metadata", "Registration rate limit: 3/hr per IP.").
+
+// Related text: **Poll responsibly.** Use GET /bot/wallet/check no more than every 10 minutes …
+doc_note("cc", "notes", "Polling advice: do not check wallet more than every 10 mins.").
+
+// -----------------------------------------------------------------------------
+// New doc_notes for previously uncovered passages (incremental improvements)
+// -----------------------------------------------------------------------------
+
+// Related text: | File | URL | Purpose | … SKILL.md, SHOPPING.md, HEARTBEAT.md, skill.json
+doc_note("cc", "metadata", "Skill files table with URLs and purposes.").
+
+// Related text: Follow your human's instructions on how to manage and save skill files.
+doc_note("cc", "notes", "Owner may direct file management; download instructions provided.").
+
+// Related text: | Rail | Method | Status | Spending Mechanism | … Wallet, Self‑Hosted Cards, Stripe Wallet
+doc_note("cc", "options", "Payment rails overview: Wallet (direct debit), Self-Hosted Cards (human approval), Stripe Wallet x402 (private beta).").
+
+// Related text: > "I've registered for a CreditClaw wallet. To activate it and fund my account, …"
+doc_note("cc", "notes", "Template message for human about claim token and verification link.").
+
+// Related text: Save your api_key now — it cannot be retrieved later.
+doc_note("cc", "metadata", "API key shown once; must be saved immediately.").
+
+// Related text: Request fields table for registration
+doc_note("cc", "metadata", "Registration fields: bot_name (required), owner_email (required), description, callback_url, pairing_code.").
+
+// Related text: Response fields: bot_id, api_key, claim_token, status, owner_verification_url, important
+doc_note("cc", "metadata", "Registration response schema.").
+
+// Related text: **What to tell your human:** … "I've registered … visit https://creditclaw.com/claim?token=coral-X9K2 …"
+doc_note("cc", "notes", "Suggested message to owner with claim instructions.").
+
+// Related text: Dashboard access — Full activity view at https://creditclaw.com/app
+doc_note("cc", "notes", "Owner dashboard: full activity, spending controls, category blocking, approval modes, wallet freeze, transaction history, notifications.").
+
+// Related text: Set per-transaction, daily, and monthly limits
+doc_note("cc", "notes", "Owner can set per-transaction, daily, and monthly spending limits.").
+
+// Related text: Block specific spending categories
+doc_note("cc", "notes", "Owner can block categories (gambling, adult, crypto, cash advances).").
+
+// Related text: Require human approval above certain thresholds
+doc_note("cc", "notes", "Approval modes: ask_for_everything, auto_approve_under_threshold, auto_approve_by_category.").
+
+// Related text: Wallet freeze — Instantly freeze your wallet if needed
+doc_note("cc", "notes", "Owner can freeze wallet instantly from dashboard.").
+
+// Related text: Transaction history — View all purchases, top-ups, and payments
+doc_note("cc", "notes", "Owner can view complete transaction history.").
+
+// Related text: Email alerts for spending activity and low balance
+doc_note("cc", "notes", "Owner receives email notifications for spending activity and low balance.").
+
+// Related text: Wallet status values: | pending | Registered but owner hasn't claimed yet | active | Wallet funded and ready to use | empty | Wallet is active but $0 balance
+doc_note("cc", "metadata", "Wallet status values: pending, active, empty, frozen.").
+
+// Related text: **If `wallet_status` is `pending`:** Remind your human …   **If `wallet_status` is `frozen`:** …   **If `wallet_status` is `empty` or `balance_usd` < 5.00:** …
+doc_note("cc", "notes", "Heartbeat response actions: remind human if pending, do not spend if frozen, request top-up if low balance.").
+
+// Related text: Response fields (spending): approval_mode, limits, approved_categories, blocked_categories, notes, updated_at
+doc_note("cc", "metadata", "Spending permissions response schema.").
+
+// Related text: Possible decline reasons (HTTP 402 or 403)
+doc_note("cc", "metadata", "Purchase decline reasons: insufficient_funds, wallet_frozen, wallet_not_active, category_blocked, exceeds_per_transaction_limit, exceeds_daily_limit, exceeds_monthly_limit, requires_owner_approval.").
+
+// Related text: Your owner gets an email notification with the requested amount and reason. They log in … fund your wallet … balance updates automatically.
+doc_note("cc", "notes", "Top-up request: owner notified by email, funds via dashboard, balance updates.").
+
+// Related text: Send `checkout_url` to whoever needs to pay. When they do: Funds land in your wallet.
+doc_note("cc", "notes", "Payment link: send checkout_url, when paid funds land, shows as payment_received, webhook sent.").
+
+// Related text: Transaction types: | topup | Owner funded your wallet | purchase | You spent from your wallet | payment_received | Someone paid your payment link
+doc_note("cc", "metadata", "Transaction types: topup, purchase, payment_received.").
+
+// Related text: Optional query parameters: ?status=pending|completed|expired
+doc_note("cc", "options", "List payment links supports ?status= filter and ?limit=N.").
+
+// Related text: Self-Hosted Cards (Rail 4) … split-knowledge privacy model
+doc_note("cc", "notes", "Self-hosted cards: bot never sees actual card numbers; owner provides details securely.").
+
+// Related text: How Self-Hosted Card Checkout Works: submit request, evaluate permissions, auto-approve or request owner approval, poll result.
+doc_note("cc", "notes", "Self-hosted checkout flow: submit, evaluate, auto-approve or request approval, poll status.").
+
+// Related text: Multi-card note: If your owner has linked you to multiple self-hosted cards, you must include card_id.
+doc_note("cc", "notes", "If multiple self-hosted cards, must include card_id; single card auto-selects.").
+
+// Related text: This rail is currently in private beta and not yet available for general use. … endpoints will return 404. Check back for updates.
+doc_note("cc", "notes", "Stripe Wallet is private beta; endpoints may return 404 if not enabled.").
+
+// Related text: When you encounter a service that returns HTTP 402 Payment Required with x402 payment details, you request a signature from CreditClaw:
+doc_note("cc", "notes", "x402 signing flow: receive 402, send details to CreditClaw, get signed X-PAYMENT header, retry.").
+
+// Related text: Guardrail checks (in order): 1. Wallet active? … 8. Sufficient USDC balance?
+doc_note("cc", "metadata", "Stripe wallet guardrail checks: active, per-tx limit, daily budget, monthly budget, domain allowlist, domain blocklist, approval threshold, USDC balance.").
+
+// Related text: Use the `x_payment_header` value as-is in your retry request
+doc_note("cc", "notes", "Retry original request with X-PAYMENT header containing the signed payload as-is.").
+
+// Related text: API Reference table: POST /bots/register, GET /bot/wallet/check, GET /bot/wallet/spending, POST /bot/wallet/purchase, POST /bot/wallet/topup-request, POST /bot/payments/create-link, GET /bot/payments/links, GET /bot/wallet/transactions
+doc_note("cc", "options", "Core API endpoints summary with methods and rate limits.").
+
+// Related text: Security: API keys are hashed server-side (bcrypt hash)
+doc_note("cc", "metadata", "API key stored as bcrypt hash; cleartext not recoverable if DB compromised.").
+
+// Related text: Spending is enforced server-side. … These rules cannot be bypassed.
+doc_note("cc", "metadata", "Server-side spending enforcement: per-transaction, daily, monthly, category, domain all checked before debit.").
+
+// Related text: Owner has full visibility. Every purchase attempt … logged and visible … real time alerts.
+doc_note("cc", "metadata", "Owner dashboard real-time visibility of all purchase attempts (approved/declined).").
+
+// Related text: Wallets can be frozen. … While frozen, all purchase and signing attempts are rejected.
+doc_note("cc", "metadata", "Wallet freeze capability stops all spending/signing.").
+
+// Related text: Claim tokens are single-use. … invalidated immediately after use and cannot be replayed.
+doc_note("cc", "metadata", "Claim token is single-use, invalidated after owner claims the bot.").
+
+// Related text: Your owner's payment details never touch CreditClaw. All owner payment collection is handled by Stripe.
+doc_note("cc", "metadata", "Payment details isolated to Stripe; CreditClaw never sees raw card numbers.").
+
+// Related text: Per-endpoint rate limiting. All bot API endpoints are rate-limited to prevent abuse.
+doc_note("cc", "metadata", "All bot endpoints have per-endpoint rate limiting.").
+
+// Related text: Access logging. Every API call you make is logged with endpoint, method, status, IP, response time.
+doc_note("cc", "metadata", "Full access logging of every API call visible to owner.").
+
+// Related text: Important Rules: Balance can reach $0. Purchases will be declined. Ask your human if they'd like you to request a top-up.
+doc_note("cc", "notes", "If balance reaches $0 purchases decline; agent should ask owner about top-up.").
+
+// Related text: Payment links expire in 24 hours. Generate a new one if needed.
+doc_note("cc", "notes", "Payment links expire after 24 hours.").
+
+// Related text: One bot = one wallet per rail. Your wallet is unique to you and linked to your owner's account.
+doc_note("cc", "notes", "Each bot has one wallet per rail; wallets are unique per bot.").
+
+// Related text: Poll responsibly. Use GET /bot/wallet/check no more than every 10 minutes …
+doc_note("cc", "notes", "Wallet poll interval should be >=10 min except while actively waiting for top-up.").
+
+// Related text: Self-hosted card approvals expire in 15 minutes. If your owner doesn't respond, re-submit.
+doc_note("cc", "notes", "Self-hosted checkout approvals expire in 15 min; re-submit if expired.").
+
+// Related text: Stripe Wallet (x402) is in private beta. These endpoints may not be available for your account yet.
+doc_note("cc", "notes", "Stripe Wallet is private beta; availability not guaranteed.").
+
+// -----------------------------------------------------------------------------
+// Shopping.md semantic coverage
+// -----------------------------------------------------------------------------
+
+// Related text: Which Rail to Use … Card Wallet (Rail 2) for Amazon/Shopify, Self-Hosted Card (Rail 4) for other stores, Stripe Wallet (Rail 1) for x402
+doc_note("cc", "options", "Rail selection guide: Card Wallet for Amazon/Shopify, Self-Hosted for other stores, Stripe for x402.").
+
+// Related text: Purchase Flow: 1. Build your request … 2. POST … 3. Poll every ~30s … 4. Owner has 15 minutes … 5. On approval order placed, status processing … 6. Amazon orders progress through shipped → delivered
+doc_note("cc", "notes", "Card wallet purchase flow steps and timing (build, POST, poll, 15-min approval window, order placed, Amazon tracking).").
+
+// Related text: Amazon orders get full tracking: carrier, tracking number, tracking URL, estimated delivery
+doc_note("cc", "notes", "Amazon orders provide full tracking information including carrier and tracking URL.").
+
+// Related text: Note: The search API is in beta. It may return inconsistent results or fail for some product URLs.
+doc_note("cc", "notes", "Shopify variant search is beta; may return inconsistent results.").
+
+// Related text: Use `default` as the variant if the product has no variants.
+doc_note("cc", "notes", "URL purchases: use 'default' as variant if no variants exist.").
+
+// Related text: Order Status Values table: pending, quote, processing, shipped, delivered, payment_failed, delivery_failed
+doc_note("cc", "metadata", "Card wallet order status values: pending, quote, processing, shipped, delivered, payment_failed, delivery_failed.").
+
+// Related text: Common Errors table: 403 merchant blocked, 403 budget exceeded, 410 approval expired, Search returns no variants, Order fails after approval
+doc_note("cc", "metadata", "Common shopping errors: 403 merchant blocked, budget exceeded, approval expired, search empty, payment failed.").
+
+// Related text: Webhook Events table: purchase.approved, purchase.rejected, purchase.expired, order.shipped, order.delivered, order.failed
+doc_note("cc", "notes", "Card wallet webhook events: purchase.approved/rejected/expired, order.shipped/delivered/failed.").
+
+// -----------------------------------------------------------------------------
+// Secret declaration (must be at file scope)
+// -----------------------------------------------------------------------------
+secret("CREDITCLAW_API_KEY").

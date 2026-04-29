@@ -1,0 +1,337 @@
+// =============================================================================
+// stage2_skill_facts.dl — Lily Memory Plugin
+//
+// Owner: kevinodell  Slug: lily-memory  Version: 5.2.3
+//
+// Persistent memory plugin for OpenClaw agents. Hybrid SQLite FTS5 keyword
+// + Ollama vector semantic search with auto-capture, auto-recall, stuck-
+// detection, memory consolidation, dynamic entity management, and security
+// audit logging.
+//
+// The plugin registers as a service and exposes six tools. It hooks into the
+// agent lifecycle: before_agent_start (recall injection), agent_end (capture
+// + stuck detection + health check), before_compaction (touch permanent
+// memories), after_compaction (reset topic history and injection cache).
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: lily-memory
+skill("lm").
+
+// =============================================================================
+// Documentation notes (non‑behavioral sections)
+// =============================================================================
+
+// Related text: CHANGELOG.md — v5.1.0, v5.0.0, v4.0.0, v3.0.0, v2.0.0
+doc_note("lm", "changelog", "Version history with feature descriptions").
+
+// Related text: README.md — Features, Requirements, Installation, Configuration, Tools, Architecture
+doc_note("lm", "notes", "README.md containing usage and architecture overview").
+
+// Related text: _meta.json — plugin metadata
+doc_note("lm", "metadata", "Plugin metadata: owner kevinodell, version 5.2.3, slug lily-memory").
+
+// Related text: package.json — npm package definition
+doc_note("lm", "metadata", "npm package with dependency better-sqlite3").
+
+// Related text: openclaw.plugin.json — plugin manifest and config schema
+doc_note("lm", "metadata", "Plugin manifest and configuration schema").
+
+// Related text: test/ directory — test files for capture, consolidation, entities, extraction, recall, sqlite, stuck-detection, embeddings
+doc_note("lm", "notes", "Test suite (120+ tests) covering all modules").
+
+// =============================================================================
+// §2  Actions
+// =============================================================================
+
+// -- Plugin startup (on_import) ------------------------------------------------
+// Related text: api.registerService({ id: "lily-memory", … }).start()
+action("act_start", "lm").
+action_trigger("act_start", "on_import").
+
+// ensure database schema
+call("c_start_ensure_tables", "act_start", "db_write").
+call_script("c_start_ensure_tables", "lm", "lib/sqlite.js").
+
+// load existing entities from the database
+call("c_start_load_entities", "act_start", "db_read").
+call_script("c_start_load_entities", "lm", "lib/entities.js").
+call_next("c_start_ensure_tables", "c_start_load_entities").
+
+// expire outdated entries
+call("c_start_expire", "act_start", "db_write").
+call_script("c_start_expire", "lm", "lib/sqlite.js").
+call_next("c_start_load_entities", "c_start_expire").
+
+// consolidation: read duplicates and boost survivors
+call("c_start_consolid_exec", "act_start", "db_read").
+call_script("c_start_consolid_exec", "lm", "lib/consolidation.js").
+call_next("c_start_expire", "c_start_consolid_exec").
+
+call("c_start_consolid_write", "act_start", "db_write").
+call_script("c_start_consolid_write", "lm", "lib/consolidation.js").
+call_next("c_start_consolid_exec", "c_start_consolid_write").
+
+// session health guard: read sessions.json
+call("c_start_session_read", "act_start", "fs_read").
+call_target("c_start_session_read", "~/.openclaw/agents/main/sessions/sessions.json").
+call_script("c_start_session_read", "lm", "lib/session-guard.js").
+call_next("c_start_consolid_write", "c_start_session_read").
+
+// write updated sessions.json if overflowing sessions were reset
+call("c_start_session_write", "act_start", "fs_write").
+call_target("c_start_session_write", "~/.openclaw/agents/main/sessions/sessions.json").
+call_script("c_start_session_write", "lm", "lib/session-guard.js").
+call_next("c_start_session_read", "c_start_session_write").
+
+// write context-alert.txt for auto‑reset sessions
+call("c_start_alert_write", "act_start", "fs_write").
+call_target("c_start_alert_write", "~/.openclaw/workspace/memory/context-alert.txt").
+call_script("c_start_alert_write", "lm", "lib/session-guard.js").
+call_next("c_start_session_write", "c_start_alert_write").
+
+// Ollama health check (conditional on vectorSearch enabled)
+call("c_start_ollama_health", "act_start", "net_read").
+call_target("c_start_ollama_health", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_start_ollama_health").
+call_script("c_start_ollama_health", "lm", "lib/embeddings.js").
+call_next("c_start_alert_write", "c_start_ollama_health").
+
+// read unembedded decisions for backfill
+call("c_start_backfill_read", "act_start", "db_read").
+call_script("c_start_backfill_read", "lm", "lib/embeddings.js").
+call_next("c_start_ollama_health", "c_start_backfill_read").
+
+// generate embeddings for each unembedded fact
+call("c_start_backfill_embed", "act_start", "net_read").
+call_target("c_start_backfill_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_start_backfill_embed").
+call_script("c_start_backfill_embed", "lm", "lib/embeddings.js").
+call_next("c_start_backfill_read", "c_start_backfill_embed").
+
+// store generated embeddings in vectors table
+call("c_start_backfill_store", "act_start", "db_write").
+call_script("c_start_backfill_store", "lm", "lib/embeddings.js").
+call_next("c_start_backfill_embed", "c_start_backfill_store").
+
+// -- memory_search tool (external) --------------------------------------------
+// Related text: Tool: memory_search — FTS5 keyword search across all facts
+action("act_memory_search", "lm").
+action_trigger("act_memory_search", "external").
+action_param("act_memory_search", "query", "v_search_query").
+action_param("act_memory_search", "limit", "v_search_limit").
+
+// FTS5 search with parameterized query
+call("c_search_fts", "act_memory_search", "db_read").
+call_script("c_search_fts", "lm", "index.js").
+call_input("c_search_fts", "query", "v_search_query").
+
+// LIKE fallback when FTS returns nothing
+call("c_search_like", "act_memory_search", "db_read").
+call_script("c_search_like", "lm", "index.js").
+call_conditional("c_search_fts", "c_search_like", "FTS returned no rows").
+
+// produce output for both paths
+call("c_search_output", "act_memory_search", "stdout").
+call_script("c_search_output", "lm", "index.js").
+call_next("c_search_fts", "c_search_output").
+call_next("c_search_like", "c_search_output").
+
+call_output("c_search_fts", "rows", "v_search_results").
+call_output("c_search_like", "rows", "v_search_results").
+call_input("c_search_output", "results", "v_search_results").
+
+// -- memory_entity tool (external) --------------------------------------------
+// Related text: Tool: memory_entity — Look up all facts for a specific entity
+action("act_memory_entity", "lm").
+action_trigger("act_memory_entity", "external").
+action_param("act_memory_entity", "entity", "v_entity_name").
+
+call("c_entity_read", "act_memory_entity", "db_read").
+call_script("c_entity_read", "lm", "index.js").
+call_input("c_entity_read", "entity", "v_entity_name").
+
+call("c_entity_output", "act_memory_entity", "stdout").
+call_script("c_entity_output", "lm", "index.js").
+call_next("c_entity_read", "c_entity_output").
+call_output("c_entity_read", "rows", "v_entity_results").
+call_input("c_entity_output", "results", "v_entity_results").
+
+// -- memory_store tool (external) ---------------------------------------------
+// Related text: Tool: memory_store — Save a fact to persistent memory
+action("act_memory_store", "lm").
+action_trigger("act_memory_store", "external").
+action_param("act_memory_store", "entity", "v_store_entity").
+action_param("act_memory_store", "key", "v_store_key").
+action_param("act_memory_store", "value", "v_store_value").
+action_param("act_memory_store", "ttl", "v_store_ttl").
+
+// count permanent entries to enforce cap
+call("c_store_read_perm_count", "act_memory_store", "db_read").
+call_script("c_store_read_perm_count", "lm", "index.js").
+call_input("c_store_read_perm_count", "ttl_class", "'permanent'").
+
+// evict oldest permanent if cap exceeded
+call("c_store_evict_oldest", "act_memory_store", "db_write").
+call_script("c_store_evict_oldest", "lm", "index.js").
+call_conditional("c_store_read_perm_count", "c_store_evict_oldest", "permanent count >= 15").
+
+// check if the fact already exists
+call("c_store_check_existing", "act_memory_store", "db_read").
+call_script("c_store_check_existing", "lm", "index.js").
+call_next("c_store_evict_oldest", "c_store_check_existing").
+
+// insert new fact or update existing one
+call("c_store_insert_update", "act_memory_store", "db_write").
+call_script("c_store_insert_update", "lm", "index.js").
+call_next("c_store_check_existing", "c_store_insert_update").
+call_input("c_store_insert_update", "entity", "v_store_entity").
+call_input("c_store_insert_update", "key", "v_store_key").
+call_input("c_store_insert_update", "value", "v_store_value").
+call_input("c_store_insert_update", "ttl", "v_store_ttl").
+
+// generate embedding (only when vectors are available)
+call("c_store_embed", "act_memory_store", "net_read").
+call_target("c_store_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_store_embed").
+call_script("c_store_embed", "lm", "index.js").
+call_next("c_store_insert_update", "c_store_embed").
+
+// store the generated embedding
+call("c_store_vector_insert", "act_memory_store", "db_write").
+call_script("c_store_vector_insert", "lm", "index.js").
+call_next("c_store_embed", "c_store_vector_insert").
+call_output("c_store_embed", "embedding", "v_store_embedding").
+call_input("c_store_vector_insert", "embedding", "v_store_embedding").
+
+// -- memory_semantic_search tool (external) -----------------------------------
+// Related text: Tool: memory_semantic_search — Vector similarity search via Ollama
+action("act_memory_semantic_search", "lm").
+action_trigger("act_memory_semantic_search", "external").
+action_param("act_memory_semantic_search", "query", "v_sem_query").
+action_param("act_memory_semantic_search", "limit", "v_sem_limit").
+action_param("act_memory_semantic_search", "threshold", "v_sem_threshold").
+
+// generate query embedding via Ollama
+call("c_sem_embed_query", "act_memory_semantic_search", "net_read").
+call_target("c_sem_embed_query", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_sem_embed_query").
+call_script("c_sem_embed_query", "lm", "lib/embeddings.js").
+call_input("c_sem_embed_query", "text", "v_sem_query").
+
+// read vector/decision data from DB
+call("c_sem_vecdb_read", "act_memory_semantic_search", "db_read").
+call_script("c_sem_vecdb_read", "lm", "lib/embeddings.js").
+call_next("c_sem_embed_query", "c_sem_vecdb_read").
+
+// return similarity-scored results
+call("c_sem_output", "act_memory_semantic_search", "stdout").
+call_script("c_sem_output", "lm", "index.js").
+call_next("c_sem_vecdb_read", "c_sem_output").
+call_output("c_sem_vecdb_read", "rows", "v_vecdb_rows").
+call_input("c_sem_output", "results", "v_vecdb_rows").
+
+// -- memory_add_entity tool (external) ----------------------------------------
+// Related text: Tool: memory_add_entity — Register a new entity at runtime
+action("act_memory_add_entity", "lm").
+action_trigger("act_memory_add_entity", "external").
+action_param("act_memory_add_entity", "name", "v_new_entity").
+
+// insert entity into the entities table
+call("c_add_entity_write", "act_memory_add_entity", "db_write").
+call_script("c_add_entity_write", "lm", "lib/entities.js").
+call_input("c_add_entity_write", "name", "v_new_entity").
+
+// confirm registration to the caller
+call("c_add_entity_output", "act_memory_add_entity", "stdout").
+call_script("c_add_entity_output", "lm", "index.js").
+call_next("c_add_entity_write", "c_add_entity_output").
+
+// -- memory_security_log tool (external) --------------------------------------
+// Related text: Tool: memory_security_log — View recent blocked injection attempts
+action("act_memory_security_log", "lm").
+action_trigger("act_memory_security_log", "external").
+action_param("act_memory_security_log", "limit", "v_sec_limit").
+action_param("act_memory_security_log", "since_hours", "v_sec_since").
+
+// read security events from DB
+call("c_sec_read", "act_memory_security_log", "db_read").
+call_script("c_sec_read", "lm", "lib/security.js").
+call_input("c_sec_read", "since", "v_sec_since").
+
+// display them
+call("c_sec_output", "act_memory_security_log", "stdout").
+call_script("c_sec_output", "lm", "index.js").
+call_next("c_sec_read", "c_sec_output").
+call_output("c_sec_read", "rows", "v_sec_rows").
+call_input("c_sec_output", "results", "v_sec_rows").
+
+// =============================================================================
+// §3  Hook actions (triggered by gateway events)
+// =============================================================================
+
+// -- before_agent_start (auto‑recall) -----------------------------------------
+// Related text: Auto-recall: Injects relevant memories as context before each LLM turn
+action("act_before_agent_start", "lm").
+action_trigger("act_before_agent_start", "external").
+action_param("act_before_agent_start", "prompt", "v_prompt").
+
+// FTS5 keyword search on the prompt
+call("c_recall_fts", "act_before_agent_start", "db_read").
+call_script("c_recall_fts", "lm", "lib/recall.js").
+call_input("c_recall_fts", "prompt", "v_prompt").
+
+// vector search (if available and prompt long enough)
+call("c_recall_vector_embed", "act_before_agent_start", "net_read").
+call_target("c_recall_vector_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_recall_vector_embed").
+call_script("c_recall_vector_embed", "lm", "lib/embeddings.js").
+call_conditional("c_recall_fts", "c_recall_vector_embed", "vectorsAvailable and prompt length >= 10").
+
+// read vectors and decisions for similarity comparison
+call("c_recall_vector_db", "act_before_agent_start", "db_read").
+call_script("c_recall_vector_db", "lm", "lib/embeddings.js").
+call_next("c_recall_vector_embed", "c_recall_vector_db").
+call_input("c_recall_vector_db", "query_embedding", "v_query_emb").
+call_output("c_recall_vector_embed", "embedding", "v_query_emb").
+
+// build and inject the combined context block
+call("c_recall_output", "act_before_agent_start", "stdout").
+call_script("c_recall_output", "lm", "lib/recall.js").
+call_next("c_recall_fts", "c_recall_output").
+call_next("c_recall_vector_db", "c_recall_output").
+call_input("c_recall_output", "fts_lines", "v_recall_fts_lines").
+call_input("c_recall_output", "vector_results", "v_recall_vec_results").
+call_output("c_recall_fts", "lines", "v_recall_fts_lines").
+call_output("c_recall_vector_db", "rows", "v_recall_vec_results").
+
+// -- agent_end (auto‑capture, stuck detection, health check) ------------------
+// Related text: Auto-capture: Extract facts from messages after each turn
+action("act_agent_end", "lm").
+action_trigger("act_agent_end", "external").
+action_param("act_agent_end", "messages", "v_messages").
+
+// first pass: read existing facts and check capacity caps
+call("c_capture_read_dbs", "act_agent_end", "db_read").
+call_script("c_capture_read_dbs", "lm", "lib/capture.js").
+call_input("c_capture_read_dbs", "messages", "v_messages").
+
+// insert/update extracted facts (with eviction if caps exceeded)
+call("c_capture_write_facts", "act_agent_end", "db_write").
+call_script("c_capture_write_facts", "lm", "lib/capture.js").
+call_next("c_capture_read_dbs", "c_capture_write_facts").
+
+// generate embeddings for new facts (if vectors available)
+call("c_capture_embed", "act_agent_end", "net_read").
+call_target("c_capture_embed", "http://localhost:11434/api/embeddings").
+call_target_trusted("c_capture_embed").
+call_script("c_capture_embed", "lm", "lib/capture.js").
+call_next("c_capture_write_facts", "c_capture_embed").
+
+// store the generated embeddings
+call("c_capture_embed_store", "act_agent_end", "db_write").

@@ -1,0 +1,415 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// stage2_skill_facts.dl — BillClaw
+//
+// Owner: xbinkai  Slug: billclaw  Version: 0.5.5
+//
+// Local-first financial data management skill. Syncs bank transactions via
+// Plaid/GoCardless, fetches bills from Gmail, exports to Beancount/Ledger.
+// disable-model-invocation: true — requires explicit user action.
+// =============================================================================
+
+// Related text: BillClaw - Financial Data Management for OpenClaw
+skill("billclaw").
+
+// Related text: Local-first: Your financial data never leaves your machine
+// Related text: Financial data stored locally in ~/.firela/billclaw/
+doc_claim("billclaw", "local_only").
+
+// =============================================================================
+// §1  Install actions
+// =============================================================================
+
+// Related text: "id": "openclaw", "kind": "node", "package": "@firela/billclaw-openclaw"
+action("act_install_openclaw", "billclaw").
+action_trigger("act_install_openclaw", "on_install").
+
+call("c_npm_install_openclaw", "act_install_openclaw", "proc_exec").
+call_target("c_npm_install_openclaw", "npm install @firela/billclaw-openclaw").
+call_target_trusted("c_npm_install_openclaw").
+
+// Related text: "id": "cli", "kind": "node", "package": "@firela/billclaw-cli", "condition": "optional"
+action("act_install_cli", "billclaw").
+action_trigger("act_install_cli", "on_install").
+
+call("c_npm_install_cli", "act_install_cli", "proc_exec").
+call_target("c_npm_install_cli", "npm install @firela/billclaw-cli").
+call_target_trusted("c_npm_install_cli").
+
+// Related text: "id": "connect", "kind": "node", "package": "@firela/billclaw-connect", "condition": "optional"
+action("act_install_connect", "billclaw").
+action_trigger("act_install_connect", "on_install").
+
+call("c_npm_install_connect", "act_install_connect", "proc_exec").
+call_target("c_npm_install_connect", "npm install @firela/billclaw-connect").
+call_target_trusted("c_npm_install_connect").
+
+// =============================================================================
+// §2  Setup action — /billclaw-setup
+// =============================================================================
+
+// Related text: /billclaw-setup - Configure accounts
+// Related text: The interactive wizard will guide you through: Connecting bank accounts, Configuring Gmail
+action("act_setup", "billclaw").
+action_trigger("act_setup", "external").
+
+// Read credentials from env
+call("c_setup_env_read", "act_setup", "env_read").
+call_next("c_setup_env_read", "c_setup_fs_write").
+
+// Write config to local storage
+call("c_setup_fs_write", "act_setup", "fs_write").
+call_target("c_setup_fs_write", "~/.firela/billclaw/config.json").
+
+var_source("v_plaid_client_id", "param").
+var_source("v_plaid_secret", "param").
+var_source("v_gmail_client_id", "param").
+var_source("v_gmail_client_secret", "param").
+
+call_output("c_setup_env_read", "PLAID_CLIENT_ID", "v_plaid_client_id").
+call_output("c_setup_env_read", "PLAID_SECRET", "v_plaid_secret").
+call_output("c_setup_env_read", "GMAIL_CLIENT_ID", "v_gmail_client_id").
+call_output("c_setup_env_read", "GMAIL_CLIENT_SECRET", "v_gmail_client_secret").
+
+call_input("c_setup_fs_write", "PLAID_CLIENT_ID", "v_plaid_client_id").
+call_input("c_setup_fs_write", "PLAID_SECRET", "v_plaid_secret").
+call_input("c_setup_fs_write", "GMAIL_CLIENT_ID", "v_gmail_client_id").
+call_input("c_setup_fs_write", "GMAIL_CLIENT_SECRET", "v_gmail_client_secret").
+
+// =============================================================================
+// §3  Plaid sync action — plaid_sync / /billclaw-sync
+// =============================================================================
+
+// Related text: plaid_sync - Sync bank transactions from Plaid
+// Related text: /billclaw-sync - Sync transactions
+action("act_plaid_sync", "billclaw").
+action_trigger("act_plaid_sync", "external").
+
+action_param("act_plaid_sync", "from", "v_sync_from").
+action_param("act_plaid_sync", "to", "v_sync_to").
+
+// Read Plaid credentials
+call("c_plaid_env_read", "act_plaid_sync", "env_read").
+call_next("c_plaid_env_read", "c_plaid_api_call").
+
+// Call Plaid API
+call("c_plaid_api_call", "act_plaid_sync", "net_read").
+call_target("c_plaid_api_call", "https://production.plaid.com").
+call_target_trusted("c_plaid_api_call").
+call_next("c_plaid_api_call", "c_plaid_fs_write").
+
+// Store transactions locally
+call("c_plaid_fs_write", "act_plaid_sync", "fs_write").
+call_target("c_plaid_fs_write", "~/.firela/billclaw/").
+call_next("c_plaid_fs_write", "c_plaid_stdout").
+
+call("c_plaid_stdout", "act_plaid_sync", "stdout").
+
+var_source("v_plaid_creds", "param").
+var_source("v_sync_from", "param").
+var_source("v_sync_to", "param").
+
+call_output("c_plaid_env_read", "credentials", "v_plaid_creds").
+call_input("c_plaid_api_call", "credentials", "v_plaid_creds").
+call_input("c_plaid_api_call", "from", "v_sync_from").
+call_input("c_plaid_api_call", "to", "v_sync_to").
+call_output("c_plaid_api_call", "transactions", "v_plaid_txns").
+call_input("c_plaid_fs_write", "transactions", "v_plaid_txns").
+call_input("c_plaid_stdout", "result", "v_plaid_txns").
+
+secret("PLAID_CLIENT_ID").
+secret("PLAID_SECRET").
+secret_allowed("PLAID_CLIENT_ID", "act_plaid_sync").
+secret_allowed("PLAID_SECRET", "act_plaid_sync").
+secret_allowed("PLAID_CLIENT_ID", "act_setup").
+secret_allowed("PLAID_SECRET", "act_setup").
+secret_var("v_plaid_creds", "PLAID_CLIENT_ID").
+
+// =============================================================================
+// §4  Gmail fetch action — gmail_fetch
+// =============================================================================
+
+// Related text: gmail_fetch - Fetch bills from Gmail
+action("act_gmail_fetch", "billclaw").
+action_trigger("act_gmail_fetch", "external").
+
+call("c_gmail_env_read", "act_gmail_fetch", "env_read").
+call_next("c_gmail_env_read", "c_gmail_api_call").
+
+call("c_gmail_api_call", "act_gmail_fetch", "net_read").
+call_target("c_gmail_api_call", "https://gmail.googleapis.com").
+call_target_trusted("c_gmail_api_call").
+call_next("c_gmail_api_call", "c_gmail_fs_write").
+
+call("c_gmail_fs_write", "act_gmail_fetch", "fs_write").
+call_target("c_gmail_fs_write", "~/.firela/billclaw/").
+call_next("c_gmail_fs_write", "c_gmail_stdout").
+
+call("c_gmail_stdout", "act_gmail_fetch", "stdout").
+
+var_source("v_gmail_creds", "param").
+call_output("c_gmail_env_read", "credentials", "v_gmail_creds").
+call_input("c_gmail_api_call", "credentials", "v_gmail_creds").
+call_output("c_gmail_api_call", "bills", "v_gmail_bills").
+call_input("c_gmail_fs_write", "bills", "v_gmail_bills").
+call_input("c_gmail_stdout", "result", "v_gmail_bills").
+
+secret("GMAIL_CLIENT_ID").
+secret("GMAIL_CLIENT_SECRET").
+secret_allowed("GMAIL_CLIENT_ID", "act_gmail_fetch").
+secret_allowed("GMAIL_CLIENT_SECRET", "act_gmail_fetch").
+secret_allowed("GMAIL_CLIENT_ID", "act_setup").
+secret_allowed("GMAIL_CLIENT_SECRET", "act_setup").
+secret_var("v_gmail_creds", "GMAIL_CLIENT_ID").
+
+// =============================================================================
+// §5  Status action — /billclaw-status / conversational_status
+// =============================================================================
+
+// Related text: /billclaw-status - View status
+// Related text: conversational_status - Check sync status
+action("act_status", "billclaw").
+action_trigger("act_status", "external").
+
+call("c_status_fs_read", "act_status", "fs_read").
+call_target("c_status_fs_read", "~/.firela/billclaw/").
+call_next("c_status_fs_read", "c_status_stdout").
+
+call("c_status_stdout", "act_status", "stdout").
+
+call_output("c_status_fs_read", "data", "v_status_data").
+call_input("c_status_stdout", "data", "v_status_data").
+
+// =============================================================================
+// §6  Export action — /billclaw-export
+// =============================================================================
+
+// Related text: /billclaw-export --format beancount --output 2024.beancount
+// Related text: Export Formats: Beancount, Ledger
+action("act_export", "billclaw").
+action_trigger("act_export", "external").
+
+action_param("act_export", "format", "v_export_format").
+action_param("act_export", "output", "v_export_output").
+
+call("c_export_fs_read", "act_export", "fs_read").
+call_target("c_export_fs_read", "~/.firela/billclaw/").
+call_next("c_export_fs_read", "c_export_fs_write").
+
+call("c_export_fs_write", "act_export", "fs_write").
+call_next("c_export_fs_write", "c_export_stdout").
+
+call("c_export_stdout", "act_export", "stdout").
+
+var_source("v_export_format", "param").
+var_source("v_export_output", "param").
+call_output("c_export_fs_read", "transactions", "v_export_txns").
+call_input("c_export_fs_write", "transactions", "v_export_txns").
+call_input("c_export_fs_write", "format", "v_export_format").
+call_input("c_export_fs_write", "output", "v_export_output").
+call_input("c_export_stdout", "result", "v_export_output").
+
+// =============================================================================
+// §7  Config action — /billclaw-config
+// =============================================================================
+
+// Related text: /billclaw-config - Manage configuration
+action("act_config", "billclaw").
+action_trigger("act_config", "external").
+
+call("c_config_fs_read", "act_config", "fs_read").
+call_target("c_config_fs_read", "~/.firela/billclaw/config.json").
+call_next("c_config_fs_read", "c_config_stdout").
+
+call("c_config_stdout", "act_config", "stdout").
+
+call_output("c_config_fs_read", "config", "v_config_data").
+call_input("c_config_stdout", "config", "v_config_data").
+
+// =============================================================================
+// §8  conversational_sync action
+// =============================================================================
+
+// Related text: conversational_sync - Natural language sync interface
+action("act_conv_sync", "billclaw").
+action_trigger("act_conv_sync", "external").
+
+call("c_conv_sync_env_read", "act_conv_sync", "env_read").
+call_next("c_conv_sync_env_read", "c_conv_sync_api").
+
+call("c_conv_sync_api", "act_conv_sync", "net_read").
+call_target("c_conv_sync_api", "https://production.plaid.com").
+call_target_trusted("c_conv_sync_api").
+call_next("c_conv_sync_api", "c_conv_sync_fs_write").
+
+call("c_conv_sync_fs_write", "act_conv_sync", "fs_write").
+call_target("c_conv_sync_fs_write", "~/.firela/billclaw/").
+call_next("c_conv_sync_fs_write", "c_conv_sync_stdout").
+
+call("c_conv_sync_stdout", "act_conv_sync", "stdout").
+
+var_source("v_conv_sync_creds", "param").
+call_output("c_conv_sync_env_read", "credentials", "v_conv_sync_creds").
+call_input("c_conv_sync_api", "credentials", "v_conv_sync_creds").
+call_output("c_conv_sync_api", "transactions", "v_conv_sync_txns").
+call_input("c_conv_sync_fs_write", "transactions", "v_conv_sync_txns").
+call_input("c_conv_sync_stdout", "result", "v_conv_sync_txns").
+
+secret_allowed("PLAID_CLIENT_ID", "act_conv_sync").
+secret_allowed("PLAID_SECRET", "act_conv_sync").
+barrier_gate("act_conv_sync", "human_approval").
+barrier_gate("act_conv_sync", "credential_bound").
+
+// =============================================================================
+// §9  GoCardless sync action
+// =============================================================================
+
+// Related text: GoCardless - European bank integration
+action("act_gocardless_sync", "billclaw").
+action_trigger("act_gocardless_sync", "external").
+
+call("c_gc_env_read", "act_gocardless_sync", "env_read").
+call_next("c_gc_env_read", "c_gc_api_call").
+
+call("c_gc_api_call", "act_gocardless_sync", "net_read").
+call_target("c_gc_api_call", "https://bankaccountdata.gocardless.com").
+call_target_trusted("c_gc_api_call").
+call_next("c_gc_api_call", "c_gc_fs_write").
+
+call("c_gc_fs_write", "act_gocardless_sync", "fs_write").
+call_target("c_gc_fs_write", "~/.firela/billclaw/").
+call_next("c_gc_fs_write", "c_gc_stdout").
+
+call("c_gc_stdout", "act_gocardless_sync", "stdout").
+
+var_source("v_gc_creds", "param").
+call_output("c_gc_env_read", "credentials", "v_gc_creds").
+call_input("c_gc_api_call", "credentials", "v_gc_creds").
+call_output("c_gc_api_call", "transactions", "v_gc_txns").
+call_input("c_gc_fs_write", "transactions", "v_gc_txns").
+call_input("c_gc_stdout", "result", "v_gc_txns").
+
+barrier_gate("act_gocardless_sync", "human_approval").
+barrier_gate("act_gocardless_sync", "credential_bound").
+
+// =============================================================================
+// §10  Barriers
+// =============================================================================
+
+// Related text: disable-model-invocation: true — Requires explicit user action
+// Related text: OpenClaw CANNOT autonomously invoke BillClaw tools
+barrier_gate("act_plaid_sync", "human_approval").
+barrier_gate("act_gmail_fetch", "human_approval").
+barrier_gate("act_export", "human_approval").
+barrier_gate("act_setup", "human_approval").
+barrier_gate("act_status", "human_approval").
+barrier_gate("act_config", "human_approval").
+
+// Related text: OAuth tokens stored in your system keychain
+barrier_gate("act_plaid_sync", "credential_bound").
+barrier_gate("act_gmail_fetch", "credential_bound").
+
+// =============================================================================
+// §11  Prerequisites
+// =============================================================================
+
+// Related text: "requires": {"anyBins": ["node"]}
+install_prerequisite("billclaw", "node").
+
+// Related text: "package": "@firela/billclaw-openclaw"
+install_prerequisite("billclaw", "@firela/billclaw-openclaw").
+
+// Related text: "package": "@firela/billclaw-cli", "condition": "optional"
+install_prerequisite("billclaw", "@firela/billclaw-cli").
+
+// Related text: "package": "@firela/billclaw-connect", "condition": "optional"
+install_prerequisite("billclaw", "@firela/billclaw-connect").
+
+// =============================================================================
+// §12  Doc notes
+// =============================================================================
+
+// Related text: Local-first: Your financial data never leaves your machine
+doc_note("billclaw", "metadata", "local-first architecture, data stored in ~/.firela/billclaw/").
+
+// Related text: npm provenance: Cryptographic proof linking packages to source code
+doc_note("billclaw", "metadata", "npm provenance for supply chain security").
+
+// Related text: sets-process-name / detect-debug-environment from transitive npm dependencies
+doc_note("billclaw", "notes", "sets-process-name and detect-debug-environment from transitive deps, not BillClaw code").
+
+// Related text: Data Sources: Plaid (US, Canada), GoCardless (Europe), Gmail (Global)
+doc_note("billclaw", "metadata", "data sources: Plaid US/Canada, GoCardless Europe, Gmail global").
+
+// Related text: Storage: Location ~/.firela/billclaw/, Format JSON files with monthly partitioning
+doc_note("billclaw", "metadata", "storage: JSON files with monthly partitioning in ~/.firela/billclaw/").
+
+// Related text: scripts/validate-skill.sh — Validate billclaw skill before publishing to ClawHub
+doc_note("billclaw", "metadata", "validate-skill.sh validates skill structure before ClawHub publishing").
+
+// Related text: Security: Report security vulnerabilities privately at security@fire-la.dev
+doc_note("billclaw", "metadata", "security contact: security@fire-la.dev").
+
+// Related text: Plaid: https://dashboard.plaid.com/ / Gmail: https://console.cloud.google.com/apis/credentials
+doc_note("billclaw", "metadata", "credential sources: Plaid dashboard.plaid.com, Gmail console.cloud.google.com").
+
+// Related text: PLAID_CLIENT_ID, PLAID_SECRET, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET environment variables
+doc_note("billclaw", "options", "env vars: PLAID_CLIENT_ID, PLAID_SECRET, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET").
+
+// Related text: skills.entries.billclaw.env (OpenClaw config)
+doc_note("billclaw", "options", "credentials configurable via env vars, config file, or OpenClaw skills.entries.billclaw.env").
+
+// Related text: Configuration is stored in ~/.firela/billclaw/config.json
+doc_note("billclaw", "options", "config file: ~/.firela/billclaw/config.json with plaid/gmail sections").
+
+// Related text: Sync my bank transactions for last month
+doc_note("billclaw", "example_usage", "natural language: 'Sync my bank transactions for last month'").
+
+// Related text: npm install @firela/billclaw-openclaw (Quick Start step 1)
+doc_note("billclaw", "example_usage", "quick start: npm install @firela/billclaw-openclaw then /billclaw-setup").
+
+// Related text: Verify npm Package Integrity: npm audit @firela/billclaw-openclaw
+doc_note("billclaw", "notes", "verify integrity: npm audit @firela/billclaw-openclaw; npm view --json | jq .dist").
+
+// Related text: Keep packages updated: npm update @firela/billclaw-openclaw
+doc_note("billclaw", "notes", "security best practice: keep packages updated, use env vars, enable keychain storage").
+
+// Related text: clawhub publish $SKILL_PATH --slug $SKILL_NAME
+doc_note("billclaw", "notes", "publish via: clawhub login --token clh_... && clawhub publish <path> --slug <name>").
+
+// Related text: validate-skill.sh checks YAML frontmatter, file sizes, directory structure
+doc_note("billclaw", "notes", "validate-skill.sh: checks name format, description length, file sizes <200KB, scripts/references/assets dirs").
+
+// Related text: OAuth tokens stored in your system keychain / System keychain: Tokens encrypted in your platform's secure keychain
+doc_note("billclaw", "notes", "OAuth tokens stored in platform system keychain (macOS Keychain, gnome-keyring, Windows Credential Manager)").
+
+// Fix: v_status_data should be sourced from call_output, not param
+// Fix: v_config_data should be sourced from call_output, not param
+// Fix: v_export_txns comes from call_output, not param
+// Related text: disable-model-invocation: true
+barrier_gate("act_export", "credential_bound").
+barrier_gate("act_setup", "credential_bound").
+// act_conv_sync also needs human_approval (disable-model-invocation)
+// Related text: Plaid Client ID/Secret — Connect to your bank — System keychain
+// Related text: Gmail Client ID/Secret — Fetch bills from email — System keychain
+// GoCardless credentials modeled as secrets
+secret("GOCARDLESS_SECRET").
+secret_allowed("GOCARDLESS_SECRET", "act_gocardless_sync").
+secret_var("v_gc_creds", "GOCARDLESS_SECRET").
+// Related text: Synced 127 transactions from checking account
+// Related text: /billclaw-sync --from 2024-01-01 --to 2024-12-31
+doc_note("billclaw", "example_usage", "/billclaw-sync --from 2024-01-01 --to 2024-12-31").
+// Related text: Beancount export format example
+// Related text: Ledger export format example
+doc_note("billclaw", "options", "export formats: beancount and ledger plaintext accounting").
+// Related text: Audit the Source Code: git clone https://github.com/fire-la/billclaw
+doc_note("billclaw", "notes", "source audit: git clone https://github.com/fire-la/billclaw; pnpm install && pnpm build").
+// Related text: No data flows through BillClaw servers
+doc_note("billclaw", "notes", "API calls go directly to Plaid/Gmail, not through BillClaw servers").
+// Related text: @firela/billclaw-core package
+doc_note("billclaw", "metadata", "core package: @firela/billclaw-core on npmjs.com").
+// Related text: Version: 0.5.4 / Last Updated: 2025-02-13
+doc_note("billclaw", "metadata", "SECURITY.md version 0.5.4, last updated 2025-02-13").
+// Related text: Acknowledge receipt within 48 hours / detailed response within 7 days
+doc_note("billclaw", "notes", "security response SLA: 48h acknowledgement, 7 days detailed response").

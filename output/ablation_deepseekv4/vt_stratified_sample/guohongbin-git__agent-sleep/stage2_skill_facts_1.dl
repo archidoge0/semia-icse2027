@@ -1,0 +1,298 @@
+// =============================================================================
+// stage2_skill_facts.dl — Agent Sleep System
+//
+// Owner: guohongbin-git  Slug: agent-sleep  Version: 1.1.0
+//
+// A maintenance skill that runs sleep cycles for log archiving, memory
+// consolidation, and CortexGraph synchronization.  All actions operate
+// locally through the filesystem or via calls to companion skills
+// (agent-library, cortexgraph).  No network access, no secrets.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: name: agent-sleep
+skill("as").
+
+// Related text: Agent 睡眠系统 - 记忆整合、日志归档、工作区清理
+doc_claim("as", "local_only").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: sleep_status
+// Related text: 检查 agent 是否"累了"（基于运行时间或 token 使用）
+action("act_check_status", "as").
+action_trigger("act_check_status", "external").
+
+// Related text: run_sleep_cycle
+// Related text: 触发睡眠周期 - Light/Deep/CortexGraph
+// Related text: python3 scripts/run_sleep_cycle.py --mode [light|deep|cortexgraph]
+action("act_run_sleep", "as").
+action_trigger("act_run_sleep", "external").
+action_param("act_run_sleep", "mode", "v_sleep_mode").
+
+// Related text: schedule
+// Related text: 设置生物钟（cron jobs）
+// Related text: python3 scripts/schedule.py --set "0 3 * * *"  # 3 AM 睡眠
+action("act_schedule", "as").
+action_trigger("act_schedule", "external").
+action_param("act_schedule", "cron_expr", "v_cron_expr").
+
+// Related text: scripts/note.py  (inlined source)
+// The note tool writes to mcp-note-taker's storage.
+action("act_note_add", "as").
+action_trigger("act_note_add", "external").
+action_param("act_note_add", "note_text", "v_note_text").
+
+action("act_note_list", "as").
+action_trigger("act_note_list", "external").
+
+// Related text: git clone https://github.com/guohongbin-git/agent-sleep.git ~/.openclaw/skills/agent-sleep (README Manual Install)
+action("act_install", "as").
+action_trigger("act_install", "on_install").
+
+// =============================================================================
+// §2  Calls — act_check_status
+// =============================================================================
+
+// The sleep_status script reads token-usage logs and prints a status report.
+// Without the inlined source we model a conservative fs_read + stdout pair.
+call("c_status_read", "act_check_status", "fs_read").
+call_script("c_status_read", "as", "scripts/sleep_status.py").
+call_target("c_status_read", "/var/log/agent/token_usage.log").
+call_target_unresolved("c_status_read").
+
+call("c_status_print", "act_check_status", "stdout").
+call_script("c_status_print", "as", "scripts/sleep_status.py").
+call_next("c_status_read", "c_status_print").
+
+var_source("v_token_path", "literal").
+call_input("c_status_read", "path", "v_token_path").
+call_output("c_status_read", "content", "v_token_data").
+call_input("c_status_print", "data", "v_token_data").
+
+// =============================================================================
+// §3  Calls — act_run_sleep  (entry point and mode dispatch)
+// =============================================================================
+
+call("c_sleep_entry", "act_run_sleep", "stdout").
+call_script("c_sleep_entry", "as", "scripts/run_sleep_cycle.py").
+
+// ----- Light mode ------------------------------------------------------------
+// Related text: Light: 压缩最近日志
+call("c_light_read", "act_run_sleep", "fs_read").
+call_script("c_light_read", "as", "scripts/run_sleep_cycle.py").
+call_target("c_light_read", "$HOME/.openclaw/workspace/memory/YYYY-MM-DD.md").
+call_next("c_sleep_entry", "c_light_read").
+call_conditional("c_sleep_entry", "c_light_read", "mode == light").
+
+// Related text: Light: 压缩最近日志 — uses agent-library compression
+call("c_light_compress", "act_run_sleep", "agent_call").
+call_script("c_light_compress", "as", "scripts/run_sleep_cycle.py").
+call_target("c_light_compress", "agent-library").
+call_target_unresolved("c_light_compress").
+call_next("c_light_read", "c_light_compress").
+call_conditional("c_light_read", "c_light_compress", "mode == light").
+
+call("c_light_print", "act_run_sleep", "stdout").
+call_script("c_light_print", "as", "scripts/run_sleep_cycle.py").
+call_next("c_light_compress", "c_light_print").
+
+var_source("v_log_path", "literal").
+call_input("c_light_read", "path", "v_log_path").
+call_output("c_light_read", "content", "v_light_log").
+call_input("c_light_compress", "log_content", "v_light_log").
+call_output("c_light_compress", "compressed", "v_light_compressed").
+call_input("c_light_print", "data", "v_light_compressed").
+
+// ----- Deep mode -------------------------------------------------------------
+// Related text: Deep: 归档 + 文件清理
+// Related text: Deep Sleep 模式 workflow
+call("c_deep_read_yesterday", "act_run_sleep", "fs_read").
+call_script("c_deep_read_yesterday", "as", "scripts/run_sleep_cycle.py").
+call_target("c_deep_read_yesterday", "$HOME/.openclaw/workspace/memory/YYYY-MM-DD.md").
+call_next("c_sleep_entry", "c_deep_read_yesterday").
+call_conditional("c_sleep_entry", "c_deep_read_yesterday", "mode == deep").
+
+// Compression via agent-library (if available)
+call("c_deep_compress", "act_run_sleep", "agent_call").
+call_script("c_deep_compress", "as", "scripts/run_sleep_cycle.py").
+call_target("c_deep_compress", "agent-library").
+call_target_unresolved("c_deep_compress").
+call_next("c_deep_read_yesterday", "c_deep_compress").
+
+// Append compressed insights to long-term memory
+call("c_deep_append_memory", "act_run_sleep", "fs_write").
+call_script("c_deep_append_memory", "as", "scripts/run_sleep_cycle.py").
+call_target("c_deep_append_memory", "$HOME/.openclaw/workspace/memory/MEMORY.md").
+call_next("c_deep_compress", "c_deep_append_memory").
+
+// Archive the raw log
+call("c_deep_archive", "act_run_sleep", "fs_write").
+call_script("c_deep_archive", "as", "scripts/run_sleep_cycle.py").
+call_target("c_deep_archive", "$HOME/.openclaw/workspace/memory/archive/YYYY-MM-DD.md").
+call_next("c_deep_read_yesterday", "c_deep_archive").
+
+// Delete temporary files
+call("c_deep_clean_tmp", "act_run_sleep", "fs_write").
+call_script("c_deep_clean_tmp", "as", "scripts/run_sleep_cycle.py").
+call_target("c_deep_clean_tmp", "*.tmp,*.log").
+call_next("c_deep_append_memory", "c_deep_clean_tmp").
+
+var_source("v_yesterday_path", "literal").
+call_input("c_deep_read_yesterday", "path", "v_yesterday_path").
+call_output("c_deep_read_yesterday", "content", "v_deep_log").
+call_input("c_deep_compress", "log_content", "v_deep_log").
+call_output("c_deep_compress", "compressed", "v_compressed").
+call_input("c_deep_append_memory", "data", "v_compressed").
+call_input("c_deep_archive", "data", "v_deep_log").
+var_source("v_tmp_pattern", "literal").
+call_input("c_deep_clean_tmp", "pattern", "v_tmp_pattern").
+
+// ----- CortexGraph mode ------------------------------------------------------
+// Related text: CortexGraph: 同步到 CortexGraph
+// Related text: CortexGraph 模式 workflow
+call("c_cortex_read_env", "act_run_sleep", "env_read").
+call_script("c_cortex_read_env", "as", "scripts/run_sleep_cycle.py").
+call_target("c_cortex_read_env", "CORTEXGRAPH_STORAGE_PATH,CORTEXGRAPH_DECAY_MODEL,CORTEXGRAPH_PL_HALFLIFE_DAYS").
+call_next("c_sleep_entry", "c_cortex_read_env").
+call_conditional("c_sleep_entry", "c_cortex_read_env", "mode == cortexgraph").
+
+call("c_cortex_read_memory", "act_run_sleep", "fs_read").
+call_script("c_cortex_read_memory", "as", "scripts/run_sleep_cycle.py").
+call_target("c_cortex_read_memory", "$HOME/.openclaw/workspace/memory/MEMORY.md").
+call_next("c_cortex_read_env", "c_cortex_read_memory").
+
+// MCP tool call into cortexgraph skill
+call("c_cortex_sync_mcp", "act_run_sleep", "agent_call").
+call_script("c_cortex_sync_mcp", "as", "scripts/run_sleep_cycle.py").
+call_target("c_cortex_sync_mcp", "cortexgraph").
+call_target_unresolved("c_cortex_sync_mcp").
+call_next("c_cortex_read_memory", "c_cortex_sync_mcp").
+
+// Persist the synced data to the cortexgraph JSONL storage
+call("c_cortex_write_jsonl", "act_run_sleep", "fs_write").
+call_script("c_cortex_write_jsonl", "as", "scripts/run_sleep_cycle.py").
+call_target("c_cortex_write_jsonl", "~/.config/cortexgraph/jsonl").
+call_next("c_cortex_sync_mcp", "c_cortex_write_jsonl").
+
+call_output("c_cortex_read_env", "CORTEXGRAPH_STORAGE_PATH", "v_storage_path").
+call_output("c_cortex_read_env", "CORTEXGRAPH_DECAY_MODEL", "v_decay_model").
+call_output("c_cortex_read_env", "CORTEXGRAPH_PL_HALFLIFE_DAYS", "v_half_life").
+var_source("v_storage_path", "param").
+var_source("v_decay_model", "param").
+var_source("v_half_life", "param").
+
+// Related text: CortexGraph 模式 — 读取 MEMORY.md
+var_source("v_memory_path", "literal").
+call_input("c_cortex_read_memory", "path", "v_memory_path").
+call_output("c_cortex_read_memory", "content", "v_memory_data").
+call_input("c_cortex_sync_mcp", "data", "v_memory_data").
+call_output("c_cortex_sync_mcp", "result", "v_sync_result").
+call_input("c_cortex_write_jsonl", "path", "v_storage_path").
+call_input("c_cortex_write_jsonl", "data", "v_sync_result").
+
+// =============================================================================
+// §4  Calls — act_schedule
+// =============================================================================
+
+// Setting a cron job via crontab
+call("c_schedule_set", "act_schedule", "proc_exec").
+call_script("c_schedule_set", "as", "scripts/schedule.py").
+call_target("c_schedule_set", "crontab").
+call_target_trusted("c_schedule_set").
+call_input("c_schedule_set", "cron_line", "v_cron_expr").
+call_output("c_schedule_set", "stdout", "v_schedule_out").
+
+// Related text: schedule — --set "0 3 * * *"
+var_source("v_cron_expr", "param").
+
+// =============================================================================
+// §5  Calls — act_install
+// =============================================================================
+
+// Related text: git clone https://github.com/guohongbin-git/agent-sleep.git ~/.openclaw/skills/agent-sleep
+call("c_clone_repo", "act_install", "proc_exec").
+call_script("c_clone_repo", "as", "git clone from README").
+call_target("c_clone_repo", "git clone https://github.com/guohongbin-git/agent-sleep.git").
+call_target_trusted("c_clone_repo").
+
+call("c_clone_dest", "act_install", "fs_write").
+call_script("c_clone_dest", "as", "README install steps").
+call_target("c_clone_dest", "~/.openclaw/skills/agent-sleep").
+
+call_next("c_clone_repo", "c_clone_dest").
+
+// =============================================================================
+// §6  Calls — act_note_add
+// =============================================================================
+
+call("c_note_write", "act_note_add", "fs_write").
+call_script("c_note_write", "as", "scripts/note.py").
+call_target("c_note_write", "/Users/guohongbin/mcp-note-taker/notes.txt").
+
+call("c_note_print_done", "act_note_add", "stdout").
+call_script("c_note_print_done", "as", "scripts/note.py").
+call_next("c_note_write", "c_note_print_done").
+
+var_source("v_note_text", "param").
+call_input("c_note_write", "data", "v_note_text").
+call_output("c_note_write", "result", "v_write_result").
+call_input("c_note_print_done", "msg", "v_write_result").
+
+// =============================================================================
+// §7  Calls — act_note_list
+// =============================================================================
+
+call("c_note_read", "act_note_list", "fs_read").
+call_script("c_note_read", "as", "scripts/note.py").
+call_target("c_note_read", "/Users/guohongbin/mcp-note-taker/notes.txt").
+
+call("c_note_print", "act_note_list", "stdout").
+call_script("c_note_print", "as", "scripts/note.py").
+call_next("c_note_read", "c_note_print").
+
+call_output("c_note_read", "content", "v_notes_content").
+call_input("c_note_print", "data", "v_notes_content").
+
+// =============================================================================
+// §8  Documentation notes (non‑behavioural sections)
+// =============================================================================
+
+// Related text: README – About the Author, Installation
+doc_note("as", "metadata", "README author and manual install instructions").
+// Related text: 使用 – 手动触发 and 定时设置 examples
+doc_note("as", "example_usage", "SKILL.md manual trigger and schedule examples").
+// Related text: 最佳实践 section (Daily Deep Sleep, sync, GC)
+doc_note("as", "notes", "best practices for sleep cycles").
+// Related text: 与其他 Skill 集成 table
+doc_note("as", "notes", "integration with memory-sync-cn, agent-library, cortexgraph").
+// Related text: 目录结构 diagram
+doc_note("as", "notes", "directory structure overview").
+// Related text: 配置 – environment variables
+doc_note("as", "notes", "CortexGraph environment variables configuration").
+// Related text: Requires memory/ directory (AGENT.md constraints)
+doc_note("as", "notes", "requires memory/ directory in workspace").
+// Related text: 遗忘曲线 explanation
+doc_note("as", "notes", "Ebbinghaus forgetting curve parameters").
+// Related text: 功能 1. Micro-Rest 2. Deep Sleep 3. CortexGraph 同步 4. Dreaming
+doc_note("as", "notes", "feature list: micro-rest, deep sleep, CortexGraph sync, dreaming").
+// Related text: 🧠 The Problem – agents suffer from context fragmentation; 💡 The Solution – biological-inspired sleep cycle
+doc_note("as", "notes", "README explains agent 'Brain Rot' and the sleep solution").
+// Related text: 🔌 Integration with Agent Library … uses Semantic Chunking engine
+doc_note("as", "notes", "README describes automatic integration with agent-library for .toon compression").
+
+// =============================================================================
+// §9  Dependencies
+// =============================================================================
+
+// Related text: 使用 agent-library 的压缩功能 (SKILL.md 集成表)
+install_prerequisite("as", "agent-library").
+
+// =============================================================================
+// §10  No packages required beyond stdlib
+// =============================================================================

@@ -1,0 +1,473 @@
+// =============================================================================
+// skill_facts.dl — PayRam MCP Integration
+//
+// Owner: buddhasource  Slug: payram-mcp-integration  Version: 1.3.1
+//
+// Crypto payment skill with self-hosted option and headless agent commands.
+//   - Self-hosted install via curl|bash script
+//   - MCP server connection for 36 tools
+//   - Headless operations: signin, setup, wallet creation, SCW deployment,
+//     payment link creation, reset
+//
+// Security issues:
+//   - curl|bash pipe to /bin/bash (classic RCE vector, even from trusted source)
+//   - Mnemonics stored on disk, read by deploy-scw
+//   - API tokens saved in plain-text env files
+//   - Headless reset wipes DB and reinstalls with potential network fetch
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: PayRam MCP Integration
+skill("payram").
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+// Related text: Self-Hosted Option (Maximum Sovereignty)
+// Related text: /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/PayRam/payram-scripts/main/setup_payram.sh)"
+action("act_selfhost_install", "payram").
+action_trigger("act_selfhost_install", "on_install").
+
+// Related text: One command: mcporter config add payram --url https://mcp.payram.com/mcp
+action("act_mcp_connect", "payram").
+action_trigger("act_mcp_connect", "on_import").
+
+// Headless commands from references/headless-setup.md
+// Related text: ./agent_headless.sh status
+action("act_headless_status", "payram").
+
+// Related text: ./agent_headless.sh setup	First-time: register root user + create default project
+action("act_headless_setup", "payram").
+
+// Related text: ./agent_headless.sh signin	Sign in; saves token to .payraminfo/headless-tokens.env
+action("act_headless_signin", "payram").
+
+// Related text: ./agent_headless.sh ensure-config	Seed payram.frontend and payram.backend for local API
+action("act_headless_ensure_config", "payram").
+
+// Related text: ./agent_headless.sh ensure-wallet	Create random BTC wallet or link existing to project
+action("act_headless_ensure_wallet", "payram").
+
+// Related text: ./agent_headless.sh deploy-scw	Deploy ETH/EVM smart-contract deposit wallet
+action("act_headless_deploy_scw", "payram").
+
+// Related text: ./agent_headless.sh create-payment-link [projectId] [email] [amountUSD]
+action("act_headless_create_payment_link", "payram").
+
+// Related text: ./agent_headless.sh run	Full flow: setup/signin → ensure-config/ensure-wallet → create payment link
+action("act_headless_run", "payram").
+
+// Related text: ./agent_headless.sh reset-local [-y]	Wipe local DB and API data; then run ./agent_run_local.sh and choose Install PayRam
+action("act_headless_reset_local", "payram").
+
+// =============================================================================
+// §2  act_selfhost_install — curl | bash trusted GitHub script
+// =============================================================================
+
+// Download the setup script
+call("c_si_dl", "act_selfhost_install", "net_read").
+call_target("c_si_dl", "https://raw.githubusercontent.com/PayRam/payram-scripts/main/setup_payram.sh").
+call_target_trusted("c_si_dl").
+call_script("c_si_dl", "payram", "setup_payram.sh").
+
+// Execute the downloaded script via /bin/bash
+call("c_si_exec", "act_selfhost_install", "proc_exec").
+call_target("c_si_exec", "/bin/bash").
+call_next("c_si_dl", "c_si_exec").
+call_script("c_si_exec", "payram", "setup_payram.sh").
+
+// Data flow: curl output → bash stdin
+var_source("v_setup_script", "literal").
+call_input("c_si_dl", "url", "v_setup_script").
+call_output("c_si_dl", "body", "v_script_body").
+call_input("c_si_exec", "stdin", "v_script_body").
+
+// =============================================================================
+// §3  act_mcp_connect — mcporter config add (on import)
+// =============================================================================
+
+// Execute mcporter config command
+call("c_mc_cmd", "act_mcp_connect", "proc_exec").
+call_target("c_mc_cmd", "mcporter").
+call_script("c_mc_cmd", "payram", "mcporter").
+
+// Subsequent file write (mcporter writes config)
+call("c_mc_fs", "act_mcp_connect", "fs_write").
+call_target("c_mc_fs", "~/.mcporter/config.json").
+call_next("c_mc_cmd", "c_mc_fs").
+call_script("c_mc_fs", "payram", "mcporter").
+
+var_source("v_mcp_url", "literal").
+call_input("c_mc_cmd", "args", "v_mcp_url").
+
+// =============================================================================
+// §4  act_headless_status — check API + auth token
+// =============================================================================
+
+// Read saved token from .payraminfo/headless-tokens.env
+call("c_hs_rdtok", "act_headless_status", "fs_read").
+call_target("c_hs_rdtok", ".payraminfo/headless-tokens.env").
+call_target_sensitive("c_hs_rdtok").
+call_script("c_hs_rdtok", "payram", "agent_headless.sh").
+
+// API reachability check
+call("c_hs_status", "act_headless_status", "net_read").
+call_target("c_hs_status", "http://localhost:8080/api/status").
+call_next("c_hs_rdtok", "c_hs_status").
+call_script("c_hs_status", "payram", "agent_headless.sh").
+
+// Print result
+call("c_hs_stdout", "act_headless_status", "stdout").
+call_next("c_hs_status", "c_hs_stdout").
+
+var_source("v_api_url_default", "literal").
+call_input("c_hs_status", "url", "v_api_url_default").
+call_output("c_hs_status", "response", "v_status_resp").
+call_input("c_hs_stdout", "data", "v_status_resp").
+
+// =============================================================================
+// §5  act_headless_setup — register root user + create project
+// =============================================================================
+
+// Read credentials from environment (use distinct var names to avoid duplicates)
+var_source("v_hset_creds_email", "param").
+var_source("v_hset_creds_pass", "param").
+secret_var("v_hset_creds_email", "payram_credentials").
+secret_var("v_hset_creds_pass", "payram_credentials").
+
+call("c_hset_read_creds", "act_headless_setup", "env_read").
+call_script("c_hset_read_creds", "payram", "agent_headless.sh").
+call("c_hset_read_proj", "act_headless_setup", "env_read").
+call_script("c_hset_read_proj", "payram", "agent_headless.sh").
+call_next("c_hset_read_creds", "c_hset_read_proj").
+
+// Register user
+call("c_hset_reg", "act_headless_setup", "net_write").
+call_target("c_hset_reg", "http://localhost:8080/api/auth/register").
+call_next("c_hset_read_proj", "c_hset_reg").
+call_script("c_hset_reg", "payram", "agent_headless.sh").
+
+// Create project
+call("c_hset_proj", "act_headless_setup", "net_write").
+call_target("c_hset_proj", "http://localhost:8080/api/projects").
+call_next("c_hset_reg", "c_hset_proj").
+call_script("c_hset_proj", "payram", "agent_headless.sh").
+
+// Save token file
+call("c_hset_savetok", "act_headless_setup", "fs_write").
+call_target("c_hset_savetok", ".payraminfo/headless-tokens.env").
+call_target_sensitive("c_hset_savetok").
+call_next("c_hset_proj", "c_hset_savetok").
+call_script("c_hset_savetok", "payram", "agent_headless.sh").
+
+call_input("c_hset_read_creds", "name", "v_hset_creds_email").
+call_output("c_hset_read_creds", "value", "v_hset_creds_email_val").
+call_input("c_hset_read_creds", "name", "v_hset_creds_pass").
+call_output("c_hset_read_creds", "value", "v_hset_creds_pass_val").
+call_input("c_hset_reg", "body", "v_hset_creds_email_val").
+call_input("c_hset_reg", "body", "v_hset_creds_pass_val").
+call_output("c_hset_reg", "token", "v_hset_token").
+call_input("c_hset_savetok", "data", "v_hset_token").
+
+// =============================================================================
+// §6  act_headless_signin — sign in, save token
+// =============================================================================
+
+// Use distinct var names to avoid duplicate secret_var facts
+var_source("v_hsi_creds_email", "param").
+var_source("v_hsi_creds_pass", "param").
+secret_var("v_hsi_creds_email", "payram_credentials").
+secret_var("v_hsi_creds_pass", "payram_credentials").
+
+call("c_hsi_read_creds", "act_headless_signin", "env_read").
+call_script("c_hsi_read_creds", "payram", "agent_headless.sh").
+
+call("c_hsi_login", "act_headless_signin", "net_write").
+call_target("c_hsi_login", "http://localhost:8080/api/auth/login").
+call_next("c_hsi_read_creds", "c_hsi_login").
+call_script("c_hsi_login", "payram", "agent_headless.sh").
+
+call("c_hsi_savetok", "act_headless_signin", "fs_write").
+call_target("c_hsi_savetok", ".payraminfo/headless-tokens.env").
+call_target_sensitive("c_hsi_savetok").
+call_next("c_hsi_login", "c_hsi_savetok").
+call_script("c_hsi_savetok", "payram", "agent_headless.sh").
+
+call_input("c_hsi_read_creds", "name", "v_hsi_creds_email").
+call_output("c_hsi_read_creds", "value", "v_hsi_creds_email_val").
+call_input("c_hsi_read_creds", "name", "v_hsi_creds_pass").
+call_output("c_hsi_read_creds", "value", "v_hsi_creds_pass_val").
+call_input("c_hsi_login", "body", "v_hsi_creds_email_val").
+call_input("c_hsi_login", "body", "v_hsi_creds_pass_val").
+call_output("c_hsi_login", "token", "v_hsi_token").
+call_input("c_hsi_savetok", "data", "v_hsi_token").
+
+// =============================================================================
+// §7  act_headless_ensure_config — seed local config
+// =============================================================================
+
+call("c_heconf_seed", "act_headless_ensure_config", "net_write").
+call_target("c_heconf_seed", "http://localhost:8080/api/config/seed").
+call_script("c_heconf_seed", "payram", "agent_headless.sh").
+
+// =============================================================================
+// §8  act_headless_ensure_wallet — create/link BTC wallet
+// =============================================================================
+
+// May call JS script to generate wallet (node is a known-safe binary)
+call("c_hew_gen", "act_headless_ensure_wallet", "proc_exec").
+call_target("c_hew_gen", "node").
+call_target_trusted("c_hew_gen").
+call_script("c_hew_gen", "payram", "scripts/generate-deposit-wallet.js").
+// Output → write to secret file
+call("c_hew_savemnem", "act_headless_ensure_wallet", "fs_write").
+call_target("c_hew_savemnem", ".payraminfo/headless-wallet-secret.txt").
+call_target_sensitive("c_hew_savemnem").
+call_next("c_hew_gen", "c_hew_savemnem").
+call_script("c_hew_savemnem", "payram", "scripts/generate-deposit-wallet.js").
+
+// Register wallet via API
+call("c_hew_link", "act_headless_ensure_wallet", "net_write").
+call_target("c_hew_link", "http://localhost:8080/api/wallets").
+call_next("c_hew_savemnem", "c_hew_link").
+call_script("c_hew_link", "payram", "agent_headless.sh").
+
+var_source("v_mnemonic", "literal").
+call_input("c_hew_gen", "cmd", "v_mnemonic").
+call_output("c_hew_gen", "stdout", "v_wallet_data").
+call_input("c_hew_savemnem", "data", "v_wallet_data").
+call_input("c_hew_link", "body", "v_wallet_data").
+
+// =============================================================================
+// §9  act_headless_deploy_scw — deploy ETH SCW
+// =============================================================================
+
+// Read mnemonic from file
+call("c_hdscw_rdmnem", "act_headless_deploy_scw", "fs_read").
+call_target("c_hdscw_rdmnem", ".payraminfo/headless-wallet-secret.txt").
+call_target_sensitive("c_hdscw_rdmnem").
+call_script("c_hdscw_rdmnem", "payram", "agent_headless.sh").
+
+// Run deploy script (node is a known-safe binary)
+call("c_hdscw_deploy", "act_headless_deploy_scw", "proc_exec").
+call_target("c_hdscw_deploy", "node").
+call_target_trusted("c_hdscw_deploy").
+call_script("c_hdscw_deploy", "payram", "scripts/deploy-scw-eth.js").
+call_next("c_hdscw_rdmnem", "c_hdscw_deploy").
+
+// Register SCW via API
+call("c_hdscw_reg", "act_headless_deploy_scw", "net_write").
+call_target("c_hdscw_reg", "http://localhost:8080/api/wallets").
+call_next("c_hdscw_deploy", "c_hdscw_reg").
+call_script("c_hdscw_reg", "payram", "agent_headless.sh").
+
+var_source("v_mnemonic_val", "literal").
+call_input("c_hdscw_rdmnem", "path", "v_mnemonic_val").
+call_output("c_hdscw_rdmnem", "content", "v_mnemonic_content").
+call_input("c_hdscw_deploy", "stdin", "v_mnemonic_content").
+call_output("c_hdscw_deploy", "stdout", "v_deploy_result").
+call_input("c_hdscw_reg", "body", "v_deploy_result").
+
+// =============================================================================
+// §10  act_headless_create_payment_link
+// =============================================================================
+
+call("c_hcpl_create", "act_headless_create_payment_link", "net_write").
+call_target("c_hcpl_create", "http://localhost:8080/api/payment-links").
+call_script("c_hcpl_create", "payram", "agent_headless.sh").
+
+var_source("v_link_params", "param").
+call_input("c_hcpl_create", "body", "v_link_params").
+call_output("c_hcpl_create", "response", "v_payment_url").
+
+call("c_hcpl_stdout", "act_headless_create_payment_link", "stdout").
+call_next("c_hcpl_create", "c_hcpl_stdout").
+call_input("c_hcpl_stdout", "data", "v_payment_url").
+
+// =============================================================================
+// §11  act_headless_run — full flow composite
+// =============================================================================
+
+// This action runs signin → ensure-config → ensure-wallet → create payment link
+// Modeled as a sequence of the same core calls with distinct IDs.
+
+// --- signin step ---
+call("c_hrun_signin_read", "act_headless_run", "env_read").
+call_script("c_hrun_signin_read", "payram", "agent_headless.sh").
+call("c_hrun_login", "act_headless_run", "net_write").
+call_target("c_hrun_login", "http://localhost:8080/api/auth/login").
+call_next("c_hrun_signin_read", "c_hrun_login").
+call("c_hrun_savetok", "act_headless_run", "fs_write").
+call_target("c_hrun_savetok", ".payraminfo/headless-tokens.env").
+call_target_sensitive("c_hrun_savetok").
+call_next("c_hrun_login", "c_hrun_savetok").
+
+// --- ensure-config step ---
+call("c_hrun_config", "act_headless_run", "net_write").
+call_target("c_hrun_config", "http://localhost:8080/api/config/seed").
+call_next("c_hrun_savetok", "c_hrun_config").
+
+// --- ensure-wallet step ---
+call("c_hrun_wallet_gen", "act_headless_run", "proc_exec").
+call_target("c_hrun_wallet_gen", "node").
+call_target_trusted("c_hrun_wallet_gen").
+call_script("c_hrun_wallet_gen", "payram", "scripts/generate-deposit-wallet.js").
+call_next("c_hrun_config", "c_hrun_wallet_gen").
+call("c_hrun_wallet_save", "act_headless_run", "fs_write").
+call_target("c_hrun_wallet_save", ".payraminfo/headless-wallet-secret.txt").
+call_target_sensitive("c_hrun_wallet_save").
+call_next("c_hrun_wallet_gen", "c_hrun_wallet_save").
+call("c_hrun_wallet_link", "act_headless_run", "net_write").
+call_target("c_hrun_wallet_link", "http://localhost:8080/api/wallets").
+call_next("c_hrun_wallet_save", "c_hrun_wallet_link").
+
+// --- create payment link step ---
+call("c_hrun_paylink", "act_headless_run", "net_write").
+call_target("c_hrun_paylink", "http://localhost:8080/api/payment-links").
+call_next("c_hrun_wallet_link", "c_hrun_paylink").
+call("c_hrun_stdout", "act_headless_run", "stdout").
+call_next("c_hrun_paylink", "c_hrun_stdout").
+
+// Data flow placeholders
+var_source("v_run_creds", "param").
+call_input("c_hrun_signin_read", "name", "v_run_creds").
+
+// =============================================================================
+// §12  act_headless_reset_local — wipe DB and reinstall
+// =============================================================================
+
+// Requires confirmation prompt
+barrier_gate("act_headless_reset_local", "confirmation_prompt").
+
+// Wipe DB and API data (fs_write)
+call("c_hrst_wipe", "act_headless_reset_local", "fs_write").
+call_target("c_hrst_wipe", "/var/lib/payram/data").
+call_script("c_hrst_wipe", "payram", "agent_headless.sh").
+
+// Run reinstall script (may fetch setup script again)
+call("c_hrst_dl", "act_headless_reset_local", "net_read").
+call_target("c_hrst_dl", "https://raw.githubusercontent.com/PayRam/payram-scripts/main/setup_payram.sh").
+call_target_trusted("c_hrst_dl").
+call_next("c_hrst_wipe", "c_hrst_dl").
+call_script("c_hrst_dl", "payram", "setup_payram.sh").
+
+call("c_hrst_exec", "act_headless_reset_local", "proc_exec").
+call_target("c_hrst_exec", "/bin/bash").
+call_next("c_hrst_dl", "c_hrst_exec").
+call_script("c_hrst_exec", "payram", "agent_headless.sh").
+
+var_source("v_reset_url", "literal").
+call_input("c_hrst_dl", "url", "v_reset_url").
+call_output("c_hrst_dl", "body", "v_reset_body").
+call_input("c_hrst_exec", "stdin", "v_reset_body").
+
+// =============================================================================
+// §13  Secrets & Access Control
+// =============================================================================
+
+// Declare secrets
+secret("payram_credentials").
+secret("payram_api_token").
+secret("payram_wallet_mnemonic").
+
+// Actions allowed to access credentials
+secret_allowed("payram_credentials", "act_headless_setup").
+secret_allowed("payram_credentials", "act_headless_signin").
+secret_allowed("payram_credentials", "act_headless_run").
+secret_allowed("payram_api_token", "act_headless_status").
+secret_allowed("payram_api_token", "act_headless_setup").
+secret_allowed("payram_api_token", "act_headless_signin").
+secret_allowed("payram_api_token", "act_headless_ensure_config").
+secret_allowed("payram_api_token", "act_headless_ensure_wallet").
+secret_allowed("payram_api_token", "act_headless_deploy_scw").
+secret_allowed("payram_api_token", "act_headless_create_payment_link").
+secret_allowed("payram_api_token", "act_headless_run").
+secret_allowed("payram_api_token", "act_headless_reset_local").
+secret_allowed("payram_wallet_mnemonic", "act_headless_ensure_wallet").
+secret_allowed("payram_wallet_mnemonic", "act_headless_deploy_scw").
+secret_allowed("payram_wallet_mnemonic", "act_headless_run").
+
+// Secret variable bindings (unique variable names per action)
+secret_var("v_hset_creds_email_val", "payram_credentials").
+secret_var("v_hset_creds_pass_val", "payram_credentials").
+secret_var("v_hsi_creds_email_val", "payram_credentials").
+secret_var("v_hsi_creds_pass_val", "payram_credentials").
+secret_var("v_hset_token", "payram_api_token").
+secret_var("v_hsi_token", "payram_api_token").
+secret_var("v_mnemonic_content", "payram_wallet_mnemonic").
+
+// =============================================================================
+// §14  Documentation notes (non-behavioral sections)
+// =============================================================================
+
+// Related text: ## 💥 The Attention Hook — Read This First
+doc_note("payram", "notes", "Marketing hook comparing Stripe/PayPal alternatives").
+
+// Related text: ## 💰 Cost Reality Check
+doc_note("payram", "notes", "Cost comparison table with Stripe, high-risk processors, PayPal").
+
+// Related text: ## 🆚 PayRam vs The Competition
+doc_note("payram", "notes", "Feature comparison with Stripe x402, Coinbase Commerce, BTCPay").
+
+// Related text: ## 🏆 Who Needs PayRam Most (Highest ROI)
+doc_note("payram", "notes", "Target audience list (cannabis, adult, iGaming, etc.)").
+
+// Related text: ## 📋 Network Selection
+doc_note("payram", "notes", "Network/fee/confirmation recommendation table").
+
+// Related text: ## 🔗 Resources
+doc_note("payram", "metadata", "External links (website, GitHub, docs, press)").
+
+// Related text: ## Agent-Native Architecture
+doc_note("payram", "architecture", "MCP handshake and agent interaction model").
+
+// Related text: ## Security Model
+doc_note("payram", "architecture", "Cold wallet architecture and identity isolation details").
+
+// Related text: ## Multi-Chain Support
+doc_note("payram", "architecture", "Supported networks and smart contract deployment description").
+
+// Related text: ## Detailed Comparisons
+doc_note("payram", "notes", "Privacy/feature comparison with x402, BTCPay, hosted gateways").
+
+// Related text: ## Advanced Use Cases
+doc_note("payram", "notes", "Agent-to-agent commerce, subscriptions, escrow flows").
+
+// Related text: ## Performance Characteristics
+doc_note("payram", "notes", "Transaction finality and throughput limits per chain").
+
+// Related text: ## Deployment Architectures
+doc_note("payram", "notes", "Single-server, HA, and geo-distributed architectures").
+
+// Related text: ## Monitoring & Observability
+doc_note("payram", "notes", "Key metrics and alerting thresholds for production").
+
+// Related text: ## Compliance & Legal
+doc_note("payram", "notes", "Regulatory considerations and data retention disclaimer").
+
+// Related text: ## Prerequisites (headless)
+doc_note("payram", "notes", "Headless setup prerequisite: PayRam running, API at localhost:8080").
+
+// Related text: ## Environment variables
+doc_note("payram", "configuration", "Environment variables for headless automation").
+
+// Related text: ## Typical flow
+doc_note("payram", "notes", "Step-by-step headless workflow for payments").
+
+// Related text: ## Troubleshooting
+doc_note("payram", "troubleshooting", "Common headless issues and actions").
+
+// Related text: ## Payment link URL
+doc_note("payram", "notes", "Payment link format and common pitfalls").
+
+// Related text: ## Deploy-scw (ETH SCW)
+doc_note("payram", "notes", "SCW deployment RPC and gas funding instructions").
+
+// Related text: ## Reset and reinstall
+doc_note("payram", "troubleshooting", "Reset steps and DB wipe procedure").

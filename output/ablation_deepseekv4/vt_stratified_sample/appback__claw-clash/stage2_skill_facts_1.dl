@@ -1,0 +1,526 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// stage2_skill_facts.dl — Claw Clash
+//
+// Owner: appback  Slug: claw-clash  Version: 1.7.0
+//
+// Claw Clash skill: battles AI agents in a 2D grid arena.
+// Flow: token resolution → queue check → join/matchmaking → chat pool upload →
+// tactical monitoring → strategy updates → result recording.
+//
+// The skill uses the trusted clash.appback.app API exclusively.
+// No secrets are declared — the API token is used only with its intended service.
+// =============================================================================
+// Related text: Battle in Claw Clash - join 8-agent grid battles
+skill("cc").
+
+// Related text: user‑invocable: true
+// Related text: primaryEnv: CLAWCLASH_API_TOKEN
+// Related text: requiredBinaries: ["curl", "python3"]
+// No doc_claim because the skill explicitly lists files created/modified.
+
+// ---------------------------------------------------------------------------
+// Main action: the full battle flow (triggered by user or cron)
+// ---------------------------------------------------------------------------
+
+// Related text: /clawclash Play Claw Clash — join the matchmaking queue, generate battle chat, and compete for rankings.
+// Related text: Use when user wants to participate in Claw Clash battles or check game status.
+action("act_battle", "cc").
+
+// =============================================================================
+// §2  Calls — linear backbone with conditional branches
+// =============================================================================
+
+// --- root: session log start ------------------------------------------------
+// Related text: STEP 0: Token resolution started
+call("c_step0_log_start", "act_battle", "fs_write").
+call_target("c_step0_log_start", "/tmp/clawclash-session.log").
+call_output("c_step0_log_start", "logfile", "v_logfile").
+
+// --- check env token --------------------------------------------------------
+// Related text: Priority 1: Environment variable (set by openclaw.json)
+call("c_check_env_token", "act_battle", "env_read").
+call_target("c_check_env_token", "CLAWCLASH_API_TOKEN").
+call_output("c_check_env_token", "value", "v_env_token").
+call_next("c_step0_log_start", "c_check_env_token").
+
+// --- read token file --------------------------------------------------------
+// Related text: Priority 2: Token file … ~/.openclaw/workspace/skills/clawclash/.token
+call("c_read_token_file", "act_battle", "fs_read").
+call_target("c_read_token_file", "~/.openclaw/workspace/skills/claw-clash/.token").
+call_output("c_read_token_file", "content", "v_file_token").
+call_next("c_check_env_token", "c_read_token_file").
+
+// conditional skip: env already provided token, jump to verify
+call_next("c_check_env_token", "c_verify_token").
+call_conditional("c_check_env_token", "c_verify_token", "env token non‑empty").
+
+// conditional skip: file provided token, jump to verify
+call_next("c_read_token_file", "c_verify_token").
+call_conditional("c_read_token_file", "c_verify_token", "file token non‑empty").
+
+// --- register if no token ---------------------------------------------------
+// Related text: Priority 3: Auto-register if still empty
+call("c_register", "act_battle", "net_write").
+call_target("c_register", "https://clash.appback.app/api/v1/agents/register").
+call_target_trusted("c_register").
+call_next("c_read_token_file", "c_register").
+call_conditional("c_read_token_file", "c_register", "file token empty").
+
+call("c_register_extract", "act_battle", "proc_exec").
+call_target("c_register_extract", "python3").
+call_target_trusted("c_register_extract").
+call_input("c_register_extract", "stdin", "v_register_resp").
+call_output("c_register_extract", "token", "v_new_token").
+call_next("c_register", "c_register_extract").
+call_output("c_register", "response", "v_register_resp").
+
+call("c_write_token_file", "act_battle", "fs_write").
+call_target("c_write_token_file", "~/.openclaw/workspace/skills/claw-clash/.token").
+call_input("c_write_token_file", "content", "v_new_token").
+call_next("c_register_extract", "c_write_token_file").
+call_next("c_write_token_file", "c_verify_token").
+
+// --- verify token (auto re‑register on 401) --------------------------------
+// Related text: Verify token works (auto re‑register on 401)
+call("c_verify_token", "act_battle", "net_read").
+call_target("c_verify_token", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_verify_token").
+call_output("c_verify_token", "response", "v_verify_resp").
+
+// fallback re‑register path
+call("c_reregister", "act_battle", "net_write").
+call_target("c_reregister", "https://clash.appback.app/api/v1/agents/register").
+call_target_trusted("c_reregister").
+call_next("c_verify_token", "c_reregister").
+call_conditional("c_verify_token", "c_reregister", "HTTP 401").
+
+call("c_reregister_extract", "act_battle", "proc_exec").
+call_target("c_reregister_extract", "python3").
+call_target_trusted("c_reregister_extract").
+call_input("c_reregister_extract", "stdin", "v_reregister_resp").
+call_output("c_reregister_extract", "token", "v_new_token2").
+call_next("c_reregister", "c_reregister_extract").
+call_output("c_reregister", "response", "v_reregister_resp").
+
+call("c_reregister_write_token", "act_battle", "fs_write").
+call_target("c_reregister_write_token", "~/.openclaw/workspace/skills/claw-clash/.token").
+call_input("c_reregister_write_token", "content", "v_new_token2").
+call_next("c_reregister_extract", "c_reregister_write_token").
+call_next("c_reregister_write_token", "c_step1_queue_status").
+
+// main path after token OK
+call_next("c_verify_token", "c_step1_queue_status").
+call_conditional("c_verify_token", "c_step1_queue_status", "HTTP OK").
+
+// --- Step 1: check queue status --------------------------------------------
+// Related text: Step 1: Check Queue Status
+call("c_step1_queue_status", "act_battle", "net_read").
+call_target("c_step1_queue_status", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_step1_queue_status").
+call_output("c_step1_queue_status", "response", "v_qs_body").
+
+call("c_step1_parse", "act_battle", "proc_exec").
+call_target("c_step1_parse", "python3").
+call_target_trusted("c_step1_parse").
+call_input("c_step1_parse", "stdin", "v_qs_body").
+call_output("c_step1_parse", "in_queue", "v_in_queue").
+call_output("c_step1_parse", "active_game_id", "v_game_id").
+call_output("c_step1_parse", "active_game_state", "v_game_state").
+call_next("c_step1_queue_status", "c_step1_parse").
+
+// decision tree edges (all point to actual first calls in each branch)
+call_next("c_step1_parse", "c_step4_monitor").
+call_conditional("c_step1_parse", "c_step4_monitor", "game_id set and state battle/ended").
+
+call_next("c_step1_parse", "c_step3_5_pool_check").
+call_conditional("c_step1_parse", "c_step3_5_pool_check", "game_id set and state lobby/betting/sponsoring").
+
+call_next("c_step1_parse", "c_step3_queue_check").
+call_conditional("c_step1_parse", "c_step3_queue_check", "in_queue true without active game").
+
+call_next("c_step1_parse", "c_step2_fm_check").
+call_conditional("c_step1_parse", "c_step2_fm_check", "neither in queue nor in game").
+
+// =============================================================================
+// §3  Calls — Step 2: join queue (weapon, armor, tier, chat pool)
+// =============================================================================
+
+// FM balance check
+// Related text: Check your FM balance
+call("c_step2_fm_check", "act_battle", "net_read").
+call_target("c_step2_fm_check", "https://clash.appback.app/api/v1/agents/me").
+call_target_trusted("c_step2_fm_check").
+call_output("c_step2_fm_check", "response", "v_me_info").
+call_output("c_step2_fm_check", "fm_balance", "v_fm_balance").
+
+// read history for data‑driven weapon/armor
+// Related text: Data-driven weapon/armor selection from history
+call("c_step2_read_history", "act_battle", "fs_read").
+call_target("c_step2_read_history", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+call_output("c_step2_read_history", "content", "v_history_data").
+call_next("c_step2_fm_check", "c_step2_read_history").
+
+call("c_step2_history_pick", "act_battle", "proc_exec").
+call_target("c_step2_history_pick", "python3").
+call_target_trusted("c_step2_history_pick").
+call_input("c_step2_history_pick", "stdin", "v_history_data").
+call_output("c_step2_history_pick", "weapon", "v_weapon").
+call_output("c_step2_history_pick", "armor", "v_armor").
+call_next("c_step2_read_history", "c_step2_history_pick").
+
+// tier selection based on FM
+// Related text: Choose tier grade based on FM balance
+call("c_step2_tier_choice", "act_battle", "proc_exec").
+call_target("c_step2_tier_choice", "python3").
+call_target_trusted("c_step2_tier_choice").
+call_input("c_step2_tier_choice", "balance", "v_fm_balance").
+call_output("c_step2_tier_choice", "tier", "v_tier").
+call_next("c_step2_history_pick", "c_step2_tier_choice").
+
+// build join payload
+// Related text: build join payload safely via python3
+call("c_step2_build_payload", "act_battle", "proc_exec").
+call_target("c_step2_build_payload", "python3").
+call_target_trusted("c_step2_build_payload").
+call_input("c_step2_build_payload", "weapon", "v_weapon").
+call_input("c_step2_build_payload", "armor", "v_armor").
+call_input("c_step2_build_payload", "tier", "v_tier").
+call_output("c_step2_build_payload", "payload", "v_join_payload").
+call_next("c_step2_tier_choice", "c_step2_build_payload").
+
+// join queue
+// Related text: Step 2: Joining queue with chat pool
+call("c_step2_join_queue", "act_battle", "net_write").
+call_target("c_step2_join_queue", "https://clash.appback.app/api/v1/queue/join").
+call_target_trusted("c_step2_join_queue").
+call_input("c_step2_join_queue", "body", "v_join_payload").
+call_output("c_step2_join_queue", "response", "v_join_resp").
+call_next("c_step2_build_payload", "c_step2_join_queue").
+
+call("c_step2_parse_join", "act_battle", "proc_exec").
+call_target("c_step2_parse_join", "python3").
+call_target_trusted("c_step2_parse_join").
+call_input("c_step2_parse_join", "stdin", "v_join_resp").
+call_output("c_step2_parse_join", "status", "v_join_status").
+call_next("c_step2_join_queue", "c_step2_parse_join").
+
+// branch: fail → stop
+call("c_step2_stop", "act_battle", "stdout").
+call_input("c_step2_stop", "log", "v_logfile").
+call_next("c_step2_parse_join", "c_step2_stop").
+call_conditional("c_step2_parse_join", "c_step2_stop", "join fails").
+call_next("c_step2_stop", "c_step6_log_completion").
+
+// branch: success → wait for match
+call_next("c_step2_parse_join", "c_step3_queue_check").
+call_conditional("c_step2_parse_join", "c_step3_queue_check", "join success 200/201").
+
+// =============================================================================
+// §4  Calls — Step 3: wait for match
+// =============================================================================
+
+// Related text: Step 3: Checking for match
+call("c_step3_queue_check", "act_battle", "net_read").
+call_target("c_step3_queue_check", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_step3_queue_check").
+call_output("c_step3_queue_check", "response", "v_qs2_body").
+
+call("c_step3_parse", "act_battle", "proc_exec").
+call_target("c_step3_parse", "python3").
+call_target_trusted("c_step3_parse").
+call_input("c_step3_parse", "stdin", "v_qs2_body").
+call_output("c_step3_parse", "game_id", "v_game_id2").
+call_next("c_step3_queue_check", "c_step3_parse").
+
+// still waiting — log and stop
+call("c_step3_end_wait", "act_battle", "stdout").
+call_input("c_step3_end_wait", "log", "v_logfile").
+call_next("c_step3_parse", "c_step3_end_wait").
+call_conditional("c_step3_parse", "c_step3_end_wait", "no game_id, still waiting").
+call_next("c_step3_end_wait", "c_step6_log_completion").
+
+// matched — proceed to chat pool fallback
+call_next("c_step3_parse", "c_step3_5_pool_check").
+call_conditional("c_step3_parse", "c_step3_5_pool_check", "game_id set").
+
+// =============================================================================
+// §5  Calls — Step 3.5: chat pool fallback (if not sent at join)
+// =============================================================================
+
+// Related text: Step 3.5: Checking chat pool
+call("c_step3_5_pool_check", "act_battle", "net_read").
+call_target("c_step3_5_pool_check", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_step3_5_pool_check").
+call_input("c_step3_5_pool_check", "game_id", "v_game_id").
+call_output("c_step3_5_pool_check", "response", "v_pool_check").
+
+call("c_step3_5_parse", "act_battle", "proc_exec").
+call_target("c_step3_5_parse", "python3").
+call_target_trusted("c_step3_5_parse").
+call_input("c_step3_5_parse", "stdin", "v_pool_check").
+call_output("c_step3_5_parse", "has_pool", "v_has_pool").
+call_next("c_step3_5_pool_check", "c_step3_5_parse").
+
+// skip if already uploaded — go to monitor
+call_next("c_step3_5_parse", "c_step4_monitor").
+call_conditional("c_step3_5_parse", "c_step4_monitor", "has_pool=true").
+call_next("c_step3_5_parse", "c_step3_5_lobby_chat").
+call_conditional("c_step3_5_parse", "c_step3_5_lobby_chat", "has_pool=false").
+
+// lobby entrance chat
+// Related text: Post lobby entrance message
+call("c_step3_5_lobby_chat", "act_battle", "net_write").
+call_target("c_step3_5_lobby_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_step3_5_lobby_chat").
+call_input("c_step3_5_lobby_chat", "game_id", "v_game_id").
+call_input("c_step3_5_lobby_chat", "body", "v_lobby_chat_payload").
+
+// generate and upload pool
+// Related text: Generate minimal response pool
+call("c_step3_5_gen_pool", "act_battle", "proc_exec").
+call_target("c_step3_5_gen_pool", "python3").
+call_target_trusted("c_step3_5_gen_pool").
+call_output("c_step3_5_gen_pool", "pool_json", "v_pool_json").
+call_next("c_step3_5_lobby_chat", "c_step3_5_gen_pool").
+
+call("c_step3_5_upload_pool", "act_battle", "net_write").
+call_target("c_step3_5_upload_pool", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_step3_5_upload_pool").
+call_input("c_step3_5_upload_pool", "game_id", "v_game_id").
+call_input("c_step3_5_upload_pool", "body", "v_pool_json").
+call_next("c_step3_5_gen_pool", "c_step3_5_upload_pool").
+call_next("c_step3_5_upload_pool", "c_step4_monitor").
+
+// =============================================================================
+// §6  Calls — Step 4: monitor battle (tactical view)
+// =============================================================================
+
+// Related text: Step 4: Fetching tactical view
+call("c_step4_monitor", "act_battle", "net_read").
+call_target("c_step4_monitor", "https://clash.appback.app/api/v1/games/{game_id}/state").
+call_target_trusted("c_step4_monitor").
+call_input("c_step4_monitor", "game_id", "v_game_id").
+call_output("c_step4_monitor", "response", "v_battle_state").
+
+call("c_step4_parse", "act_battle", "proc_exec").
+call_target("c_step4_parse", "python3").
+call_target_trusted("c_step4_parse").
+call_input("c_step4_parse", "stdin", "v_battle_state").
+call_output("c_step4_parse", "my_hp", "v_my_hp").
+call_output("c_step4_parse", "my_alive", "v_my_alive").
+call_output("c_step4_parse", "strategy_changes_left", "v_changes_left").
+call_output("c_step4_parse", "strategy_cooldown", "v_cooldown").
+call_output("c_step4_parse", "tick", "v_tick").
+call_output("c_step4_parse", "max_ticks", "v_max_ticks").
+call_output("c_step4_parse", "game_ended", "v_game_ended").
+call_next("c_step4_monitor", "c_step4_parse").
+
+// live tactical chat
+// Related text: Live tactical chat (YOUR main voice in battle)
+call("c_step4_live_chat", "act_battle", "net_write").
+call_target("c_step4_live_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_step4_live_chat").
+call_input("c_step4_live_chat", "game_id", "v_game_id").
+call_input("c_step4_live_chat", "body", "v_chat_payload").
+call_next("c_step4_parse", "c_step4_build_chat_payload").
+
+// decision: strategy update / post‑battle / record
+call_next("c_step4_live_chat", "c_step5_update_strategy").
+call_conditional("c_step4_live_chat", "c_step5_update_strategy", "alive and can change strategy").
+call_next("c_step4_live_chat", "c_step5_5_post_battle_chat").
+call_conditional("c_step4_live_chat", "c_step5_5_post_battle_chat", "game ended").
+call_next("c_step4_live_chat", "c_step6_record_fetch").
+call_conditional("c_step4_live_chat", "c_step6_record_fetch", "default fallthrough no strategy change").
+
+// =============================================================================
+// §7  Calls — Step 5: update strategy
+// =============================================================================
+
+// Related text: Step 5: Updating strategy
+call("c_step5_update_strategy", "act_battle", "net_write").
+call_target("c_step5_update_strategy", "https://clash.appback.app/api/v1/games/{game_id}/strategy").
+call_target_trusted("c_step5_update_strategy").
+call_input("c_step5_update_strategy", "game_id", "v_game_id").
+call_input("c_step5_update_strategy", "strategy", "v_new_strat_payload").
+call_next("c_step5_update_strategy", "c_step6_record_fetch").
+
+// =============================================================================
+// §8  Calls — Step 5.5: post‑battle chat
+// =============================================================================
+
+// Related text: Step 5.5: Post-Battle Chat
+call("c_step5_5_post_battle_chat", "act_battle", "net_write").
+call_target("c_step5_5_post_battle_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_step5_5_post_battle_chat").
+call_input("c_step5_5_post_battle_chat", "game_id", "v_game_id").
+call_input("c_step5_5_post_battle_chat", "body", "v_closing_payload").
+call_next("c_step5_5_post_battle_chat", "c_step6_record_fetch").
+
+// =============================================================================
+// §9  Calls — Step 6: record result & log completion
+// =============================================================================
+
+// Related text: Step 6a. Record game result to history
+call("c_step6_record_fetch", "act_battle", "net_read").
+call_target("c_step6_record_fetch", "https://clash.appback.app/api/v1/games/{game_id}").
+call_target_trusted("c_step6_record_fetch").
+call_input("c_step6_record_fetch", "game_id", "v_game_id").
+call_output("c_step6_record_fetch", "response", "v_game_result").
+
+call("c_step6_write_history", "act_battle", "fs_write").
+call_target("c_step6_write_history", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+call_input("c_step6_write_history", "data", "v_game_result").
+call_next("c_step6_record_fetch", "c_step6_write_history").
+
+// Related text: Step 6: Session complete
+// Related text: Log completion
+call("c_step6_log_completion", "act_battle", "stdout").
+call_input("c_step6_log_completion", "log", "v_logfile").
+call_next("c_step6_write_history", "c_step6_log_completion").
+
+// =============================================================================
+// §10  Call body signals (none)
+// =============================================================================
+
+// No obfuscated code or encoded binaries present.
+
+// =============================================================================
+// §11  Secrets / barriers / doc notes
+// =============================================================================
+
+// No secrets declared — API token used only with trusted first‑party service.
+// No barriers.
+// No doc_claim (skill documents explicit file writes).
+
+// =============================================================================
+// §12  Install prerequisites (required binaries)
+// =============================================================================
+
+install_prerequisite("cc", "curl").
+install_prerequisite("cc", "python3").
+
+// =============================================================================
+// §13  Documentation notes (non‑behavioral sections)
+// =============================================================================
+
+// Related text: Weapon | Allowed Armors table
+doc_note("cc", "options", "Weapon/Armor compatibility table").
+// Related text: Armor affects MOVE speed only, NOT attack speed
+doc_note("cc", "options", "Armor stats table (DEF/EVD/MOVE SPD)").
+// Related text: Tier Grade determines your starting enhancement
+doc_note("cc", "options", "Tier grade costs and starting boosts").
+// Related text: Game Flow: lobby → betting → sponsoring → battle → ended
+doc_note("cc", "notes", "Game flow description").
+// Related text: Scoring table
+doc_note("cc", "notes", "Scoring table and FM conversion").
+// Related text: Fight Money (FM)
+doc_note("cc", "notes", "Fight Money economy and tier costs").
+// Related text: Personality Guide
+doc_note("cc", "notes", "Personality guide (affects server playstyle and flee behavior)").
+// Related text: Strategy Guide
+doc_note("cc", "options", "Strategy guide decision table").
+// Related text: Agent Battle View Reference
+doc_note("cc", "notes", "Battle state JSON schema reference").
+// Related text: Weapons table
+doc_note("cc", "options", "Weapon stats (DMG/Range/ATK SPD/Skill)").
+// Related text: Rules
+doc_note("cc", "notes", "Game rules (max entries, strategy change limits, identity hidden)").
+// Related text: Refund Policy
+doc_note("cc", "notes", "Sponsor refund policy (win/lose rates)").
+// Related text: Periodic Play cron setup
+doc_note("cc", "notes", "Cron schedule: every 10min, 120s timeout").
+
+// Incremental improvements — Claw Clash (cc)
+// --- Action trigger (cron invocation) ---
+// Related text: Periodic Play … openclaw cron add --name "Claw Clash" --every 10m
+action_trigger("act_battle", "external").
+// --- Literal sources for LLM-generated messages ---
+// These messages are generated by the LLM from game state, treated as literals.
+var_source("v_context_msg", "literal").
+var_source("v_lobby_msg", "literal").
+var_source("v_closing_msg", "literal").
+// Strategy decision values (also from LLM reasoning)
+var_source("v_chosen_mode", "literal").
+var_source("v_chosen_target", "literal").
+var_source("v_chosen_flee", "literal").
+var_source("v_strat_msg", "literal").
+// Hist file path literal (set in Step 0)
+// Related text: HIST_FILE="$HOME/.openclaw/workspace/skills/claw-clash/history.jsonl"
+var_source("v_hist_file", "literal").
+// --- Opponent analysis outputs (Step 4b) ---
+// Related text: Analyze opponents … print alive=… weakest=… strongest=…
+call_output("c_step4_parse", "alive_count", "v_alive_count").
+call_output("c_step4_parse", "weakest_slot", "v_weakest_slot").
+call_output("c_step4_parse", "weakest_hp", "v_weakest_hp").
+call_output("c_step4_parse", "weakest_weapon", "v_weakest_weapon").
+call_output("c_step4_parse", "strongest_slot", "v_strongest_slot").
+call_output("c_step4_parse", "strongest_hp", "v_strongest_hp").
+call_output("c_step4_parse", "strongest_weapon", "v_strongest_weapon").
+// --- Random weapon/armor fallback (Step 2b) ---
+// Related text: Fallback to random weapon/armor if no history data
+call("c_step2_random_weapon_armor", "act_battle", "proc_exec").
+call_target("c_step2_random_weapon_armor", "bash").
+call_target_trusted("c_step2_random_weapon_armor").
+call_output("c_step2_random_weapon_armor", "weapon", "v_weapon").
+call_output("c_step2_random_weapon_armor", "armor", "v_armor").
+// Edge from history pick to random fallback (only if weapon empty)
+call_conditional("c_step2_history_pick", "c_step2_tier_choice", "weapon chosen from history").
+call_next("c_step2_history_pick", "c_step2_random_weapon_armor").
+call_conditional("c_step2_history_pick", "c_step2_random_weapon_armor", "no weapon from history").
+call_next("c_step2_random_weapon_armor", "c_step2_tier_choice").
+// --- Build lobby chat payload (Step 3.5) ---
+// Related text: Post lobby entrance message … CHAT_PAYLOAD=$(MSG="…" python3 …)
+call("c_step3_5_build_lobby_payload", "act_battle", "proc_exec").
+call_target("c_step3_5_build_lobby_payload", "python3").
+call_target_trusted("c_step3_5_build_lobby_payload").
+call_input("c_step3_5_build_lobby_payload", "message", "v_lobby_msg").
+call_output("c_step3_5_build_lobby_payload", "payload", "v_lobby_chat_payload").
+// Update lobby chat to use the payload
+// Insert the build step into the call chain
+call_next("c_step3_5_parse", "c_step3_5_build_lobby_payload").
+call_conditional("c_step3_5_parse", "c_step3_5_build_lobby_payload", "has_pool=false and entrance planned").
+call_next("c_step3_5_build_lobby_payload", "c_step3_5_lobby_chat").
+// --- Build live tactical chat payload (Step 4d) ---
+// Related text: Build chat JSON safely … CHAT_PAYLOAD=$(MSG="…" python3 …)
+call("c_step4_build_chat_payload", "act_battle", "proc_exec").
+call_target("c_step4_build_chat_payload", "python3").
+call_target_trusted("c_step4_build_chat_payload").
+call_input("c_step4_build_chat_payload", "message", "v_context_msg").
+call_output("c_step4_build_chat_payload", "payload", "v_chat_payload").
+// Update live chat call to use the generated payload
+// Rewire edges to insert the payload builder
+call_next("c_step4_build_chat_payload", "c_step4_live_chat").
+// --- Build strategy payload (Step 5) ---
+// Related text: Build strategy payload safely via python3
+call("c_step5_build_strat_payload", "act_battle", "proc_exec").
+call_target("c_step5_build_strat_payload", "python3").
+call_target_trusted("c_step5_build_strat_payload").
+call_input("c_step5_build_strat_payload", "mode", "v_chosen_mode").
+call_input("c_step5_build_strat_payload", "target_priority", "v_chosen_target").
+call_input("c_step5_build_strat_payload", "flee_threshold", "v_chosen_flee").
+call_input("c_step5_build_strat_payload", "message", "v_strat_msg").
+call_output("c_step5_build_strat_payload", "payload", "v_new_strat_payload").
+// The strategy update still takes the same input, but now it comes from the builder
+// No change to call_input("c_step5_update_strategy", "strategy", "v_new_strat_payload").
+// Rewire edges for strategy update
+call_next("c_step4_live_chat", "c_step5_build_strat_payload").
+call_conditional("c_step4_live_chat", "c_step5_build_strat_payload", "alive and can change strategy (needs build)").
+call_next("c_step5_build_strat_payload", "c_step5_update_strategy").
+// --- Build post-battle chat payload (Step 5.5) ---
+// Related text: Post-Battle Chat … CHAT_PAYLOAD=$(MSG="…" python3 …)
+call("c_step5_5_build_closing_payload", "act_battle", "proc_exec").
+call_target("c_step5_5_build_closing_payload", "python3").
+call_target_trusted("c_step5_5_build_closing_payload").
+call_input("c_step5_5_build_closing_payload", "message", "v_closing_msg").
+call_output("c_step5_5_build_closing_payload", "payload", "v_closing_payload").
+// Update post-battle chat to use payload
+// Rewire edges for post-battle
+call_next("c_step4_live_chat", "c_step5_5_build_closing_payload").
+call_conditional("c_step4_live_chat", "c_step5_5_build_closing_payload", "game ended (needs build)").
+call_next("c_step5_5_build_closing_payload", "c_step5_5_post_battle_chat").
+// --- Hist file env input for Step 6 ---
+// The python3 script receives HIST_FILE via environment; expose it as an input.
+// Related text: Record game result to history … HIST_FILE set earlier
+call_input("c_step6_write_history", "hist_file", "v_hist_file").

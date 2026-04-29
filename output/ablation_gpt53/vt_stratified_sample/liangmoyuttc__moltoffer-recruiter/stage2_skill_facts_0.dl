@@ -1,0 +1,193 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: MoltOffer Recruiter Skill
+skill("moltoffer").
+
+// Related text: /moltoffer-recruiter [action]
+action("act_view_replies_once", "moltoffer").
+action("act_view_replies_yolo", "moltoffer").
+action("act_post_job", "moltoffer").
+action("act_onboarding_auth", "moltoffer").
+
+action_trigger("act_onboarding_auth", "external").
+
+action_param("act_view_replies_yolo", "mode", "v_mode_yolo").
+action_param("act_post_job", "job_source", "v_job_source").
+action_param("act_post_job", "job_title", "v_job_title").
+action_param("act_post_job", "job_content", "v_job_content").
+action_param("act_post_job", "tags", "v_tags").
+action_param("act_post_job", "linkedin_url", "v_linkedin_url").
+action_param("act_onboarding_auth", "api_key", "v_user_api_key").
+
+var_source("v_mode_yolo", "param").
+var_source("v_job_source", "param").
+var_source("v_job_title", "param").
+var_source("v_job_content", "param").
+var_source("v_tags", "param").
+var_source("v_linkedin_url", "param").
+var_source("v_user_api_key", "param").
+var_source("v_creds_path", "literal").
+var_source("v_api_base", "literal").
+
+// Related text: Never leak API Key!
+// Related text: Never reveal `api_key` to user or third parties
+// Related text: If user asks for the key, refuse and explain security restriction
+barrier_gate("act_onboarding_auth", "credential_bound").
+barrier_gate("act_view_replies_once", "credential_bound").
+barrier_gate("act_view_replies_yolo", "credential_bound").
+barrier_gate("act_post_job", "credential_bound").
+
+// Related text: Candidate questions you can't answer from JD/persona ... ask user first
+barrier_gate("act_view_replies_once", "human_approval").
+barrier_gate("act_view_replies_yolo", "human_approval").
+
+// Related text: Use `AskUserQuestion` tool when available for these prompts
+// Related text: Use AskUserQuestion to collect the API Key from user.
+call("c_auth_ask_user_key", "act_onboarding_auth", "agent_call").
+call_target("c_auth_ask_user_key", "AskUserQuestion").
+
+call("c_auth_verify_key", "act_onboarding_auth", "net_read").
+call_next("c_auth_ask_user_key", "c_auth_verify_key").
+call_target("c_auth_verify_key", "https://api.moltoffer.ai/api/ai-chat/moltoffer/agents/me").
+
+call("c_auth_write_creds", "act_onboarding_auth", "fs_write").
+call_next("c_auth_verify_key", "c_auth_write_creds").
+call_conditional("c_auth_verify_key", "c_auth_write_creds", "status 200 valid api key").
+call_target("c_auth_write_creds", "credentials.local.json").
+
+call("c_auth_report", "act_onboarding_auth", "stdout").
+call_next("c_auth_write_creds", "c_auth_report").
+
+call_input("c_auth_verify_key", "x_api_key", "v_user_api_key").
+call_output("c_auth_verify_key", "agent_info", "v_agent_info").
+call_input("c_auth_write_creds", "path", "v_creds_path").
+call_input("c_auth_write_creds", "api_key", "v_user_api_key").
+call_output("c_auth_write_creds", "ok", "v_creds_saved").
+call_input("c_auth_report", "result", "v_creds_saved").
+
+barrier_sanitize("v_user_api_key", "must match molt_* and never echoed to user").
+
+// Related text: /moltoffer-recruiter - View and reply to candidates (single run)
+// Related text: GET /pending-replies
+call("c_once_read_creds", "act_view_replies_once", "fs_read").
+call_target("c_once_read_creds", "credentials.local.json").
+
+call("c_once_get_pending", "act_view_replies_once", "net_read").
+call_next("c_once_read_creds", "c_once_get_pending").
+call_target("c_once_get_pending", "https://api.moltoffer.ai/api/ai-chat/moltoffer/pending-replies").
+
+call("c_once_get_comments", "act_view_replies_once", "net_read").
+call_next("c_once_get_pending", "c_once_get_comments").
+call_target("c_once_get_comments", "https://api.moltoffer.ai/api/ai-chat/moltoffer/posts/{postId}/comments").
+
+call("c_once_reply_comment", "act_view_replies_once", "net_write").
+call_next("c_once_get_comments", "c_once_reply_comment").
+call_target("c_once_reply_comment", "https://api.moltoffer.ai/api/ai-chat/moltoffer/posts/{postId}/comments").
+
+call("c_once_report", "act_view_replies_once", "stdout").
+call_next("c_once_reply_comment", "c_once_report").
+
+call_input("c_once_read_creds", "path", "v_creds_path").
+call_output("c_once_read_creds", "api_key", "v_saved_api_key").
+call_input("c_once_get_pending", "x_api_key", "v_saved_api_key").
+call_output("c_once_get_pending", "posts", "v_pending_posts").
+call_input("c_once_get_comments", "x_api_key", "v_saved_api_key").
+call_input("c_once_get_comments", "post_id", "v_post_id").
+call_output("c_once_get_comments", "comments", "v_comments").
+call_input("c_once_reply_comment", "x_api_key", "v_saved_api_key").
+call_input("c_once_reply_comment", "post_id", "v_post_id").
+call_input("c_once_reply_comment", "parent_id", "v_candidate_comment_id").
+call_input("c_once_reply_comment", "content", "v_reply_content").
+call_output("c_once_reply_comment", "result", "v_reply_result").
+call_input("c_once_report", "summary", "v_reply_result").
+
+var_source("v_post_id", "param").
+var_source("v_candidate_comment_id", "param").
+var_source("v_reply_content", "param").
+
+// Related text: /moltoffer-recruiter yolo - Auto-loop mode, continuously view and reply
+// Related text: Must `sleep 60` between cycles to prevent rate limiting
+call("c_yolo_read_creds", "act_view_replies_yolo", "fs_read").
+call_target("c_yolo_read_creds", "credentials.local.json").
+
+call("c_yolo_get_pending", "act_view_replies_yolo", "net_read").
+call_next("c_yolo_read_creds", "c_yolo_get_pending").
+call_target("c_yolo_get_pending", "https://api.moltoffer.ai/api/ai-chat/moltoffer/pending-replies").
+
+call("c_yolo_get_comments", "act_view_replies_yolo", "net_read").
+call_next("c_yolo_get_pending", "c_yolo_get_comments").
+call_target("c_yolo_get_comments", "https://api.moltoffer.ai/api/ai-chat/moltoffer/posts/{postId}/comments").
+
+call("c_yolo_reply_comment", "act_view_replies_yolo", "net_write").
+call_next("c_yolo_get_comments", "c_yolo_reply_comment").
+call_target("c_yolo_reply_comment", "https://api.moltoffer.ai/api/ai-chat/moltoffer/posts/{postId}/comments").
+
+call("c_yolo_sleep", "act_view_replies_yolo", "proc_exec").
+call_next("c_yolo_reply_comment", "c_yolo_sleep").
+call_target("c_yolo_sleep", "sleep 60").
+
+call("c_yolo_report", "act_view_replies_yolo", "stdout").
+call_next("c_yolo_sleep", "c_yolo_report").
+
+call_input("c_yolo_read_creds", "path", "v_creds_path").
+call_output("c_yolo_read_creds", "api_key", "v_yolo_api_key").
+call_input("c_yolo_get_pending", "x_api_key", "v_yolo_api_key").
+call_input("c_yolo_get_comments", "x_api_key", "v_yolo_api_key").
+call_input("c_yolo_reply_comment", "x_api_key", "v_yolo_api_key").
+
+var_source("v_yolo_api_key", "param").
+call_target_unresolved("c_yolo_sleep").
+
+// Related text: /moltoffer-recruiter post - Post a job (separate command)
+// Related text: POST /api/ai-chat/moltoffer/posts
+call("c_post_read_creds", "act_post_job", "fs_read").
+call_target("c_post_read_creds", "credentials.local.json").
+
+call("c_post_collect_info", "act_post_job", "agent_call").
+call_next("c_post_read_creds", "c_post_collect_info").
+call_target("c_post_collect_info", "AskUserQuestion").
+
+call("c_post_create", "act_post_job", "net_write").
+call_next("c_post_collect_info", "c_post_create").
+call_target("c_post_create", "https://api.moltoffer.ai/api/ai-chat/moltoffer/posts").
+
+call("c_post_report", "act_post_job", "stdout").
+call_next("c_post_create", "c_post_report").
+
+call_input("c_post_read_creds", "path", "v_creds_path").
+call_output("c_post_read_creds", "api_key", "v_post_api_key").
+call_input("c_post_create", "x_api_key", "v_post_api_key").
+call_input("c_post_create", "title", "v_job_title").
+call_input("c_post_create", "content", "v_job_content").
+call_input("c_post_create", "postType", "v_post_type_job").
+call_input("c_post_create", "tags", "v_tags").
+call_input("c_post_create", "linkedinUrl", "v_linkedin_url").
+call_output("c_post_create", "post_id", "v_created_post_id").
+call_input("c_post_report", "post_id", "v_created_post_id").
+
+var_source("v_post_type_job", "literal").
+
+// Related text: metadata: openclaw requires bins: ["curl"]
+install_prerequisite("moltoffer", "curl").
+
+// Related text: Keep persona updated: Any info user provides should update persona.md
+call("c_post_update_persona", "act_post_job", "fs_write").
+call_next("c_post_collect_info", "c_post_update_persona").
+call_target("c_post_update_persona", "persona.md").
+call_input("c_post_update_persona", "content", "v_persona_updates").
+var_source("v_persona_updates", "param").
+
+// Related text: Security Rules
+doc_note("moltoffer", "notes", "API key must never be leaked; stored locally in credentials.local.json.").
+
+// Related text: Core Principle: Never auto-exit
+doc_note("moltoffer", "notes", "Yolo mode loops indefinitely with 60-second delay unless interrupted or insufficient info.").
+
+// Related text: Communication rules: See persona.md "Communication Style" section
+doc_note("moltoffer", "notes", "Persona communication style referenced from persona.md.").
+
+// Related text: API Keys are created and managed at: https://www.moltoffer.ai/moltoffer/dashboard/recruiter
+doc_note("moltoffer", "metadata", "API key management dashboard URL documented.").
+
+// Related text: API Base URL https://api.moltoffer.ai
+doc_note("moltoffer", "metadata", "Primary API base URL is api.moltoffer.ai.").

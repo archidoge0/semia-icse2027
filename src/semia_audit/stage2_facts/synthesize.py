@@ -21,6 +21,7 @@ from .prompts import (
     USER_PROMPT_TEMPLATE,
     build_system_prompt,
 )
+from .patch import apply_incremental, parse_incremental_diff
 from .scorer import ScoreResult, score as run_scorer
 
 
@@ -116,7 +117,7 @@ def synthesize_facts(
 
     for iteration in range(start_iteration, n_iterations):
         is_last_iteration = iteration == n_iterations - 1
-        new_source = _run_iteration(
+        new_source, attempts = _run_iteration(
             system_prompt=system_prompt,
             skill_document=skill_document,
             current_facts=current_source,
@@ -130,6 +131,7 @@ def synthesize_facts(
             iteration_records.append({
                 "iteration": iteration,
                 "valid": False,
+                "attempts": attempts,
                 "parent": current_iter,
             })
             if on_iteration is not None:
@@ -151,6 +153,7 @@ def synthesize_facts(
         record: dict[str, Any] = {
             "iteration": iteration,
             "valid": True,
+            "attempts": attempts,
             "accepted": accepted,
             "parent": current_iter,
             "score": round(new_sc.composite, 6),
@@ -179,17 +182,27 @@ def synthesize_facts(
             )
 
         plateau_reached = False
+        score_ceiling = False
         if accepted:
-            improvement = (
-                new_sc.composite - prev_accepted_score
-                if prev_accepted_score is not None
-                else new_sc.composite
-            )
-            if improvement < plateau_min_improvement:
-                plateau_counter += 1
+            if new_sc.composite >= 0.97:
+                score_ceiling = True
+                stop_reason = "ceiling"
+                if verbose:
+                    print(
+                        f"    Stage 2: ceiling stop at iteration {iteration} "
+                        f"(composite={new_sc.composite:.4f} >= 0.97)"
+                    )
             else:
-                plateau_counter = 0
-            prev_accepted_score = new_sc.composite
+                improvement = (
+                    new_sc.composite - prev_accepted_score
+                    if prev_accepted_score is not None
+                    else new_sc.composite
+                )
+                if improvement < plateau_min_improvement:
+                    plateau_counter += 1
+                else:
+                    plateau_counter = 0
+                prev_accepted_score = new_sc.composite
 
             current_source = new_source
             current_score = new_sc
@@ -214,13 +227,14 @@ def synthesize_facts(
                 record,
                 current_iter,
                 list(chain),
-                plateau_reached or (is_last_iteration and current_source is not None),
+                plateau_reached or score_ceiling or (is_last_iteration and current_source is not None),
                 "plateau"
                 if plateau_reached
-                else ("exhausted" if is_last_iteration and current_source is not None else None),
+                else ("ceiling" if score_ceiling
+                else ("exhausted" if is_last_iteration and current_source is not None else None)),
             )
 
-        if plateau_reached:
+        if plateau_reached or score_ceiling:
             break
 
     if current_source is None:
@@ -273,8 +287,11 @@ def _run_iteration(
     max_retries: int,
     iteration: int,
     verbose: bool,
-) -> str | None:
-    """Run one synthesis iteration with up to *max_retries* retry rounds."""
+) -> tuple[str | None, int]:
+    """Run one synthesis iteration with up to *max_retries* retry rounds.
+
+    Returns (source, attempts) where attempts is 1-based count of LLM calls made.
+    """
     if current_facts is None:
         user_prompt = USER_PROMPT_TEMPLATE.format(
             skill_document=skill_document,
@@ -297,6 +314,7 @@ def _run_iteration(
     ]
 
     mode = "review" if current_facts else "seed"
+    is_incremental = current_facts is not None
     for attempt in range(1 + max_retries):
         label = f"iter {iteration} ({mode})" + (
             "" if attempt == 0 else f" retry {attempt}/{max_retries}"
@@ -305,16 +323,33 @@ def _run_iteration(
             print(f"    Stage 2 [{label}]: calling LLM...")
 
         response = llm.chat_completion(messages, verbose=verbose)
-        source = extract_dl_source(response)
 
-        if verbose:
-            print(f"    Stage 2 [{label}]: extracted {len(source)}ch")
+        # For review iterations (attempt 0 only), try incremental merge
+        source: str | None = None
+        if is_incremental and attempt == 0:
+            dl_block = extract_dl_source(response)
+            diff = parse_incremental_diff(dl_block) if dl_block else None
+            if diff is not None:
+                source = apply_incremental(current_facts, diff)  # type: ignore[arg-type]
+                if verbose:
+                    n_ops = len(diff.get("add", [])) + len(diff.get("remove", set())) + len(diff.get("replace", {}))
+                    print(f"    Stage 2 [{label}]: merged incremental diff ({n_ops} ops, {len(source)}ch)")
+            else:
+                # LLM output a full rewrite — use it directly as fallback
+                source = dl_block
+                if verbose:
+                    print(f"    Stage 2 [{label}]: full rewrite fallback ({len(source or '')}ch)")
+
+        if source is None:
+            source = extract_dl_source(response)
+            if verbose:
+                print(f"    Stage 2 [{label}]: extracted {len(source)}ch")
 
         errors = run_checker(source)
         if not errors:
             if verbose:
                 print(f"    Stage 2 [{label}]: validation PASSED")
-            return source
+            return source, attempt + 1
 
         error_text = "\n".join(errors)
         if verbose:
@@ -328,6 +363,11 @@ def _run_iteration(
             "content": RETRY_PROMPT_TEMPLATE.format(error=error_text),
         })
 
+        # Keep only system + original user + last assistant/retry pair to avoid
+        # context bloat on repeated retries.
+        if len(messages) > 4:
+            messages = messages[:2] + messages[-2:]
+
     if verbose:
         print(f"    Stage 2 [iter {iteration}]: exhausted retries, no valid candidate")
-    return None
+    return None, 1 + max_retries

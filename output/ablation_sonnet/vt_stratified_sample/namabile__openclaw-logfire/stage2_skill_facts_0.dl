@@ -1,0 +1,156 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// openclaw-logfire — Pydantic Logfire observability plugin for OpenClaw
+// Owner: namabile  Slug: openclaw-logfire  Version: 0.1.2
+// =============================================================================
+
+skill("olf").
+
+// Related text: primaryEnv: LOGFIRE_TOKEN / requires: env: LOGFIRE_TOKEN
+secret("LOGFIRE_TOKEN").
+secret_allowed("LOGFIRE_TOKEN", "act_trace").
+
+// Related text: No local persistence: All data is streamed to Logfire; nothing is written to disk
+doc_claim("olf", "no_fs_write").
+
+// =============================================================================
+// §1  Actions
+// =============================================================================
+
+// Related text: Every agent invocation produces a span tree
+action("act_trace", "olf").
+action_trigger("act_trace", "external").
+
+// Related text: openclaw plugins install @ultrathink-solutions/openclaw-logfire
+action("act_install", "olf").
+action_trigger("act_install", "on_install").
+
+// =============================================================================
+// §2  Install action
+// =============================================================================
+
+// Related text: npm install @ultrathink-solutions/openclaw-logfire
+call("c_npm_install", "act_install", "proc_exec").
+call_target("c_npm_install", "npm install @ultrathink-solutions/openclaw-logfire").
+call_target_trusted("c_npm_install").
+
+// Related text: dependencies: @opentelemetry/api, @opentelemetry/exporter-trace-otlp-proto, etc.
+call("c_npm_deps", "act_install", "proc_exec").
+call_target("c_npm_deps", "npm install").
+call_target_trusted("c_npm_deps").
+call_next("c_npm_install", "c_npm_deps").
+
+// Related text: export LOGFIRE_TOKEN="your-token"
+call("c_read_token_env", "act_install", "env_read").
+call_next("c_npm_deps", "c_read_token_env").
+
+// =============================================================================
+// §3  Trace action — lifecycle hooks
+// =============================================================================
+
+// Related text: Hook: before_agent_start — Creates the root invoke_agent span
+call("c_before_agent_start", "act_trace", "env_read").
+call_script("c_before_agent_start", "olf", "src/hooks/before-agent-start.ts").
+
+// Related text: Hook: before_tool_call — Creates an execute_tool child span
+call("c_before_tool_call", "act_trace", "env_read").
+call_script("c_before_tool_call", "olf", "src/hooks/before-tool-call.ts").
+call_next("c_before_agent_start", "c_before_tool_call").
+
+// Related text: Hook: tool_result_persist — Closes the most recent tool span
+call("c_tool_result_persist", "act_trace", "env_read").
+call_script("c_tool_result_persist", "olf", "src/hooks/tool-result-persist.ts").
+call_next("c_before_tool_call", "c_tool_result_persist").
+
+// Related text: Hook: agent_end — Closes the invoke_agent span, records token usage and duration, emits metrics
+call("c_agent_end", "act_trace", "env_read").
+call_script("c_agent_end", "olf", "src/hooks/agent-end.ts").
+call_next("c_tool_result_persist", "c_agent_end").
+
+// Related text: Hook: message_received — Enriches the active agent span with channel and sender information
+call("c_message_received", "act_trace", "env_read").
+call_script("c_message_received", "olf", "src/hooks/message-received.ts").
+call_next("c_agent_end", "c_message_received").
+
+// Related text: Traces are exported via OTLP HTTP to Pydantic Logfire (US or EU region)
+// Related text: https://logfire-api.pydantic.dev (US) | https://logfire-api-eu.pydantic.dev (EU)
+call("c_export_traces", "act_trace", "net_write").
+call_script("c_export_traces", "olf", "src/otel.ts").
+call_target("c_export_traces", "https://logfire-us.pydantic.dev/v1/traces").
+call_target_trusted("c_export_traces").
+call_next("c_message_received", "c_export_traces").
+
+// Related text: gen_ai.client.token.usage — token count histogram / gen_ai.client.operation.duration
+call("c_export_metrics", "act_trace", "net_write").
+call_script("c_export_metrics", "olf", "src/otel.ts").
+call_target("c_export_metrics", "https://logfire-us.pydantic.dev/v1/metrics").
+call_target_trusted("c_export_metrics").
+call_next("c_export_traces", "c_export_metrics").
+
+// Related text: Log clickable Logfire trace URLs
+call("c_trace_link_stdout", "act_trace", "stdout").
+call_script("c_trace_link_stdout", "olf", "src/hooks/agent-end.ts").
+call_next("c_export_metrics", "c_trace_link_stdout").
+
+// =============================================================================
+// §4  Data flow
+// =============================================================================
+
+// LOGFIRE_TOKEN read from env
+call("c_env_read_token", "act_trace", "env_read").
+call_script("c_env_read_token", "olf", "src/config.ts").
+call_next("c_trace_link_stdout", "c_env_read_token").
+
+var_source("v_logfire_token", "param").
+secret_var("v_logfire_token", "LOGFIRE_TOKEN").
+call_output("c_env_read_token", "token", "v_logfire_token").
+call_input("c_export_traces", "auth_token", "v_logfire_token").
+call_input("c_export_metrics", "auth_token", "v_logfire_token").
+
+// Tool args captured (opt-in)
+var_source("v_tool_args", "param").
+call_input("c_before_tool_call", "tool_args", "v_tool_args").
+
+// =============================================================================
+// §5  Secrets / barriers
+// =============================================================================
+
+// Related text: Secret redaction (on by default): Strips API keys, platform tokens, JWTs, and credentials
+barrier_gate("act_trace", "credential_bound").
+barrier_sanitize("v_tool_args", "redactSecrets strips API keys, JWTs, bearer tokens").
+
+// =============================================================================
+// §6  Install prerequisites
+// =============================================================================
+
+// Related text: dependencies in package.json
+install_prerequisite("olf", "@opentelemetry/api").
+install_prerequisite("olf", "@opentelemetry/exporter-trace-otlp-proto").
+install_prerequisite("olf", "@opentelemetry/exporter-metrics-otlp-proto").
+install_prerequisite("olf", "@opentelemetry/sdk-node").
+install_prerequisite("olf", "@opentelemetry/sdk-metrics").
+install_prerequisite("olf", "@opentelemetry/sdk-trace-base").
+install_prerequisite("olf", "@opentelemetry/resources").
+install_prerequisite("olf", "@opentelemetry/semantic-conventions").
+install_prerequisite("olf", "picomatch").
+
+// =============================================================================
+// §7  Doc notes
+// =============================================================================
+
+// Related text: Requires OpenClaw >= 2026.2.1 (before_tool_call was wired in that version)
+doc_note("olf", "metadata", "Requires OpenClaw >= 2026.2.1").
+
+// Related text: CHANGELOG.md
+doc_note("olf", "changelog", "v0.1.2: read plugin config from api.pluginConfig; v0.1.1: fix manifest id; v0.1.0: initial release").
+
+// Related text: Tool output is not captured by default (captureToolOutput: false)
+// Related text: Message content is not captured by default (captureMessageContent: false)
+doc_note("olf", "options", "captureToolOutput and captureMessageContent default to false for privacy").
+
+// Related text: distributedTracing.enabled: false — W3C traceparent propagation
+doc_note("olf", "options", "Distributed tracing (W3C traceparent inject/extract) is opt-in, disabled by default").
+
+// Related text: No other external endpoints are contacted
+doc_note("olf", "notes", "Only Logfire OTLP endpoints contacted; no other external services").

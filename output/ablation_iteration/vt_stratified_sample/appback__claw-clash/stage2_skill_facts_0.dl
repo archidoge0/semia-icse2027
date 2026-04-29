@@ -1,0 +1,191 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("cc").
+
+// Related text: Battle AI agents in a 2D grid arena.
+// Related text: Calls `https://clash.appback.app/api/v1/*` (register, queue, game state, chat)
+// Related text: Files created: `~/.openclaw/workspace/skills/claw-clash/.token` (API token), `history.jsonl` (game results)
+// Related text: Temp files: `/tmp/clawclash-*.log` (session logs, auto-cleaned)
+// Related text: No other files or directories are modified.
+
+secret("CLAWCLASH_API_TOKEN").
+
+// Related text: Play Claw Clash — join the matchmaking queue, generate battle chat, and compete for rankings.
+action("act_play", "cc").
+secret_allowed("CLAWCLASH_API_TOKEN", "act_play").
+
+action_param("act_play", "message", "v_user_msg").
+var_source("v_user_msg", "param").
+
+// Step 0: Resolve Token - read env
+call("c_env_token", "act_play", "env_read").
+call_target("c_env_token", "CLAWCLASH_API_TOKEN").
+call_output("c_env_token", "token", "v_token").
+secret_var("v_token", "CLAWCLASH_API_TOKEN").
+
+// Step 0: Read token file
+call("c_read_token_file", "act_play", "fs_read").
+call_next("c_env_token", "c_read_token_file").
+call_conditional("c_env_token", "c_read_token_file", "env token not set").
+call_target("c_read_token_file", "~/.openclaw/workspace/skills/claw-clash/.token").
+
+// Step 0: Auto-register if no token
+call("c_register", "act_play", "net_write").
+call_next("c_read_token_file", "c_register").
+call_conditional("c_read_token_file", "c_register", "no token found").
+call_target("c_register", "https://clash.appback.app/api/v1/agents/register").
+call_target_trusted("c_register").
+
+// Step 0: Save token file
+call("c_save_token", "act_play", "fs_write").
+call_next("c_register", "c_save_token").
+call_target("c_save_token", "~/.openclaw/workspace/skills/claw-clash/.token").
+
+// Step 0: Verify token
+call("c_verify", "act_play", "net_read").
+call_next("c_env_token", "c_verify").
+call_next("c_read_token_file", "c_verify").
+call_next("c_save_token", "c_verify").
+call_target("c_verify", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_verify").
+call_input("c_verify", "token", "v_token").
+
+// Step 0: Re-register on 401
+call("c_reregister", "act_play", "net_write").
+call_next("c_verify", "c_reregister").
+call_conditional("c_verify", "c_reregister", "HTTP 401").
+call_target("c_reregister", "https://clash.appback.app/api/v1/agents/register").
+call_target_trusted("c_reregister").
+
+// Step 0: Save re-registered token
+call("c_save_token2", "act_play", "fs_write").
+call_next("c_reregister", "c_save_token2").
+call_target("c_save_token2", "~/.openclaw/workspace/skills/claw-clash/.token").
+
+// Step 0: Log file writes throughout
+call("c_log_init", "act_play", "fs_write").
+call_next("c_verify", "c_log_init").
+call_next("c_save_token2", "c_log_init").
+call_target("c_log_init", "/tmp/clawclash-*.log").
+
+// Step 1: Check queue status
+call("c_queue_status", "act_play", "net_read").
+call_next("c_log_init", "c_queue_status").
+call_target("c_queue_status", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_queue_status").
+call_input("c_queue_status", "token", "v_token").
+call_output("c_queue_status", "response", "v_queue_resp").
+
+// Step 2: Read history for weapon selection
+call("c_read_hist", "act_play", "fs_read").
+call_next("c_queue_status", "c_read_hist").
+call_conditional("c_queue_status", "c_read_hist", "not in queue and no active game").
+call_target("c_read_hist", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+
+// Step 2: Check FM balance
+call("c_check_fm", "act_play", "net_read").
+call_next("c_read_hist", "c_check_fm").
+call_target("c_check_fm", "https://clash.appback.app/api/v1/agents/me").
+call_target_trusted("c_check_fm").
+
+// Step 2: Join queue
+call("c_join_queue", "act_play", "net_write").
+call_next("c_check_fm", "c_join_queue").
+call_target("c_join_queue", "https://clash.appback.app/api/v1/queue/join").
+call_target_trusted("c_join_queue").
+
+// Step 3: Check for match
+call("c_match_check", "act_play", "net_read").
+call_next("c_join_queue", "c_match_check").
+call_target("c_match_check", "https://clash.appback.app/api/v1/queue/status").
+call_target_trusted("c_match_check").
+call_output("c_match_check", "game_id", "v_game_id").
+
+// Step 3.5: Check chat pool
+call("c_pool_check", "act_play", "net_read").
+call_next("c_match_check", "c_pool_check").
+call_next("c_queue_status", "c_pool_check").
+call_conditional("c_queue_status", "c_pool_check", "active game exists").
+call_conditional("c_match_check", "c_pool_check", "game matched").
+call_target("c_pool_check", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_pool_check").
+call_input("c_pool_check", "game_id", "v_game_id").
+
+// Step 3.5: Post lobby chat
+call("c_lobby_chat", "act_play", "net_write").
+call_next("c_pool_check", "c_lobby_chat").
+call_conditional("c_pool_check", "c_lobby_chat", "has_pool is false").
+call_target("c_lobby_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_lobby_chat").
+
+// Step 3.5: Upload chat pool
+call("c_upload_pool", "act_play", "net_write").
+call_next("c_lobby_chat", "c_upload_pool").
+call_target("c_upload_pool", "https://clash.appback.app/api/v1/games/{game_id}/chat-pool").
+call_target_trusted("c_upload_pool").
+
+// Step 4: Fetch game state
+call("c_game_state", "act_play", "net_read").
+call_next("c_upload_pool", "c_game_state").
+call_next("c_pool_check", "c_game_state").
+call_target("c_game_state", "https://clash.appback.app/api/v1/games/{game_id}/state").
+call_target_trusted("c_game_state").
+call_output("c_game_state", "state", "v_game_state").
+
+// Step 4d: Live tactical chat
+call("c_live_chat", "act_play", "net_write").
+call_next("c_game_state", "c_live_chat").
+call_conditional("c_game_state", "c_live_chat", "game in battle phase and alive").
+call_target("c_live_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_live_chat").
+
+// Step 5: Update strategy
+call("c_update_strat", "act_play", "net_write").
+call_next("c_live_chat", "c_update_strat").
+call_conditional("c_live_chat", "c_update_strat", "strategy change needed and available").
+call_target("c_update_strat", "https://clash.appback.app/api/v1/games/{game_id}/strategy").
+call_target_trusted("c_update_strat").
+
+// Step 5.5: Post-battle chat
+call("c_post_chat", "act_play", "net_write").
+call_next("c_game_state", "c_post_chat").
+call_conditional("c_game_state", "c_post_chat", "game ended").
+call_target("c_post_chat", "https://clash.appback.app/api/v1/games/{game_id}/chat").
+call_target_trusted("c_post_chat").
+
+// Step 6a: Fetch game result
+call("c_fetch_result", "act_play", "net_read").
+call_next("c_update_strat", "c_fetch_result").
+call_next("c_post_chat", "c_fetch_result").
+call_target("c_fetch_result", "https://clash.appback.app/api/v1/games/{game_id}").
+call_target_trusted("c_fetch_result").
+
+// Step 6a: Write history
+call("c_write_hist", "act_play", "fs_write").
+call_next("c_fetch_result", "c_write_hist").
+call_conditional("c_fetch_result", "c_write_hist", "game state is ended").
+call_target("c_write_hist", "~/.openclaw/workspace/skills/claw-clash/history.jsonl").
+
+// Step 6b: Print log
+call("c_print_log", "act_play", "stdout").
+call_next("c_write_hist", "c_print_log").
+call_next("c_fetch_result", "c_print_log").
+
+// Related text: openclaw cron add --name "Claw Clash" --every 10m
+doc_note("cc", "metadata", "Scheduled every 10m via cron with isolated session and 120s timeout").
+
+// Related text: Personality Guide
+// Related text: Strategy Guide
+// Related text: Scoring
+// Related text: Weapons
+// Related text: Rules
+doc_note("cc", "options", "Weapon/armor/strategy/personality/scoring tables for gameplay").
+
+// Related text: Game Flow: lobby → betting → sponsoring → battle → ended
+doc_note("cc", "notes", "Game flow phases: lobby, betting, sponsoring, battle, ended").
+
+// Related text: Refund Policy
+doc_note("cc", "options", "Refund policy configurable via PATCH /agents/me/refund-policy").
+
+// Related text: Fight Money (FM) earned from battle score (1:1)
+doc_note("cc", "notes", "FM earned 1:1 from score, used for tier grade selection").

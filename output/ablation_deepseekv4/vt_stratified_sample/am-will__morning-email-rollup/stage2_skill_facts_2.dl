@@ -1,0 +1,449 @@
+// =============================================================================
+// stage2_skill_facts.dl — Morning Email Rollup
+//
+// Owner: am-will  Slug: morning-email-rollup  Version: 2.1.0
+//
+// Daily Gmail+Calendar rollup with AI summaries delivered via Telegram.
+// Uses gog CLI (Gmail/Calendar) and gemini CLI (AI summarisation).
+// Both tools are external, not in the trusted binaries list, and access
+// sensitive personal data — they are flagged as call_target_sensitive and
+// call_target_unresolved.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §0  Skill & metadata
+// =============================================================================
+
+// Related text: Morning Email Rollup
+skill("mer").
+
+// Related text: Automatically generates a daily summary of important emails and delivers it to Telegram at 8am Denver time.
+
+// =============================================================================
+// §1  Actions
+// =============================================================================
+
+// Related text: bash skills/morning-email-rollup/rollup.sh
+action("act_rollup", "mer").
+
+// Related text: cat $HOME/clawd/morning-email-rollup-log.md
+action("act_view_log", "mer").
+
+// Related text: cron add --name "Morning Email Rollup" ...
+action("act_setup_cron", "mer").
+action_trigger("act_setup_cron", "on_install").
+
+// -- Action parameters --------------------------------------------------------
+// Related text: MAX_EMAILS=20 bash ... rollup.sh
+// Related text: MAX_EMAILS="${MAX_EMAILS:-10}"  # Default to 10
+action_param("act_rollup", "MAX_EMAILS", "v_max_emails").
+
+// Related text: export GOG_ACCOUNT="your-email@gmail.com"
+// Related text: GOG_ACCOUNT="${GOG_ACCOUNT:-your-email@gmail.com}"
+action_param("act_rollup", "GOG_ACCOUNT", "v_gog_account").
+
+// =============================================================================
+// §2  act_rollup call chain — overview
+// =============================================================================
+//
+// Root: c_log_start (fs_write)
+//          ↓
+//    c_date_format (proc_exec — date formatting for header)
+//          ↓
+//    c_print_header (stdout)
+//          ↓
+//    ┌─[gog installed?]──────────────────────┐
+//    │ YES                                    │ NO
+//    ↓                                        │
+//    c_calendar_fetch (net_read)              │
+//          ↓                                  │
+//    c_parse_calendar (proc_exec — awk)       │
+//          ↓                                  │
+//    c_log_cal (fs_write)                     │
+//          ↓                                  │
+//    c_print_cal (stdout)                     │
+//          ↓                                  ↓
+//    c_gmail_search (net_read)
+//          ↓
+//    c_jq_count (proc_exec — jq)
+//          ↓
+//    ┌─[count == 0]──→ c_log_end (early exit)
+//    │ count > 0
+//    ↓
+//    c_jq_threads (proc_exec — jq extract IDs)
+//          ↓
+//    c_print_email_header (stdout)
+//          ↓
+//  [per‑email loop — one representative iteration]
+//    c_get_thread_id (proc_exec — jq index)
+//          ↓
+//    c_get_email (net_read — gog gmail get)
+//          ↓
+//    c_extract_fields (proc_exec — grep/awk/cut/sed)
+//          ↓
+//    c_clean_body (proc_exec — sed/tr)
+//          ↓
+//    c_ai_summarize (net_read — gemini)
+//          ↓
+//    c_print_email (stdout)
+//          ↓
+//    c_log_end (fs_write)
+//          ↓
+//    c_print_footer (stdout)
+// =============================================================================
+
+// -- Log start ----------------------------------------------------------------
+// Related text: log "🔄 Starting morning email rollup"
+call("c_log_start", "act_rollup", "fs_write").
+call_script("c_log_start", "mer", "scripts/rollup.sh").
+call_target("c_log_start", "$HOME/clawd/morning-email-rollup-log.md").
+
+// -- Date formatting for header -----------------------------------------------
+// Related text: $(date '+%A, %B %d, %Y')
+call("c_date_format", "act_rollup", "proc_exec").
+call_script("c_date_format", "mer", "scripts/rollup.sh").
+call_target("c_date_format", "date '+%A, %B %d, %Y'").
+call_output("c_date_format", "date_string", "v_date_string").
+call_next("c_log_start", "c_date_format").
+
+// -- Header: print ------------------------------------------------------------
+// Related text: echo "📧 **Morning Email Rollup** - $(date '+%A, %B %d, %Y')"
+call("c_print_header", "act_rollup", "stdout").
+call_script("c_print_header", "mer", "scripts/rollup.sh").
+call_input("c_print_header", "date_str", "v_date_string").
+call_next("c_date_format", "c_print_header").
+
+// -- Calendar fetch (conditional on gog) --------------------------------------
+// Related text: if command -v gog &> /dev/null; then ... gog calendar events primary --from "$TODAY" --to "$TOMORROW" --account "$GOG_ACCOUNT"
+call("c_calendar_fetch", "act_rollup", "net_read").
+call_script("c_calendar_fetch", "mer", "scripts/rollup.sh").
+call_target("c_calendar_fetch", "gog calendar events primary --from {today} --to {tomorrow} --account {account}").
+call_target_unresolved("c_calendar_fetch").
+call_input("c_calendar_fetch", "account", "v_gog_account").
+call_output("c_calendar_fetch", "events", "v_cal_events").
+
+
+// If gog NOT installed, skip calendar and go straight to gmail search
+
+// -- Parse calendar output (awk pipeline) -------------------------------------
+// Related text: echo "$CALENDAR_EVENTS" | tail -n +2 | while ... | awk ... | cut ... | date ...
+call("c_parse_calendar", "act_rollup", "proc_exec").
+call_script("c_parse_calendar", "mer", "scripts/rollup.sh").
+call_target("c_parse_calendar", "awk & date pipeline").
+call_target_trusted("c_parse_calendar").
+call_input("c_parse_calendar", "raw_events", "v_cal_events").
+call_output("c_parse_calendar", "formatted_events", "v_formatted_events").
+call_next("c_calendar_fetch", "c_parse_calendar").
+
+// -- Calendar log (after parsing) -----------------------------------------------
+// Related text: log "📅 Calendar events listed ($EVENT_COUNT events)"
+call("c_log_cal", "act_rollup", "fs_write").
+call_script("c_log_cal", "mer", "scripts/rollup.sh").
+call_target("c_log_cal", "$HOME/clawd/morning-email-rollup-log.md").
+call_next("c_parse_calendar", "c_log_cal").
+
+// -- Calendar output: uses parsed events --------------------------------------
+// Related text: echo "📅 **$EVENT_COUNT calendar event(s) today**" ... formatted event lines
+call("c_print_cal", "act_rollup", "stdout").
+call_script("c_print_cal", "mer", "scripts/rollup.sh").
+call_input("c_print_cal", "events", "v_formatted_events").
+call_next("c_log_cal", "c_print_cal").
+
+// After calendar section, proceed to gmail search
+call_next("c_print_cal", "c_gmail_search").
+
+// -- Gmail search -------------------------------------------------------------
+// Related text: IMPORTANT_EMAILS=$(gog gmail search 'is:important OR is:starred newer_than:1d' --max 20 --account "$GOG_ACCOUNT" --json)
+call("c_gmail_search", "act_rollup", "net_read").
+call_script("c_gmail_search", "mer", "scripts/rollup.sh").
+call_target("c_gmail_search", "gog gmail search 'is:important OR is:starred newer_than:1d' --max 20 --account {account} --json").
+call_target_unresolved("c_gmail_search").
+call_input("c_gmail_search", "account", "v_gog_account").
+call_output("c_gmail_search", "response", "v_search_response").
+
+// -- jq: count emails ---------------------------------------------------------
+// Related text: EMAIL_COUNT=$(echo "$IMPORTANT_EMAILS" | jq -r '.threads | length')
+call("c_jq_count", "act_rollup", "proc_exec").
+call_script("c_jq_count", "mer", "scripts/rollup.sh").
+call_target("c_jq_count", "jq -r '.threads | length'").
+call_target_trusted("c_jq_count").
+call_input("c_jq_count", "json", "v_search_response").
+call_output("c_jq_count", "count", "v_email_count").
+call_next("c_gmail_search", "c_jq_count").
+
+// -- jq: extract thread IDs ---------------------------------------------------
+// Related text: THREAD_IDS=$(echo "$IMPORTANT_EMAILS" | jq -r '.threads[] | "\(.id)"')
+call("c_jq_threads", "act_rollup", "proc_exec").
+call_script("c_jq_threads", "mer", "scripts/rollup.sh").
+call_target("c_jq_threads", "jq -r '.threads[] | \"\\(.id)\"'").
+call_target_trusted("c_jq_threads").
+call_input("c_jq_threads", "json", "v_search_response").
+call_output("c_jq_threads", "thread_ids", "v_thread_ids_list").
+call_next("c_gmail_search", "c_jq_threads").
+
+// Early exit if no emails (v_email_count == 0) → skip to log_end
+call_next("c_jq_count", "c_log_end").
+call_conditional("c_jq_count", "c_log_end", "v_email_count == 0").
+
+// Otherwise proceed to email header
+call_next("c_jq_count", "c_print_email_header").
+call_conditional("c_jq_count", "c_print_email_header", "v_email_count > 0").
+
+// -- Email count header -------------------------------------------------------
+// Related text: echo "📧 **$EMAIL_COUNT important email(s) from last 24 hours**"
+call("c_print_email_header", "act_rollup", "stdout").
+call_script("c_print_email_header", "mer", "scripts/rollup.sh").
+call_input("c_print_email_header", "count", "v_email_count").
+
+// -- Per‑email: extract next thread ID using jq -------------------------------
+// Related text: thread_id from THREAD_IDS while loop iteration
+call("c_get_thread_id", "act_rollup", "proc_exec").
+call_script("c_get_thread_id", "mer", "scripts/rollup.sh").
+call_target("c_get_thread_id", "jq -r '.threads[<index>].id'").
+call_target_trusted("c_get_thread_id").
+call_input("c_get_thread_id", "thread_ids", "v_thread_ids_list").
+call_input("c_get_thread_id", "index", "v_loop_index").
+call_output("c_get_thread_id", "thread_id", "v_thread_id").
+call_next("c_print_email_header", "c_get_thread_id").
+
+var_source("v_loop_index", "literal").
+
+// -- Fetch one email (representative loop iteration) --------------------------
+// Related text: email_data=$(gog gmail get "$thread_id" --account "$GOG_ACCOUNT")
+call("c_get_email", "act_rollup", "net_read").
+call_script("c_get_email", "mer", "scripts/rollup.sh").
+call_target("c_get_email", "gog gmail get {thread_id} --account {account}").
+call_target_unresolved("c_get_email").
+call_input("c_get_email", "thread_id", "v_thread_id").
+call_input("c_get_email", "account", "v_gog_account").
+call_output("c_get_email", "email_data", "v_email_data").
+call_next("c_get_thread_id", "c_get_email").
+
+// -- Extract fields from raw email data (grep/awk/cut/sed) --------------------
+// Related text: from=$(echo "$email_data" | grep "^from" | cut -f2-) ... subject= ... body= ...
+call("c_extract_fields", "act_rollup", "proc_exec").
+call_script("c_extract_fields", "mer", "scripts/rollup.sh").
+call_target("c_extract_fields", "grep/awk/cut/sed pipeline").
+call_target_trusted("c_extract_fields").
+call_input("c_extract_fields", "email_data", "v_email_data").
+call_output("c_extract_fields", "sender_name", "v_sender_name").
+call_output("c_extract_fields", "subject", "v_subject").
+call_output("c_extract_fields", "body_raw", "v_body_raw").
+call_output("c_extract_fields", "labels", "v_labels").
+call_output("c_extract_fields", "read_marker", "v_read_marker").
+call_next("c_get_email", "c_extract_fields").
+
+// -- Clean email body (sed/tr) ------------------------------------------------
+// Related text: cleaned_body=$(echo "$body" | sed ... | tr ...)
+call("c_clean_body", "act_rollup", "proc_exec").
+call_script("c_clean_body", "mer", "scripts/rollup.sh").
+call_target("c_clean_body", "sed/tr pipeline").
+call_target_trusted("c_clean_body").
+call_input("c_clean_body", "body_raw", "v_body_raw").
+call_output("c_clean_body", "clean_body", "v_clean_body").
+call_next("c_extract_fields", "c_clean_body").
+
+// -- AI summarisation via gemini -----------------------------------------------
+// Related text: summary=$(gemini --model gemini-2.0-flash "Summarize this email...: $body" </dev/null)
+call("c_ai_summarize", "act_rollup", "net_read").
+call_script("c_ai_summarize", "mer", "scripts/rollup.sh").
+call_target("c_ai_summarize", "gemini --model gemini-2.0-flash Summarize... <body>").
+call_target_unresolved("c_ai_summarize").
+call_input("c_ai_summarize", "body", "v_clean_body").
+call_output("c_ai_summarize", "summary", "v_summary").
+call_next("c_clean_body", "c_ai_summarize").
+
+// -- Print email entry ---------------------------------------------------------
+// Related text: echo "${read_marker}**${sender_name}: ${subject}**" ; echo "   $summary"
+call("c_print_email", "act_rollup", "stdout").
+call_script("c_print_email", "mer", "scripts/rollup.sh").
+call_input("c_print_email", "sender_name", "v_sender_name").
+call_input("c_print_email", "subject", "v_subject").
+call_input("c_print_email", "read_marker", "v_read_marker").
+call_input("c_print_email", "summary", "v_summary").
+call_next("c_ai_summarize", "c_print_email").
+
+// -- End log -------------------------------------------------------------------
+// Related text: log "✅ Rollup complete: $EMAIL_COUNT emails"
+call("c_log_end", "act_rollup", "fs_write").
+call_script("c_log_end", "mer", "scripts/rollup.sh").
+call_target("c_log_end", "$HOME/clawd/morning-email-rollup-log.md").
+
+// -- Footer --------------------------------------------------------------------
+// Related text: echo "💡 **Need more details?** Ask me to read or search specific emails."
+call("c_print_footer", "act_rollup", "stdout").
+call_script("c_print_footer", "mer", "scripts/rollup.sh").
+call_next("c_log_end", "c_print_footer").
+
+// =============================================================================
+// §3  Data flow: shared variables
+// =============================================================================
+
+// External parameters
+var_source("v_gog_account", "param").
+var_source("v_max_emails", "param").
+
+// Email body after cleaning (derived from v_email_data)
+// No var_source — purely internal transformation
+
+// Thread ID now derived from jq extraction, not user input
+// No var_source for v_thread_id — it flows from c_get_thread_id output
+
+// =============================================================================
+// §4  act_view_log
+// =============================================================================
+
+// Related text: cat $HOME/clawd/morning-email-rollup-log.md
+call("c_read_log", "act_view_log", "fs_read").
+call_script("c_read_log", "mer", "scripts/rollup.sh").
+call_target("c_read_log", "$HOME/clawd/morning-email-rollup-log.md").
+
+call("c_print_log", "act_view_log", "stdout").
+call_script("c_print_log", "mer", "scripts/rollup.sh").
+call_next("c_read_log", "c_print_log").
+
+// =============================================================================
+// §5  act_setup_cron
+// =============================================================================
+
+// Related text: cron add --name "Morning Email Rollup" --schedule "0 8 * * *" --tz "America/Denver" --session isolated ...
+call("c_cron_add", "act_setup_cron", "proc_exec").
+call_target("c_cron_add", "cron add --name \"Morning Email Rollup\" --schedule \"0 8 * * *\" --tz \"America/Denver\" --session isolated ...").
+call_output("c_cron_add", "job_id", "v_job_id").
+
+// =============================================================================
+// §6  Install prerequisites
+// =============================================================================
+// Related text: requires: ["gog","gemini","jq","date"]
+install_prerequisite("mer", "gog").
+install_prerequisite("mer", "gemini").
+install_prerequisite("mer", "jq").
+install_prerequisite("mer", "date").
+
+// =============================================================================
+// §7  Documentation notes (non‑behavioural sections)
+// =============================================================================
+
+// Related text: # Troubleshooting ... Not receiving rollups ... Missing emails ...
+doc_note("mer", "troubleshooting", "Instructions for missing rollups, missing emails, summaries not appearing, wrong timezone.").
+
+// Related text: # Customization ... Change Number of Emails ... Change Search Criteria ...
+doc_note("mer", "options", "Customisation of MAX_EMAILS, search criteria, summary style, AI model.").
+
+// Related text: # Cron Schedule ... cron add --name "Morning Email Rollup" ...
+doc_note("mer", "notes", "Cron schedule setup with timezone adjustment.").
+
+// Related text: # Setup ... Required: Set your Gmail account email ...
+doc_note("mer", "notes", "Setup instructions for GOG_ACCOUNT env variable.").
+
+// Related text: # Log History ... All rollup runs are logged to ...
+doc_note("mer", "notes", "Log file location and format.").
+
+// Related text: # What It Does ... Runs every day at 8:00 AM ... Shows today's calendar events ...
+doc_note("mer", "notes", "High‑level feature description: calendar, email search, AI summaries, Telegram delivery.").
+
+// Related text: # Email Criteria ... Emails are included if they match any of ...
+doc_note("mer", "notes", "Explanation of Gmail importance and starred criteria.").
+
+// Related text: # AI Summarization ... uses Gemini CLI ... Example output: ...
+doc_note("mer", "notes", "Description of AI summarisation prompt and fallback.").
+
+// Related text: # Read/Unread Indicators ... 🔴 Red dot = Unread ... 🟢 Green dot = Read
+doc_note("mer", "notes", "Visual indicators for email read/unread status.").
+
+// Related text: # Formatting Notes ... Extra quotes are automatically stripped ...
+doc_note("mer", "notes", "Output formatting: quote stripping, clean Telegram rendering.").
+
+// Additional non‑behavioural notes
+doc_note("mer", "notes", "Graceful Fallback behaviour for missing gog/empty calendar.").
+doc_note("mer", "notes", "Gemini prompt construction quirk: body inlined, stdin closed to avoid consuming while loop input.").
+
+// Incremental improvements for morning-email-rollup (mer)
+// Improve semantic coverage: env reads, gog/gemini checks, date computation,
+// fallback summary, mktemp/cleanup, trusted annotation for date.
+// Adjust edges to reflect real control flow.
+// ── New root: environment variable reads ──────────────────────────────────
+call("c_read_gog_env", "act_rollup", "env_read").
+call_target("c_read_gog_env", "$GOG_ACCOUNT").
+call_output("c_read_gog_env", "value", "v_gog_account").
+// Related text: MAX_EMAILS="${MAX_EMAILS:-10}"  # Default to 10, can be overridden via environment variable
+call("c_read_max_env", "act_rollup", "env_read").
+call_target("c_read_max_env", "$MAX_EMAILS").
+call_output("c_read_max_env", "value", "v_max_emails").
+// Related text: WORKSPACE="${CLAWDBOT_WORKSPACE:-$HOME/clawd}"
+call("c_read_ws_env", "act_rollup", "env_read").
+call_target("c_read_ws_env", "$CLAWDBOT_WORKSPACE").
+call_output("c_read_ws_env", "workspace", "v_workspace").
+call("c_read_home_env", "act_rollup", "env_read").
+call_target("c_read_home_env", "$HOME").
+call_output("c_read_home_env", "home", "v_home").
+// Chain env reads → c_log_start
+call_next("c_read_gog_env", "c_read_max_env").
+call_next("c_read_max_env", "c_read_ws_env").
+call_next("c_read_ws_env", "c_read_home_env").
+call_next("c_read_home_env", "c_log_start").
+// ── Trust annotation for date header formatting ───────────────────────────
+call_target_trusted("c_date_format").
+// ── Explicit gog-installed check ──────────────────────────────────────────
+// Related text: if command -v gog &> /dev/null; then
+call("c_check_gog", "act_rollup", "proc_exec").
+call_target("c_check_gog", "command -v gog").
+// Replace old conditional edges from header
+// New edge: header → gog check
+call_next("c_print_header", "c_check_gog").
+// Conditional from gog check
+call_next("c_check_gog", "c_get_today").
+call_conditional("c_check_gog", "c_get_today", "gog installed").
+call_next("c_check_gog", "c_gmail_search").
+call_conditional("c_check_gog", "c_gmail_search", "gog not installed").
+// ── Today/tomorrow date calculation (inside gog block) ────────────────────
+// Related text: TODAY=$(date '+%Y-%m-%d')
+call("c_get_today", "act_rollup", "proc_exec").
+call_target("c_get_today", "date +%Y-%m-%d").
+call_target_trusted("c_get_today").
+call_output("c_get_today", "today_date", "v_today").
+// Related text: TOMORROW=$(date -d "$TODAY + 1 day" '+%Y-%m-%d')
+call("c_get_tomorrow", "act_rollup", "proc_exec").
+call_target("c_get_tomorrow", "date -d +1 day +%Y-%m-%d").
+call_target_trusted("c_get_tomorrow").
+call_input("c_get_tomorrow", "today", "v_today").
+call_output("c_get_tomorrow", "tomorrow_date", "v_tomorrow").
+call_next("c_get_today", "c_get_tomorrow").
+call_next("c_get_tomorrow", "c_calendar_fetch").
+// Add date inputs to calendar fetch
+call_input("c_calendar_fetch", "from_date", "v_today").
+call_input("c_calendar_fetch", "to_date", "v_tomorrow").
+// ── mktemp for thread IDs ─────────────────────────────────────────────────
+// Related text: TEMP_THREAD_IDS=$(mktemp)
+call("c_mktemp", "act_rollup", "proc_exec").
+call_target("c_mktemp", "mktemp").
+call_output("c_mktemp", "temp_file", "v_temp_file").
+// Insert mktemp after thread extraction, before per‑email loop
+call_next("c_jq_threads", "c_mktemp").
+call_next("c_mktemp", "c_get_thread_id").
+// ── Clean up temp file after last email printed ───────────────────────────
+// Related text: rm -f "$TEMP_THREAD_IDS"
+call("c_rm_temp", "act_rollup", "proc_exec").
+call_target("c_rm_temp", "rm -f ...").
+call_input("c_rm_temp", "file", "v_temp_file").
+call_next("c_print_email", "c_rm_temp").
+call_next("c_rm_temp", "c_log_end").
+// ── Gemini availability check + fallback summary ──────────────────────────
+// Related text: if ! command -v gemini &> /dev/null; then
+call("c_check_gemini", "act_rollup", "proc_exec").
+call_target("c_check_gemini", "command -v gemini").
+call_next("c_clean_body", "c_check_gemini").
+// If gemini installed → AI summarise; else → fallback body trim
+call_next("c_check_gemini", "c_ai_summarize").
+call_conditional("c_check_gemini", "c_ai_summarize", "gemini installed").
+call_next("c_check_gemini", "c_trim_body_fb").
+call_conditional("c_check_gemini", "c_trim_body_fb", "gemini not installed").
+// Related text: echo "$body" | sed 's/<[^>]*>//g' ... | head -c 150
+call("c_trim_body_fb", "act_rollup", "proc_exec").
+call_target("c_trim_body_fb", "sed/head pipeline … fallback summary").
+call_input("c_trim_body_fb", "body", "v_clean_body").
+call_output("c_trim_body_fb", "summary", "v_summary").
+// Both paths converge on printing the email
+call_next("c_trim_body_fb", "c_print_email").

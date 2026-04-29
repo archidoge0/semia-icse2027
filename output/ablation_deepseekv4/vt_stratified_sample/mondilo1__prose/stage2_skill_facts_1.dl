@@ -1,0 +1,328 @@
+// =============================================================================
+// stage2_skill_facts.dl — OpenProse Skill
+//
+// Owner: mondilo1  Slug: prose  Version: 0.1.0
+//
+// A VM that executes .prose programs by spawning subagents, fetching remote
+// programs, managing file‑based and database state, compiling/validating, and
+// migrating legacy workspace files.
+//
+// Key behaviors: prose help, run (local/remote), compile, update, examples.
+// The run action supports multiple state backends (filesystem, in-context,
+// sqlite, postgres). PostgreSQL mode exposes OPENPROSE_POSTGRES_URL to subagents.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: OpenProse is a programming language for AI sessions. LLMs are simulators—when given a detailed
+// system description, they don't just describe it, they simulate it.
+skill("prose").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: prose help … Load help.md, guide user to what they need
+action("act_help", "prose").
+
+// Related text: prose run <file> … Load VM (prose.md + state backend), execute the program
+// Related text: prose run handle/slug … Fetch from registry, then execute
+action("act_run", "prose").
+
+// Related text: prose compile <file> … Load compiler.md, validate the program
+action("act_compile", "prose").
+
+// Related text: prose update … Run migration (see Migration section below)
+action("act_update", "prose").
+
+// Related text: prose examples … Show or run example programs from examples/
+action("act_examples", "prose").
+
+// -- Action params ------------------------------------------------------------
+// Related text: prose run <file>
+action_param("act_run", "target", "v_prog_target").
+// Related text: prose compile <file>
+action_param("act_compile", "file", "v_compile_file").
+// Related text: prose examples (optional example name/run request)
+action_param("act_examples", "example_name", "v_example_name").
+
+// =============================================================================
+// §2  act_help – Load help.md → guide
+// =============================================================================
+
+// Related text: Load help.md, guide user to what they need
+call("c_help_read", "act_help", "fs_read").
+call_target("c_help_read", "help.md").
+
+call("c_help_guide", "act_help", "stdout").
+call_next("c_help_read", "c_help_guide").
+
+var_source("v_help_path", "literal").
+call_input("c_help_read", "path", "v_help_path").
+
+// =============================================================================
+// §3  act_compile – Read compiler.md + user file → validate
+// =============================================================================
+
+// Related text: Load compiler.md, validate the program
+call("c_compile_read_compiler", "act_compile", "fs_read").
+call_target("c_compile_read_compiler", "compiler.md").
+call_target_trusted("c_compile_read_compiler").
+
+call("c_compile_read_file", "act_compile", "fs_read").
+call_target("c_compile_read_file", "{user_file}").
+call_next("c_compile_read_compiler", "c_compile_read_file").
+
+call("c_compile_validate", "act_compile", "stdout").
+call_next("c_compile_read_file", "c_compile_validate").
+
+var_source("v_compiler_path", "literal").
+call_input("c_compile_read_compiler", "path", "v_compiler_path").
+var_source("v_compile_file", "param").
+call_input("c_compile_read_file", "path", "v_compile_file").
+
+// =============================================================================
+// §4  act_run – resolve target → fetch/read program → load VM → state backend → execute → write
+// =============================================================================
+
+// Step 0: resolve target
+call("c_run_resolve", "act_run", "stdout").
+
+// -- Branch A: remote fetch (registry shorthand or direct URL) -----------------
+// Related text: Starts with http:// or https:// … Fetch directly from URL
+// Related text: Contains / but no protocol … Resolve to https://p.prose.md/{path}
+call("c_run_fetch_remote", "act_run", "net_read").
+call_target("c_run_fetch_remote", "https://p.prose.md/{handle_slug}").
+call_next("c_run_resolve", "c_run_fetch_remote").
+call_conditional("c_run_resolve", "c_run_fetch_remote", "target is remote (URL or registry shorthand)").
+
+// -- Branch B: local file -----------------------------------------------------
+call("c_run_read_file", "act_run", "fs_read").
+call_target("c_run_read_file", "{file_path}").
+call_next("c_run_resolve", "c_run_read_file").
+call_conditional("c_run_resolve", "c_run_read_file", "target is a local file path").
+
+// -- Read PostgreSQL connection URL if postgres state mode requested ----------
+// Related text: OPENPROSE_POSTGRES_URL … passed to subagent sessions
+// Related text: Security Note … credentials … visible in logs
+secret("OPENPROSE_POSTGRES_URL").
+secret_allowed("OPENPROSE_POSTGRES_URL", "act_run").
+secret_var("v_pg_url", "OPENPROSE_POSTGRES_URL").
+
+call("c_run_read_env_pg", "act_run", "env_read").
+call_target("c_run_read_env_pg", "OPENPROSE_POSTGRES_URL").
+call_next("c_run_fetch_remote", "c_run_read_env_pg").
+call_conditional("c_run_fetch_remote", "c_run_read_env_pg", "state mode is postgres").
+call_next("c_run_read_file", "c_run_read_env_pg").
+call_conditional("c_run_read_file", "c_run_read_env_pg", "state mode is postgres").
+
+// -- Detect which state backend to use ----------------------------------------
+call("c_run_detect_mode", "act_run", "stdout").
+call_next("c_run_read_env_pg", "c_run_detect_mode").
+
+// -- Load VM (prose.md) — always needed ---------------------------------------
+// Related text: Always load to run programs … Load VM (prose.md)
+call("c_run_load_vm", "act_run", "fs_read").
+call_target("c_run_load_vm", "prose.md").
+call_target_trusted("c_run_load_vm").
+call_next("c_run_detect_mode", "c_run_load_vm").
+
+// ----- State backend branches -----------------------------------------------
+
+// -- Filesystem state (default) ------------------------------------------------
+// Related text: File-system state management for OpenProse programs.
+call("c_run_load_state_fs", "act_run", "fs_read").
+call_target("c_run_load_state_fs", "state/filesystem.md").
+call_target_trusted("c_run_load_state_fs").
+call_conditional("c_run_load_vm", "c_run_load_state_fs", "state mode is filesystem").
+call_next("c_run_load_state_fs", "c_run_exec_session").
+
+// -- In-context state ---------------------------------------------------------
+// Related text: In-context state management using the narration protocol with text markers.
+call("c_run_load_state_ic", "act_run", "fs_read").
+call_target("c_run_load_state_ic", "state/in-context.md").
+call_target_trusted("c_run_load_state_ic").
+call_conditional("c_run_load_vm", "c_run_load_state_ic", "state mode is in-context").
+call_next("c_run_load_state_ic", "c_run_exec_session").
+
+// -- SQLite state (experimental) ----------------------------------------------
+// Related text: SQLite-based state management for OpenProse programs. Requires: sqlite3 CLI.
+call("c_run_check_sqlite3", "act_run", "proc_exec").
+call_target("c_run_check_sqlite3", "sqlite3 --version").
+call_target_trusted("c_run_check_sqlite3").
+call_conditional("c_run_load_vm", "c_run_check_sqlite3", "state mode is sqlite").
+
+call("c_run_load_state_sqlite", "act_run", "fs_read").
+call_target("c_run_load_state_sqlite", "state/sqlite.md").
+call_target_trusted("c_run_load_state_sqlite").
+call_next("c_run_check_sqlite3", "c_run_load_state_sqlite").
+call_next("c_run_load_state_sqlite", "c_run_exec_session").
+
+// -- PostgreSQL state (experimental) ------------------------------------------
+// Related text: PostgreSQL-based state management. Requires: psql CLI.
+call("c_run_check_psql", "act_run", "proc_exec").
+call_target("c_run_check_psql", "psql --version").
+call_target_trusted("c_run_check_psql").
+call_conditional("c_run_load_vm", "c_run_check_psql", "state mode is postgres").
+
+call("c_run_check_pg_conn", "act_run", "proc_exec").
+call_target("c_run_check_pg_conn", "psql $OPENPROSE_POSTGRES_URL -c \"SELECT 1\"").
+call_target_trusted("c_run_check_pg_conn").
+call_next("c_run_check_psql", "c_run_check_pg_conn").
+
+call("c_run_load_state_pg", "act_run", "fs_read").
+call_target("c_run_load_state_pg", "state/postgres.md").
+call_target_trusted("c_run_load_state_pg").
+call_next("c_run_check_pg_conn", "c_run_load_state_pg").
+call_next("c_run_load_state_pg", "c_run_exec_session").
+
+// -- Execute the program (spawn subagents) ------------------------------------
+// Related text: Each session statement triggers a Task tool call (sessions_spawn)
+call("c_run_exec_session", "act_run", "agent_call").
+call_target("c_run_exec_session", "sessions_spawn").
+
+// -- Write bindings (filesystem state) ----------------------------------------
+call("c_run_write_bindings", "act_run", "fs_write").
+call_target("c_run_write_bindings", ".prose/runs/{run_id}/bindings/").
+call_next("c_run_exec_session", "c_run_write_bindings").
+
+// Data flow: program content from fetch/read -> execution
+var_source("v_prog_target", "param").
+call_input("c_run_resolve", "target", "v_prog_target").
+call_output("c_run_fetch_remote", "program_content", "v_program_content").
+call_output("c_run_read_file", "program_content", "v_program_content").
+call_input("c_run_exec_session", "program_content", "v_program_content").
+
+// =============================================================================
+// §5  act_update – check legacy files → migrate or report up-to-date
+// =============================================================================
+
+// Related text: Check for legacy file structures and migrate them
+call("c_update_check_legacy", "act_update", "fs_list").
+call_target("c_update_check_legacy", ".prose/").
+call_target_trusted("c_update_check_legacy").
+
+// If legacy files exist:
+// Related text: If exists, read the JSON content
+call("c_update_read_state_json", "act_update", "fs_read").
+call_target("c_update_read_state_json", ".prose/state.json").
+call_target_trusted("c_update_read_state_json").
+call_next("c_update_check_legacy", "c_update_read_state_json").
+
+// Convert and write .env
+call("c_update_write_env", "act_update", "fs_write").
+call_target("c_update_write_env", ".prose/.env").
+call_next("c_update_read_state_json", "c_update_write_env").
+
+// Rename .prose/execution/ → .prose/runs/
+call("c_update_rename_exec", "act_update", "proc_exec").
+call_target("c_update_rename_exec", "mv .prose/execution/ .prose/runs/").
+call_target_trusted("c_update_rename_exec").
+call_next("c_update_write_env", "c_update_rename_exec").
+
+// Create .prose/agents/ if missing
+call("c_update_create_agents", "act_update", "proc_exec").
+call_target("c_update_create_agents", "mkdir -p .prose/agents/").
+call_target_trusted("c_update_create_agents").
+call_next("c_update_rename_exec", "c_update_create_agents").
+
+// Success message
+call("c_update_success_stdout", "act_update", "stdout").
+call_next("c_update_create_agents", "c_update_success_stdout").
+
+// If no legacy files:
+call("c_update_up_to_date", "act_update", "stdout").
+call_next("c_update_check_legacy", "c_update_up_to_date").
+call_conditional("c_update_check_legacy", "c_update_up_to_date", "no legacy files found").
+
+// Data flow for conversion
+call_output("c_update_read_state_json", "content", "v_legacy_json").
+call_input("c_update_write_env", "data", "v_legacy_json").
+
+// =============================================================================
+// §6  act_examples – list examples directory → show
+// =============================================================================
+
+// Related text: Read examples/ to list available files
+call("c_examples_list", "act_examples", "fs_list").
+call_target("c_examples_list", "examples/").
+call_target_trusted("c_examples_list").
+
+call("c_examples_stdout", "act_examples", "stdout").
+call_next("c_examples_list", "c_examples_stdout").
+
+var_source("v_example_name", "param").
+
+// =============================================================================
+// §7  Install prerequisites
+// =============================================================================
+
+// Related text: Requires: sqlite3 CLI tool in PATH (for SQLite state backend)
+install_prerequisite("prose", "sqlite3").
+
+// Related text: Requires: psql CLI tool in PATH (for PostgreSQL state backend)
+install_prerequisite("prose", "psql").
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+doc_note("prose", "notes", "Experimental Borges register (alt-borges.md)").
+doc_note("prose", "notes", "Experimental Arabian Nights register (alts/arabian-nights.md)").
+doc_note("prose", "notes", "Experimental Borges register (alts/borges.md)").
+doc_note("prose", "notes", "Experimental Folk register (alts/folk.md)").
+doc_note("prose", "notes", "Experimental Homeric register (alts/homer.md)").
+doc_note("prose", "notes", "Experimental Kafka register (alts/kafka.md)").
+doc_note("prose", "notes", "Roadmap examples (examples/roadmap/README.md) - not yet implemented").
+doc_note("prose", "notes", "Architect by simulation pattern described in examples README").
+doc_note("prose", "notes", "Captain's Chair pattern explained in examples README").
+doc_note("prose", "notes", "Recursive Language Model pattern in examples README").
+doc_note("prose", "metadata", "Skill version 0.1.0, owner mondilo1").
+doc_note("prose", "metadata", "Homepage: https://www.prose.md").
+
+// Related text: prose.md — How to execute OpenProse programs. You embody the OpenProse VM.
+doc_note("prose", "metadata", "Execution semantics: prose.md").
+
+// Related text: compiler.md — Complete syntax grammar, validation rules, and compilation semantics.
+doc_note("prose", "metadata", "Language specification: compiler.md").
+
+// Related text: help.md — Available commands, FAQs, syntax at a glance.
+doc_note("prose", "metadata", "Help and onboarding: help.md").
+
+// Related text: state/filesystem.md — File-system state management for OpenProse programs.
+doc_note("prose", "metadata", "State backend: state/filesystem.md").
+
+// Related text: state/in-context.md — In-context state management using the narration protocol.
+doc_note("prose", "metadata", "State backend: state/in-context.md").
+
+// Related text: state/sqlite.md — SQLite-based state management (experimental).
+doc_note("prose", "metadata", "State backend: state/sqlite.md").
+
+// Related text: state/postgres.md — PostgreSQL-based state management (experimental).
+doc_note("prose", "metadata", "State backend: state/postgres.md").
+
+// Related text: primitives/session.md — Guidelines for subagents on context and memory.
+doc_note("prose", "metadata", "Session management: primitives/session.md").
+
+// Related text: guidance/patterns.md — Design patterns for robust, efficient OpenProse programs.
+doc_note("prose", "metadata", "Design patterns: guidance/patterns.md").
+
+// Related text: guidance/antipatterns.md — Common mistakes and patterns to avoid.
+doc_note("prose", "metadata", "Antipatterns: guidance/antipatterns.md").
+
+// Related text: guidance/system-prompt.md — Strict system prompt enforcement for OpenProse VM instances.
+doc_note("prose", "metadata", "VM enforcement: guidance/system-prompt.md").
+
+// Related text: lib/README.md — OpenProse Standard Library.
+doc_note("prose", "metadata", "Standard library: lib/README.md").
+
+// Related text: examples/README.md — Examples demonstrating workflows with OpenProse's full feature set.
+doc_note("prose", "examples", "Example programs: examples/README.md").
+
+// Related text: examples/roadmap/README.md — Planned syntax not yet implemented.
+doc_note("prose", "notes", "Roadmap examples: examples/roadmap/README.md").
+
+// Related text: Moltbot Runtime Mapping — Task tool == sessions_spawn, File I/O == read/write, Remote fetch == web_fetch.
+doc_note("prose", "metadata", "Moltbot runtime mapping: session spawning, file I/O, web fetch").

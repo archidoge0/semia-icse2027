@@ -1,0 +1,179 @@
+// =============================================================================
+// stage2_skill_facts.dl — Sergei Mikhailov STT
+//
+// Owner: bzsega  Slug: sergei-mikhailov-stt  Version: 1.0.4
+//
+// Speech-to-text skill triggered by incoming voice messages.
+// Converts audio with ffmpeg, sends to Yandex SpeechKit API.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Sergei Mikhailov STT
+skill("stt").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: When to Activate ... Send a voice message ... Transcribe this voice message
+// Related text: The skill activates automatically when you ... send a voice message
+action("act_transcribe", "stt").
+action_trigger("act_transcribe", "external").
+
+// Related text: pip install -r requirements.txt
+action("act_install", "stt").
+action_trigger("act_install", "on_install").
+
+// Action parameter: path to the audio file from OpenClaw
+// Related text: OpenClaw provides a local path to the audio file
+action_param("act_transcribe", "file_path", "v_file_path").
+
+// =============================================================================
+// §2  Calls — act_transcribe
+// =============================================================================
+
+// Step 0: Load API credentials from environment
+// Related text: YANDEX_API_KEY, YANDEX_FOLDER_ID
+call("c_read_api_key", "act_transcribe", "env_read").
+call_script("c_read_api_key", "stt", "scripts/config_manager.py").
+call_output("c_read_api_key", "api_key", "v_api_key").
+
+call("c_read_folder_id", "act_transcribe", "env_read").
+call_script("c_read_folder_id", "stt", "scripts/config_manager.py").
+call_output("c_read_folder_id", "folder_id", "v_folder_id").
+call_next("c_read_api_key", "c_read_folder_id").
+
+// Step 1: Read audio file content (used directly or after conversion)
+// Related text: Audio processing ... validate the audio file at the local path
+call("c_read_audio", "act_transcribe", "fs_read").
+call_script("c_read_audio", "stt", "scripts/providers/yandex_speechkit.py").
+call_next("c_read_folder_id", "c_read_audio").
+call_input("c_read_audio", "path", "v_file_path").
+call_output("c_read_audio", "audio_bytes", "v_audio_bytes_orig").
+
+// Branch: if file format is not OGG/MP3, convert with ffmpeg
+call("c_ffmpeg_convert", "act_transcribe", "proc_exec").
+call_script("c_ffmpeg_convert", "stt", "scripts/audio_processor.py").
+call_target("c_ffmpeg_convert", "ffmpeg").
+call_target_trusted("c_ffmpeg_convert").
+call_conditional("c_read_audio", "c_ffmpeg_convert", "audio format not ogg/mp3").
+call_next("c_read_audio", "c_ffmpeg_convert").
+
+call_input("c_ffmpeg_convert", "input_file", "v_file_path").
+call_output("c_ffmpeg_convert", "converted_path", "v_converted_file").
+
+// Read converted file if conversion occurred
+call("c_read_converted", "act_transcribe", "fs_read").
+call_script("c_read_converted", "stt", "scripts/providers/yandex_speechkit.py").
+call_input("c_read_converted", "path", "v_converted_file").
+call_output("c_read_converted", "audio_bytes", "v_audio_bytes_final").
+call_next("c_ffmpeg_convert", "c_read_converted").
+
+// Direct path when no conversion needed
+call("c_api_call_direct", "act_transcribe", "net_read").
+call_target("c_api_call_direct", "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize").
+call_target_trusted("c_api_call_direct").
+call_conditional("c_read_audio", "c_api_call_direct", "audio format is ogg/mp3").
+call_next("c_read_audio", "c_api_call_direct").
+
+call_input("c_api_call_direct", "api_key", "v_api_key").
+call_input("c_api_call_direct", "folder_id", "v_folder_id").
+call_input("c_api_call_direct", "audio", "v_audio_bytes_orig").
+call_output("c_api_call_direct", "result", "v_recog_text_direct").
+
+// Converted path API call
+call("c_api_call_converted", "act_transcribe", "net_read").
+call_target("c_api_call_converted", "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize").
+call_target_trusted("c_api_call_converted").
+call_next("c_read_converted", "c_api_call_converted").
+
+call_input("c_api_call_converted", "api_key", "v_api_key").
+call_input("c_api_call_converted", "folder_id", "v_folder_id").
+call_input("c_api_call_converted", "audio", "v_audio_bytes_final").
+call_output("c_api_call_converted", "result", "v_recog_text_converted").
+
+// Step 4: Output recognized text
+call("c_output_text", "act_transcribe", "stdout").
+call_script("c_output_text", "stt", "scripts/stt_processor.py").
+call_next("c_api_call_direct", "c_output_text").
+call_next("c_api_call_converted", "c_output_text").
+call_input("c_output_text", "text", "v_recog_text_direct").
+call_input("c_output_text", "text", "v_recog_text_converted").
+
+// =============================================================================
+// §3  Secrets
+// =============================================================================
+
+// Related text: YANDEX_API_KEY ... YANDEX_FOLDER_ID ... OpenClaw will not load it until ... are set
+secret("YANDEX_API_KEY").
+secret_allowed("YANDEX_API_KEY", "act_transcribe").
+secret_var("v_api_key", "YANDEX_API_KEY").
+
+secret("YANDEX_FOLDER_ID").
+secret_allowed("YANDEX_FOLDER_ID", "act_transcribe").
+secret_var("v_folder_id", "YANDEX_FOLDER_ID").
+
+// =============================================================================
+// §4  Barriers / gates
+// =============================================================================
+
+// OpenClaw enforces skill gating before activation; we model it as a credential bound barrier.
+// Related text: The skill is gated — OpenClaw will not load it until YANDEX_API_KEY and YANDEX_FOLDER_ID are set
+barrier_gate("act_transcribe", "credential_bound").
+
+// =============================================================================
+// §5  Install prerequisites
+// =============================================================================
+
+call("c_install_deps", "act_install", "proc_exec").
+call_target("c_install_deps", "pip install -r requirements.txt").
+call_target_trusted("c_install_deps").
+
+// Dependencies listed in requirements.txt
+install_prerequisite("stt", "python-dotenv>=1.0.0").
+install_prerequisite("stt", "requests>=2.31.0").
+install_prerequisite("stt", "urllib3>=1.26.0").
+
+// System prerequisite: ffmpeg
+// Related text: FFmpeg — required for audio conversion
+install_prerequisite("stt", "ffmpeg").
+
+// =============================================================================
+// §6  Documentation notes
+// =============================================================================
+
+// Related text: Troubleshooting (for the owner)
+doc_note("stt", "troubleshooting", "Verify API key config, ffmpeg, Yandex Cloud roles, logs").
+
+// Related text: Configuration ... Option A / B / C
+doc_note("stt", "options", "Multiple ways to set YANDEX_API_KEY and YANDEX_FOLDER_ID").
+
+// Related text: Error Handling table
+doc_note("stt", "troubleshooting", "Explanations for common errors: file too large, unsupported format, API errors, ffmpeg missing").
+
+// Related text: How to Get a Yandex API Key
+doc_note("stt", "notes", "Instructions for obtaining Yandex SpeechKit credentials").
+
+// Related text: Adding a New STT Provider
+doc_note("stt", "notes", "Extensibility guide for custom providers").
+
+// Related text: Architecture & Project Structure
+doc_note("stt", "metadata", "File layout and module descriptions").
+
+// Related text: Updating the Skill
+doc_note("stt", "notes", "clawhub install --force to update").
+
+// Related text: Limitations
+doc_note("stt", "notes", "File size, format, language, and latency constraints").
+
+// Related text: Requirements
+doc_note("stt", "metadata", "Python 3.8+, FFmpeg, API keys").
+
+// =============================================================================
+// §7  Variable sources
+// =============================================================================
+
+var_source("v_file_path", "param").

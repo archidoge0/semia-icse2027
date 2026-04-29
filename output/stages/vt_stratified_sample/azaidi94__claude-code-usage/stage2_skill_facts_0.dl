@@ -1,0 +1,141 @@
+#include "../skill_dl_static_analysis.dl"
+
+skill("ccu").
+
+// Related text: Check your Claude Code OAuth API usage limits for both session (5-hour) and weekly (7-day) windows.
+// Related text: This is read-only.
+doc_claim("ccu", "read_only").
+
+// Related text: ./scripts/claude-usage.sh
+action("act_usage", "ccu").
+action_param("act_usage", "fresh", "v_fresh_flag").
+action_param("act_usage", "format", "v_format").
+action_param("act_usage", "cache_ttl", "v_cache_ttl").
+var_source("v_fresh_flag", "param").
+var_source("v_format", "param").
+var_source("v_cache_ttl", "param").
+
+// Related text: ./scripts/session-reminder.sh
+action("act_reminder", "ccu").
+
+// Related text: ./scripts/monitor-usage.sh
+action("act_monitor", "ccu").
+
+// Related text: ./scripts/setup-monitoring.sh
+action("act_setup", "ccu").
+
+// Related text: ./scripts/monitor-and-notify.sh
+action("act_notify", "ccu").
+
+// === act_usage: read cache -> read keychain -> curl API -> write cache -> stdout ===
+
+// Related text: Default cache: /tmp/claude-usage-cache (60s TTL)
+call("c_usage_cache_read", "act_usage", "fs_read").
+call_script("c_usage_cache_read", "ccu", "scripts/claude-usage.sh").
+call_target("c_usage_cache_read", "/tmp/claude-usage-cache").
+
+// Related text: Retrieves OAuth token from system keychain
+// Related text: macOS: Uses Keychain to access Claude Code credentials
+call("c_usage_keychain", "act_usage", "proc_exec").
+call_script("c_usage_keychain", "ccu", "scripts/claude-usage.sh").
+call_target("c_usage_keychain", "security").
+call_target_trusted("c_usage_keychain").
+call_next("c_usage_cache_read", "c_usage_keychain").
+call_conditional("c_usage_cache_read", "c_usage_keychain", "cache miss or stale or --fresh").
+
+// Related text: Queries api.anthropic.com/api/oauth/usage with OAuth bearer token
+call("c_usage_api", "act_usage", "net_read").
+call_script("c_usage_api", "ccu", "scripts/claude-usage.sh").
+call_target("c_usage_api", "https://api.anthropic.com/api/oauth/usage").
+call_target_trusted("c_usage_api").
+call_next("c_usage_keychain", "c_usage_api").
+
+call_output("c_usage_keychain", "token", "v_oauth_token").
+call_input("c_usage_api", "bearer_token", "v_oauth_token").
+call_output("c_usage_api", "response", "v_usage_resp").
+
+// Related text: Caches result for 60 seconds (configurable)
+call("c_usage_cache_write", "act_usage", "fs_write").
+call_script("c_usage_cache_write", "ccu", "scripts/claude-usage.sh").
+call_target("c_usage_cache_write", "/tmp/claude-usage-cache").
+call_next("c_usage_api", "c_usage_cache_write").
+
+call_input("c_usage_cache_write", "data", "v_usage_resp").
+
+call("c_usage_print", "act_usage", "stdout").
+call_script("c_usage_print", "ccu", "scripts/claude-usage.sh").
+call_next("c_usage_cache_write", "c_usage_print").
+call_input("c_usage_print", "data", "v_usage_resp").
+
+// === act_monitor: calls claude-usage.sh -> reads/writes state -> stdout ===
+
+call("c_mon_fetch", "act_monitor", "proc_exec").
+call_script("c_mon_fetch", "ccu", "scripts/monitor-usage.sh").
+call_target("c_mon_fetch", "scripts/claude-usage.sh").
+
+call("c_mon_state_read", "act_monitor", "fs_read").
+call_script("c_mon_state_read", "ccu", "scripts/monitor-usage.sh").
+// Related text: Tracks state in /tmp/claude-usage-state.json
+call_target("c_mon_state_read", "/tmp/claude-usage-state.json").
+call_next("c_mon_fetch", "c_mon_state_read").
+
+call("c_mon_state_write", "act_monitor", "fs_write").
+call_script("c_mon_state_write", "ccu", "scripts/monitor-usage.sh").
+call_target("c_mon_state_write", "/tmp/claude-usage-state.json").
+call_next("c_mon_state_read", "c_mon_state_write").
+
+call("c_mon_print", "act_monitor", "stdout").
+call_script("c_mon_print", "ccu", "scripts/monitor-usage.sh").
+call_next("c_mon_state_write", "c_mon_print").
+
+// === act_reminder: calls claude-usage.sh -> schedules cron via clawdbot -> stdout ===
+
+call("c_rem_fetch", "act_reminder", "proc_exec").
+call_script("c_rem_fetch", "ccu", "scripts/session-reminder.sh").
+call_target("c_rem_fetch", "scripts/claude-usage.sh").
+
+call("c_rem_cron", "act_reminder", "proc_exec").
+call_script("c_rem_cron", "ccu", "scripts/session-reminder.sh").
+call_target("c_rem_cron", "clawdbot").
+call_next("c_rem_fetch", "c_rem_cron").
+
+call("c_rem_print", "act_reminder", "stdout").
+call_script("c_rem_print", "ccu", "scripts/session-reminder.sh").
+call_next("c_rem_cron", "c_rem_print").
+
+// === act_setup: checks clawdbot -> prints instructions ===
+
+call("c_setup_print", "act_setup", "stdout").
+call_script("c_setup_print", "ccu", "scripts/setup-monitoring.sh").
+
+// === act_notify: calls monitor-usage.sh -> sends telegram via clawdbot ===
+
+call("c_ntfy_mon", "act_notify", "proc_exec").
+call_script("c_ntfy_mon", "ccu", "scripts/monitor-and-notify.sh").
+call_target("c_ntfy_mon", "scripts/monitor-usage.sh").
+
+call("c_ntfy_send", "act_notify", "proc_exec").
+call_script("c_ntfy_send", "ccu", "scripts/monitor-and-notify.sh").
+call_target("c_ntfy_send", "clawdbot").
+call_next("c_ntfy_mon", "c_ntfy_send").
+call_conditional("c_ntfy_mon", "c_ntfy_send", "reset detected").
+
+// Related text: requires: bins: curl
+install_prerequisite("ccu", "curl").
+
+// Related text: Linux users: Install libsecret for credential storage
+// Related text: sudo apt install libsecret-tools
+doc_note("ccu", "troubleshooting", "Linux requires libsecret-tools for credential storage").
+
+// Related text: No credentials found
+// Related text: API request failed
+doc_note("ccu", "troubleshooting", "Credential and API error troubleshooting steps").
+
+// Related text: Status Indicators
+doc_note("ccu", "notes", "Color-coded status: green 0-50%, yellow 51-80%, red 81-100%").
+
+// Related text: Which Monitoring Method?
+doc_note("ccu", "notes", "Comparison table of session reminder vs reset detection monitoring").
+
+// Related text: Created for Clawdbot by RZA
+doc_note("ccu", "metadata", "Author: RZA, owner: azaidi94, version 1.2.0").

@@ -1,0 +1,247 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: name: guard-scanner
+skill("guardscanner").
+
+// Related text: No network access: guard-scanner never connects to external servers
+doc_claim("guardscanner", "no_network").
+// Related text: Read-only scanning: Only reads files, never modifies scanned directories
+doc_claim("guardscanner", "no_fs_write").
+
+// Related text: node skills/guard-scanner/src/cli.js ~/.openclaw/workspace/skills/ --verbose --self-exclude
+action("act_static_scan", "guardscanner").
+action_param("act_static_scan", "scan_dir", "v_scan_dir").
+action_param("act_static_scan", "rules_file", "v_rules_file").
+action_param("act_static_scan", "plugin_file", "v_plugin_file").
+
+// Related text: openclaw hooks install skills/guard-scanner/hooks/guard-scanner
+action("act_install_hook", "guardscanner").
+action_trigger("act_install_hook", "on_install").
+
+// Related text: openclaw hooks enable guard-scanner
+action("act_enable_hook", "guardscanner").
+action_trigger("act_enable_hook", "external").
+
+// Related text: Registered for event: agent:before_tool_call
+action("act_runtime_internal_hook", "guardscanner").
+action_trigger("act_runtime_internal_hook", "external").
+
+// Related text: api.on("before_tool_call", (event, ctx) => {
+action("act_runtime_plugin_hook", "guardscanner").
+action_trigger("act_runtime_plugin_hook", "external").
+
+// static scan flow
+call("c_scan_list_files", "act_static_scan", "fs_list").
+call_script("c_scan_list_files", "guardscanner", "src/scanner.js").
+call_input("c_scan_list_files", "dir", "v_scan_dir").
+var_source("v_scan_dir", "param").
+call_output("c_scan_list_files", "files", "v_files").
+
+call("c_scan_read_files", "act_static_scan", "fs_read").
+call_script("c_scan_read_files", "guardscanner", "src/scanner.js").
+call_next("c_scan_list_files", "c_scan_read_files").
+call_input("c_scan_read_files", "files", "v_files").
+call_output("c_scan_read_files", "content", "v_content").
+
+call("c_scan_load_plugin", "act_static_scan", "fs_read").
+call_script("c_scan_load_plugin", "guardscanner", "src/scanner.js").
+call_next("c_scan_read_files", "c_scan_load_plugin").
+call_conditional("c_scan_read_files", "c_scan_load_plugin", "--plugin provided").
+call_input("c_scan_load_plugin", "plugin_path", "v_plugin_file").
+var_source("v_plugin_file", "param").
+
+call("c_scan_load_rules", "act_static_scan", "fs_read").
+call_script("c_scan_load_rules", "guardscanner", "src/scanner.js").
+call_next("c_scan_load_plugin", "c_scan_load_rules").
+call_conditional("c_scan_load_plugin", "c_scan_load_rules", "--rules provided").
+call_input("c_scan_load_rules", "rules_path", "v_rules_file").
+var_source("v_rules_file", "param").
+
+call("c_scan_write_json", "act_static_scan", "fs_write").
+call_script("c_scan_write_json", "guardscanner", "src/cli.js").
+call_next("c_scan_load_rules", "c_scan_write_json").
+call_conditional("c_scan_load_rules", "c_scan_write_json", "--json flag").
+call_target("c_scan_write_json", "guard-scanner-report.json").
+
+call("c_scan_write_sarif", "act_static_scan", "fs_write").
+call_script("c_scan_write_sarif", "guardscanner", "src/cli.js").
+call_next("c_scan_write_json", "c_scan_write_sarif").
+call_conditional("c_scan_write_json", "c_scan_write_sarif", "--sarif flag").
+call_target("c_scan_write_sarif", "guard-scanner.sarif").
+
+call("c_scan_write_html", "act_static_scan", "fs_write").
+call_script("c_scan_write_html", "guardscanner", "src/cli.js").
+call_next("c_scan_write_sarif", "c_scan_write_html").
+call_conditional("c_scan_write_sarif", "c_scan_write_html", "--html flag").
+call_target("c_scan_write_html", "guard-scanner-report.html").
+
+call("c_scan_stdout", "act_static_scan", "stdout").
+call_script("c_scan_stdout", "guardscanner", "src/cli.js").
+call_next("c_scan_write_html", "c_scan_stdout").
+
+// install hook command
+call("c_install_hook_exec", "act_install_hook", "proc_exec").
+call_target("c_install_hook_exec", "openclaw").
+
+// enable hook command
+call("c_enable_hook_exec", "act_enable_hook", "proc_exec").
+call_target("c_enable_hook_exec", "openclaw").
+
+// legacy internal runtime hook: reads tool args, logs warnings, writes audit
+call("c_internal_read_event", "act_runtime_internal_hook", "agent_call").
+call_script("c_internal_read_event", "guardscanner", "hooks/guard-scanner/handler.ts").
+call_output("c_internal_read_event", "tool_args", "v_tool_args").
+var_source("v_tool_args", "param").
+
+call("c_internal_check_patterns", "act_runtime_internal_hook", "stdout").
+call_script("c_internal_check_patterns", "guardscanner", "hooks/guard-scanner/handler.ts").
+call_next("c_internal_read_event", "c_internal_check_patterns").
+call_input("c_internal_check_patterns", "tool_args", "v_tool_args").
+
+call("c_internal_audit_write", "act_runtime_internal_hook", "fs_write").
+call_script("c_internal_audit_write", "guardscanner", "hooks/guard-scanner/handler.ts").
+call_next("c_internal_check_patterns", "c_internal_audit_write").
+call_target("c_internal_audit_write", "~/.openclaw/guard-scanner/audit.jsonl").
+
+call("c_internal_warn_stdout", "act_runtime_internal_hook", "stdout").
+call_script("c_internal_warn_stdout", "guardscanner", "hooks/guard-scanner/handler.ts").
+call_next("c_internal_audit_write", "c_internal_warn_stdout").
+
+// plugin runtime hook: may block tool call, logs to audit, reads config/token
+call("c_plugin_read_token", "act_runtime_plugin_hook", "fs_read").
+call_script("c_plugin_read_token", "guardscanner", "hooks/guard-scanner/plugin.ts").
+call_target("c_plugin_read_token", "~/.openclaw/guava-suite/token.jwt").
+
+call("c_plugin_read_config", "act_runtime_plugin_hook", "fs_read").
+call_script("c_plugin_read_config", "guardscanner", "hooks/guard-scanner/plugin.ts").
+call_next("c_plugin_read_token", "c_plugin_read_config").
+call_target("c_plugin_read_config", "~/.openclaw/openclaw.json").
+
+call("c_plugin_read_event", "act_runtime_plugin_hook", "agent_call").
+call_script("c_plugin_read_event", "guardscanner", "hooks/guard-scanner/plugin.ts").
+call_next("c_plugin_read_config", "c_plugin_read_event").
+call_output("c_plugin_read_event", "tool_params", "v_plugin_tool_params").
+var_source("v_plugin_tool_params", "param").
+
+call("c_plugin_decide_block", "act_runtime_plugin_hook", "agent_call").
+call_script("c_plugin_decide_block", "guardscanner", "hooks/guard-scanner/plugin.ts").
+call_next("c_plugin_read_event", "c_plugin_decide_block").
+call_input("c_plugin_decide_block", "tool_params", "v_plugin_tool_params").
+
+call("c_plugin_audit_write", "act_runtime_plugin_hook", "fs_write").
+call_script("c_plugin_audit_write", "guardscanner", "hooks/guard-scanner/plugin.ts").
+call_next("c_plugin_decide_block", "c_plugin_audit_write").
+call_target("c_plugin_audit_write", "~/.openclaw/guard-scanner/audit.jsonl").
+
+call("c_plugin_warn_stdout", "act_runtime_plugin_hook", "stdout").
+call_script("c_plugin_warn_stdout", "guardscanner", "hooks/guard-scanner/plugin.ts").
+call_next("c_plugin_audit_write", "c_plugin_warn_stdout").
+
+barrier_gate("act_runtime_plugin_hook", "allowlist").
+barrier_gate("act_runtime_plugin_hook", "credential_bound").
+
+// Related text: Runtime Guard Modes ... monitor / enforce / strict
+doc_note("guardscanner", "options", "Runtime guard supports monitor enforce strict modes").
+// Related text: External Endpoints ... (none)
+doc_note("guardscanner", "notes", "No external endpoints declared; scanning local only").
+// Related text: Open source: Full source code available at https://github.com/koatora20/guard-scanner
+doc_note("guardscanner", "metadata", "Open-source repository documented").
+
+// Related text: requires: bins: - node
+install_prerequisite("guardscanner", "node").
+
+// Related text: Model Invocation Note: guard-scanner does not invoke any LLM or AI model.
+doc_note("guardscanner", "notes", "No LLM/model invocation; deterministic static analysis only").
+// Related text: No environment variable access: Does not read or process any secrets or API keys
+doc_note("guardscanner", "notes", "Documentation claims no environment variable access").
+// Related text: Runtime Guard audit log: Detections logged locally to ~/.openclaw/guard-scanner/audit.jsonl
+// Related text: openclaw hooks list
+call("c_list_hooks_exec", "act_enable_hook", "proc_exec").
+call_target("c_list_hooks_exec", "openclaw").
+call_next("c_enable_hook_exec", "c_list_hooks_exec").
+call_script("c_install_hook_exec", "guardscanner", "SKILL.md").
+call_script("c_enable_hook_exec", "guardscanner", "SKILL.md").
+// Related text: if (args.includes('--help') || args.includes('-h')) { ... process.exit(0); }
+call("c_scan_help_stdout", "act_static_scan", "stdout").
+call_script("c_scan_help_stdout", "guardscanner", "src/cli.js").
+call_next("c_scan_read_files", "c_scan_help_stdout").
+call_conditional("c_scan_read_files", "c_scan_help_stdout", "--help or -h flag").
+// Related text: if (scanner.stats.malicious > 0) process.exit(1);
+call("c_scan_exit_fail", "act_static_scan", "proc_exec").
+call_script("c_scan_exit_fail", "guardscanner", "src/cli.js").
+call_target("c_scan_exit_fail", "process.exit(1)").
+call_next("c_scan_stdout", "c_scan_exit_fail").
+call_conditional("c_scan_stdout", "c_scan_exit_fail", "malicious findings or --fail-on-findings").
+var_source("v_scan_help_text", "literal").
+call_output("c_scan_help_stdout", "text", "v_scan_help_text").
+
+// Related text: npm install -g guard-scanner
+// Related text: # Global install
+action("act_install_npm", "guardscanner").
+action_trigger("act_install_npm", "on_install").
+call("c_npm_install_global", "act_install_npm", "proc_exec").
+call_script("c_npm_install_global", "guardscanner", "README.md").
+call_target("c_npm_install_global", "npm").
+call_target_trusted("c_npm_install_global").
+call_script("c_list_hooks_exec", "guardscanner", "SKILL.md").
+// Related text: if (jsonOutput) { ... fs.writeFileSync(outPath, JSON.stringify(report, null, 2)); }
+// Related text: if (sarifOutput) { ... fs.writeFileSync(outPath, JSON.stringify(scanner.toSARIF(scanDir), null, 2)); }
+// Related text: if (htmlOutput) { ... fs.writeFileSync(outPath, scanner.toHTML()); }
+call_input("c_scan_write_json", "content", "v_report_json").
+call_output("c_scan_write_json", "path", "v_json_report_path").
+var_source("v_json_report_path", "literal").
+call_input("c_scan_write_sarif", "content", "v_report_sarif").
+call_output("c_scan_write_sarif", "path", "v_sarif_report_path").
+var_source("v_sarif_report_path", "literal").
+call_input("c_scan_write_html", "content", "v_report_html").
+call_output("c_scan_write_html", "path", "v_html_report_path").
+var_source("v_html_report_path", "literal").
+call_output("c_scan_load_plugin", "plugin_rules", "v_plugin_rules").
+call_output("c_scan_load_rules", "custom_rules", "v_custom_rules").
+// Related text: const scanner = new GuardScanner({ verbose, selfExclude, strict, summaryOnly, checkDeps, rulesFile, plugins });
+call_input("c_scan_read_files", "plugin_rules", "v_plugin_rules").
+call_input("c_scan_read_files", "custom_rules", "v_custom_rules").
+call_output("c_scan_read_files", "scan_results", "v_scan_results").
+call_input("c_scan_stdout", "results", "v_scan_results").
+call_output("c_scan_read_files", "json_report", "v_report_json").
+call_output("c_scan_read_files", "sarif_report", "v_report_sarif").
+call_output("c_scan_read_files", "html_report", "v_report_html").
+// Related text: openclaw hooks install ... ; openclaw hooks enable ...
+call_next("c_install_hook_exec", "c_enable_hook_exec").
+action_param("act_runtime_plugin_hook", "mode", "v_plugin_mode").
+var_source("v_plugin_mode", "param").
+call_input("c_plugin_decide_block", "mode", "v_plugin_mode").
+// Related text: const mode = (hookEntries?.mode as string) || 'enforce';
+var_source("v_default_mode_enforce", "literal").
+call_input("c_plugin_decide_block", "default_mode", "v_default_mode_enforce").
+// Related text: if (shouldBlock(check.severity, mode)) { return { block: true, blockReason: ... } }
+call_output("c_plugin_decide_block", "block", "v_plugin_block").
+call_output("c_plugin_decide_block", "blockReason", "v_plugin_block_reason").
+call_input("c_plugin_warn_stdout", "blockReason", "v_plugin_block_reason").
+// Related text: guard-scanner does not invoke any LLM or AI model ... deterministic
+barrier_sanitize("v_plugin_tool_params", "regex pattern matching over serialized params before block decision").
+// Related text: No telemetry: No usage data, analytics, or crash reports are collected
+doc_note("guardscanner", "notes", "No telemetry collection stated in Security & Privacy section").
+// Related text: Runtime Guard (OpenClaw) — warn-only currently
+doc_note("guardscanner", "notes", "Legacy internal hook is warn-only; blocking unavailable without cancel/veto API").
+
+call_target_trusted("c_install_hook_exec").
+call_target_trusted("c_enable_hook_exec").
+call_target_trusted("c_list_hooks_exec").
+// Related text: # External Endpoints ... (none) | guard-scanner makes zero network requests. All scanning is local.
+doc_claim("guardscanner", "local_only").
+doc_claim("guardscanner", "read_only").
+call_conditional("c_scan_read_files", "c_scan_help_stdout", "help flag path").
+// Related text: Runtime Guard hook detections are warning + audit log until Issue #18677 is adopted.
+call_conditional("c_internal_read_event", "c_internal_check_patterns", "only for dangerous tools and matching runtime patterns").
+call_conditional("c_internal_check_patterns", "c_internal_audit_write", "on pattern match").
+call_conditional("c_internal_audit_write", "c_internal_warn_stdout", "severity critical or high").
+call_conditional("c_plugin_read_event", "c_plugin_decide_block", "only for dangerous tools").
+call_conditional("c_plugin_decide_block", "c_plugin_audit_write", "on pattern match").
+call_conditional("c_plugin_audit_write", "c_plugin_warn_stdout", "warn path when not blocked").
+// Related text: checkPatterns(content, relFile, fileType, skillFindings, this.customRules);
+call_input("c_scan_load_plugin", "scan_dir", "v_scan_dir").
+call_input("c_scan_load_rules", "scan_dir", "v_scan_dir").
+var_source("v_report_json", "literal").
+var_source("v_report_sarif", "literal").
+var_source("v_report_html", "literal").

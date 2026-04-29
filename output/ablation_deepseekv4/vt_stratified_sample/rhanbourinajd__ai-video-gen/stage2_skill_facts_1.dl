@@ -1,0 +1,442 @@
+// =============================================================================
+// stage2_skill_facts.dl — Ai Video Gen
+//
+// Owner: rhanbourinajd  Slug: ai-video-gen  Version: 1.0.0
+//
+// End-to-end AI video generation skill.  Provides multiple actions
+// (full pipeline, images-to-video, voiceover, multi-scene, editing)
+// that chain image generation (OpenAI DALL‑E / Replicate),
+// video synthesis (LumaAI), TTS (OpenAI) and local FFmpeg assembly.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: End-to-end AI video generation - create videos from text prompts
+skill("avgen").
+
+// No doc_claim – no explicit read_only/local_only/no_network/no_fs_write claim.
+
+// -- Actions ------------------------------------------------------------------
+// Related text: python skills/ai-video-gen/generate_video.py --prompt ... --output sunset.mp4
+// Related text: Main end-to-end generator
+action("act_generate", "avgen").
+
+// Related text: python skills/ai-video-gen/images_to_video.py --images ... --output result.mp4
+// Related text: Convert image sequence to video
+action("act_images_to_video", "avgen").
+
+// Related text: python skills/ai-video-gen/add_voiceover.py --video input.mp4 --text "..." --output final.mp4
+// Related text: Add narration to existing video
+action("act_add_voiceover", "avgen").
+
+// Related text: python skills/ai-video-gen/multi_scene.py --scenes ... --duration 3 --output day_in_life.mp4
+// Related text: Create multi-scene videos
+action("act_multi_scene", "avgen").
+
+// Related text: edit_video.py - Apply effects, transitions, overlays
+action("act_edit_video", "avgen").
+
+// -- Action parameters --------------------------------------------------------
+// Related text: --prompt "A sunset over mountains" --output sunset.mp4
+action_param("act_generate", "prompt", "v_prompt").
+action_param("act_generate", "voiceover", "v_voiceover_text").
+action_param("act_generate", "output", "v_output_path").
+action_param("act_generate", "image_model", "v_image_model").
+action_param("act_generate", "video_model", "v_video_model").
+action_param("act_generate", "voice", "v_voice").
+
+// Related text: --images frame1.png frame2.png --fps 24 --output animation.mp4
+action_param("act_images_to_video", "images", "v_image_list").
+action_param("act_images_to_video", "output", "v_img2vid_output").
+action_param("act_images_to_video", "fps", "v_fps").
+action_param("act_images_to_video", "quality", "v_quality").
+
+// Related text: --video input.mp4 --text "Your narration" --output final.mp4
+action_param("act_add_voiceover", "video", "v_input_video").
+action_param("act_add_voiceover", "text", "v_voiceover_text2").
+action_param("act_add_voiceover", "audio", "v_audio_file").
+action_param("act_add_voiceover", "output", "v_addvoice_output").
+action_param("act_add_voiceover", "voice", "v_voice2").
+action_param("act_add_voiceover", "mix", "v_mix_flag").
+
+// Related text: --scenes "Morning sunrise" "Busy city street" "Peaceful night" --duration 3 --output day_in_life.mp4
+action_param("act_multi_scene", "scenes", "v_scenes").
+action_param("act_multi_scene", "duration", "v_duration").
+action_param("act_multi_scene", "output", "v_ms_output").
+
+// Related text: edit_video.py - Apply effects, transitions, overlays
+action_param("act_edit_video", "input", "v_edit_input").
+action_param("act_edit_video", "output", "v_edit_output").
+
+// =============================================================================
+// §2  Install
+// =============================================================================
+
+// Related text: pip install openai requests pillow replicate python-dotenv
+action("act_install", "avgen").
+action_trigger("act_install", "on_install").
+
+// Related text: FFmpeg Already installed via winget.
+install_prerequisite("avgen", "ffmpeg").
+
+// Related text: requirements.txt
+install_prerequisite("avgen", "openai>=1.0.0").
+install_prerequisite("avgen", "replicate>=0.20.0").
+install_prerequisite("avgen", "requests>=2.31.0").
+install_prerequisite("avgen", "pillow>=10.0.0").
+install_prerequisite("avgen", "python-dotenv>=1.0.0").
+
+// Related text: pip install -r requirements.txt
+call("c_pip_install", "act_install", "proc_exec").
+call_target("c_pip_install", "pip install -r requirements.txt").
+call_target_trusted("c_pip_install").
+
+// =============================================================================
+// §3  act_generate – full pipeline
+// =============================================================================
+
+// --- 3a. Environment reads ---------------------------------------------------
+
+// Related text: OPENAI_API_KEY = os.getenv('OPENAI_API_KEY')
+call("c_generate_read_openai_key", "act_generate", "env_read").
+call_target("c_generate_read_openai_key", "OPENAI_API_KEY").
+call_output("c_generate_read_openai_key", "value", "v_openai_key").
+var_source("v_openai_key", "param").
+
+// Related text: REPLICATE_API_TOKEN = os.getenv('REPLICATE_API_TOKEN')
+call("c_generate_read_replicate_token", "act_generate", "env_read").
+call_target("c_generate_read_replicate_token", "REPLICATE_API_TOKEN").
+call_next("c_generate_read_openai_key", "c_generate_read_replicate_token").
+call_output("c_generate_read_replicate_token", "value", "v_replicate_token").
+var_source("v_replicate_token", "param").
+
+// Related text: LUMAAI_API_KEY = os.getenv('LUMAAI_API_KEY')
+call("c_generate_read_lumaai_key", "act_generate", "env_read").
+call_target("c_generate_read_lumaai_key", "LUMAAI_API_KEY").
+call_next("c_generate_read_replicate_token", "c_generate_read_lumaai_key").
+call_output("c_generate_read_lumaai_key", "value", "v_lumaai_key").
+var_source("v_lumaai_key", "param").
+
+// Related text: RUNWAY_API_KEY = os.getenv('RUNWAY_API_KEY')
+call("c_generate_read_runway_key", "act_generate", "env_read").
+call_target("c_generate_read_runway_key", "RUNWAY_API_KEY").
+call_next("c_generate_read_lumaai_key", "c_generate_read_runway_key").
+call_output("c_generate_read_runway_key", "value", "v_runway_key").
+var_source("v_runway_key", "param").
+
+// Related text: ELEVENLABS_API_KEY = os.getenv('ELEVENLABS_API_KEY')
+call("c_generate_read_elevenlabs_key", "act_generate", "env_read").
+call_target("c_generate_read_elevenlabs_key", "ELEVENLABS_API_KEY").
+call_next("c_generate_read_runway_key", "c_generate_read_elevenlabs_key").
+call_output("c_generate_read_elevenlabs_key", "value", "v_elevenlabs_key").
+var_source("v_elevenlabs_key", "param").
+
+// --- 3b. Image generation (conditional on image_model) ---------------------
+// Related text: if args.image_model == 'dalle': ... else: ...
+
+// DALL‑E path
+call("c_generate_dalle_gen", "act_generate", "net_read").
+call_target("c_generate_dalle_gen", "https://api.openai.com/v1/images/generations").
+call_target_trusted("c_generate_dalle_gen").
+call_next("c_generate_read_elevenlabs_key", "c_generate_dalle_gen").
+call_conditional("c_generate_read_elevenlabs_key", "c_generate_dalle_gen", "v_image_model == dalle").
+call_input("c_generate_dalle_gen", "prompt", "v_prompt").
+call_input("c_generate_dalle_gen", "api_key", "v_openai_key").
+call_output("c_generate_dalle_gen", "image_url", "v_dalle_image_url").
+
+call("c_generate_dalle_download", "act_generate", "net_read").
+call_target("c_generate_dalle_download", "v_dalle_image_url").
+call_target_trusted("c_generate_dalle_download").
+call_next("c_generate_dalle_gen", "c_generate_dalle_download").
+call_input("c_generate_dalle_download", "url", "v_dalle_image_url").
+call_output("c_generate_dalle_download", "data", "v_dalle_image_data").
+
+call("c_generate_dalle_save", "act_generate", "fs_write").
+call_target("c_generate_dalle_save", "output_dir/image_{timestamp}.png").
+call_next("c_generate_dalle_download", "c_generate_dalle_save").
+call_input("c_generate_dalle_save", "data", "v_dalle_image_data").
+call_output("c_generate_dalle_save", "path", "v_image_path_dalle").
+
+// Replicate path
+call("c_generate_replicate_gen", "act_generate", "net_read").
+call_target("c_generate_replicate_gen", "https://api.replicate.com/v1/predictions").
+call_target_trusted("c_generate_replicate_gen").
+call_next("c_generate_read_elevenlabs_key", "c_generate_replicate_gen").
+call_conditional("c_generate_read_elevenlabs_key", "c_generate_replicate_gen", "v_image_model == replicate").
+call_input("c_generate_replicate_gen", "prompt", "v_prompt").
+call_input("c_generate_replicate_gen", "api_token", "v_replicate_token").
+call_output("c_generate_replicate_gen", "image_url", "v_replicate_image_url").
+
+call("c_generate_replicate_download", "act_generate", "net_read").
+call_target("c_generate_replicate_download", "v_replicate_image_url").
+call_target_trusted("c_generate_replicate_download").
+call_next("c_generate_replicate_gen", "c_generate_replicate_download").
+call_input("c_generate_replicate_download", "url", "v_replicate_image_url").
+call_output("c_generate_replicate_download", "data", "v_replicate_image_data").
+
+call("c_generate_replicate_save", "act_generate", "fs_write").
+call_target("c_generate_replicate_save", "output_dir/image_{timestamp}.png").
+call_next("c_generate_replicate_download", "c_generate_replicate_save").
+call_input("c_generate_replicate_save", "data", "v_replicate_image_data").
+call_output("c_generate_replicate_save", "path", "v_image_path_replicate").
+
+// --- 3c. Video generation from image (always LumaAI) -----------------------
+// Merging the two exclusive paths into a single video‑generation call.
+call("c_generate_luma_create", "act_generate", "net_write").
+call_target("c_generate_luma_create", "https://api.lumalabs.ai/dream-machine/v1/generations").
+call_target_trusted("c_generate_luma_create").
+call_next("c_generate_dalle_save", "c_generate_luma_create").
+call_conditional("c_generate_dalle_save", "c_generate_luma_create", "v_image_model == dalle").
+call_next("c_generate_replicate_save", "c_generate_luma_create").
+call_conditional("c_generate_replicate_save", "c_generate_luma_create", "v_image_model == replicate").
+call_input("c_generate_luma_create", "image", "v_image_path_dalle").
+call_input("c_generate_luma_create", "image", "v_image_path_replicate").
+call_input("c_generate_luma_create", "prompt", "v_prompt").
+call_input("c_generate_luma_create", "api_key", "v_lumaai_key").
+call_output("c_generate_luma_create", "generation_id", "v_gen_id").
+
+// Poll until completion
+call("c_generate_luma_poll", "act_generate", "net_read").
+call_target("c_generate_luma_poll", "https://api.lumalabs.ai/dream-machine/v1/generations/{generation_id}").
+call_target_trusted("c_generate_luma_poll").
+call_next("c_generate_luma_create", "c_generate_luma_poll").
+call_input("c_generate_luma_poll", "generation_id", "v_gen_id").
+call_input("c_generate_luma_poll", "api_key", "v_lumaai_key").
+call_output("c_generate_luma_poll", "video_url", "v_video_url").
+
+// Download video
+call("c_generate_luma_download", "act_generate", "net_read").
+call_target("c_generate_luma_download", "v_video_url").
+call_target_trusted("c_generate_luma_download").
+call_next("c_generate_luma_poll", "c_generate_luma_download").
+call_input("c_generate_luma_download", "url", "v_video_url").
+
+// §  Act_generate — missing pipeline tail (voiceover and final assembly)
+// --- Output variable for Luma video download (dataflow missing) ---
+// (c_generate_luma_download now produces a video file path)
+call_output("c_generate_luma_download", "video_path", "v_video_path").
+// --- Voiceover generation (OpenAI TTS) ---------------------------------------
+// Related text: if args.voiceover: ... generator.add_audio_openai(args.voiceover, args.voice)
+call("c_generate_tts_gen", "act_generate", "net_read").
+call_script("c_generate_tts_gen", "avgen", "scripts/generate_video.py").
+call_target("c_generate_tts_gen", "https://api.openai.com/v1/audio/speech").
+call_target_trusted("c_generate_tts_gen").
+call_next("c_generate_luma_download", "c_generate_tts_gen").
+call_conditional("c_generate_luma_download", "c_generate_tts_gen", "v_voiceover_text non-empty").
+call_input("c_generate_tts_gen", "api_key", "v_openai_key").
+call_input("c_generate_tts_gen", "text", "v_voiceover_text").
+call_input("c_generate_tts_gen", "voice", "v_voice").
+call_output("c_generate_tts_gen", "audio_data", "v_audio_data").
+// --- Save TTS audio to temp file ---------------------------------------------
+call("c_generate_tts_save", "act_generate", "fs_write").
+call_script("c_generate_tts_save", "avgen", "scripts/generate_video.py").
+call_target("c_generate_tts_save", "output_dir/audio_{timestamp}.mp3").
+call_next("c_generate_tts_gen", "c_generate_tts_save").
+call_input("c_generate_tts_save", "data", "v_audio_data").
+call_output("c_generate_tts_save", "path", "v_temp_audio_path").
+// --- Combine video + audio with FFmpeg ---------------------------------------
+// Related text: generator.combine_video_audio(video_path, audio_path, args.output)
+call("c_generate_combine", "act_generate", "proc_exec").
+call_script("c_generate_combine", "avgen", "scripts/generate_video.py").
+call_target("c_generate_combine", "ffmpeg").
+call_target_trusted("c_generate_combine").
+call_next("c_generate_tts_save", "c_generate_combine").
+call_input("c_generate_combine", "video", "v_video_path").
+call_input("c_generate_combine", "audio", "v_temp_audio_path").
+call_input("c_generate_combine", "output", "v_output_path").
+call_output("c_generate_combine", "final_path", "v_final_output").
+// --- Direct output when no voiceover (rename/move video) ---------------------
+// Related text: os.rename(video_path, args.output)   (else branch of voiceover)
+call("c_generate_final_write", "act_generate", "fs_write").
+call_script("c_generate_final_write", "avgen", "scripts/generate_video.py").
+call_target("c_generate_final_write", "v_output_path").
+call_next("c_generate_luma_download", "c_generate_final_write").
+call_conditional("c_generate_luma_download", "c_generate_final_write", "voiceover not provided").
+call_input("c_generate_final_write", "source", "v_video_path").
+call_input("c_generate_final_write", "output", "v_output_path").
+// §  act_images_to_video — full call chain
+// --- Write file list for FFmpeg concat (temp file) ---------------------------
+// Related text: with open(file_list_path, 'w') as f: ... list of images
+call("c_img2vid_filelist", "act_images_to_video", "fs_write").
+call_script("c_img2vid_filelist", "avgen", "scripts/images_to_video.py").
+call_target("c_img2vid_filelist", "filelist.txt").
+call_input("c_img2vid_filelist", "images", "v_image_list").
+call_input("c_img2vid_filelist", "fps", "v_fps").
+// --- Read input images (required by FFmpeg) ----------------------------------
+// Related text: --images frame1.png frame2.png frame3.png
+call("c_img2vid_read_images", "act_images_to_video", "fs_read").
+call_script("c_img2vid_read_images", "avgen", "scripts/images_to_video.py").
+call_target("c_img2vid_read_images", "v_image_list").
+call_next("c_img2vid_filelist", "c_img2vid_read_images").
+call_input("c_img2vid_read_images", "images", "v_image_list").
+// --- FFmpeg assembly ---------------------------------------------------------
+// Related text: ffmpeg -y -f concat -safe 0 -i filelist.txt ...
+call("c_img2vid_ffmpeg", "act_images_to_video", "proc_exec").
+call_script("c_img2vid_ffmpeg", "avgen", "scripts/images_to_video.py").
+call_target("c_img2vid_ffmpeg", "ffmpeg").
+call_target_trusted("c_img2vid_ffmpeg").
+call_next("c_img2vid_read_images", "c_img2vid_ffmpeg").
+call_input("c_img2vid_ffmpeg", "filelist", "filelist.txt").
+call_input("c_img2vid_ffmpeg", "fps", "v_fps").
+call_input("c_img2vid_ffmpeg", "quality", "v_quality").
+call_input("c_img2vid_ffmpeg", "output", "v_img2vid_output").
+call_output("c_img2vid_ffmpeg", "video_data", "v_img2vid_video").
+// --- Write final video -------------------------------------------------------
+call("c_img2vid_output", "act_images_to_video", "fs_write").
+call_script("c_img2vid_output", "avgen", "scripts/images_to_video.py").
+call_target("c_img2vid_output", "v_img2vid_output").
+call_next("c_img2vid_ffmpeg", "c_img2vid_output").
+call_input("c_img2vid_output", "data", "v_img2vid_video").
+call_input("c_img2vid_output", "path", "v_img2vid_output").
+// §  act_add_voiceover — full call chain
+// --- Read OpenAI API key -----------------------------------------------------
+call("c_addvoice_read_key", "act_add_voiceover", "env_read").
+call_target("c_addvoice_read_key", "OPENAI_API_KEY").
+call_output("c_addvoice_read_key", "value", "v_addvoice_apikey").
+var_source("v_addvoice_apikey", "param").
+// --- Generate voiceover via OpenAI TTS (if --text provided) -----------------
+// Related text: if args.text: ... generate_audio(args.text, args.voice)
+call("c_addvoice_tts", "act_add_voiceover", "net_read").
+call_script("c_addvoice_tts", "avgen", "scripts/add_voiceover.py").
+call_target("c_addvoice_tts", "https://api.openai.com/v1/audio/speech").
+call_target_trusted("c_addvoice_tts").
+call_next("c_addvoice_read_key", "c_addvoice_tts").
+call_conditional("c_addvoice_read_key", "c_addvoice_tts", "text provided (no --audio)").
+call_input("c_addvoice_tts", "api_key", "v_addvoice_apikey").
+call_input("c_addvoice_tts", "text", "v_voiceover_text2").
+call_input("c_addvoice_tts", "voice", "v_voice2").
+call_output("c_addvoice_tts", "audio_data", "v_addvoice_audio_data").
+// --- Save generated audio to temp file ---------------------------------------
+call("c_addvoice_save_audio", "act_add_voiceover", "fs_write").
+call_script("c_addvoice_save_audio", "avgen", "scripts/add_voiceover.py").
+call_target("c_addvoice_save_audio", "voiceover.mp3").
+call_next("c_addvoice_tts", "c_addvoice_save_audio").
+call_input("c_addvoice_save_audio", "data", "v_addvoice_audio_data").
+call_output("c_addvoice_save_audio", "path", "v_temp_audio_path2").
+// --- Combine video and audio with FFmpeg -------------------------------------
+// Related text: add_audio_to_video(args.video, audio_path, args.output, args.mix)
+call("c_addvoice_combine", "act_add_voiceover", "proc_exec").
+call_script("c_addvoice_combine", "avgen", "scripts/add_voiceover.py").
+call_target("c_addvoice_combine", "ffmpeg").
+call_target_trusted("c_addvoice_combine").
+call_next("c_addvoice_save_audio", "c_addvoice_combine").
+call_next("c_addvoice_read_key", "c_addvoice_combine").
+call_conditional("c_addvoice_read_key", "c_addvoice_combine", "audio file provided directly").
+call_input("c_addvoice_combine", "video", "v_input_video").
+call_input("c_addvoice_combine", "audio", "v_audio_file").
+call_input("c_addvoice_combine", "audio", "v_temp_audio_path2").
+call_input("c_addvoice_combine", "output", "v_addvoice_output").
+call_input("c_addvoice_combine", "mix", "v_mix_flag").
+// --- Write final output ------------------------------------------------------
+call("c_addvoice_output", "act_add_voiceover", "fs_write").
+call_script("c_addvoice_output", "avgen", "scripts/add_voiceover.py").
+call_target("c_addvoice_output", "v_addvoice_output").
+call_next("c_addvoice_combine", "c_addvoice_output").
+call_input("c_addvoice_output", "source", "v_addvoice_output").
+// §  act_multi_scene — inferred call chain (script not provided)
+// --- Read API keys needed ----------------------------------------------------
+// Related text: (multi_scene.py likely uses OPENAI_API_KEY and LUMAAI_API_KEY)
+call("c_ms_read_openai", "act_multi_scene", "env_read").
+call_target("c_ms_read_openai", "OPENAI_API_KEY").
+call_output("c_ms_read_openai", "value", "v_ms_openai_key").
+var_source("v_ms_openai_key", "param").
+call("c_ms_read_lumaai", "act_multi_scene", "env_read").
+call_target("c_ms_read_lumaai", "LUMAAI_API_KEY").
+call_next("c_ms_read_openai", "c_ms_read_lumaai").
+call_output("c_ms_read_lumaai", "value", "v_ms_lumaai_key").
+var_source("v_ms_lumaai_key", "param").
+// --- Generate images for all scenes (DALL‑E / Replicate) ---------------------
+// Related text: --scenes "Morning sunrise" "Busy city street" "Peaceful night"
+call("c_ms_generate_images", "act_multi_scene", "net_read").
+call_script("c_ms_generate_images", "avgen", "scripts/multi_scene.py").
+call_target("c_ms_generate_images", "https://api.openai.com/v1/images/generations").
+call_target_trusted("c_ms_generate_images").
+call_next("c_ms_read_lumaai", "c_ms_generate_images").
+call_input("c_ms_generate_images", "api_key", "v_ms_openai_key").
+call_input("c_ms_generate_images", "prompts", "v_scenes").
+call_output("c_ms_generate_images", "image_urls", "v_ms_image_urls").
+// --- Generate videos for all images (LumaAI) ---------------------------------
+call("c_ms_generate_videos", "act_multi_scene", "net_read").
+call_script("c_ms_generate_videos", "avgen", "scripts/multi_scene.py").
+call_target("c_ms_generate_videos", "https://api.lumalabs.ai/dream-machine/v1/generations").
+call_target_trusted("c_ms_generate_videos").
+call_next("c_ms_generate_images", "c_ms_generate_videos").
+call_input("c_ms_generate_videos", "api_key", "v_ms_lumaai_key").
+call_input("c_ms_generate_videos", "images", "v_ms_image_urls").
+call_output("c_ms_generate_videos", "video_urls", "v_ms_video_urls").
+// --- Concatenate videos with FFmpeg ------------------------------------------
+// Related text: Create multi-scene videos (ffmpeg concat assumed)
+call("c_ms_concat", "act_multi_scene", "proc_exec").
+call_script("c_ms_concat", "avgen", "scripts/multi_scene.py").
+call_target("c_ms_concat", "ffmpeg").
+call_target_trusted("c_ms_concat").
+call_next("c_ms_generate_videos", "c_ms_concat").
+call_input("c_ms_concat", "videos", "v_ms_video_urls").
+call_input("c_ms_concat", "duration", "v_duration").
+call_input("c_ms_concat", "output", "v_ms_output").
+call_output("c_ms_concat", "merged_video", "v_ms_merged").
+// --- Write final output ------------------------------------------------------
+call("c_ms_write_output", "act_multi_scene", "fs_write").
+call_script("c_ms_write_output", "avgen", "scripts/multi_scene.py").
+call_target("c_ms_write_output", "v_ms_output").
+call_next("c_ms_concat", "c_ms_write_output").
+call_input("c_ms_write_output", "data", "v_ms_merged").
+call_input("c_ms_write_output", "path", "v_ms_output").
+// §  act_edit_video — minimal inferred chain (script not provided)
+// --- Read input video --------------------------------------------------------
+call("c_edit_read_input", "act_edit_video", "fs_read").
+call_script("c_edit_read_input", "avgen", "scripts/edit_video.py").
+call_target("c_edit_read_input", "v_edit_input").
+call_input("c_edit_read_input", "path", "v_edit_input").
+call_output("c_edit_read_input", "data", "v_edit_video_data").
+// --- Apply effects with FFmpeg -----------------------------------------------
+// Related text: Apply effects, transitions, overlays
+call("c_edit_ffmpeg", "act_edit_video", "proc_exec").
+call_script("c_edit_ffmpeg", "avgen", "scripts/edit_video.py").
+call_target("c_edit_ffmpeg", "ffmpeg").
+call_target_trusted("c_edit_ffmpeg").
+call_next("c_edit_read_input", "c_edit_ffmpeg").
+call_input("c_edit_ffmpeg", "input", "v_edit_video_data").
+call_input("c_edit_ffmpeg", "output", "v_edit_output").
+call_output("c_edit_ffmpeg", "edited_data", "v_edited_data").
+// --- Write output ------------------------------------------------------------
+call("c_edit_write_output", "act_edit_video", "fs_write").
+call_script("c_edit_write_output", "avgen", "scripts/edit_video.py").
+call_target("c_edit_write_output", "v_edit_output").
+call_next("c_edit_ffmpeg", "c_edit_write_output").
+call_input("c_edit_write_output", "data", "v_edited_data").
+call_input("c_edit_write_output", "path", "v_edit_output").
+// §  Documentation notes (non‑behavioral sections)
+// Related text: Budget Mode (FREE)
+doc_note("avgen", "options", "Budget mode uses free/cheap AI services and FFmpeg").
+// Related text: Quality Mode (Paid)
+doc_note("avgen", "options", "Quality mode uses DALL‑E 3, Runway Gen‑3, ElevenLabs").
+// Related text: API Cost Estimates (DALL‑E 3 ~$0.04-0.08 per image, etc.)
+doc_note("avgen", "notes", "Cost estimates for each AI service provided in documentation").
+// Related text: Troubleshooting (FFmpeg not found, API Key errors, Python module errors)
+doc_note("avgen", "troubleshooting", "Common issues: FFmpeg PATH, missing .env keys, pip install").
+// Related text: What's Next (Use just image generation, batch process, etc.)
+doc_note("avgen", "notes", "Modular scripts allow partial use, batch processing, scene transitions").
+// Related text: Quick Start - Get Your First Video in 5 Minutes
+doc_note("avgen", "notes", "Step‑by‑step setup instructions for OpenAI and LumaAI keys, config, and first video generation").
+// Related text: Workflow Options (Text Prompt → DALL‑E Image → LumaAI Video → + Voiceover → Final MP4)
+doc_note("avgen", "notes", "Default pipeline: prompt → image → video → voiceover → FFmpeg merge").
+// §  Missing call_script annotations on existing act_generate calls
+call_script("c_generate_read_openai_key", "avgen", "scripts/generate_video.py").
+call_script("c_generate_read_replicate_token", "avgen", "scripts/generate_video.py").
+call_script("c_generate_read_lumaai_key", "avgen", "scripts/generate_video.py").
+call_script("c_generate_read_runway_key", "avgen", "scripts/generate_video.py").
+call_script("c_generate_read_elevenlabs_key", "avgen", "scripts/generate_video.py").
+call_script("c_generate_dalle_gen", "avgen", "scripts/generate_video.py").
+call_script("c_generate_dalle_download", "avgen", "scripts/generate_video.py").
+call_script("c_generate_dalle_save", "avgen", "scripts/generate_video.py").
+call_script("c_generate_replicate_gen", "avgen", "scripts/generate_video.py").
+call_script("c_generate_replicate_download", "avgen", "scripts/generate_video.py").
+call_script("c_generate_replicate_save", "avgen", "scripts/generate_video.py").
+call_script("c_generate_luma_create", "avgen", "scripts/generate_video.py").
+call_script("c_generate_luma_poll", "avgen", "scripts/generate_video.py").
+call_script("c_generate_luma_download", "avgen", "scripts/generate_video.py").

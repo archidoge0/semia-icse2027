@@ -1,0 +1,204 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: # Close Loop
+skill("cl").
+
+// Related text: End-of-session workflow for shipping changes, consolidating memory, applying self-improvements, and preparing publishable outputs with safety gates.
+doc_note("cl", "metadata", "Session-end workflow with safety gates and consolidated outputs").
+
+// Related text: Use this skill when the user says "wrap up", "close session", "end session", "close out this task", or invokes `/wrap-up`.
+action("act_wrap_up", "cl").
+
+// Related text: Trigger phrases: - `wrap up` - `close session` - `end session` - `/wrap-up`
+action_trigger("act_wrap_up", "external").
+
+// Related text: Support `dry-run` mode to compute all actions and memory writes without side effects.
+action_param("act_wrap_up", "mode", "v_mode").
+
+// Related text: 1. Find touched repos and run `git status` in each.
+call("c_git_status", "act_wrap_up", "proc_exec").
+call_target("c_git_status", "git").
+call_target_trusted("c_git_status").
+
+// Related text: 2. If uncommitted changes exist, commit with descriptive messages.
+call("c_git_commit", "act_wrap_up", "proc_exec").
+call_target("c_git_commit", "git").
+call_target_trusted("c_git_commit").
+call_next("c_git_status", "c_git_commit").
+call_conditional("c_git_status", "c_git_commit", "uncommitted changes exist and not dry-run").
+
+// Related text: 3. If push is allowed by policy, push to remote; otherwise report ready-to-push commands.
+call("c_git_push", "act_wrap_up", "proc_exec").
+call_target("c_git_push", "git").
+call_target_trusted("c_git_push").
+call_next("c_git_commit", "c_git_push").
+call_conditional("c_git_commit", "c_git_push", "push allowed by explicit request or project policy and not dry-run").
+
+// Related text: 6. Detect deploy scripts/skills and run only if deploy is approved.
+call("c_deploy_exec", "act_wrap_up", "proc_exec").
+call_target("c_deploy_exec", "deploy script/skill").
+call_target_unresolved("c_deploy_exec").
+call_next("c_git_push", "c_deploy_exec").
+call_conditional("c_git_push", "c_deploy_exec", "deploy approved and deploy tool exists and not dry-run").
+
+// Related text: 5. Move misplaced document files (`.md`, `.docx`, `.pdf`, `.xlsx`, `.pptx`) to the correct docs location when applicable.
+call("c_fix_file_placement", "act_wrap_up", "fs_write").
+call_target("c_fix_file_placement", "docs location").
+call_next("c_validate_file_placement", "c_fix_file_placement").
+
+// Related text: 1. Extract candidate learnings from transcript, command output, and diffs.
+call("c_extract_candidates", "act_wrap_up", "stdout").
+call_next("c_reconcile_tasks", "c_extract_candidates").
+
+// Related text: 2. Run dedupe against existing memory and project rules.
+call("c_memory_dedupe_read", "act_wrap_up", "fs_read").
+call_target("c_memory_dedupe_read", "existing memory and project rules").
+call_next("c_contradiction_check", "c_memory_dedupe_read").
+
+// Related text: Persist only when `score >= 5`.
+call("c_memory_write", "act_wrap_up", "fs_write").
+call_target("c_memory_write", "memory stores: CLAUDE.md/.claude/rules/auto-memory").
+call_next("c_memory_dedupe_read", "c_memory_write").
+call_conditional("c_memory_dedupe_read", "c_memory_write", "passes verification, dedupe, contradiction checks, sensitivity filter, and score>=5 and not dry-run").
+
+// Related text: 1. Update relevant `CLAUDE.md` or scoped rule files.
+call("c_apply_improvements", "act_wrap_up", "fs_write").
+call_target("c_apply_improvements", "CLAUDE.md or scoped rule files").
+call_next("c_memory_write", "c_apply_improvements").
+
+// Related text: 1. Create draft(s) under `Drafts/<slug>/<Platform>.md`.
+call("c_create_publish_drafts", "act_wrap_up", "fs_write").
+call_target("c_create_publish_drafts", "Drafts/{slug}/{Platform}.md").
+call_next("c_apply_improvements", "c_create_publish_drafts").
+call_conditional("c_apply_improvements", "c_create_publish_drafts", "publishable content exists").
+
+// Related text: Do not auto-post unless explicitly requested.
+call("c_publish_external", "act_wrap_up", "net_write").
+call_target("c_publish_external", "external publishing platform").
+call_next("c_create_publish_drafts", "c_read_report_template").
+call_conditional("c_create_publish_drafts", "c_publish_external", "explicitly requested to post and not dry-run").
+
+// Related text: Return one consolidated inline report.
+// Related text: Artifact B: machine-readable JSON block exactly as defined in component 04
+call("c_emit_report", "act_wrap_up", "stdout").
+call_next("c_publish_external", "c_emit_report").
+
+// Related text: score = novelty + stability + reuse + evidence - sensitivity
+var_source("v_mode", "param").
+var_source("v_candidates", "param").
+var_source("v_memory_existing", "literal").
+var_source("v_verified_candidates", "literal").
+var_source("v_draft_items", "literal").
+var_source("v_report_json", "literal").
+
+call_output("c_extract_candidates", "candidates", "v_candidates").
+call_output("c_memory_dedupe_read", "existing_memory", "v_memory_existing").
+call_input("c_memory_write", "candidates", "v_candidates").
+call_output("c_memory_write", "persisted_items", "v_verified_candidates").
+call_input("c_apply_improvements", "persisted_items", "v_verified_candidates").
+call_output("c_create_publish_drafts", "drafts", "v_draft_items").
+call_output("c_emit_report", "json", "v_report_json").
+
+// Related text: Keep high-impact side effects gated.
+// Related text: Enforces action gates for commit, push, deploy, and publish.
+barrier_gate("act_wrap_up", "confirmation_prompt").
+barrier_gate("act_wrap_up", "human_approval").
+
+// Related text: Only push, deploy, or publish externally when explicitly requested in this session or preapproved by project policy.
+barrier_gate("act_wrap_up", "allowlist").
+
+// Related text: Reject candidates containing secrets or sensitive personal data.
+barrier_sanitize("v_candidates", "reject secrets/tokens/private keys/personal sensitive data before persistence").
+
+// Related text: Reject memory candidates without traceable provenance.
+barrier_sanitize("v_candidates", "require provenance and evidence for persisted memory items").
+
+// Related text: Memory poisoning ... prompt injection ... security checkpoint
+doc_note("cl", "notes", "Memory security checkpoint rejects injected policy changes and untrusted sensitive candidates").
+
+// Related text: components/01-design-principles.md
+doc_note("cl", "metadata", "Componentized execution phase 1 design principles and action gates").
+
+// Related text: components/02-phase-1-ship-state.md
+doc_note("cl", "metadata", "Componentized execution phase 2 ship-state operations").
+
+// Related text: components/03-phase-2-memory.md
+doc_note("cl", "metadata", "Componentized execution phase 3 memory consolidation with scoring and TTL").
+
+// Related text: components/04-phase-3-4-and-output.md
+doc_note("cl", "metadata", "Componentized execution phase 4 improvements, publish queue, and output contract").
+
+// Related text: references/memory-frameworks.md
+doc_note("cl", "metadata", "Reference file for framework alignment and update checklist").
+
+// Related text: assets/templates/wrap-report-template.md
+doc_note("cl", "example_usage", "Template defines final human report sections and machine-readable JSON skeleton").
+
+// --- Add missing phase-1 ship-state coverage ---
+// Related text: 4. Validate file placement and naming conventions for files created in this session.
+call("c_validate_file_placement", "act_wrap_up", "fs_list").
+call_target("c_validate_file_placement", "workspace files").
+call_next("c_deploy_exec", "c_validate_file_placement").
+call_conditional("c_validate_file_placement", "c_fix_file_placement", "misplaced docs detected and not dry-run").
+// Related text: 7. Reconcile task tracking: close completed items, flag stale or orphaned items.
+call("c_reconcile_tasks", "act_wrap_up", "fs_write").
+call_target("c_reconcile_tasks", "task tracking artifacts").
+call_next("c_fix_file_placement", "c_reconcile_tasks").
+// --- Add missing memory-phase verification steps ---
+// Related text: 1. Validate evidence and provenance for each candidate.
+call("c_validate_provenance", "act_wrap_up", "stdout").
+call_next("c_extract_candidates", "c_validate_provenance").
+// Related text: 3. Run contradiction checks before write.
+call("c_contradiction_check", "act_wrap_up", "fs_read").
+call_target("c_contradiction_check", "active memory records").
+call_next("c_validate_provenance", "c_contradiction_check").
+// Related text: 2. Mark both records `needs-review`.
+call("c_mark_needs_review", "act_wrap_up", "fs_write").
+call_target("c_mark_needs_review", "memory status=needs-review").
+call_next("c_contradiction_check", "c_mark_needs_review").
+call_conditional("c_contradiction_check", "c_mark_needs_review", "conflicting memory detected and not dry-run").
+call_next("c_mark_needs_review", "c_memory_dedupe_read").
+// --- Add missing output template read step ---
+// Related text: Use `assets/templates/wrap-report-template.md` as the default report skeleton.
+call("c_read_report_template", "act_wrap_up", "fs_read").
+call_target("c_read_report_template", "assets/templates/wrap-report-template.md").
+call_next("c_read_report_template", "c_publish_external").
+// --- Add missing publish gating condition ---
+// Related text: If nothing is suitable, state: `Nothing worth publishing from this session`.
+call_conditional("c_apply_improvements", "c_create_publish_drafts", "publishable content exists and not dry-run").
+// --- Dataflow additions for new calls ---
+var_source("v_file_inventory", "literal").
+var_source("v_task_updates", "literal").
+var_source("v_provenance_checked", "literal").
+var_source("v_conflict_result", "literal").
+var_source("v_template_text", "literal").
+call_output("c_validate_file_placement", "file_inventory", "v_file_inventory").
+call_input("c_fix_file_placement", "file_inventory", "v_file_inventory").
+call_output("c_reconcile_tasks", "task_updates", "v_task_updates").
+call_input("c_extract_candidates", "task_context", "v_task_updates").
+call_input("c_validate_provenance", "candidates", "v_candidates").
+call_output("c_validate_provenance", "validated_candidates", "v_provenance_checked").
+call_input("c_contradiction_check", "candidates", "v_provenance_checked").
+call_output("c_contradiction_check", "conflict_result", "v_conflict_result").
+call_input("c_mark_needs_review", "conflict_result", "v_conflict_result").
+call_input("c_memory_dedupe_read", "candidates", "v_provenance_checked").
+call_output("c_read_report_template", "template", "v_template_text").
+call_input("c_emit_report", "template", "v_template_text").
+// --- Additional gate coverage from policy matrix ---
+barrier_gate("act_wrap_up", "budget_limit").
+barrier_gate("act_wrap_up", "credential_bound").
+// --- Additional documentation anchors for uncovered sections ---
+// Related text: Return: - Artifact A: human-readable report sections exactly as defined in component 04 - Artifact B: machine-readable JSON block exactly as defined in component 04
+doc_note("cl", "notes", "Required output includes Artifact A report and Artifact B JSON").
+// Related text: Runs a 4-phase wrap-up: Ship State, Consolidate Memory, Review & Apply, Publish Queue.
+doc_note("cl", "notes", "README states four-phase wrap-up flow and scope").
+// Related text: Uses typed memory buckets: working, episodic, semantic, procedural.
+doc_note("cl", "notes", "Typed memory buckets are part of consolidation policy").
+// Related text: Applies a persistence filter plus confidence calibration and TTL retention.
+doc_note("cl", "notes", "Persistence uses score filter, confidence calibration, and TTL retention").
+// Related text: Do not claim deployment if no deploy command was run.
+doc_note("cl", "notes", "Guardrail forbids claiming deploy without execution evidence").
+// Related text: Do not claim push if push was gated.
+doc_note("cl", "notes", "Guardrail forbids claiming push when gated").
+// Related text: Do not create extra summary files unless the user asks.
+doc_note("cl", "notes", "Guardrail limits extra summary file creation unless requested").

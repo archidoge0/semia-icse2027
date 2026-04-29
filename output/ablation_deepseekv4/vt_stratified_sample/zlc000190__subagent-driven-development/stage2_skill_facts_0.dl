@@ -1,0 +1,153 @@
+// =============================================================================
+// stage2_skill_facts.dl — Subagent-Driven Development
+//
+// Owner: zlc000190  Slug: subagent-driven-development  Version: 0.1.0
+//
+// Meta‑workflow skill: dispatches subagents for implement‑review‑fix cycles
+// per task, with two‑stage review and looping until approval. Uses other
+// superpowers skills for worktrees, code review and branch finalisation.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: subagent-driven-development
+skill("sd").
+
+// -- Action ----------------------------------------------------------------
+// Related text: Execute plan by dispatching fresh subagent per task,
+//               with two-stage review after each
+action("act_plan_exec", "sd").
+
+// Optional plan file path provided by caller
+action_param("act_plan_exec", "plan_file", "v_plan_path").
+
+// =============================================================================
+// §2  Call chain – read plan → implement → spec review → code review → loop
+// =============================================================================
+
+// Read the implementation plan (file provided by user)
+// Related text: Read plan, extract all tasks with full text, note context,
+//               create TodoWrite
+call("c_read_plan", "act_plan_exec", "fs_read").
+call_target("c_read_plan", "{plan_file}").
+call_input("c_read_plan", "path", "v_plan_path").
+call_output("c_read_plan", "content", "v_plan_content").
+
+// Dispatch implementer subagent for current task
+// Related text: Dispatch implementer subagent (./implementer-prompt.md)
+call("c_dispatch_impl", "act_plan_exec", "agent_call").
+call_target("c_dispatch_impl", "subagent:implementer").
+call_next("c_read_plan", "c_dispatch_impl").
+call_input("c_dispatch_impl", "plan_content", "v_plan_content").
+call_output("c_dispatch_impl", "report", "v_impl_report").
+call_output("c_dispatch_impl", "commit_range", "v_commits").
+
+// Dispatch spec compliance reviewer after implementer reports
+// Related text: Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)
+call("c_dispatch_spec_reviewer", "act_plan_exec", "agent_call").
+call_target("c_dispatch_spec_reviewer", "subagent:spec-reviewer").
+call_next("c_dispatch_impl", "c_dispatch_spec_reviewer").
+call_input("c_dispatch_spec_reviewer", "task_requirements", "v_plan_content").
+call_input("c_dispatch_spec_reviewer", "implementer_report", "v_impl_report").
+call_output("c_dispatch_spec_reviewer", "findings", "v_spec_findings").
+
+// Fix spec gaps loop: implementer reworks, then review again
+// Related text: Spec reviewer subagent confirms code matches spec? → no →
+//               Implementer subagent fixes spec gaps
+call("c_fix_spec_gaps", "act_plan_exec", "agent_call").
+call_target("c_fix_spec_gaps", "subagent:implementer").
+call_next("c_dispatch_spec_reviewer", "c_fix_spec_gaps").
+call_conditional("c_dispatch_spec_reviewer", "c_fix_spec_gaps", "spec_issues_found").
+call_input("c_fix_spec_gaps", "spec_findings", "v_spec_findings").
+call_output("c_fix_spec_gaps", "report", "v_impl_report_fixed").
+
+// Re‑review after fixes
+call_next("c_fix_spec_gaps", "c_dispatch_spec_reviewer").
+
+// Dispatch code quality reviewer only after spec approval
+// Related text: Dispatch code quality reviewer subagent
+//               (./code-quality-reviewer-prompt.md)
+call("c_dispatch_code_reviewer", "act_plan_exec", "agent_call").
+call_target("c_dispatch_code_reviewer", "subagent:code-quality-reviewer").
+call_next("c_dispatch_spec_reviewer", "c_dispatch_code_reviewer").
+call_conditional("c_dispatch_spec_reviewer", "c_dispatch_code_reviewer", "spec_approved").
+call_input("c_dispatch_code_reviewer", "commit_range", "v_commits").
+call_input("c_dispatch_code_reviewer", "task_context", "v_plan_content").
+call_output("c_dispatch_code_reviewer", "findings", "v_code_findings").
+
+// Fix code quality issues loop
+call("c_fix_code_issues", "act_plan_exec", "agent_call").
+call_target("c_fix_code_issues", "subagent:implementer").
+call_next("c_dispatch_code_reviewer", "c_fix_code_issues").
+call_conditional("c_dispatch_code_reviewer", "c_fix_code_issues", "code_issues_found").
+call_input("c_fix_code_issues", "code_findings", "v_code_findings").
+call_output("c_fix_code_issues", "report", "v_impl_report_final").
+call_next("c_fix_code_issues", "c_dispatch_code_reviewer").
+
+// After code approval, branch based on remaining tasks
+// Related text: More tasks remain? → yes → dispatch implementer subagent
+call_next("c_dispatch_code_reviewer", "c_dispatch_impl").
+call_conditional("c_dispatch_code_reviewer", "c_dispatch_impl", "more_tasks_remain").
+
+// Final code review of the entire branch
+// Related text: Dispatch final code reviewer subagent for entire implementation
+call("c_final_code_reviewer", "act_plan_exec", "agent_call").
+call_target("c_final_code_reviewer", "subagent:code-reviewer").
+call_next("c_dispatch_code_reviewer", "c_final_code_reviewer").
+call_conditional("c_dispatch_code_reviewer", "c_final_code_reviewer", "all_tasks_done").
+call_input("c_final_code_reviewer", "branch_diff", "v_commits").
+call_output("c_final_code_reviewer", "assessment", "v_final_assessment").
+
+// Complete branch using the finishing skill
+// Related text: Use superpowers:finishing-a-development-branch
+call("c_finish_branch", "act_plan_exec", "agent_call").
+call_target("c_finish_branch", "skill:finishing-a-development-branch").
+call_next("c_final_code_reviewer", "c_finish_branch").
+
+// =============================================================================
+// §3  Variable sources
+// =============================================================================
+
+var_source("v_plan_path", "param").
+var_source("v_commits", "literal").
+var_source("v_spec_findings", "literal").
+var_source("v_impl_report_fixed", "literal").
+var_source("v_code_findings", "literal").
+var_source("v_impl_report_final", "literal").
+var_source("v_final_assessment", "literal").
+
+// =============================================================================
+// §8  Documentation notes
+// =============================================================================
+
+// Required workflow skills – these are not software packages but skill
+// dependencies that must be present for the workflow to operate.
+// Related text: Required workflow skills: superpowers:using-git-worktrees …
+doc_note("sd", "required_skills", "superpowers:using-git-worktrees").
+doc_note("sd", "required_skills", "superpowers:writing-plans").
+doc_note("sd", "required_skills", "superpowers:requesting-code-review").
+doc_note("sd", "required_skills", "superpowers:finishing-a-development-branch").
+doc_note("sd", "required_skills", "superpowers:test-driven-development").
+
+// Alternative workflow selection
+// Related text: superpowers:executing-plans — Use for parallel session instead
+//               of same-session execution
+doc_note("sd", "alternative_workflow", "superpowers:executing-plans").
+
+// Red flags / constraints
+// Related text: Never start implementation on main/master branch without
+//               explicit user consent
+doc_note("sd", "red_flag", "no_main_branch_without_consent").
+
+// Related text: Never skip reviews (spec compliance OR code quality)
+doc_note("sd", "red_flag", "reviews_mandatory").
+
+// Related text: Never proceed with unfixed issues
+doc_note("sd", "red_flag", "must_fix_all_issues").
+
+// Related text: Never dispatch multiple implementation subagents in parallel
+doc_note("sd", "red_flag", "no_parallel_impl_subagents").

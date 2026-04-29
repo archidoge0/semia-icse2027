@@ -10,7 +10,14 @@ This serves as a baseline to demonstrate that:
 3. The SDL transformation + static analysis is essential for reliable detection
 """
 
-from .judge import LLMJudge, JudgmentResult
-from .labels import MALICIOUS_LABELS, LABEL_DEFINITIONS
+# Load .env file before any other imports
+from pathlib import Path as _Path
+_env_file = _Path(__file__).resolve().parents[2] / ".env"
+if _env_file.exists():
+    from dotenv import load_dotenv as _load_dotenv
+    _load_dotenv(_env_file)
 
-__all__ = ["LLMJudge", "JudgmentResult", "MALICIOUS_LABELS", "LABEL_DEFINITIONS"]
+from .judge import LLMJudge, JudgmentResult
+from semia_audit.labels import ALL_LABELS, LABEL_DEFINITIONS
+
+__all__ = ["LLMJudge", "JudgmentResult", "ALL_LABELS", "LABEL_DEFINITIONS"]

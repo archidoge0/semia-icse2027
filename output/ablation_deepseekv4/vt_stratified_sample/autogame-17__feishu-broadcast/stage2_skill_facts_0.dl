@@ -1,0 +1,241 @@
+// =============================================================================
+// stage2_skill_facts.dl — feishu-broadcast
+//
+// Owner: autogame-17  Slug: feishu-broadcast  Version: 1.0.0
+//
+// Broadcast skill that fetches all Feishu users via Tenant API and
+// sends post/sticker messages to each one using the installed
+// feishu-post and feishu-sticker skills.
+//
+// The model captures one action (broadcast) with command-line parameters
+// controlling message content and behaviour:
+//   --title, --text-file, --image, --dry-run.
+// Reading of a text file is modelled; the direct --text path is omitted
+// for brevity (same data-flow class as file reading).
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+skill("fb").
+
+// Related text: Broadcast messages (Post/Rich Text) and Images/Stickers to ALL users in the Feishu tenant
+action("act_broadcast", "fb").
+
+// Parameters exposed by the CLI
+action_param("act_broadcast", "title", "v_title").
+action_param("act_broadcast", "textFile", "v_text_file").
+action_param("act_broadcast", "image", "v_image").
+action_param("act_broadcast", "dryRun", "v_dry_run").
+
+// =============================================================================
+// §2  Token acquisition & user fetch
+// =============================================================================
+
+// Read text file when --text-file is given (optional)
+// Related text: node skills/feishu-broadcast/index.js --title "Weekly Report" --text-file "report.md"
+call("c_read_file", "act_broadcast", "fs_read").
+call_script("c_read_file", "fb", "index.js").
+call_target("c_read_file", "<user-specified path>").
+
+// Environment secrets (APP_ID, APP_SECRET) loaded via dotenv
+call("c_read_env", "act_broadcast", "env_read").
+call_script("c_read_env", "fb", "lib/api.js").
+call_target("c_read_env", "process.env").
+call_target_sensitive("c_read_env").
+
+// Obtain tenant access token
+// Related text: URL: https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal
+call("c_fetch_token", "act_broadcast", "net_write").
+call_script("c_fetch_token", "fb", "lib/api.js").
+call_target("c_fetch_token", "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal").
+call_target_trusted("c_fetch_token").
+
+// Cache the token on disk
+call("c_write_token_cache", "act_broadcast", "fs_write").
+call_script("c_write_token_cache", "fb", "lib/api.js").
+call_target("c_write_token_cache", "memory/feishu_token.json").
+call_target_sensitive("c_write_token_cache").
+
+// Fetch all users (paginated)
+// Related text: Fetching user list from Feishu...
+call("c_fetch_users", "act_broadcast", "net_read").
+call_script("c_fetch_users", "fb", "lib/api.js").
+call_target("c_fetch_users", "https://open.feishu.cn/open-apis/contact/v3/users").
+call_target_trusted("c_fetch_users").
+
+// Print found count
+call("c_print_count", "act_broadcast", "stdout").
+call_script("c_print_count", "fb", "index.js").
+
+// Edges for the setup phase
+call_next("c_read_file", "c_read_env").
+call_next("c_read_env", "c_fetch_token").
+call_next("c_fetch_token", "c_write_token_cache").
+call_next("c_write_token_cache", "c_fetch_users").
+call_next("c_fetch_users", "c_print_count").
+
+// =============================================================================
+// §3  Per-user sending (dry-run / text / sticker)
+// =============================================================================
+
+// Dry-run guard – print notice and skip actual sending
+call("c_dryrun_print", "act_broadcast", "stdout").
+call_script("c_dryrun_print", "fb", "index.js").
+
+// Write temporary file with message body
+call("c_write_tempfile", "act_broadcast", "fs_write").
+call_script("c_write_tempfile", "fb", "index.js").
+
+// Send text via feishu-post skill (agent call)
+call("c_send_post", "act_broadcast", "agent_call").
+call_script("c_send_post", "fb", "index.js").
+call_target("c_send_post", "skills/feishu-post/send.js").
+call_target_trusted("c_send_post").
+
+// Remove temporary file
+call("c_delete_tempfile", "act_broadcast", "fs_write").
+call_script("c_delete_tempfile", "fb", "index.js").
+
+// Send image/sticker via feishu-sticker skill (agent call)
+call("c_send_sticker", "act_broadcast", "agent_call").
+call_script("c_send_sticker", "fb", "index.js").
+call_target("c_send_sticker", "skills/feishu-sticker/send.js").
+call_target_trusted("c_send_sticker").
+
+// Per-user result log
+call("c_print_result", "act_broadcast", "stdout").
+call_script("c_print_result", "fb", "index.js").
+
+// -----------------------------------------------------------------
+// Control flow from print_count
+// -----------------------------------------------------------------
+call_next("c_print_count", "c_dryrun_print").
+call_conditional("c_print_count", "c_dryrun_print", "dry_run_enabled").
+
+call_next("c_print_count", "c_write_tempfile").
+call_conditional("c_print_count", "c_write_tempfile", "not dry_run_enabled and text_content_exists").
+
+call_next("c_print_count", "c_send_sticker").
+call_conditional("c_print_count", "c_send_sticker", "not dry_run_enabled and not text_content_exists and image_exists").
+
+// -----------------------------------------------------------------
+// Text sending path
+// -----------------------------------------------------------------
+call_next("c_write_tempfile", "c_send_post").
+call_conditional("c_write_tempfile", "c_send_post", "text_content_exists").
+
+call_next("c_send_post", "c_delete_tempfile").
+
+// After sending text, either send sticker or finish
+call_next("c_delete_tempfile", "c_send_sticker").
+call_conditional("c_delete_tempfile", "c_send_sticker", "image_exists").
+
+call_next("c_delete_tempfile", "c_print_result").
+call_conditional("c_delete_tempfile", "c_print_result", "not image_exists").
+
+// -----------------------------------------------------------------
+// Sticker‑only path
+// -----------------------------------------------------------------
+call_next("c_send_sticker", "c_print_result").
+
+// =============================================================================
+// §4  Data flow (SSA variables)
+// =============================================================================
+
+// Parameters
+var_source("v_title", "param").
+var_source("v_text_file", "param").
+var_source("v_image", "param").
+var_source("v_dry_run", "param").
+
+// Text content from file read
+call_input("c_read_file", "path", "v_text_file").
+call_output("c_read_file", "text", "v_text_content").
+
+// Environment secrets
+call_output("c_read_env", "app_id", "v_app_id").
+call_output("c_read_env", "app_secret", "v_app_secret").
+var_source("v_app_id", "literal").
+var_source("v_app_secret", "literal").
+
+// Token fetch
+call_input("c_fetch_token", "app_id", "v_app_id").
+call_input("c_fetch_token", "app_secret", "v_app_secret").
+call_output("c_fetch_token", "token", "v_token").
+var_source("v_token", "literal").
+
+// Cache write
+call_input("c_write_token_cache", "token", "v_token").
+
+// User fetch (abstracted to single user target for per‑user loop)
+call_input("c_fetch_users", "token", "v_token").
+call_output("c_fetch_users", "user_target", "v_user_target").
+call_output("c_fetch_users", "user_name", "v_user_name").
+var_source("v_user_target", "literal").
+var_source("v_user_name", "literal").
+
+// Print count
+call_input("c_print_count", "user_name", "v_user_name").
+
+// Dry-run print
+call_input("c_dryrun_print", "user_name", "v_user_name").
+
+// Temp file
+call_input("c_write_tempfile", "content", "v_text_content").
+call_output("c_write_tempfile", "path", "v_temp_file_path").
+var_source("v_temp_file_path", "literal").
+
+// Post agent call
+call_input("c_send_post", "target", "v_user_target").
+call_input("c_send_post", "title", "v_title").
+call_input("c_send_post", "textFile", "v_temp_file_path").
+call_output("c_send_post", "result", "v_post_result").
+var_source("v_post_result", "literal").
+
+// Temp file deletion
+call_input("c_delete_tempfile", "path", "v_temp_file_path").
+
+// Sticker agent call
+call_input("c_send_sticker", "target", "v_user_target").
+call_input("c_send_sticker", "file", "v_image").
+call_output("c_send_sticker", "result", "v_sticker_result").
+var_source("v_sticker_result", "literal").
+
+// Result print
+call_input("c_print_result", "user_name", "v_user_name").
+
+// =============================================================================
+// §5  Dependencies & metadata
+// =============================================================================
+
+// Node.js packages declared in package.json
+install_prerequisite("fb", "dotenv").
+install_prerequisite("fb", "node-fetch").
+install_prerequisite("fb", "yargs").
+
+// Required companion skills (not npm packages, noted here as documentation)
+// Related text: Dependencies: feishu-post skill (must be installed), feishu-sticker skill (must be installed)
+doc_note("fb", "notes", "Requires installed skills: feishu-post, feishu-sticker").
+
+// =============================================================================
+// §6  Documentation anchors
+// =============================================================================
+
+// Related text: Features: Dynamic User List, Rich Text, Media, Safety
+doc_note("fb", "notes", "Features: dynamic user fetch, rich text via feishu-post, stickers via feishu-sticker, rate limiting, dry-run").
+
+// Related text: Usage: node skills/feishu-broadcast/index.js --title ... --text ... etc.
+doc_note("fb", "example_usage", "CLI broadcast with --title, --text, --text-file, --image, --dry-run").
+
+// Related text: Combined: node skills/feishu-broadcast/index.js --title "Hi" --text "Check this out" --image "media/cool.gif"
+doc_note("fb", "example_usage", "Combined text + image broadcast").
+
+// Related text: Output: (implicit success/fail per user)
+doc_note("fb", "notes", "Per-user success/fail logging to stdout").
+
+// Related text: Safety: Rate limiting and Dry Run mode.
+doc_note("fb", "notes", "1-second delay between sends; --dry-run flag to preview without sending").

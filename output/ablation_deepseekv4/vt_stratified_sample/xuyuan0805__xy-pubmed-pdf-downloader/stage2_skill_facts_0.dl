@@ -1,0 +1,184 @@
+// =============================================================================
+// stage2_skill_facts.dl — XY PubMed PDF Downloader
+//
+// Owner: xuyuan0805  Slug: xy-pubmed-pdf-downloader  Version: 1.0.0
+//
+// Downloads open-access PDFs from PubMed Central and Europe PMC.
+// Supports single and batch downloads with ID conversion (DOI/PMID → PMCID).
+// No authentication required – purely read-only access to public PDFs.
+// Note: despite documentation claim, actual code only uses Europe PMC endpoint.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: XY PubMed PDF Downloader
+skill("xy-pmc").
+
+// -- Section anchors (non‑behavioural) ----------------------------------------
+// Related text: 功能
+doc_note("xy-pmc", "notes", "Features section header").
+// Related text: 使用方法
+doc_note("xy-pmc", "notes", "Usage section header").
+// Related text: 选项
+doc_note("xy-pmc", "options", "Command‑line options description").
+// Related text: 示例
+doc_note("xy-pmc", "example_usage", "Example command lines").
+// Related text: 注意事项
+doc_note("xy-pmc", "notes", "Important notes (open access only, fallback, delay, dependency)").
+// Related text: 输出
+doc_note("xy-pmc", "notes", "Output description: filenames and location").
+// Related text: 错误处理
+doc_note("xy-pmc", "notes", "Error handling details (404, DOI conversion, network errors)").
+
+// -- Installation -------------------------------------------------------------
+// Related text: 需要 `requests` 库：`pip install requests`
+install_prerequisite("xy-pmc", "requests").
+
+// -- Actions ------------------------------------------------------------------
+// Related text: python3 scripts/download_pmc_pdf.py <identifier>
+// Related text: 单文件下载
+action("act_download", "xy-pmc").
+
+action_param("act_download", "identifier", "v_identifier").
+action_param("act_download", "output_dir", "v_output_dir").
+action_param("act_download", "filename", "v_filename").
+
+// Related text: python3 scripts/download_pmc_pdf.py --batch pmc_list.txt
+// Related text: 批量下载
+action("act_batch", "xy-pmc").
+
+action_param("act_batch", "batch_file", "v_batch_file").
+action_param("act_batch", "output_dir", "v_output_dir").
+
+// =============================================================================
+// §2  Data-flow origins
+// =============================================================================
+
+var_source("v_identifier", "param").
+var_source("v_output_dir",   "param").
+var_source("v_filename",     "param").
+var_source("v_batch_file",   "param").
+
+// =============================================================================
+// §3  act_download  call chain
+// =============================================================================
+
+// --- Initialisation + PMC ID extraction (no I/O here; modelled as stdout) -----
+call("c_download_init", "act_download", "stdout").
+call_script("c_download_init", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_input("c_download_init", "identifier", "v_identifier").
+call_output("c_download_init", "pmc_id", "v_pmc_id").
+
+// --- Conditional ID conversion calls ---
+// PMID → PMCID via NCBI ID Converter API
+call("c_pmid_convert", "act_download", "net_read").
+call_script("c_pmid_convert", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_target("c_pmid_convert", "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/").
+call_target_trusted("c_pmid_convert").
+call_input("c_pmid_convert", "pmid", "v_identifier").
+call_output("c_pmid_convert", "pmc_id", "v_pmc_id").
+call_next("c_download_init", "c_pmid_convert").
+call_conditional("c_download_init", "c_pmid_convert", "identifier is a PMID").
+
+// DOI → PMCID via NCBI ID Converter API
+call("c_doi_convert", "act_download", "net_read").
+call_script("c_doi_convert", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_target("c_doi_convert", "https://www.ncbi.nlm.nih.gov/pmc/utils/idconv/v1.0/").
+call_target_trusted("c_doi_convert").
+call_input("c_doi_convert", "doi", "v_identifier").
+call_output("c_doi_convert", "pmc_id", "v_pmc_id").
+call_next("c_download_init", "c_doi_convert").
+call_conditional("c_download_init", "c_doi_convert", "identifier is a DOI").
+
+// --- PDF download from Europe PMC ---
+call("c_download_europe_pmc", "act_download", "net_read").
+call_script("c_download_europe_pmc", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_target("c_download_europe_pmc", "https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC{pmc_id}&blobtype=pdf").
+call_target_trusted("c_download_europe_pmc").
+call_input("c_download_europe_pmc", "pmc_id", "v_pmc_id").
+call_output("c_download_europe_pmc", "pdf_data", "v_pdf_data").
+
+// Edges from conversions to download
+call_next("c_pmid_convert", "c_download_europe_pmc").
+call_next("c_doi_convert",  "c_download_europe_pmc").
+
+// Direct edge when no conversion is needed
+call_next("c_download_init", "c_download_europe_pmc").
+call_conditional("c_download_init", "c_download_europe_pmc", "identifier is direct PMC ID or PMC URL").
+
+// --- Save PDF to disk ---
+call("c_save_pdf", "act_download", "fs_write").
+call_script("c_save_pdf", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_input("c_save_pdf", "data", "v_pdf_data").
+call_input("c_save_pdf", "output_dir", "v_output_dir").
+call_input("c_save_pdf", "filename", "v_filename").
+call_next("c_download_europe_pmc", "c_save_pdf").
+
+// =============================================================================
+// §4  act_batch  call chain
+// =============================================================================
+
+// Read the batch file
+call("c_batch_read_file", "act_batch", "fs_read").
+call_script("c_batch_read_file", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_target("c_batch_read_file", "v_batch_file").
+call_input("c_batch_read_file", "path", "v_batch_file").
+call_output("c_batch_read_file", "content", "v_batch_content").
+
+// Extract the next identifier from the list (loop abstraction)
+call("c_batch_extract_next_id", "act_batch", "stdout").
+call_script("c_batch_extract_next_id", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_input("c_batch_extract_next_id", "list", "v_batch_content").
+call_output("c_batch_extract_next_id", "identifier", "v_identifier_batch").
+call_next("c_batch_read_file", "c_batch_extract_next_id").
+
+// --- Per‑identifier processing (same structure as act_download) ---
+call("c_batch_init", "act_batch", "stdout").
+call_script("c_batch_init", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_input("c_batch_init", "identifier", "v_identifier_batch").
+call_output("c_batch_init", "pmc_id", "v_pmc_id_batch").
+call_next("c_batch_extract_next_id", "c_batch_init").
+
+// PMID conversion
+call("c_batch_pmid_convert", "act_batch", "net_read").
+call_script("c_batch_pmid_convert", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_target("c_batch_pmid_convert", "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/").
+call_target_trusted("c_batch_pmid_convert").
+call_input("c_batch_pmid_convert", "pmid", "v_identifier_batch").
+call_output("c_batch_pmid_convert", "pmc_id", "v_pmc_id_batch").
+call_next("c_batch_init", "c_batch_pmid_convert").
+call_conditional("c_batch_init", "c_batch_pmid_convert", "identifier is a PMID").
+
+// DOI conversion
+call("c_batch_doi_convert", "act_batch", "net_read").
+call_script("c_batch_doi_convert", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_target("c_batch_doi_convert", "https://www.ncbi.nlm.nih.gov/pmc/utils/idconv/v1.0/").
+call_target_trusted("c_batch_doi_convert").
+call_input("c_batch_doi_convert", "doi", "v_identifier_batch").
+call_output("c_batch_doi_convert", "pmc_id", "v_pmc_id_batch").
+call_next("c_batch_init", "c_batch_doi_convert").
+call_conditional("c_batch_init", "c_batch_doi_convert", "identifier is a DOI").
+
+// PDF download
+call("c_batch_download_europe_pmc", "act_batch", "net_read").
+call_script("c_batch_download_europe_pmc", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_target("c_batch_download_europe_pmc", "https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC{pmc_id}&blobtype=pdf").
+call_target_trusted("c_batch_download_europe_pmc").
+call_input("c_batch_download_europe_pmc", "pmc_id", "v_pmc_id_batch").
+call_output("c_batch_download_europe_pmc", "pdf_data", "v_pdf_data_batch").
+call_next("c_batch_pmid_convert", "c_batch_download_europe_pmc").
+call_next("c_batch_doi_convert",  "c_batch_download_europe_pmc").
+call_next("c_batch_init", "c_batch_download_europe_pmc").
+call_conditional("c_batch_init", "c_batch_download_europe_pmc", "identifier is direct PMC ID or PMC URL").
+
+// Save PDF
+call("c_batch_save_pdf", "act_batch", "fs_write").
+call_script("c_batch_save_pdf", "xy-pmc", "scripts/download_pmc_pdf.py").
+call_input("c_batch_save_pdf", "data", "v_pdf_data_batch").
+call_input("c_batch_save_pdf", "output_dir", "v_output_dir").
+call_input("c_batch_save_pdf", "filename", "v_filename").
+call_next("c_batch_download_europe_pmc", "c_batch_save_pdf").

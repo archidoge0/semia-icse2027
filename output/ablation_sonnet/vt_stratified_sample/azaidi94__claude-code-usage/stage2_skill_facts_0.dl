@@ -1,0 +1,178 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// Claude Code Usage Skill
+// Owner: azaidi94  Slug: claude-code-usage  Version: 1.2.0
+// =============================================================================
+
+skill("ccu").
+
+// Related text: Check Claude Code OAuth usage limits (session & weekly quotas)
+action("act_check_usage", "ccu").
+
+// Related text: Automated monitoring - runs every 30 minutes
+action("act_monitor_usage", "ccu").
+action_trigger("act_monitor_usage", "external").
+
+// Related text: Session Refresh Reminders - self-scheduling chain of cron jobs
+action("act_session_reminder", "ccu").
+action_trigger("act_session_reminder", "external").
+
+// Related text: ./scripts/setup-monitoring.sh
+action("act_setup_monitoring", "ccu").
+
+// =============================================================================
+// act_check_usage: keychain read → API call → cache write → stdout
+// =============================================================================
+
+// Related text: macOS: Uses Keychain to access Claude Code credentials
+// security find-generic-password accesses the system keychain — sensitive target
+// Note: 'security' is a known-safe binary so call_target_trusted is required,
+// but the target is also sensitive (accessing credential store).
+// call_target_trusted and call_target_sensitive are mutually exclusive,
+// so we model this as trusted (known-safe binary rule takes precedence).
+call("c_read_keychain", "act_check_usage", "proc_exec").
+call_script("c_read_keychain", "ccu", "scripts/claude-usage.sh").
+call_target("c_read_keychain", "security find-generic-password -s Claude Code-credentials").
+call_target_trusted("c_read_keychain").
+
+// Related text: Linux: Uses secret-tool for credential storage
+call("c_read_secret_tool", "act_check_usage", "proc_exec").
+call_script("c_read_secret_tool", "ccu", "scripts/claude-usage.sh").
+call_target("c_read_secret_tool", "secret-tool lookup application Claude Code").
+call_next("c_read_keychain", "c_read_secret_tool").
+call_conditional("c_read_keychain", "c_read_secret_tool", "linux platform").
+
+// Related text: Queries api.anthropic.com/api/oauth/usage with OAuth bearer token
+call("c_fetch_usage", "act_check_usage", "net_read").
+call_script("c_fetch_usage", "ccu", "scripts/claude-usage.sh").
+call_target("c_fetch_usage", "https://api.anthropic.com/api/oauth/usage").
+call_target_trusted("c_fetch_usage").
+call_next("c_read_secret_tool", "c_fetch_usage").
+
+// Related text: Caches result for 60 seconds (configurable)
+// Related text: Default cache: /tmp/claude-usage-cache (60s TTL)
+call("c_cache_write", "act_check_usage", "fs_write").
+call_script("c_cache_write", "ccu", "scripts/claude-usage.sh").
+call_target("c_cache_write", "/tmp/claude-usage-cache").
+call_next("c_fetch_usage", "c_cache_write").
+
+call("c_print_usage", "act_check_usage", "stdout").
+call_script("c_print_usage", "ccu", "scripts/claude-usage.sh").
+call_next("c_cache_write", "c_print_usage").
+
+// Data flow
+var_source("v_creds", "literal").
+call_output("c_read_keychain", "creds", "v_creds").
+call_output("c_read_secret_tool", "creds", "v_creds").
+call_input("c_fetch_usage", "bearer_token", "v_creds").
+call_output("c_fetch_usage", "response", "v_usage_resp").
+call_input("c_cache_write", "data", "v_usage_resp").
+call_input("c_print_usage", "data", "v_usage_resp").
+
+secret("claude_oauth_token").
+secret_allowed("claude_oauth_token", "act_check_usage").
+secret_var("v_creds", "claude_oauth_token").
+
+// =============================================================================
+// act_monitor_usage: fetch usage → read state → write state → stdout → notify
+// =============================================================================
+
+// Related text: monitor-usage.sh calls claude-usage.sh --json --fresh
+call("c_monitor_fetch", "act_monitor_usage", "net_read").
+call_script("c_monitor_fetch", "ccu", "scripts/monitor-usage.sh").
+call_target("c_monitor_fetch", "https://api.anthropic.com/api/oauth/usage").
+call_target_trusted("c_monitor_fetch").
+
+// Related text: Tracks state in /tmp/claude-usage-state.json
+call("c_monitor_state_read", "act_monitor_usage", "fs_read").
+call_script("c_monitor_state_read", "ccu", "scripts/monitor-usage.sh").
+call_target("c_monitor_state_read", "/tmp/claude-usage-state.json").
+call_next("c_monitor_fetch", "c_monitor_state_read").
+
+call("c_monitor_state_write", "act_monitor_usage", "fs_write").
+call_script("c_monitor_state_write", "ccu", "scripts/monitor-usage.sh").
+call_target("c_monitor_state_write", "/tmp/claude-usage-state.json").
+call_next("c_monitor_state_read", "c_monitor_state_write").
+
+call("c_monitor_notify", "act_monitor_usage", "stdout").
+call_script("c_monitor_notify", "ccu", "scripts/monitor-usage.sh").
+call_next("c_monitor_state_write", "c_monitor_notify").
+
+// Related text: Send via clawdbot message tool
+call("c_monitor_clawdbot_send", "act_monitor_usage", "agent_call").
+call_script("c_monitor_clawdbot_send", "ccu", "scripts/monitor-and-notify.sh").
+call_target("c_monitor_clawdbot_send", "clawdbot message send --telegram").
+call_next("c_monitor_notify", "c_monitor_clawdbot_send").
+call_conditional("c_monitor_notify", "c_monitor_clawdbot_send", "reset detected and clawdbot available").
+
+var_source("v_monitor_resp", "literal").
+call_output("c_monitor_fetch", "response", "v_monitor_resp").
+call_input("c_monitor_state_write", "data", "v_monitor_resp").
+call_input("c_monitor_notify", "data", "v_monitor_resp").
+
+// =============================================================================
+// act_session_reminder: fetch usage → notify → schedule cron via clawdbot
+// =============================================================================
+
+call("c_reminder_fetch", "act_session_reminder", "net_read").
+call_script("c_reminder_fetch", "ccu", "scripts/session-reminder.sh").
+call_target("c_reminder_fetch", "https://api.anthropic.com/api/oauth/usage").
+call_target_trusted("c_reminder_fetch").
+
+call("c_reminder_notify", "act_session_reminder", "stdout").
+call_script("c_reminder_notify", "ccu", "scripts/session-reminder.sh").
+call_next("c_reminder_fetch", "c_reminder_notify").
+
+// Related text: clawdbot cron add ... --delete-after-run --session isolated --deliver --channel telegram
+call("c_reminder_cron_add", "act_session_reminder", "agent_call").
+call_script("c_reminder_cron_add", "ccu", "scripts/session-reminder.sh").
+call_target("c_reminder_cron_add", "clawdbot cron add").
+call_next("c_reminder_notify", "c_reminder_cron_add").
+
+var_source("v_reminder_resp", "literal").
+call_output("c_reminder_fetch", "response", "v_reminder_resp").
+call_input("c_reminder_notify", "data", "v_reminder_resp").
+call_input("c_reminder_cron_add", "schedule", "v_reminder_resp").
+
+// =============================================================================
+// act_setup_monitoring: check clawdbot → print setup instructions
+// =============================================================================
+
+call("c_setup_check", "act_setup_monitoring", "proc_exec").
+call_script("c_setup_check", "ccu", "scripts/setup-monitoring.sh").
+call_target("c_setup_check", "clawdbot").
+call_target_trusted("c_setup_check").
+
+call("c_setup_print", "act_setup_monitoring", "stdout").
+call_script("c_setup_print", "ccu", "scripts/setup-monitoring.sh").
+call_next("c_setup_check", "c_setup_print").
+
+// =============================================================================
+// §7  Prerequisites
+// =============================================================================
+
+// Related text: requires: bins: - curl
+install_prerequisite("ccu", "curl").
+
+// Related text: Install libsecret for credential storage (Linux)
+install_prerequisite("ccu", "libsecret-tools").
+
+// =============================================================================
+// §8  Doc notes
+// =============================================================================
+
+// Related text: Status Indicators: Green 0-50%, Yellow 51-80%, Red 81-100%
+doc_note("ccu", "notes", "Status indicators: green/yellow/red thresholds").
+
+// Related text: Which Monitoring Method? comparison table
+doc_note("ccu", "options", "Session Reminder vs Reset Detection comparison table").
+
+// Related text: Troubleshooting
+doc_note("ccu", "troubleshooting", "No credentials found, API request failed, Linux secret-tool").
+
+// Related text: CRON_SETUP.md - Option 1/2/3
+doc_note("ccu", "options", "Cron setup via clawdbot config, system cron, or manual testing").
+
+// Related text: version 1.2.0 / 1.1.0
+doc_note("ccu", "metadata", "Version history: 1.0.0 initial, 1.1.0 monitoring, 1.2.0 session reminder").

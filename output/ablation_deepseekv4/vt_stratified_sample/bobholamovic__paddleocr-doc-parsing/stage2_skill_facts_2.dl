@@ -1,0 +1,217 @@
+// =============================================================================
+// stage2_skill_facts.dl — PaddleOCR Document Parsing
+//
+// Owner: bobholamovic  Slug: paddleocr-doc-parsing  Version: 1.0.2
+//
+// Sends images/PDFs to user‑configured PaddleOCR API endpoint for layout
+// analysis and structured extraction.  All configuration (URL, access token)
+// is read from environment variables at runtime.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Parse documents using PaddleOCR's API.
+skill("paddleocr").
+
+// Related text: Requires bins: curl, base64, jq; env: PADDLEOCR_API_URL, PADDLEOCR_ACCESS_TOKEN
+doc_note("paddleocr", "metadata", "Requires bins: curl, base64, jq; env: PADDLEOCR_API_URL, PADDLEOCR_ACCESS_TOKEN").
+
+// Related text: 1. Obtain credentials from the PaddleOCR official website … Set environment variables
+doc_note("paddleocr", "setup", "Set env vars from PaddleOCR website").
+
+// -- Actions ------------------------------------------------------------------
+// Related text: Run Script
+// Related text: Parse local image ... Parse local PDF file ... Parse document from URL
+// Related text: Output to stdout ... Save output to file
+action("act_parse", "paddleocr").
+
+// -- Action params ------------------------------------------------------------
+// Related text: INPUT_FILE_PATH_OR_URL
+action_param("act_parse", "input", "v_input").
+
+// Related text: -t, --type TYPE              File type (image, pdf) [default: image]
+action_param("act_parse", "file_type", "v_file_type_param").
+
+// Related text: -o, --output FILE            Output file [default: stdout]
+action_param("act_parse", "output_file", "v_output_file").
+
+// =============================================================================
+// §2  Intra‑Action SSA – variable sources
+// =============================================================================
+
+var_source("v_input", "param").
+var_source("v_file_type_param", "param").
+var_source("v_output_file", "param").
+
+// =============================================================================
+// §3  Call chain — act_parse
+// =============================================================================
+
+// ----- Read environment variables -----
+// Related text: export PADDLEOCR_API_URL="https://your-endpoint-here"
+call("c_env_url", "act_parse", "env_read").
+call_script("c_env_url", "paddleocr", "scripts/paddleocr_parse.sh").
+call_target("c_env_url", "PADDLEOCR_API_URL").
+call_output("c_env_url", "value", "v_api_url").
+
+// Related text: export PADDLEOCR_ACCESS_TOKEN="your_access_token"
+call("c_env_token", "act_parse", "env_read").
+call_script("c_env_token", "paddleocr", "scripts/paddleocr_parse.sh").
+call_target("c_env_token", "PADDLEOCR_ACCESS_TOKEN").
+call_output("c_env_token", "value", "v_access_token").
+call_next("c_env_url", "c_env_token").
+
+var_source("v_api_url", "param").
+var_source("v_access_token", "param").
+
+// ----- Map human‑readable file type to numeric code -----
+// Related text: case "$file_type" in ... image|img) file_type_code=1 ;; pdf) file_type_code=0 ;;
+call("c_map_type", "act_parse", "stdout").
+call_script("c_map_type", "paddleocr", "scripts/paddleocr_parse.sh").
+call_input("c_map_type", "type_string", "v_file_type_param").
+call_output("c_map_type", "type_code", "v_file_type_code").
+call_next("c_env_token", "c_map_type").
+
+var_source("v_file_type_code", "param").
+
+// ----- URL path: use the input URL directly as payload content -----
+// Related text: if [[ "$input_file" =~ ^https?:// ]]; then is_url="true" ... "file": "$input_file"
+call("c_pass_url", "act_parse", "stdout").
+call_script("c_pass_url", "paddleocr", "scripts/paddleocr_parse.sh").
+call_input("c_pass_url", "text", "v_input").
+call_output("c_pass_url", "output", "v_file_data").
+call_conditional("c_map_type", "c_pass_url", "input_is_url").
+
+// ----- Local file path: read file → encode as base64 -----
+// Related text: file_base64=$(cat "$input_file" | base64 | tr -d '\n')
+call("c_fs_read", "act_parse", "fs_read").
+call_script("c_fs_read", "paddleocr", "scripts/paddleocr_parse.sh").
+call_input("c_fs_read", "path", "v_input").
+call_output("c_fs_read", "content", "v_raw_content").
+call_conditional("c_map_type", "c_fs_read", "input_is_local_file").
+
+call("c_encode", "act_parse", "proc_exec").
+call_script("c_encode", "paddleocr", "scripts/paddleocr_parse.sh").
+call_target("c_encode", "base64").
+call_target_trusted("c_encode").
+call_input("c_encode", "stdin", "v_raw_content").
+call_output("c_encode", "stdout", "v_file_data").
+call_next("c_fs_read", "c_encode").
+
+// ----- Both paths converge: POST the payload to the PaddleOCR API -----
+// Related text: curl -s -X POST "$PADDLEOCR_API_URL" ... -H "Authorization: token $PADDLEOCR_ACCESS_TOKEN"
+call("c_api_call", "act_parse", "net_write").
+call_script("c_api_call", "paddleocr", "scripts/paddleocr_parse.sh").
+call_target("c_api_call", "PADDLEOCR_API_URL").
+call_target_unresolved("c_api_call").
+call_input("c_api_call", "url", "v_api_url").
+call_input("c_api_call", "content", "v_file_data").
+call_input("c_api_call", "file_type", "v_file_type_code").
+call_input("c_api_call", "access_token", "v_access_token").
+call_output("c_api_call", "response", "v_response").
+
+call_next("c_pass_url", "c_api_call").
+call_next("c_encode", "c_api_call").
+
+// ----- Validate JSON response with jq -----
+// Related text: if ! echo "$response" | jq -e . >/dev/null 2>&1; then echo "Invalid JSON"
+call("c_jq_check", "act_parse", "proc_exec").
+call_script("c_jq_check", "paddleocr", "scripts/paddleocr_parse.sh").
+call_target("c_jq_check", "jq").
+call_target_trusted("c_jq_check").
+call_input("c_jq_check", "stdin", "v_response").
+call_next("c_api_call", "c_jq_check").
+
+// ----- Extract errorCode / errorMsg from the parsed JSON -----
+// Related text: error_code=$(echo "$response" | jq -r '.errorCode // empty')
+call("c_jq_extract", "act_parse", "proc_exec").
+call_script("c_jq_extract", "paddleocr", "scripts/paddleocr_parse.sh").
+call_target("c_jq_extract", "jq").
+call_target_trusted("c_jq_extract").
+call_input("c_jq_extract", "stdin", "v_response").
+call_output("c_jq_extract", "error_code", "v_error_code").
+call_output("c_jq_extract", "error_msg", "v_error_msg").
+call_conditional("c_jq_check", "c_jq_extract", "json_is_valid").
+
+// ----- Error outputs (branch points) -----
+// Invalid JSON → fatal
+call("c_print_invalid_json", "act_parse", "stdout").
+call_script("c_print_invalid_json", "paddleocr", "scripts/paddleocr_parse.sh").
+call_conditional("c_jq_check", "c_print_invalid_json", "json_invalid").
+
+// API returned non‑zero errorCode
+call("c_print_api_error", "act_parse", "stdout").
+call_script("c_print_api_error", "paddleocr", "scripts/paddleocr_parse.sh").
+call_input("c_print_api_error", "message", "v_error_msg").
+call_conditional("c_jq_extract", "c_print_api_error", "error_code_nonzero").
+
+// ----- Success path: check whether to write to file or stdout -----
+call("c_check_output", "act_parse", "stdout").
+call_script("c_check_output", "paddleocr", "scripts/paddleocr_parse.sh").
+call_conditional("c_jq_extract", "c_check_output", "error_code_zero").
+
+// ----- Save to file -----
+// Related text: if [[ -n "$output_file" ]]; then echo "$response" > "$output_file"
+call("c_fs_write", "act_parse", "fs_write").
+call_script("c_fs_write", "paddleocr", "scripts/paddleocr_parse.sh").
+call_target("c_fs_write", "output_file").
+call_input("c_fs_write", "path", "v_output_file").
+call_input("c_fs_write", "content", "v_response").
+call_conditional("c_check_output", "c_fs_write", "output_file_set").
+
+// ----- Print to stdout -----
+// Related text: else echo "$response"
+call("c_stdout_print", "act_parse", "stdout").
+call_script("c_stdout_print", "paddleocr", "scripts/paddleocr_parse.sh").
+call_input("c_stdout_print", "text", "v_response").
+call_conditional("c_check_output", "c_stdout_print", "output_file_not_set").
+
+// --- Enhance semantic coverage with documentation notes ---
+// Related text: | **Official Website**  | [https://www.paddleocr.com](https://www.paddleocr.com)                                                 |
+// Related text: | **API Documentation** | [https://ai.baidu.com/ai-doc/AISTUDIO/Cmkz2m0ma](https://ai.baidu.com/ai-doc/AISTUDIO/Cmkz2m0ma)         |
+// Related text: | **GitHub**            | [https://github.com/PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) |
+// Related text: **Multi-format support**: PDF and image files (JPG, PNG, BMP, TIFF)
+// Related text: **Layout analysis**: Automatic detection of text blocks, tables, formulas
+// Related text: **Multi-language**: Support for 110+ languages
+// Related text: **Structured output**: Markdown format with preserved document structure
+// Related text: **Response Structure**
+// Related text: **Important Fields** - **`prunedResult`** - Contains detailed layout element information...
+// Related text: - **`markdown`** - Stores the document content converted to Markdown...
+doc_note("paddleocr", "notes", "Response structure and important fields (prunedResult, markdown)").
+// Related text: **Quota Information** See official documentation: https://ai.baidu.com/ai-doc/AISTUDIO/Xmjclapam
+doc_note("paddleocr", "notes", "Quota Information link").
+// Related text: **Usage Examples** (bash commands with -t, -o, local file, URL)
+
+// Related text: | **Official Website**  | [https://www.paddleocr.com](https://www.paddleocr.com) |
+doc_note("paddleocr", "metadata", "Official Website: paddleocr.com").
+// Related text: | **API Documentation** | [https://ai.baidu.com/ai-doc/AISTUDIO/Cmkz2m0ma](https://ai.baidu.com/ai-doc/AISTUDIO/Cmkz2m0ma) |
+doc_note("paddleocr", "metadata", "API Documentation: ai.baidu.com/ai-doc/AISTUDIO/Cmkz2m0ma").
+doc_note("paddleocr", "metadata", "GitHub: PaddlePaddle/PaddleOCR").
+doc_note("paddleocr", "notes", "Multi-format support: PDF and image files (JPG, PNG, BMP, TIFF)").
+doc_note("paddleocr", "notes", "Layout analysis: detection of text blocks, tables, formulas").
+doc_note("paddleocr", "notes", "Multi-language: 110+ languages").
+doc_note("paddleocr", "notes", "Structured output: Markdown with preserved structure").
+// Related text: # Parse local image  {baseDir}/paddleocr_parse.sh document.jpg
+doc_note("paddleocr", "example_usage", "Parse local image: {baseDir}/paddleocr_parse.sh document.jpg").
+// Related text: # Parse local PDF file  {baseDir}/paddleocr_parse.sh -t pdf document.pdf
+doc_note("paddleocr", "example_usage", "Parse local PDF: -t pdf document.pdf").
+// Related text: # Parse document from URL  {baseDir}/paddleocr_parse.sh -t pdf https://example.com/document.pdf
+doc_note("paddleocr", "example_usage", "Parse from URL: -t pdf https://example.com/document.pdf").
+// Related text: # Output to stdout (default)  {baseDir}/paddleocr_parse.sh document.jpg
+doc_note("paddleocr", "example_usage", "Output to stdout (default) for local image").
+// Related text: # Save output to file  {baseDir}/paddleocr_parse.sh -o result.json document.jpg
+doc_note("paddleocr", "example_usage", "Save output to file: -o result.json document.jpg").
+// --- New action: help ---
+// Related text: -h|--help) usage ; exit 0
+action("act_help", "paddleocr").
+call("c_help_print", "act_help", "stdout").
+call_script("c_help_print", "paddleocr", "scripts/paddleocr_parse.sh").
+// --- Additional descriptive anchors ---
+// Related text: Parse images and PDF files using PaddleOCR's API. Supports multiple document parsing algorithms with structured output.
+doc_note("paddleocr", "notes", "Skill description: parse images and PDFs using PaddleOCR API with multiple algorithms and structured output").
+// Related text: ### Run Script
+doc_note("paddleocr", "notes", "Run Script section").

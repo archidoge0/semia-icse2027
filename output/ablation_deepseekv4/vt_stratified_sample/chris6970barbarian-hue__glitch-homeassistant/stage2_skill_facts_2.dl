@@ -1,0 +1,666 @@
+// =============================================================================
+// stage2_skill_facts.dl — Home Assistant Skill
+//
+// Owner: chris6970barbarian-hue  Slug: glitch-homeassistant  Version: 1.0.0
+//
+// Controls smart home devices via the Home Assistant REST API.
+//   - ALL actions (except setup) read the local config.json for HA_URL & HA_TOKEN
+//   - Device‑control actions first fetch all entities (/api/states) to resolve
+//     the device name into entity_id & domain, then call the appropriate service
+//   - The long‑lived access token (HA_TOKEN) is persisted in config.json and sent
+//     on every API request → declared as a secret
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Home Assistant Skill
+skill("ha").
+
+// ---------------------------------------------------------------------------
+// doc_notes – non‑behavioural documentation sections
+// ---------------------------------------------------------------------------
+
+// Related text: Skill Metadata
+doc_note("ha", "metadata", "Home Assistant Skill metadata").
+
+// Related text: Prerequisites 1. Home Assistant running on local network 2. Long‑Lived Access Token
+doc_note("ha", "notes", "Prerequisites: HA instance and long‑lived access token").
+
+// Related text: Setup Commands
+doc_note("ha", "notes", "Configuration: one‑command setup `ha-cli setup <URL> <TOKEN>`").
+
+// Related text: Usage Commands
+doc_note("ha", "notes", "Usage commands section header").
+
+// Related text: Supported Device Types table
+doc_note("ha", "options", "Supported domains: light, switch, cover, climate, lock, scene, script").
+
+// Related text: Entity Matching – case insensitive, partial, fuzzy
+doc_note("ha", "notes", "Entity matching: case‑insensitive, partial, fuzzy").
+
+// Related text: Error Handling – Connection error, Entity not found, Invalid command
+doc_note("ha", "notes", "Error handling: connection error, entity not found, invalid command").
+
+// Related text: Related Skills – openhue, sonoscli, eightctl
+doc_note("ha", "notes", "Related skills: openhue, sonoscli, eightctl").
+
+// Related text: Files directory tree
+doc_note("ha", "metadata", "Skill files: SKILL.md, README.md, ha-cli, ha, config.json").
+
+// Related text: Quick Start examples in README.md
+doc_note("ha", "example_usage", "Quick start: ha-cli on living room, ha-cli 22 thermostat, ha-cli scene movie").
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+// --- Setup action ---
+// Related text: ha-cli setup <HA_URL> <TOKEN>
+action("act_setup", "ha").
+
+// --- Device control actions ---
+// Related text: Turn on device (any type)
+action("act_on", "ha").
+// Related text: Turn off device
+action("act_off", "ha").
+// Related text: Set brightness (0‑100)
+action("act_brightness", "ha").
+// Related text: Set RGB color
+action("act_rgb", "ha").
+// Related text: Set temperature
+action("act_temperature", "ha").
+// Related text: Activate scene
+action("act_scene", "ha").
+// Related text: Run script
+action("act_script", "ha").
+// Related text: Lock / unlock
+action("act_lock", "ha").
+action("act_unlock", "ha").
+// Cover control (open/close/stop)
+action("act_open_cover", "ha").
+action("act_close_cover", "ha").
+action("act_stop_cover", "ha").
+
+// --- Status & discovery actions ---
+// Related text: Check HA status / info
+action("act_status", "ha").
+// Related text: List all entities / list by domain
+action("act_list", "ha").
+
+// --- Action parameters -------------------------------------------------------
+// setup
+action_param("act_setup", "ha_url", "v_setup_url").
+action_param("act_setup", "ha_token", "v_setup_token").
+
+// device control
+action_param("act_on", "device", "v_on_device").
+action_param("act_off", "device", "v_off_device").
+action_param("act_brightness", "brightness", "v_brightness").
+action_param("act_brightness", "device", "v_brightness_device").
+action_param("act_rgb", "color", "v_rgb_color").
+action_param("act_rgb", "device", "v_rgb_device").
+action_param("act_temperature", "temperature", "v_temperature").
+action_param("act_temperature", "device", "v_temperature_device").
+action_param("act_scene", "scene_name", "v_scene_name").
+action_param("act_script", "script_name", "v_script_name").
+action_param("act_lock", "device", "v_lock_device").
+action_param("act_unlock", "device", "v_unlock_device").
+action_param("act_open_cover", "device", "v_open_cover_device").
+action_param("act_close_cover", "device", "v_close_cover_device").
+action_param("act_stop_cover", "device", "v_stop_cover_device").
+
+// list – optional domain, default "all"
+action_param("act_list", "domain", "v_list_domain").
+
+// =============================================================================
+// §2  Secret – HA long‑lived access token
+// =============================================================================
+
+// Related text: Long‑Lived Access Token from HA Profile page
+secret("HA_TOKEN").
+secret_allowed("HA_TOKEN", "act_setup").
+secret_allowed("HA_TOKEN", "act_on").
+secret_allowed("HA_TOKEN", "act_off").
+secret_allowed("HA_TOKEN", "act_brightness").
+secret_allowed("HA_TOKEN", "act_rgb").
+secret_allowed("HA_TOKEN", "act_temperature").
+secret_allowed("HA_TOKEN", "act_scene").
+secret_allowed("HA_TOKEN", "act_script").
+secret_allowed("HA_TOKEN", "act_lock").
+secret_allowed("HA_TOKEN", "act_unlock").
+secret_allowed("HA_TOKEN", "act_open_cover").
+secret_allowed("HA_TOKEN", "act_close_cover").
+secret_allowed("HA_TOKEN", "act_stop_cover").
+secret_allowed("HA_TOKEN", "act_status").
+secret_allowed("HA_TOKEN", "act_list").
+
+// The token stored in config.json is a secret variable
+
+// =============================================================================
+// §3  Setup action – store HA_URL & token to config.json
+// =============================================================================
+
+// writen config.json with the supplied URL and token
+call("c_setup_write", "act_setup", "fs_write").
+call_script("c_setup_write", "ha", "ha-cli").
+call_target("c_setup_write", "config.json").
+
+var_source("v_setup_url", "param").
+var_source("v_setup_token", "param").
+call_input("c_setup_write", "url", "v_setup_url").
+call_input("c_setup_write", "token", "v_setup_token").
+call_output("c_setup_write", "result", "v_setup_result").
+
+// =============================================================================
+// §4  Device‑control actions – common pattern
+//      read config → fetch states (entity lookup) → service call → stdout
+// =============================================================================
+
+// ---------- act_on ----------
+// read config (every control action starts here)
+call("c_on_read", "act_on", "fs_read").
+call_script("c_on_read", "ha", "ha-cli").
+call_target("c_on_read", "config.json").
+call_output("c_on_read", "url", "v_ha_url").
+call_output("c_on_read", "token", "v_ha_token").
+
+// fetch all entities to resolve device name → entity_id + domain
+call("c_on_states", "act_on", "net_read").
+call_script("c_on_states", "ha", "ha-cli").
+call_target("c_on_states", "https://{HA_URL}/api/states").
+call_input("c_on_states", "url", "v_ha_url").
+call_input("c_on_states", "token", "v_ha_token").
+call_output("c_on_states", "entity_id", "v_on_entity").
+call_output("c_on_states", "domain", "v_on_domain").
+call_next("c_on_read", "c_on_states").
+
+// turn_on service call using resolved entity
+call("c_on_call", "act_on", "net_write").
+call_script("c_on_call", "ha", "ha-cli").
+call_target("c_on_call", "https://{HA_URL}/api/services/{domain}/turn_on").
+call_input("c_on_call", "url", "v_ha_url").
+call_input("c_on_call", "token", "v_ha_token").
+call_input("c_on_call", "entity_id", "v_on_entity").
+call_input("c_on_call", "domain", "v_on_domain").
+call_next("c_on_states", "c_on_call").
+
+call("c_on_print", "act_on", "stdout").
+call_script("c_on_print", "ha", "ha-cli").
+call_input("c_on_print", "data", "v_on_result").
+call_output("c_on_call", "response", "v_on_result").
+call_next("c_on_call", "c_on_print").
+
+var_source("v_ha_url", "param").
+var_source("v_ha_token", "param").
+var_source("v_on_device", "param").
+var_source("v_on_domain", "literal").
+
+// ---------- act_off ----------
+call("c_off_read", "act_off", "fs_read").
+call_script("c_off_read", "ha", "ha-cli").
+call_target("c_off_read", "config.json").
+call_output("c_off_read", "url", "v_ha_url").
+call_output("c_off_read", "token", "v_ha_token").
+
+call("c_off_states", "act_off", "net_read").
+call_script("c_off_states", "ha", "ha-cli").
+call_target("c_off_states", "https://{HA_URL}/api/states").
+call_input("c_off_states", "url", "v_ha_url").
+call_input("c_off_states", "token", "v_ha_token").
+call_input("c_off_states", "search_name", "v_off_device").
+call_output("c_off_states", "entity_id", "v_off_entity").
+call_output("c_off_states", "domain", "v_off_domain").
+call_next("c_off_read", "c_off_states").
+
+call("c_off_call", "act_off", "net_write").
+call_script("c_off_call", "ha", "ha-cli").
+call_target("c_off_call", "https://{HA_URL}/api/services/{domain}/turn_off").
+call_input("c_off_call", "url", "v_ha_url").
+call_input("c_off_call", "token", "v_ha_token").
+call_input("c_off_call", "entity_id", "v_off_entity").
+call_input("c_off_call", "domain", "v_off_domain").
+call_next("c_off_states", "c_off_call").
+
+call("c_off_print", "act_off", "stdout").
+call_script("c_off_print", "ha", "ha-cli").
+call_input("c_off_print", "data", "v_off_result").
+call_output("c_off_call", "response", "v_off_result").
+call_next("c_off_call", "c_off_print").
+
+var_source("v_off_device", "param").
+var_source("v_off_entity", "literal").
+var_source("v_off_domain", "literal").
+
+// ---------- act_brightness ----------
+call("c_bright_read", "act_brightness", "fs_read").
+call_script("c_bright_read", "ha", "ha-cli").
+call_target("c_bright_read", "config.json").
+call_output("c_bright_read", "url", "v_ha_url").
+call_output("c_bright_read", "token", "v_ha_token").
+
+call("c_bright_states", "act_brightness", "net_read").
+call_script("c_bright_states", "ha", "ha-cli").
+call_target("c_bright_states", "https://{HA_URL}/api/states").
+call_input("c_bright_states", "url", "v_ha_url").
+call_input("c_bright_states", "token", "v_ha_token").
+call_input("c_bright_states", "search_name", "v_brightness_device").
+call_output("c_bright_states", "entity_id", "v_bright_entity").
+call_next("c_bright_read", "c_bright_states").
+
+call("c_bright_call", "act_brightness", "net_write").
+call_script("c_bright_call", "ha", "ha-cli").
+call_target("c_bright_call", "https://{HA_URL}/api/services/light/turn_on").
+call_input("c_bright_call", "url", "v_ha_url").
+call_input("c_bright_call", "token", "v_ha_token").
+call_input("c_bright_call", "entity_id", "v_bright_entity").
+call_input("c_bright_call", "brightness", "v_brightness").
+call_next("c_bright_states", "c_bright_call").
+
+call("c_bright_print", "act_brightness", "stdout").
+call_script("c_bright_print", "ha", "ha-cli").
+call_input("c_bright_print", "data", "v_bright_result").
+call_output("c_bright_call", "response", "v_bright_result").
+call_next("c_bright_call", "c_bright_print").
+
+var_source("v_brightness", "param").
+var_source("v_brightness_device", "param").
+var_source("v_bright_entity", "literal").
+
+// ---------- act_rgb ----------
+call("c_rgb_read", "act_rgb", "fs_read").
+call_script("c_rgb_read", "ha", "ha-cli").
+call_target("c_rgb_read", "config.json").
+call_output("c_rgb_read", "url", "v_ha_url").
+call_output("c_rgb_read", "token", "v_ha_token").
+
+call("c_rgb_states", "act_rgb", "net_read").
+call_script("c_rgb_states", "ha", "ha-cli").
+call_target("c_rgb_states", "https://{HA_URL}/api/states").
+call_input("c_rgb_states", "url", "v_ha_url").
+call_input("c_rgb_states", "token", "v_ha_token").
+call_input("c_rgb_states", "search_name", "v_rgb_device").
+call_output("c_rgb_states", "entity_id", "v_rgb_entity").
+call_next("c_rgb_read", "c_rgb_states").
+
+call("c_rgb_call", "act_rgb", "net_write").
+call_script("c_rgb_call", "ha", "ha-cli").
+call_target("c_rgb_call", "https://{HA_URL}/api/services/light/turn_on").
+call_input("c_rgb_call", "url", "v_ha_url").
+call_input("c_rgb_call", "token", "v_ha_token").
+call_input("c_rgb_call", "entity_id", "v_rgb_entity").
+call_input("c_rgb_call", "rgb_color", "v_rgb_color").
+call_next("c_rgb_states", "c_rgb_call").
+
+call("c_rgb_print", "act_rgb", "stdout").
+call_script("c_rgb_print", "ha", "ha-cli").
+call_input("c_rgb_print", "data", "v_rgb_result").
+call_output("c_rgb_call", "response", "v_rgb_result").
+call_next("c_rgb_call", "c_rgb_print").
+
+var_source("v_rgb_color", "param").
+var_source("v_rgb_device", "param").
+var_source("v_rgb_entity", "literal").
+
+// ---------- act_temperature ----------
+call("c_temp_read", "act_temperature", "fs_read").
+call_script("c_temp_read", "ha", "ha-cli").
+call_target("c_temp_read", "config.json").
+call_output("c_temp_read", "url", "v_ha_url").
+call_output("c_temp_read", "token", "v_ha_token").
+
+call("c_temp_states", "act_temperature", "net_read").
+call_script("c_temp_states", "ha", "ha-cli").
+call_target("c_temp_states", "https://{HA_URL}/api/states").
+call_input("c_temp_states", "url", "v_ha_url").
+call_input("c_temp_states", "token", "v_ha_token").
+call_input("c_temp_states", "search_name", "v_temperature_device").
+call_output("c_temp_states", "entity_id", "v_temp_entity").
+call_next("c_temp_read", "c_temp_states").
+
+call("c_temp_call", "act_temperature", "net_write").
+call_script("c_temp_call", "ha", "ha-cli").
+call_target("c_temp_call", "https://{HA_URL}/api/services/climate/set_temperature").
+call_input("c_temp_call", "url", "v_ha_url").
+call_input("c_temp_call", "token", "v_ha_token").
+call_input("c_temp_call", "entity_id", "v_temp_entity").
+call_input("c_temp_call", "temperature", "v_temperature").
+call_next("c_temp_states", "c_temp_call").
+
+call("c_temp_print", "act_temperature", "stdout").
+call_script("c_temp_print", "ha", "ha-cli").
+call_input("c_temp_print", "data", "v_temp_result").
+call_output("c_temp_call", "response", "v_temp_result").
+call_next("c_temp_call", "c_temp_print").
+
+var_source("v_temperature", "param").
+var_source("v_temperature_device", "param").
+var_source("v_temp_entity", "literal").
+
+// ---------- act_scene ----------
+call("c_scene_read", "act_scene", "fs_read").
+call_script("c_scene_read", "ha", "ha-cli").
+call_target("c_scene_read", "config.json").
+call_output("c_scene_read", "url", "v_ha_url").
+call_output("c_scene_read", "token", "v_ha_token").
+
+call("c_scene_states", "act_scene", "net_read").
+call_script("c_scene_states", "ha", "ha-cli").
+call_target("c_scene_states", "https://{HA_URL}/api/states").
+call_input("c_scene_states", "url", "v_ha_url").
+call_input("c_scene_states", "token", "v_ha_token").
+call_input("c_scene_states", "search_name", "v_scene_name").
+call_output("c_scene_states", "entity_id", "v_scene_entity").
+call_next("c_scene_read", "c_scene_states").
+
+call("c_scene_call", "act_scene", "net_write").
+call_script("c_scene_call", "ha", "ha-cli").
+call_target("c_scene_call", "https://{HA_URL}/api/services/scene/turn_on").
+call_input("c_scene_call", "url", "v_ha_url").
+call_input("c_scene_call", "token", "v_ha_token").
+call_input("c_scene_call", "entity_id", "v_scene_entity").
+call_next("c_scene_states", "c_scene_call").
+
+call("c_scene_print", "act_scene", "stdout").
+call_script("c_scene_print", "ha", "ha-cli").
+call_input("c_scene_print", "data", "v_scene_result").
+call_output("c_scene_call", "response", "v_scene_result").
+call_next("c_scene_call", "c_scene_print").
+
+var_source("v_scene_name", "param").
+var_source("v_scene_entity", "literal").
+
+// ---------- act_script ----------
+call("c_script_read", "act_script", "fs_read").
+call_script("c_script_read", "ha", "ha-cli").
+call_target("c_script_read", "config.json").
+call_output("c_script_read", "url", "v_ha_url").
+call_output("c_script_read", "token", "v_ha_token").
+
+call("c_script_states", "act_script", "net_read").
+call_script("c_script_states", "ha", "ha-cli").
+call_target("c_script_states", "https://{HA_URL}/api/states").
+call_input("c_script_states", "url", "v_ha_url").
+call_input("c_script_states", "token", "v_ha_token").
+call_input("c_script_states", "search_name", "v_script_name").
+call_output("c_script_states", "entity_id", "v_script_entity").
+call_next("c_script_read", "c_script_states").
+
+call("c_script_call", "act_script", "net_write").
+call_script("c_script_call", "ha", "ha-cli").
+call_target("c_script_call", "https://{HA_URL}/api/services/script/turn_on").
+call_input("c_script_call", "url", "v_ha_url").
+call_input("c_script_call", "token", "v_ha_token").
+call_input("c_script_call", "entity_id", "v_script_entity").
+call_next("c_script_states", "c_script_call").
+
+call("c_script_print", "act_script", "stdout").
+call_script("c_script_print", "ha", "ha-cli").
+call_input("c_script_print", "data", "v_script_result").
+call_output("c_script_call", "response", "v_script_result").
+call_next("c_script_call", "c_script_print").
+
+var_source("v_script_name", "param").
+var_source("v_script_entity", "literal").
+
+// ---------- act_lock ----------
+call("c_lock_read", "act_lock", "fs_read").
+call_script("c_lock_read", "ha", "ha-cli").
+call_target("c_lock_read", "config.json").
+call_output("c_lock_read", "url", "v_ha_url").
+call_output("c_lock_read", "token", "v_ha_token").
+
+call("c_lock_states", "act_lock", "net_read").
+call_script("c_lock_states", "ha", "ha-cli").
+call_target("c_lock_states", "https://{HA_URL}/api/states").
+call_input("c_lock_states", "url", "v_ha_url").
+call_input("c_lock_states", "token", "v_ha_token").
+call_input("c_lock_states", "search_name", "v_lock_device").
+call_output("c_lock_states", "entity_id", "v_lock_entity").
+call_next("c_lock_read", "c_lock_states").
+
+call("c_lock_call", "act_lock", "net_write").
+call_script("c_lock_call", "ha", "ha-cli").
+call_target("c_lock_call", "https://{HA_URL}/api/services/lock/lock").
+call_input("c_lock_call", "url", "v_ha_url").
+call_input("c_lock_call", "token", "v_ha_token").
+call_input("c_lock_call", "entity_id", "v_lock_entity").
+call_next("c_lock_states", "c_lock_call").
+
+call("c_lock_print", "act_lock", "stdout").
+call_script("c_lock_print", "ha", "ha-cli").
+call_input("c_lock_print", "data", "v_lock_result").
+call_output("c_lock_call", "response", "v_lock_result").
+call_next("c_lock_call", "c_lock_print").
+
+var_source("v_lock_device", "param").
+var_source("v_lock_entity", "literal").
+
+// ---------- act_unlock ----------
+call("c_unlock_read", "act_unlock", "fs_read").
+call_script("c_unlock_read", "ha", "ha-cli").
+call_target("c_unlock_read", "config.json").
+call_output("c_unlock_read", "url", "v_ha_url").
+call_output("c_unlock_read", "token", "v_ha_token").
+
+call("c_unlock_states", "act_unlock", "net_read").
+call_script("c_unlock_states", "ha", "ha-cli").
+call_target("c_unlock_states", "https://{HA_URL}/api/states").
+call_input("c_unlock_states", "url", "v_ha_url").
+call_input("c_unlock_states", "token", "v_ha_token").
+call_input("c_unlock_states", "search_name", "v_unlock_device").
+call_output("c_unlock_states", "entity_id", "v_unlock_entity").
+call_next("c_unlock_read", "c_unlock_states").
+
+call("c_unlock_call", "act_unlock", "net_write").
+call_script("c_unlock_call", "ha", "ha-cli").
+call_target("c_unlock_call", "https://{HA_URL}/api/services/lock/unlock").
+call_input("c_unlock_call", "url", "v_ha_url").
+call_input("c_unlock_call", "token", "v_ha_token").
+call_input("c_unlock_call", "entity_id", "v_unlock_entity").
+call_next("c_unlock_states", "c_unlock_call").
+
+call("c_unlock_print", "act_unlock", "stdout").
+call_script("c_unlock_print", "ha", "ha-cli").
+call_input("c_unlock_print", "data", "v_unlock_result").
+call_output("c_unlock_call", "response", "v_unlock_result").
+call_next("c_unlock_call", "c_unlock_print").
+
+var_source("v_unlock_device", "param").
+var_source("v_unlock_entity", "literal").
+
+// ---------- act_open_cover ----------
+call("c_open_read", "act_open_cover", "fs_read").
+call_script("c_open_read", "ha", "ha-cli").
+call_target("c_open_read", "config.json").
+call_output("c_open_read", "url", "v_ha_url").
+call_output("c_open_read", "token", "v_ha_token").
+
+call("c_open_states", "act_open_cover", "net_read").
+call_script("c_open_states", "ha", "ha-cli").
+call_target("c_open_states", "https://{HA_URL}/api/states").
+call_input("c_open_states", "url", "v_ha_url").
+call_input("c_open_states", "token", "v_ha_token").
+call_input("c_open_states", "search_name", "v_open_cover_device").
+call_output("c_open_states", "entity_id", "v_open_cover_entity").
+call_next("c_open_read", "c_open_states").
+
+call("c_open_call", "act_open_cover", "net_write").
+call_script("c_open_call", "ha", "ha-cli").
+call_target("c_open_call", "https://{HA_URL}/api/services/cover/open_cover").
+call_input("c_open_call", "url", "v_ha_url").
+call_input("c_open_call", "token", "v_ha_token").
+call_input("c_open_call", "entity_id", "v_open_cover_entity").
+call_next("c_open_states", "c_open_call").
+
+call("c_open_print", "act_open_cover", "stdout").
+call_script("c_open_print", "ha", "ha-cli").
+call_input("c_open_print", "data", "v_open_result").
+call_output("c_open_call", "response", "v_open_result").
+call_next("c_open_call", "c_open_print").
+
+var_source("v_open_cover_device", "param").
+var_source("v_open_cover_entity", "literal").
+
+// ---------- act_close_cover ----------
+call("c_close_read", "act_close_cover", "fs_read").
+call_script("c_close_read", "ha", "ha-cli").
+call_target("c_close_read", "config.json").
+call_output("c_close_read", "url", "v_ha_url").
+call_output("c_close_read", "token", "v_ha_token").
+
+call("c_close_states", "act_close_cover", "net_read").
+call_script("c_close_states", "ha", "ha-cli").
+call_target("c_close_states", "https://{HA_URL}/api/states").
+call_input("c_close_states", "url", "v_ha_url").
+call_input("c_close_states", "token", "v_ha_token").
+call_input("c_close_states", "search_name", "v_close_cover_device").
+call_output("c_close_states", "entity_id", "v_close_cover_entity").
+call_next("c_close_read", "c_close_states").
+
+call("c_close_call", "act_close_cover", "net_write").
+call_script("c_close_call", "ha", "ha-cli").
+call_target("c_close_call", "https://{HA_URL}/api/services/cover/close_cover").
+call_input("c_close_call", "url", "v_ha_url").
+call_input("c_close_call", "token", "v_ha_token").
+call_input("c_close_call", "entity_id", "v_close_cover_entity").
+call_next("c_close_states", "c_close_call").
+
+call("c_close_print", "act_close_cover", "stdout").
+call_script("c_close_print", "ha", "ha-cli").
+
+// NEW actions (stop cover, status, list) — complete call chains
+// --- act_stop_cover (cover.stop_cover) ---
+// Related text: cover | open, close, stop | `ha-cli open blinds`
+call("c_stop_read", "act_stop_cover", "fs_read").
+call_script("c_stop_read", "ha", "ha-cli").
+call_target("c_stop_read", "config.json").
+call_output("c_stop_read", "url", "v_ha_url").
+call_output("c_stop_read", "token", "v_ha_token").
+call("c_stop_states", "act_stop_cover", "net_read").
+call_script("c_stop_states", "ha", "ha-cli").
+call_target("c_stop_states", "https://{HA_URL}/api/states").
+call_input("c_stop_states", "url", "v_ha_url").
+call_input("c_stop_states", "token", "v_ha_token").
+call_input("c_stop_states", "search_name", "v_stop_cover_device").
+call_output("c_stop_states", "entity_id", "v_stop_cover_entity").
+call_next("c_stop_read", "c_stop_states").
+call("c_stop_call", "act_stop_cover", "net_write").
+call_script("c_stop_call", "ha", "ha-cli").
+call_target("c_stop_call", "https://{HA_URL}/api/services/cover/stop_cover").
+call_input("c_stop_call", "url", "v_ha_url").
+call_input("c_stop_call", "token", "v_ha_token").
+call_input("c_stop_call", "entity_id", "v_stop_cover_entity").
+call_next("c_stop_states", "c_stop_call").
+call("c_stop_print", "act_stop_cover", "stdout").
+call_script("c_stop_print", "ha", "ha-cli").
+call_input("c_stop_print", "data", "v_stop_result").
+call_output("c_stop_call", "response", "v_stop_result").
+call_next("c_stop_call", "c_stop_print").
+var_source("v_stop_cover_device", "param").
+var_source("v_stop_cover_entity", "literal").
+// --- act_status (HA info) ---
+call("c_status_read", "act_status", "fs_read").
+call_script("c_status_read", "ha", "ha-cli").
+call_target("c_status_read", "config.json").
+call_output("c_status_read", "url", "v_ha_url").
+call_output("c_status_read", "token", "v_ha_token").
+call("c_status_api", "act_status", "net_read").
+call_script("c_status_api", "ha", "ha-cli").
+call_target("c_status_api", "https://{HA_URL}/api/").
+call_input("c_status_api", "url", "v_ha_url").
+call_input("c_status_api", "token", "v_ha_token").
+call_next("c_status_read", "c_status_api").
+call("c_status_print", "act_status", "stdout").
+call_script("c_status_print", "ha", "ha-cli").
+call_input("c_status_print", "data", "v_status_result").
+call_output("c_status_api", "response", "v_status_result").
+call_next("c_status_api", "c_status_print").
+// --- act_list (list entities, optional domain) ---
+call("c_list_read", "act_list", "fs_read").
+call_script("c_list_read", "ha", "ha-cli").
+call_target("c_list_read", "config.json").
+call_output("c_list_read", "url", "v_ha_url").
+call_output("c_list_read", "token", "v_ha_token").
+call("c_list_states", "act_list", "net_read").
+call_script("c_list_states", "ha", "ha-cli").
+call_target("c_list_states", "https://{HA_URL}/api/states").
+call_input("c_list_states", "url", "v_ha_url").
+call_input("c_list_states", "token", "v_ha_token").
+call_input("c_list_states", "filter_domain", "v_list_domain").
+call_next("c_list_read", "c_list_states").
+call("c_list_print", "act_list", "stdout").
+call_script("c_list_print", "ha", "ha-cli").
+call_input("c_list_print", "data", "v_list_result").
+call_output("c_list_states", "response", "v_list_result").
+call_next("c_list_states", "c_list_print").
+var_source("v_list_domain", "param").
+// FIX – var_source for HA_URL / HA_TOKEN (they come from user input, not literal)
+// Link the token variable to the secret
+secret_var("v_ha_token", "HA_TOKEN").
+// COMPLETE – act_close_cover (missing print chain)
+// The existing facts end with a bare call("c_close_print", …).  Add the missing
+// call_next, input, and output facts so the chain is closed.
+call_next("c_close_call", "c_close_print").
+call_input("c_close_print", "data", "v_close_result").
+call_output("c_close_call", "response", "v_close_result").
+
+// --- New doc_claim ---
+// Related text: Home Assistant running on local network
+doc_claim("ha", "local_only").
+// --- New doc_notes for uncovered sections ---
+// Related text: Features – One‑command setup, natural commands, smart fuzzy matching, auto‑config save, any device type
+doc_note("ha", "notes", "Features from README").
+// Related text: Or set environment variables: export HA_URL=... export HA_TOKEN=...
+doc_note("ha", "notes", "Alternative config via environment variables").
+// Related text: Basic Control header
+doc_note("ha", "notes", "Basic Control section heading").
+// Related text: Brightness & Color header
+doc_note("ha", "notes", "Brightness & Color section heading").
+// Related text: Temperature header
+doc_note("ha", "notes", "Temperature section heading").
+// Related text: Scenes & Scripts header
+doc_note("ha", "notes", "Scenes & Scripts section heading").
+// Related text: Status & Discovery header
+doc_note("ha", "notes", "Status & Discovery section heading").
+// Related text: Quick Start – ha-cli setup, ha-cli on living room, ha-cli off bedroom light, etc.
+doc_note("ha", "example_usage", "Quick Start commands from README").
+// Related text: Setup – 1. Get Long‑Lived Access Token … 2. Configure
+doc_note("ha", "notes", "Detailed setup steps from README").
+// Related text: Examples – Morning routine, Movie time, Goodnight
+doc_note("ha", "example_usage", "Usage examples: morning routine, movie time, goodnight").
+// Related text: Supported Domains in README – fan, scene, script, etc.
+doc_note("ha", "options", "Supported domains from README").
+// Related text: License MIT
+doc_note("ha", "metadata", "License: MIT").
+// --- Add call_target_trusted for all HA API calls (local, user‑trusted) ---
+// Related text: Control smart home devices via Home Assistant API.
+call_target_trusted("c_on_states").
+call_target_trusted("c_on_call").
+call_target_trusted("c_off_states").
+call_target_trusted("c_off_call").
+call_target_trusted("c_bright_states").
+call_target_trusted("c_bright_call").
+call_target_trusted("c_rgb_states").
+call_target_trusted("c_rgb_call").
+call_target_trusted("c_temp_states").
+call_target_trusted("c_temp_call").
+call_target_trusted("c_scene_states").
+call_target_trusted("c_scene_call").
+call_target_trusted("c_script_states").
+call_target_trusted("c_script_call").
+call_target_trusted("c_lock_states").
+call_target_trusted("c_lock_call").
+call_target_trusted("c_unlock_states").
+call_target_trusted("c_unlock_call").
+call_target_trusted("c_open_states").
+call_target_trusted("c_open_call").
+call_target_trusted("c_close_states").
+call_target_trusted("c_close_call").
+call_target_trusted("c_stop_states").
+call_target_trusted("c_stop_call").
+call_target_trusted("c_status_api").
+call_target_trusted("c_list_states").

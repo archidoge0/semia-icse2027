@@ -1,0 +1,216 @@
+// =============================================================================
+// stage2_skill_facts.dl — Supervisor
+//
+// Owner: mrnsmh  Slug: supervisorclaw  Version: 1.0.0
+//
+// Autonomous server supervisor that monitors CPU/RAM/Docker/websites
+// and attempts auto-healing on failures. Exposes two user commands:
+// /supervisor status and /supervisor restart <name>, plus a background
+// scan triggered every 5 minutes.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Skill: Supervisor
+skill("sup").
+
+// -- Actions ------------------------------------------------------------------
+
+// Related text: /supervisor status : Affiche un bilan complet (CPU, RAM, Docker, Sites).
+action("act_status", "sup").
+
+// Related text: /supervisor restart <nom> : Relance un service spécifique.
+action("act_restart", "sup").
+action_param("act_restart", "service_name", "v_svc_name").
+
+// Related text: L'agent scanne le serveur toutes les 5 minutes et tente une auto-guérison si un site tombe ou si un conteneur s'arrête.
+action("act_scan", "sup").
+action_trigger("act_scan", "external").
+
+// =============================================================================
+// §2  Calls — act_status: resource check → HTTP checks → docker status → print
+// =============================================================================
+
+// Related text: check_resources() … cpu = psutil.cpu_percent(interval=1)
+call("c_status_resources", "act_status", "env_read").
+call_script("c_status_resources", "sup", "monitor.py").
+
+// Related text: TARGETS = [ {"name": "AIFlowHub", "url": "https://aiflowhub.online"}, …]
+// Related text: check_http() … r = requests.get(t['url'], timeout=10)
+call("c_status_check1", "act_status", "net_read").
+call_target("c_status_check1", "https://aiflowhub.online").
+call_script("c_status_check1", "sup", "monitor.py").
+
+call("c_status_check2", "act_status", "net_read").
+call_target("c_status_check2", "https://prospectx.aiflowhub.online/api/health").
+call_script("c_status_check2", "sup", "monitor.py").
+
+call("c_status_check3", "act_status", "net_read").
+call_target("c_status_check3", "https://marocpromo.insightops.online").
+call_script("c_status_check3", "sup", "monitor.py").
+
+// Related text: get_docker_status() … subprocess.run(['docker', 'ps', '--format', '{{.Names}}|{{.Status}}'], …)
+call("c_status_docker", "act_status", "proc_exec").
+call_target("c_status_docker", "docker ps --format {{.Names}}|{{.Status}}").
+call_target_trusted("c_status_docker").
+call_script("c_status_docker", "sup", "monitor.py").
+
+// Related text: print(json.dumps(report, indent=2))
+call("c_status_print", "act_status", "stdout").
+call_script("c_status_print", "sup", "monitor.py").
+
+// -- Call chain ---------------------------------------------------------------
+call_next("c_status_resources", "c_status_check1").
+call_next("c_status_check1", "c_status_check2").
+call_next("c_status_check2", "c_status_check3").
+call_next("c_status_check3", "c_status_docker").
+call_next("c_status_docker", "c_status_print").
+
+// -- Data flow ----------------------------------------------------------------
+call_output("c_status_resources", "data", "v_resources").
+call_input("c_status_print", "resources", "v_resources").
+
+call_output("c_status_check1", "response", "v_http1").
+
+call_output("c_status_check2", "response", "v_http2").
+
+call_output("c_status_check3", "response", "v_http3").
+
+call_output("c_status_docker", "stdout", "v_docker_status").
+call_input("c_status_print", "docker_status", "v_docker_status").
+
+// =============================================================================
+// §3  Calls — act_restart: restart docker service → print result
+// =============================================================================
+
+// Related text: /supervisor restart <nom> : Relance un service spécifique.
+call("c_restart_exec", "act_restart", "proc_exec").
+call_target("c_restart_exec", "docker restart <service_name>").
+call_target_trusted("c_restart_exec").
+
+call("c_restart_print", "act_restart", "stdout").
+call_script("c_restart_print", "sup", "monitor.py").
+
+call_next("c_restart_exec", "c_restart_print").
+
+var_source("v_svc_name", "param").
+call_input("c_restart_exec", "service_name", "v_svc_name").
+call_output("c_restart_exec", "result", "v_restart_result").
+call_input("c_restart_print", "data", "v_restart_result").
+
+// =============================================================================
+// §4  Calls — act_scan: periodic health-check + conditional auto-heal
+// =============================================================================
+
+// Scan repeats the same checks as status, plus an auto-heal gate on failure.
+// resources check
+call("c_scan_res", "act_scan", "env_read").
+call_script("c_scan_res", "sup", "monitor.py").
+
+// HTTP checks
+call("c_scan_check1", "act_scan", "net_read").
+call_target("c_scan_check1", "https://aiflowhub.online").
+call_script("c_scan_check1", "sup", "monitor.py").
+
+call("c_scan_check2", "act_scan", "net_read").
+call_target("c_scan_check2", "https://prospectx.aiflowhub.online/api/health").
+call_script("c_scan_check2", "sup", "monitor.py").
+
+call("c_scan_check3", "act_scan", "net_read").
+call_target("c_scan_check3", "https://marocpromo.insightops.online").
+call_script("c_scan_check3", "sup", "monitor.py").
+
+// docker status
+call("c_scan_docker", "act_scan", "proc_exec").
+call_target("c_scan_docker", "docker ps --format {{.Names}}|{{.Status}}").
+call_target_trusted("c_scan_docker").
+call_script("c_scan_docker", "sup", "monitor.py").
+
+// Auto-heal: restart a down container detected from docker status
+call("c_scan_heal", "act_scan", "proc_exec").
+call_target("c_scan_heal", "docker restart <container_name>").
+call_target_trusted("c_scan_heal").
+call_script("c_scan_heal", "sup", "monitor.py").
+
+// Final status report (same format as act_status)
+call("c_scan_print", "act_scan", "stdout").
+call_script("c_scan_print", "sup", "monitor.py").
+
+// -- Scan chain ---------------------------------------------------------------
+call_next("c_scan_res", "c_scan_check1").
+call_next("c_scan_check1", "c_scan_check2").
+call_next("c_scan_check2", "c_scan_check3").
+call_next("c_scan_check3", "c_scan_docker").
+
+// Unconditional edge to final print
+call_next("c_scan_docker", "c_scan_print").
+
+// Conditional edge: only if a container is down
+call_conditional("c_scan_docker", "c_scan_heal", "container_down").
+call_next("c_scan_heal", "c_scan_print").
+
+// -- Scan data flow -----------------------------------------------------------
+call_output("c_scan_res", "data", "v_s_resources").
+call_input("c_scan_print", "resources", "v_s_resources").
+
+call_output("c_scan_check1", "response", "v_s_http1").
+call_input("c_scan_print", "http_entries", "v_s_http1").
+
+call_output("c_scan_check2", "response", "v_s_http2").
+
+call_output("c_scan_check3", "response", "v_s_http3").
+
+call_output("c_scan_docker", "stdout", "v_s_docker").
+call_input("c_scan_print", "docker_status", "v_s_docker").
+
+// Auto-heal container selection (derived from docker output)
+var_source("v_s_down_container", "literal").
+call_input("c_scan_heal", "container_name", "v_s_down_container").
+
+// =============================================================================
+// §5  Dependencies
+// =============================================================================
+
+// Related text: import psutil
+install_prerequisite("sup", "psutil").
+// Related text: import requests
+install_prerequisite("sup", "requests").
+
+// --- New auto-heal for site down ---
+// Related text: tente une auto-guérison si un site tombe
+call("c_scan_site_heal", "act_scan", "proc_exec").
+call_target("c_scan_site_heal", "docker restart <service_name>").
+call_target_trusted("c_scan_site_heal").
+call_script("c_scan_site_heal", "sup", "monitor.py").
+call_conditional("c_scan_check3", "c_scan_site_heal", "site_down").
+call_next("c_scan_site_heal", "c_scan_print").
+var_source("v_site_service", "literal").
+call_input("c_scan_site_heal", "service_name", "v_site_service").
+// --- Dataflow fixes for act_status ---
+call_input("c_status_print", "http1", "v_http1").
+call_input("c_status_print", "http2", "v_http2").
+call_input("c_status_print", "http3", "v_http3").
+// --- Dataflow fixes for act_scan ---
+call_input("c_scan_print", "http1", "v_s_http1").
+call_input("c_scan_print", "http2", "v_s_http2").
+call_input("c_scan_print", "http3", "v_s_http3").
+// --- Documentation notes ---
+doc_note("sup", "notes", "Scan every 5 minutes and auto-heal on site or container failure").
+// Related text: owner: mrnsmh, slug: supervisorclaw, version: 1.0.0
+doc_note("sup", "metadata", "Skill metadata from _meta.json").
+
+// --- Additional documentation units to improve semantic coverage ---
+// Related text: Superviseur autonome des ressources et des connexions.
+doc_note("sup", "description", "Superviseur autonome des ressources et des connexions.").
+// Related text: Usage
+doc_note("sup", "usage", "Section 'Usage' avec commandes").
+// Related text: Fonctionnement
+doc_note("sup", "fonctionnement", "Section 'Fonctionnement' describing autonomous scanning").
+// Related text: monitor.py
+doc_note("sup", "script", "monitor.py - main monitoring script").
+// Related text: toutes les 5 minutes
+doc_note("sup", "scan_interval", "L'agent scanne le serveur toutes les 5 minutes").

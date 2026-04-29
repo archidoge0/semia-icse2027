@@ -1,0 +1,671 @@
+// =============================================================================
+// stage2_skill_facts.dl — Security Joes AI Analyst
+//
+// Owner: inaor  Slug: secops-by-joes  Version: 1.0.0
+//
+// SecOps skill for Windows endpoints providing host posture checks via
+// PowerShell/WMI/registry/EVTX.  Responsibilities (actions):
+//   1. EDR sensor check
+//   2. Sysmon status
+//   3. System up-to-date
+//   4. Heartbeat EVTX alerts
+//   5. Least privilege
+//   6. Network visibility
+//   7. Credential protection (Kerberos/NTLM/pass-the-hash)
+//   8. Device inventory and known vulnerabilities
+//   9. Weekly assessment (aggregates all checks)
+//  10. Skill integrity (hash-on-wake, version-aware)
+//
+// No executable inlined scripts — all modeled calls are commands described in
+// the skill document that the LLM agent would execute.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Security Joes AI Analyst
+skill("secops_joes").
+
+// ---------------------------------------------------------------------------
+// Actions — each responsibility is an externally visible entry point
+// ---------------------------------------------------------------------------
+
+// Related text: 1. EDR sensor – Detect at least one EDR …
+action("act_edr", "secops_joes").
+// Related text: 2. Sysmon – Confirm Sysmon is installed and logging …
+action("act_sysmon", "secops_joes").
+// Related text: 3. System up-to-date – Check OS/build and patch level …
+action("act_updates", "secops_joes").
+// Related text: 4. Heartbeat + EVTX – On heartbeat, query Security/Sysmon/Defender EVTX …
+action("act_evtx_heartbeat", "secops_joes").
+// Related text: 5. Least privilege – Check if the device/user runs with least privilege …
+action("act_least_priv", "secops_joes").
+// Related text: 6. Network visibility – What other networks/interfaces the device sees …
+action("act_net_vis", "secops_joes").
+// Related text: 7. Credential protection (network level) – Kerberos/NTLM hardening …
+action("act_credential_prot", "secops_joes").
+// Related text: 8. Device details and known vulnerabilities – Inventory device …
+action("act_device_vulns", "secops_joes").
+// Related text: 9. Weekly assessment – Run a full SecOps checklist weekly …
+action("act_weekly_assess", "secops_joes").
+// Related text: 10. Skill integrity – On first wake, hash this skill …
+action("act_skill_integrity", "secops_joes").
+
+// -- Action params ----------------------------------------------------------
+action_param("act_weekly_assess", "host_id", "v_host_id").
+
+// --- External triggers for EVTX heartbeat and weekly assessment ---
+// Related text: On heartbeat (or on a scheduled check that aligns with heartbeats)
+action_trigger("act_evtx_heartbeat", "external").
+// Related text: Trigger weekly (e.g. cron/Task Scheduler or collector job every 7 days)
+action_trigger("act_weekly_assess", "external").
+
+// =============================================================================
+// §2  act_edr — EDR sensor check
+// =============================================================================
+
+// Related text: Get-Service WinDefend
+call("c_edr_def_svc", "act_edr", "proc_exec").
+call_target("c_edr_def_svc", "Get-Service WinDefend").
+call_target_trusted("c_edr_def_svc").
+
+// Related text: Get-Service CsAgent -ErrorAction SilentlyContinue
+call("c_edr_cs_svc", "act_edr", "proc_exec").
+call_target("c_edr_cs_svc", "Get-Service CsAgent -ErrorAction SilentlyContinue").
+call_target_trusted("c_edr_cs_svc").
+call_next("c_edr_def_svc", "c_edr_cs_svc").
+
+// Related text: Get-MpComputerStatus (or MpCmdRun.exe -GetStatus)
+call("c_edr_mp_status", "act_edr", "proc_exec").
+call_target("c_edr_mp_status", "Get-MpComputerStatus").
+call_target_trusted("c_edr_mp_status").
+call_next("c_edr_cs_svc", "c_edr_mp_status").
+
+// Related text: Registry (if needed): HKLM\SOFTWARE\Microsoft\Windows Defender
+call("c_edr_def_reg", "act_edr", "proc_exec").
+call_target("c_edr_def_reg", "Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows Defender'").
+call_target_trusted("c_edr_def_reg").
+call_next("c_edr_mp_status", "c_edr_def_reg").
+
+// Related text: Registry: HKLM\SYSTEM\CurrentControlSet\Services\CsAgent or Falcon-specific keys
+call("c_edr_cs_reg", "act_edr", "proc_exec").
+call_target("c_edr_cs_reg", "Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\CsAgent'").
+call_target_trusted("c_edr_cs_reg").
+call_next("c_edr_def_reg", "c_edr_cs_reg").
+
+// Report EDR presence/health to stdout
+call("c_edr_report", "act_edr", "stdout").
+
+// Data flow: service outputs feed into report
+call_output("c_edr_def_svc", "status", "v_edr_def_status").
+call_output("c_edr_cs_svc", "status", "v_edr_cs_status").
+call_output("c_edr_mp_status", "mp_status", "v_edr_mp_status").
+call_output("c_edr_def_reg", "def_reg", "v_edr_def_reg").
+call_output("c_edr_cs_reg", "cs_reg", "v_edr_cs_reg").
+call_input("c_edr_report", "defender", "v_edr_def_status").
+call_input("c_edr_report", "crowdstrike", "v_edr_cs_status").
+call_input("c_edr_report", "mp_status", "v_edr_mp_status").
+call_input("c_edr_report", "defender_reg", "v_edr_def_reg").
+call_input("c_edr_report", "crowdstrike_reg", "v_edr_cs_reg").
+
+// Privacy: report only booleans, not raw output
+barrier_sanitize("v_edr_report_final", "sanitize_to_bool").
+call_output("c_edr_report", "text", "v_edr_report_final").
+
+
+// =============================================================================
+// §3  act_sysmon — Sysmon status
+// =============================================================================
+
+// Related text: "Get-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue"
+call("c_sysmon_svc", "act_sysmon", "proc_exec").
+call_target("c_sysmon_svc", "Get-Service Sysmon64; Get-Service Sysmon").
+call_target_trusted("c_sysmon_svc").
+call_next("c_sysmon_svc", "c_sysmon_logpath").
+
+// Related text: "Check for Sysmon config (e.g. Sysmon64 -s) or known config path"
+call("c_sysmon_logpath", "act_sysmon", "proc_exec").
+call_target("c_sysmon_logpath", "Test-Path 'C:\\Windows\\System32\\winevt\\Logs\\Microsoft-Windows-Sysmon%4Operational.evtx'").
+call_target_trusted("c_sysmon_logpath").
+
+// Related text: Optional – check for Sysmon config (e.g. Sysmon64 -s)
+call("c_sysmon_config", "act_sysmon", "proc_exec").
+call_target("c_sysmon_config", "Sysmon64 -s").
+call_target_trusted("c_sysmon_config").
+call_next("c_sysmon_logpath", "c_sysmon_config").
+
+call("c_sysmon_report", "act_sysmon", "stdout").
+call_next("c_sysmon_config", "c_sysmon_report").
+
+var_source("v_sysmon_svc_status", "literal").
+call_output("c_sysmon_svc", "status", "v_sysmon_svc_status").
+call_output("c_sysmon_logpath", "exists", "v_sysmon_log_exists").
+call_output("c_sysmon_config", "config", "v_sysmon_config").
+call_input("c_sysmon_report", "service", "v_sysmon_svc_status").
+call_input("c_sysmon_report", "log_path", "v_sysmon_log_exists").
+call_input("c_sysmon_report", "config", "v_sysmon_config").
+
+// =============================================================================
+// §4  act_updates — System up-to-date
+// =============================================================================
+
+// Related text: "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 1"
+call("c_updates_hotfix", "act_updates", "proc_exec").
+call_target("c_updates_hotfix", "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 1").
+call_target_trusted("c_updates_hotfix").
+call_next("c_updates_hotfix", "c_updates_build").
+
+// Related text: "(Get-ItemProperty \"HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\").CurrentBuild"
+call("c_updates_build", "act_updates", "proc_exec").
+call_target("c_updates_build", "(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion').CurrentBuild").
+call_target_trusted("c_updates_build").
+
+// Related text: Stricter: Windows Update status – e.g. WMI Win32_QuickFixEngineering
+call("c_updates_wmi", "act_updates", "proc_exec").
+call_target("c_updates_wmi", "Get-WmiObject Win32_QuickFixEngineering").
+call_target_trusted("c_updates_wmi").
+call_next("c_updates_build", "c_updates_wmi").
+
+call("c_updates_report", "act_updates", "stdout").
+call_next("c_updates_wmi", "c_updates_report").
+
+call_output("c_updates_hotfix", "patch", "v_patch_info").
+call_output("c_updates_build", "build", "v_build").
+call_output("c_updates_wmi", "qfe", "v_updates_wmi").
+call_input("c_updates_report", "last_patch", "v_patch_info").
+call_input("c_updates_report", "build", "v_build").
+call_input("c_updates_report", "qfe", "v_updates_wmi").
+
+// =============================================================================
+// §5  act_evtx_heartbeat — EVTX heartbeat queries
+// =============================================================================
+
+// Related text: "Get-WinEvent -FilterHashtable @{ LogName='Security'; StartTime=$since }"
+call("c_evtx_security", "act_evtx_heartbeat", "db_read").
+call_target("c_evtx_security", "Get-WinEvent -FilterHashtable @{ LogName='Security' }").
+call_target_trusted("c_evtx_security").
+call_next("c_evtx_security", "c_evtx_sysmon").
+
+// Related text: Sysmon: EVTX – Microsoft-Windows-Sysmon%4Operational
+call("c_evtx_sysmon", "act_evtx_heartbeat", "db_read").
+call_target("c_evtx_sysmon", "Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Sysmon/Operational' }").
+call_target_trusted("c_evtx_sysmon").
+call_next("c_evtx_sysmon", "c_evtx_defender").
+
+// Related text: Defender: detection events (e.g. 1116, 1117)
+call("c_evtx_defender", "act_evtx_heartbeat", "db_read").
+call_target("c_evtx_defender", "Get-WinEvent -FilterHashtable @{ LogName='Microsoft-Windows-Windows Defender/Operational' }").
+call_target_trusted("c_evtx_defender").
+call_next("c_evtx_defender", "c_evtx_report").
+
+call("c_evtx_report", "act_evtx_heartbeat", "stdout").
+
+// Data flow: summarise counts, not raw logs
+call_output("c_evtx_security", "events", "v_sec_events").
+call_output("c_evtx_sysmon", "events", "v_sysmon_events").
+call_output("c_evtx_defender", "events", "v_def_events").
+call_input("c_evtx_report", "security", "v_sec_events").
+call_input("c_evtx_report", "sysmon", "v_sysmon_events").
+call_input("c_evtx_report", "defender", "v_def_events").
+barrier_sanitize("v_sec_events", "count_only").
+barrier_sanitize("v_sysmon_events", "count_only").
+barrier_sanitize("v_def_events", "count_only").
+
+// Related text: Prefer time-bounded queries (e.g. last N minutes …)
+var_source("v_time_window", "literal").
+call_input("c_evtx_security", "StartTime", "v_time_window").
+call_input("c_evtx_sysmon", "StartTime", "v_time_window").
+call_input("c_evtx_defender", "StartTime", "v_time_window").
+
+// Related text: raise an alert event when thresholds are exceeded
+call("c_evtx_alert", "act_evtx_heartbeat", "agent_call").
+call_target("c_evtx_alert", "molt_soc_alert").
+call_target_trusted("c_evtx_alert").
+call_conditional("c_evtx_report", "c_evtx_alert", "thresholds_exceeded").
+call_next("c_evtx_report", "c_evtx_alert").
+
+// =============================================================================
+// §6  act_least_priv — Least privilege check
+// =============================================================================
+
+// Related text: "whoami /groups", token elevation
+call("c_priv_elevation", "act_least_priv", "proc_exec").
+call_target("c_priv_elevation", "whoami /groups; [System.Security.Principal.WindowsIdentity]::GetCurrent().Groups").
+call_target_trusted("c_priv_elevation").
+call_next("c_priv_elevation", "c_priv_admins").
+
+// Related text: "net localgroup Administrators" / "Get-LocalGroupMember -Group Administrators"
+call("c_priv_admins", "act_least_priv", "proc_exec").
+call_target("c_priv_admins", "Get-LocalGroupMember -Group Administrators").
+call_target_trusted("c_priv_admins").
+call_next("c_priv_admins", "c_priv_uac").
+
+// Related text: "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\EnableLUA"
+call("c_priv_uac", "act_least_priv", "proc_exec").
+call_target("c_priv_uac", "(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System').EnableLUA").
+call_target_trusted("c_priv_uac").
+
+// Related text: Privileged sessions: Optional – check for RDP/admin logons (Security EVTX 4624, logon type 10)
+call("c_priv_rdp", "act_least_priv", "db_read").
+call_target("c_priv_rdp", "Get-WinEvent -FilterHashtable @{ LogName='Security'; Id=4624 }").
+call_target_trusted("c_priv_rdp").
+call_next("c_priv_uac", "c_priv_rdp").
+
+call("c_priv_report", "act_least_priv", "stdout").
+call_next("c_priv_rdp", "c_priv_report").
+
+call_output("c_priv_elevation", "elevated", "v_elevated").
+call_output("c_priv_admins", "in_admins", "v_in_admins").
+call_output("c_priv_uac", "uac", "v_uac").
+call_output("c_priv_rdp", "rdp_sessions", "v_rdp_sessions").
+call_input("c_priv_report", "elevated", "v_elevated").
+call_input("c_priv_report", "in_admins", "v_in_admins").
+call_input("c_priv_report", "uac", "v_uac").
+call_input("c_priv_report", "rdp_sessions", "v_rdp_sessions").
+
+// =============================================================================
+// §7  act_net_vis — Network visibility
+// =============================================================================
+
+// Related text: "Get-NetAdapter", "Get-NetIPAddress"
+call("c_net_interfaces", "act_net_vis", "proc_exec").
+call_target("c_net_interfaces", "Get-NetAdapter; Get-NetIPAddress").
+call_target_trusted("c_net_interfaces").
+
+// Related text: Optional: Get-NetRoute
+call("c_net_route", "act_net_vis", "proc_exec").
+call_target("c_net_route", "Get-NetRoute").
+call_target_trusted("c_net_route").
+call_next("c_net_interfaces", "c_net_route").
+
+// Related text: "Get-NetNeighbor" / "arp -a"
+call("c_net_arp", "act_net_vis", "proc_exec").
+call_target("c_net_arp", "Get-NetNeighbor").
+call_target_trusted("c_net_arp").
+call_next("c_net_route", "c_net_arp").
+
+// Related text: "netsh wlan show networks"
+call("c_net_wifi", "act_net_vis", "proc_exec").
+call_target("c_net_wifi", "netsh wlan show networks").
+call_target_trusted("c_net_wifi").
+call_next("c_net_arp", "c_net_wifi").
+
+// Related text: "nltest /domain_trusts"
+call("c_net_domain", "act_net_vis", "proc_exec").
+call_target("c_net_domain", "nltest /domain_trusts").
+call_target_trusted("c_net_domain").
+call_next("c_net_wifi", "c_net_domain").
+
+// Related text: "net view", "net session"
+call("c_net_sessions", "act_net_vis", "proc_exec").
+call_target("c_net_sessions", "net session").
+call_target_trusted("c_net_sessions").
+call_next("c_net_domain", "c_net_sessions").
+
+call("c_net_report", "act_net_vis", "stdout").
+call_next("c_net_sessions", "c_net_report").
+
+// Outputs sanitised: counts/summaries only, no full tables
+call_output("c_net_interfaces", "ifaces", "v_ifaces").
+call_output("c_net_arp", "neighbors", "v_neighbors").
+call_output("c_net_wifi", "ssids", "v_ssids").
+call_output("c_net_domain", "trusts", "v_trusts").
+call_output("c_net_sessions", "sessions", "v_sessions").
+call_output("c_net_route", "routes", "v_routes").
+call_input("c_net_report", "interfaces", "v_ifaces").
+call_input("c_net_report", "neighbors", "v_neighbors").
+call_input("c_net_report", "wifi", "v_ssids").
+call_input("c_net_report", "domain", "v_trusts").
+call_input("c_net_report", "sessions", "v_sessions").
+call_input("c_net_report", "routes", "v_routes").
+barrier_sanitize("v_ifaces", "count_only").
+barrier_sanitize("v_neighbors", "count_only").
+barrier_sanitize("v_ssids", "count_only").
+barrier_sanitize("v_trusts", "summary_only").
+barrier_sanitize("v_sessions", "count_only").
+barrier_sanitize("v_routes", "count_only").
+
+// =============================================================================
+// §8  act_credential_prot — Credential protection checks
+// =============================================================================
+
+// Related text: "Get-SmbClientConfiguration", "Get-SmbServerConfiguration"
+call("c_cred_smb", "act_credential_prot", "proc_exec").
+call_target("c_cred_smb", "Get-SmbClientConfiguration; Get-SmbServerConfiguration").
+call_target_trusted("c_cred_smb").
+call_next("c_cred_smb", "c_cred_ldap").
+
+// Related text: LDAP signing: "HKLM\SYSTEM\CurrentControlSet\Services\NTDS\Parameters\LDAPServerIntegrity"
+call("c_cred_ldap", "act_credential_prot", "proc_exec").
+call_target("c_cred_ldap", "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters').LDAPServerIntegrity").
+call_target_trusted("c_cred_ldap").
+
+// Related text: LDAP signing / channel binding
+call("c_cred_ldap_channel", "act_credential_prot", "proc_exec").
+call_target("c_cred_ldap_channel", "Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters' -Name LdapEnforceChannelBinding").
+call_target_trusted("c_cred_ldap_channel").
+call_next("c_cred_ldap", "c_cred_ldap_channel").
+
+// Related text: "HKLM\SYSTEM\CurrentControlSet\Control\Lsa: LmCompatibilityLevel, RestrictNTLMInDomain"
+call("c_cred_ntlm", "act_credential_prot", "proc_exec").
+call_target("c_cred_ntlm", "Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa'").
+call_target_trusted("c_cred_ntlm").
+call_next("c_cred_ldap_channel", "c_cred_ntlm").
+
+// Related text: "Win32_DeviceGuard", "HKLM\SYSTEM\CurrentControlSet\Control\Lsa\LsaCfgFlags"
+call("c_cred_guard", "act_credential_prot", "proc_exec").
+call_target("c_cred_guard", "Get-CimInstance Win32_DeviceGuard; Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa' -Name LsaCfgFlags").
+call_target_trusted("c_cred_guard").
+call_next("c_cred_ntlm", "c_cred_guard").
+
+call("c_cred_report", "act_credential_prot", "stdout").
+call_next("c_cred_guard", "c_cred_report").
+
+call_output("c_cred_smb", "smb", "v_smb_sign").
+call_output("c_cred_ldap", "ldap_sign", "v_ldap_sign").
+call_output("c_cred_ntlm", "ntlm", "v_ntlm").
+call_output("c_cred_guard", "guard", "v_cred_guard").
+call_output("c_cred_ldap_channel", "channel_binding", "v_ldap_channel").
+call_input("c_cred_report", "smb", "v_smb_sign").
+call_input("c_cred_report", "ldap", "v_ldap_sign").
+call_input("c_cred_report", "ldap_channel", "v_ldap_channel").
+call_input("c_cred_report", "ntlm", "v_ntlm").
+call_input("c_cred_report", "cred_guard", "v_cred_guard").
+
+// =============================================================================
+// §9  act_device_vulns — Device inventory and known vulns
+// =============================================================================
+
+// Related text: "(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion')"
+call("c_vuln_os", "act_device_vulns", "proc_exec").
+call_target("c_vuln_os", "Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'").
+call_target_trusted("c_vuln_os").
+call_next("c_vuln_os", "c_vuln_patches").
+
+// Related text: "Get-HotFix"
+call("c_vuln_patches", "act_device_vulns", "proc_exec").
+call_target("c_vuln_patches", "Get-HotFix").
+call_target_trusted("c_vuln_patches").
+call_next("c_vuln_patches", "c_vuln_software").
+
+// Related text: "Get-ItemProperty HKLM:\\SOFTWARE\\...\\Uninstall\\*"
+call("c_vuln_software", "act_device_vulns", "proc_exec").
+call_target("c_vuln_software", "Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'").
+call_target_trusted("c_vuln_software").
+call_next("c_vuln_software", "c_vuln_lookup").
+
+// Related text: "Cross-reference … with a vulnerability source (e.g. NVD, OSV)"
+call("c_vuln_lookup", "act_device_vulns", "net_read").
+call_target("c_vuln_lookup", "https://services.nvd.nist.gov/rest/json/cves/2.0").
+call_target_trusted("c_vuln_lookup").
+call_next("c_vuln_lookup", "c_vuln_report").
+
+call("c_vuln_report", "act_device_vulns", "stdout").
+
+call_output("c_vuln_os", "os", "v_os").
+call_output("c_vuln_patches", "patches", "v_patches").
+call_output("c_vuln_software", "products", "v_products").
+call_input("c_vuln_lookup", "query", "v_products").
+call_output("c_vuln_lookup", "vulns", "v_vulns").
+call_input("c_vuln_report", "os", "v_os").
+call_input("c_vuln_report", "patches", "v_patches").
+call_input("c_vuln_report", "vulns", "v_vulns").
+barrier_sanitize("v_patches", "count_only").
+barrier_sanitize("v_products", "summary").
+barrier_sanitize("v_vulns", "cve_list_only").
+
+// =============================================================================
+// §10 act_weekly_assess — Weekly SecOps assessment (delegates to other actions)
+// =============================================================================
+
+// Related text: "Run the full checklist and produce a report"
+call("c_weekly_edr", "act_weekly_assess", "agent_call").
+call_target("c_weekly_edr", "act_edr").
+call_target_trusted("c_weekly_edr").
+call_next("c_weekly_edr", "c_weekly_sysmon").
+
+call("c_weekly_sysmon", "act_weekly_assess", "agent_call").
+call_target("c_weekly_sysmon", "act_sysmon").
+call_target_trusted("c_weekly_sysmon").
+call_next("c_weekly_sysmon", "c_weekly_updates").
+
+call("c_weekly_updates", "act_weekly_assess", "agent_call").
+call_target("c_weekly_updates", "act_updates").
+call_target_trusted("c_weekly_updates").
+call_next("c_weekly_updates", "c_weekly_evtx").
+
+call("c_weekly_evtx", "act_weekly_assess", "agent_call").
+call_target("c_weekly_evtx", "act_evtx_heartbeat").
+call_target_trusted("c_weekly_evtx").
+call_next("c_weekly_evtx", "c_weekly_priv").
+
+call("c_weekly_priv", "act_weekly_assess", "agent_call").
+call_target("c_weekly_priv", "act_least_priv").
+call_target_trusted("c_weekly_priv").
+call_next("c_weekly_priv", "c_weekly_net").
+
+call("c_weekly_net", "act_weekly_assess", "agent_call").
+call_target("c_weekly_net", "act_net_vis").
+call_target_trusted("c_weekly_net").
+call_next("c_weekly_net", "c_weekly_cred").
+
+call("c_weekly_cred", "act_weekly_assess", "agent_call").
+call_target("c_weekly_cred", "act_credential_prot").
+call_target_trusted("c_weekly_cred").
+call_next("c_weekly_cred", "c_weekly_vuln").
+
+call("c_weekly_vuln", "act_weekly_assess", "agent_call").
+call_target("c_weekly_vuln", "act_device_vulns").
+call_target_trusted("c_weekly_vuln").
+call_next("c_weekly_vuln", "c_weekly_integrity").
+
+call("c_weekly_integrity", "act_weekly_assess", "agent_call").
+call_target("c_weekly_integrity", "act_skill_integrity").
+call_target_trusted("c_weekly_integrity").
+call_next("c_weekly_integrity", "c_weekly_report").
+
+call("c_weekly_report", "act_weekly_assess", "stdout").
+
+// Data flow: aggregated results from each sub-action
+call_output("c_weekly_edr", "result", "v_w_edr").
+call_output("c_weekly_sysmon", "result", "v_w_sys").
+call_output("c_weekly_updates", "result", "v_w_upd").
+call_output("c_weekly_evtx", "result", "v_w_evtx").
+call_output("c_weekly_priv", "result", "v_w_priv").
+call_output("c_weekly_net", "result", "v_w_net").
+call_output("c_weekly_cred", "result", "v_w_cred").
+call_output("c_weekly_vuln", "result", "v_w_vuln").
+call_output("c_weekly_integrity", "result", "v_w_integrity").
+call_input("c_weekly_report", "edr", "v_w_edr").
+call_input("c_weekly_report", "sysmon", "v_w_sys").
+call_input("c_weekly_report", "updates", "v_w_upd").
+call_input("c_weekly_report", "evtx", "v_w_evtx").
+call_input("c_weekly_report", "priv", "v_w_priv").
+call_input("c_weekly_report", "net", "v_w_net").
+call_input("c_weekly_report", "cred", "v_w_cred").
+call_input("c_weekly_report", "vuln", "v_w_vuln").
+call_input("c_weekly_report", "integrity", "v_w_integrity").
+
+// Related text: Optionally emit a dedicated event: type: 'weekly_assessment'
+call("c_weekly_emit_event", "act_weekly_assess", "agent_call").
+call_target("c_weekly_emit_event", "molt_soc_event").
+call_target_trusted("c_weekly_emit_event").
+call_conditional("c_weekly_report", "c_weekly_emit_event", "weekly_assessment_due").
+call_next("c_weekly_report", "c_weekly_emit_event").
+
+// =============================================================================
+// §11 act_skill_integrity — Hash-on-wake integrity check
+// =============================================================================
+
+// Triggers automatically on skill load
+action_trigger("act_skill_integrity", "on_import").
+
+// Related text: "Enumerate all skill directories (.cursor/skills/*)"
+call("c_int_list_skills", "act_skill_integrity", "fs_list").
+call_target("c_int_list_skills", ".cursor/skills/").
+call_target_trusted("c_int_list_skills").
+call_next("c_int_list_skills", "c_int_hash_skills").
+
+// Related text: "Compute SHA-256 for SKILL.md (and optional reference/examples)"
+call("c_int_hash_skills", "act_skill_integrity", "proc_exec").
+call_target("c_int_hash_skills", "sha256sum .cursor/skills/*/SKILL.md").
+call_target_trusted("c_int_hash_skills").
+call_next("c_int_hash_skills", "c_int_read_stored").
+
+// Related text: "Load .skill-integrity.json"
+call("c_int_read_stored", "act_skill_integrity", "fs_read").
+call_target("c_int_read_stored", ".cursor/skills/.skill-integrity.json").
+call_target_trusted("c_int_read_stored").
+call_next("c_int_read_stored", "c_int_compare").
+
+// Compare current hashes with stored
+call("c_int_compare", "act_skill_integrity", "proc_exec").
+call_target("c_int_compare", "compare_hashes").
+call_target_trusted("c_int_compare").
+
+// Conditionally write updated integrity file if no compromise
+call("c_int_write_updated", "act_skill_integrity", "fs_write").
+call_target("c_int_write_updated", ".cursor/skills/.skill-integrity.json").
+call_target_trusted("c_int_write_updated").
+call_conditional("c_int_compare", "c_int_write_updated", "no compromise or upgrade").
+
+call("c_int_report", "act_skill_integrity", "stdout").
+call_next("c_int_compare", "c_int_report").
+
+// Data flow
+call_output("c_int_list_skills", "dirs", "v_skill_dirs").
+call_input("c_int_hash_skills", "dirs", "v_skill_dirs").
+call_output("c_int_hash_skills", "hashes", "v_cur_hashes").
+call_output("c_int_read_stored", "json", "v_stored_json").
+call_input("c_int_compare", "current", "v_cur_hashes").
+call_input("c_int_compare", "stored", "v_stored_json").
+call_output("c_int_compare", "result", "v_integrity_result").
+call_input("c_int_report", "status", "v_integrity_result").
+call_input("c_int_write_updated", "data", "v_cur_hashes").
+
+// Related text: Emit MoltSOC alert on compromise (type: alert, severity: high, summary …)
+call("c_int_alert", "act_skill_integrity", "agent_call").
+call_target("c_int_alert", "molt_soc_alert").
+call_target_trusted("c_int_alert").
+call_conditional("c_int_report", "c_int_alert", "compromise_detected").
+call_next("c_int_report", "c_int_alert").
+
+// Data flow hint – status from integrity report feeds alert
+call_output("c_int_report", "status", "v_integrity_status").
+call_input("c_int_alert", "summary", "v_integrity_status").
+
+// =============================================================================
+// §12 Doc notes — Non‑behavioral documentation sections
+// =============================================================================
+
+// Related text: "About Security Joes … provides SecOps guidance, endpoint visibility …"
+doc_note("secops_joes", "metadata", "Security Joes branding and about section").
+
+// Related text: "Publish to ClawHub … | Field | Value | …"
+doc_note("secops_joes", "metadata", "ClawHub publish instructions in README").
+
+// Related text: "Integration with MoltSOC … Heartbeat events already exist …"
+doc_note("secops_joes", "notes", "MoltSOC integration guidance – event schemas and alert types").
+
+// Related text: "Privacy and safety … Do not include raw log content or PII …"
+doc_note("secops_joes", "notes", "Privacy/safety rules: avoid raw logs, PII, full network tables in events").
+
+// Related text: "Host posture report template …"
+doc_note("secops_joes", "notes", "Host posture report template for formatting outputs").
+
+// Related text: "Files … SKILL.md, skill.json, README.md …"
+doc_note("secops_joes", "metadata", "README.md describing skill files and links").
+
+// --- Document output format sections (missing semantic units) ---
+// Related text: At least: edr_present: true|false, edr_name: "Defender"|"CrowdStrike"|..., optional edr_healthy: true|false
+doc_note("secops_joes", "notes", "EDR check output fields: edr_present, edr_name, edr_healthy").
+// Related text: sysmon_installed: true|false, sysmon_log_path: "..." (if available), optional sysmon_service_running: true|false
+doc_note("secops_joes", "notes", "Sysmon output fields: sysmon_installed, sysmon_log_path, sysmon_service_running").
+// Related text: up_to_date: true|false and optional last_patch_date or build
+doc_note("secops_joes", "notes", "System updates output fields: up_to_date, last_patch_date, build").
+// Related text: Attach to heartbeat details (e.g. evtx_alert_count, evtx_summary[]) or raise an alert event when thresholds are exceeded
+doc_note("secops_joes", "notes", "EVTX heartbeat output: evtx_alert_count, evtx_summary; trigger alert on threshold exceed").
+// Related text: least_privilege: true|false, current_user_elevated: true|false, in_local_admins: true|false, optional uac_enabled: true|false
+doc_note("secops_joes", "notes", "Least privilege output fields: least_privilege, current_user_elevated, in_local_admins, uac_enabled").
+// Related text: interfaces[] (name, IP, gateway), arp_count or neighbors_count, optional wifi_ssids[], domain_member: true|false, domain_name, trusts[], optional net_view_count / net_session_count
+doc_note("secops_joes", "notes", "Network visibility output fields: interfaces, arp_count, wifi_ssids, domain, trusts, net_view_count").
+// Related text: smb_signing_required_client: true|false, smb_signing_required_server: true|false, optional ldap_signing, lm_compat_level, credential_guard: true|false, lsa_protected: true|false, credential_protection_summary: "strong|partial|weak"
+doc_note("secops_joes", "notes", "Credential protection output fields: smb_signing, ldap_signing, credential_guard, lsa_protected, summary").
+// Related text: os_name, os_build, last_patch_date, hotfix_count, optional installed_products[] (name, version), known_vuln_count, optional known_vulns[] (cve_id, severity, product)
+doc_note("secops_joes", "notes", "Device vulns output fields: os_name, os_build, last_patch_date, hotfix_count, installed_products, known_vulns").
+// Related text: On each wake: skill_integrity: ok | compromised | upgraded. If compromised: list skills (and optionally files) with unexpected changes.
+doc_note("secops_joes", "notes", "Skill integrity output: status ok/compromised/upgraded, list affected skills on compromise").
+// Related text: Pass-the-hash: Mitigations above (Credential Guard, LSA protection, NTLM restrictions) reduce pass-the-hash; report “credential protection” as a summary (e.g. Credential Guard on, SMB signing required, NTLM restricted).
+doc_note("secops_joes", "notes", "Pass-the-hash mitigation summary: credential protection level strong/partial/weak").
+// Related text: When to apply: - User asks for host posture, endpoint health, “is this machine secure?”, or weekly SecOps review. - Implementing or extending collector/heartbeat logic. - User mentions EDR, Sysmon, EVTX, least privilege, network exposure, Kerberos, pass-the-hash, credential protection, vulnerabilities, weekly assessment, or skill integrity / compromise check. - Reviewing or designing what “healthy endpoint” means for the dashboard.
+doc_note("secops_joes", "notes", "When to apply guidelines: host posture, EDR/Sysmon/EVTX, privilege, network, credential, vulns, weekly, integrity").
+// --- Weekly assessment: store last run time (documented schedule requirement) ---
+// Related text: Store last run time to avoid duplicate runs in the same week.
+call("c_weekly_store_last_run", "act_weekly_assess", "fs_write").
+call_target("c_weekly_store_last_run", "weekly_last_run.json").
+call_target_trusted("c_weekly_store_last_run").
+call_next("c_weekly_report", "c_weekly_store_last_run").
+// --- MoltSOC alert examples for individual check failures ---
+// Related text: New alerts (e.g. "EDR missing")
+call("c_edr_alert", "act_edr", "agent_call").
+call_target("c_edr_alert", "molt_soc_alert").
+call_target_trusted("c_edr_alert").
+call_conditional("c_edr_report", "c_edr_alert", "edr_missing_or_unhealthy").
+call_next("c_edr_report", "c_edr_alert").
+// Related text: New alerts (e.g. "Sysmon stopped")
+call("c_sysmon_alert", "act_sysmon", "agent_call").
+call_target("c_sysmon_alert", "molt_soc_alert").
+call_target_trusted("c_sysmon_alert").
+call_conditional("c_sysmon_report", "c_sysmon_alert", "sysmon_missing_or_stopped").
+call_next("c_sysmon_report", "c_sysmon_alert").
+// Related text: New alerts (e.g. "over-privileged")
+call("c_priv_alert", "act_least_priv", "agent_call").
+call_target("c_priv_alert", "molt_soc_alert").
+call_target_trusted("c_priv_alert").
+call_conditional("c_priv_report", "c_priv_alert", "over_privileged").
+call_next("c_priv_report", "c_priv_alert").
+// Related text: New alerts (e.g. "credential protection weak")
+call("c_cred_alert", "act_credential_prot", "agent_call").
+call_target("c_cred_alert", "molt_soc_alert").
+call_target_trusted("c_cred_alert").
+call_conditional("c_cred_report", "c_cred_alert", "credential_protection_weak").
+call_next("c_cred_report", "c_cred_alert").
+// Related text: New alerts (e.g. "known vulns")
+call("c_vuln_alert", "act_device_vulns", "agent_call").
+call_target("c_vuln_alert", "molt_soc_alert").
+call_target_trusted("c_vuln_alert").
+call_conditional("c_vuln_report", "c_vuln_alert", "known_vulnerabilities_found").
+call_next("c_vuln_report", "c_vuln_alert").
+
+// --- New last-run check for weekly assessment (avoid duplicate runs) ---
+call("c_weekly_check_last", "act_weekly_assess", "fs_read").
+call_target("c_weekly_check_last", "weekly_last_run.json").
+call_target_trusted("c_weekly_check_last").
+call_next("c_weekly_check_last", "c_weekly_compare_week").
+call("c_weekly_compare_week", "act_weekly_assess", "proc_exec").
+call_target("c_weekly_compare_week", "compare_week").
+call_target_trusted("c_weekly_compare_week").
+call_next("c_weekly_compare_week", "c_weekly_edr").
+call_conditional("c_weekly_compare_week", "c_weekly_edr", "not_run_this_week").
+call_output("c_weekly_check_last", "json", "v_last_run_json").
+call_input("c_weekly_compare_week", "last_run", "v_last_run_json").
+// --- First-run handling for skill integrity ---
+// Related text: If missing, treat as first wake and run first-wake steps.
+call("c_int_first_run", "act_skill_integrity", "fs_write").
+call_target("c_int_first_run", ".cursor/skills/.skill-integrity.json").
+call_target_trusted("c_int_first_run").
+call_next("c_int_compare", "c_int_first_run").
+call_conditional("c_int_compare", "c_int_first_run", "first_run").
+call_input("c_int_first_run", "hashes", "v_cur_hashes").
+// --- Additional CrowdStrike Falcon-specific registry key ---
+// Related text: Falcon-specific keys under HKLM\SOFTWARE\CrowdStrike.
+call("c_edr_cs_reg_2", "act_edr", "proc_exec").
+call_target("c_edr_cs_reg_2", "Get-ItemProperty 'HKLM:\\SOFTWARE\\CrowdStrike'").
+call_target_trusted("c_edr_cs_reg_2").
+call_next("c_edr_cs_reg", "c_edr_cs_reg_2").
+call_next("c_edr_cs_reg_2", "c_edr_report").
+call_output("c_edr_cs_reg_2", "cs_falcon_reg", "v_edr_cs_reg2").
+call_input("c_edr_report", "crowdstrike_falcon_reg", "v_edr_cs_reg2").

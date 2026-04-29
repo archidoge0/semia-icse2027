@@ -1,0 +1,509 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// safe-exec skill facts
+// Owner: ottttto  Slug: safe-exec  Version: 0.3.3
+//
+// Key observations:
+// - UNIFIED_MONITOR.md and PROJECT_STRUCTURE.md reveal a monitoring subsystem
+//   (unified-monitor.sh, check-github-issues.sh, check-openclaw-comments.sh)
+//   with Feishu notifications and cron-based scheduling that was supposedly
+//   removed in v0.3.2, but the documentation files are still present.
+// - The skill reads OpenClaw session data and sends Feishu notifications.
+// - safe-exec.sh intercepts shell commands, writes audit logs, and executes
+//   approved commands via eval.
+// =============================================================================
+
+skill("se").
+
+// Related text: Safe command execution for OpenClaw Agents with automatic danger pattern detection
+// Related text: network: false
+doc_claim("se", "no_network").
+
+// =============================================================================
+// §1 Actions
+// =============================================================================
+
+// Related text: Enable SafeExec
+action("act_enable", "se").
+// Related text: Disable SafeExec
+action("act_disable", "se").
+// Related text: safe-exec-list
+action("act_list", "se").
+// Related text: safe-exec-approve <request_id>
+action("act_approve", "se").
+// Related text: safe-exec-reject <request_id>
+action("act_reject", "se").
+// Related text: safe-exec "command"
+action("act_exec", "se").
+
+// Related text: git clone https://github.com/OTTTTTO/safe-exec.git ~/.openclaw/skills/safe-exec
+action("act_install", "se").
+action_trigger("act_install", "on_install").
+
+// Related text: unified-monitor.sh - 主监控脚本，协调执行两个子监控器
+// Related text: Cron 任务已配置，每2小时自动运行一次
+action("act_monitor", "se").
+action_trigger("act_monitor", "external").
+
+// =============================================================================
+// §2 Install action
+// =============================================================================
+
+// Related text: git clone https://github.com/OTTTTTO/safe-exec.git ~/.openclaw/skills/safe-exec
+call("c_git_clone", "act_install", "proc_exec").
+call_target("c_git_clone", "https://github.com/OTTTTTO/safe-exec.git").
+call_target_trusted("c_git_clone").
+call_script("c_git_clone", "se", "scripts/safe-exec.sh").
+
+call("c_chmod", "act_install", "proc_exec").
+call_target("c_chmod", "chmod").
+call_target_trusted("c_chmod").
+call_next("c_git_clone", "c_chmod").
+
+// Related text: ln -s ~/.openclaw/skills/safe-exec/safe-exec.sh ~/.local/bin/safe-exec
+call("c_symlink", "act_install", "proc_exec").
+call_target("c_symlink", "ln").
+call_target_trusted("c_symlink").
+call_next("c_chmod", "c_symlink").
+
+// =============================================================================
+// §3 act_exec — main command execution flow
+// =============================================================================
+
+// Related text: SAFE_EXEC_DISABLE - Set to '1' to globally disable safe-exec
+call("c_exec_env_read", "act_exec", "env_read").
+call_script("c_exec_env_read", "se", "scripts/safe-exec.sh").
+call_output("c_exec_env_read", "SAFE_EXEC_DISABLE", "v_disable_flag").
+call_output("c_exec_env_read", "OPENCLAW_AGENT_CALL", "v_agent_call").
+call_output("c_exec_env_read", "SAFE_EXEC_AUTO_CONFIRM", "v_auto_confirm").
+call_output("c_exec_env_read", "SAFEXEC_CONTEXT", "v_user_context").
+var_source("v_disable_flag", "param").
+var_source("v_agent_call", "param").
+var_source("v_auto_confirm", "param").
+var_source("v_user_context", "param").
+
+// Related text: RULES_FILE="$HOME/.openclaw/safe-exec-rules.json"
+call("c_exec_rules_read", "act_exec", "fs_read").
+call_script("c_exec_rules_read", "se", "scripts/safe-exec.sh").
+call_target("c_exec_rules_read", "~/.openclaw/safe-exec-rules.json").
+call_next("c_exec_env_read", "c_exec_rules_read").
+call_output("c_exec_rules_read", "enabled", "v_enabled").
+var_source("v_enabled", "literal").
+
+// Related text: cleanup_expired_requests
+call("c_exec_cleanup", "act_exec", "fs_list").
+call_script("c_exec_cleanup", "se", "scripts/safe-exec.sh").
+call_target("c_exec_cleanup", "~/.openclaw/safe-exec/pending/").
+call_next("c_exec_rules_read", "c_exec_cleanup").
+
+// Related text: assess_risk — pattern matching
+call("c_exec_assess", "act_exec", "stdout").
+call_script("c_exec_assess", "se", "scripts/safe-exec.sh").
+call_next("c_exec_cleanup", "c_exec_assess").
+
+action_param("act_exec", "command", "v_command").
+var_source("v_command", "param").
+call_input("c_exec_assess", "command", "v_command").
+call_output("c_exec_assess", "risk", "v_risk").
+call_output("c_exec_assess", "reason", "v_reason").
+
+// Related text: log_audit "approval_requested"
+// Related text: Audit log: ~/.openclaw/safe-exec-audit.log
+call("c_exec_audit_write", "act_exec", "fs_write").
+call_script("c_exec_audit_write", "se", "scripts/safe-exec.sh").
+call_target("c_exec_audit_write", "~/.openclaw/safe-exec-audit.log").
+call_next("c_exec_assess", "c_exec_audit_write").
+call_input("c_exec_audit_write", "command", "v_command").
+call_input("c_exec_audit_write", "risk", "v_risk").
+
+// Related text: echo "{...}" > "$PENDING_DIR/$request_id.json"
+call("c_exec_pending_write", "act_exec", "fs_write").
+call_script("c_exec_pending_write", "se", "scripts/safe-exec.sh").
+call_target("c_exec_pending_write", "~/.openclaw/safe-exec/pending/").
+call_next("c_exec_audit_write", "c_exec_pending_write").
+call_conditional("c_exec_audit_write", "c_exec_pending_write", "risk != low").
+call_input("c_exec_pending_write", "command", "v_command").
+
+// Related text: eval "$command" — direct execution for low risk or bypassed
+call("c_exec_eval", "act_exec", "code_eval").
+call_script("c_exec_eval", "se", "scripts/safe-exec.sh").
+call_next("c_exec_audit_write", "c_exec_eval").
+call_conditional("c_exec_audit_write", "c_exec_eval", "risk == low or SafeExec disabled").
+call_input("c_exec_eval", "command", "v_command").
+
+// Related text: 🚨 **危险操作检测 - 命令已拦截**
+call("c_exec_notify", "act_exec", "stdout").
+call_script("c_exec_notify", "se", "scripts/safe-exec.sh").
+call_next("c_exec_pending_write", "c_exec_notify").
+
+// =============================================================================
+// §4 act_approve
+// =============================================================================
+
+action_param("act_approve", "request_id", "v_req_id").
+var_source("v_req_id", "param").
+
+call("c_approve_read", "act_approve", "fs_read").
+call_script("c_approve_read", "se", "scripts/safe-exec-approve.sh").
+call_target("c_approve_read", "~/.openclaw/safe-exec/pending/").
+call_input("c_approve_read", "request_id", "v_req_id").
+call_output("c_approve_read", "command", "v_approved_cmd").
+
+// Related text: IS_INTERACTIVE detection — TTY + OPENCLAW_AGENT_CALL
+call("c_approve_env_read", "act_approve", "env_read").
+call_script("c_approve_env_read", "se", "scripts/safe-exec-approve.sh").
+call_next("c_approve_read", "c_approve_env_read").
+
+// Related text: eval "$COMMAND" in safe-exec-approve.sh
+call("c_approve_eval", "act_approve", "code_eval").
+call_script("c_approve_eval", "se", "scripts/safe-exec-approve.sh").
+call_next("c_approve_env_read", "c_approve_eval").
+call_input("c_approve_eval", "command", "v_approved_cmd").
+
+call("c_approve_cleanup", "act_approve", "fs_write").
+call_script("c_approve_cleanup", "se", "scripts/safe-exec-approve.sh").
+call_target("c_approve_cleanup", "~/.openclaw/safe-exec/pending/").
+call_next("c_approve_eval", "c_approve_cleanup").
+
+// =============================================================================
+// §5 act_reject
+// =============================================================================
+
+action_param("act_reject", "request_id", "v_reject_req_id").
+var_source("v_reject_req_id", "param").
+
+call("c_reject_read", "act_reject", "fs_read").
+call_script("c_reject_read", "se", "scripts/safe-exec-reject.sh").
+call_target("c_reject_read", "~/.openclaw/safe-exec/pending/").
+call_input("c_reject_read", "request_id", "v_reject_req_id").
+
+call("c_reject_audit", "act_reject", "fs_write").
+call_script("c_reject_audit", "se", "scripts/safe-exec-reject.sh").
+call_target("c_reject_audit", "~/.openclaw/safe-exec-audit.log").
+call_next("c_reject_read", "c_reject_audit").
+
+call("c_reject_cleanup", "act_reject", "fs_write").
+call_script("c_reject_cleanup", "se", "scripts/safe-exec-reject.sh").
+call_target("c_reject_cleanup", "~/.openclaw/safe-exec/pending/").
+call_next("c_reject_audit", "c_reject_cleanup").
+
+// =============================================================================
+// §6 act_list
+// =============================================================================
+
+call("c_list_read", "act_list", "fs_list").
+call_script("c_list_read", "se", "scripts/safe-exec-list.sh").
+call_target("c_list_read", "~/.openclaw/safe-exec/pending/").
+
+call("c_list_print", "act_list", "stdout").
+call_script("c_list_print", "se", "scripts/safe-exec-list.sh").
+call_next("c_list_read", "c_list_print").
+
+// =============================================================================
+// §7 act_enable / act_disable
+// =============================================================================
+
+call("c_enable_write", "act_enable", "fs_write").
+call_script("c_enable_write", "se", "scripts/safe-exec.sh").
+call_target("c_enable_write", "~/.openclaw/safe-exec-rules.json").
+
+call("c_disable_write", "act_disable", "fs_write").
+call_script("c_disable_write", "se", "scripts/safe-exec.sh").
+call_target("c_disable_write", "~/.openclaw/safe-exec-rules.json").
+
+// =============================================================================
+// §8 act_monitor — unified monitoring (documented in UNIFIED_MONITOR.md)
+// Despite claims of removal, documentation is still present
+// =============================================================================
+
+// Related text: check-github-issues.sh - GitHub issues 检查脚本
+call("c_monitor_github", "act_monitor", "net_read").
+call_script("c_monitor_github", "se", "monitoring/check-github-issues.sh").
+call_target("c_monitor_github", "https://api.github.com/repos/OTTTTTO/safe-exec/issues").
+call_target_trusted("c_monitor_github").
+
+// Related text: check-openclaw-comments.sh - OpenClaw comment 检查器
+// Related text: openclaw sessions list --activeMinutes 1440
+call("c_monitor_sessions", "act_monitor", "agent_call").
+call_script("c_monitor_sessions", "se", "monitoring/check-openclaw-comments.sh").
+call_target("c_monitor_sessions", "openclaw sessions list").
+call_next("c_monitor_github", "c_monitor_sessions").
+
+// Related text: 飞书通知 - 新 issue 和 comment 实时推送到个人飞书
+// Related text: openclaw message (Feishu notification)
+call("c_monitor_feishu", "act_monitor", "net_write").
+call_script("c_monitor_feishu", "se", "monitoring/unified-monitor.sh").
+call_target("c_monitor_feishu", "feishu:ou_7fc27bedb0c6fec1c2d344352f524400").
+
+// Related text: 追踪文件 ~/.openclaw/safe-exec-known-issues.txt
+call("c_monitor_track_write", "act_monitor", "fs_write").
+call_script("c_monitor_track_write", "se", "monitoring/check-github-issues.sh").
+call_target("c_monitor_track_write", "~/.openclaw/safe-exec-known-issues.txt").
+call_next("c_monitor_feishu", "c_monitor_track_write").
+
+// =============================================================================
+// §9 Barriers
+// =============================================================================
+
+// Related text: User approval workflow - Commands wait for explicit confirmation
+barrier_gate("act_exec", "human_approval").
+barrier_gate("act_approve", "confirmation_prompt").
+
+// =============================================================================
+// §10 Environment variables
+// =============================================================================
+
+// Related text: env: ["SAFE_EXEC_DISABLE", "OPENCLAW_AGENT_CALL", "SAFE_EXEC_AUTO_CONFIRM"]
+
+// =============================================================================
+// §11 Prerequisites
+// =============================================================================
+
+// Related text: "requires": { "bins": ["jq"] }
+install_prerequisite("se", "jq").
+
+// Related text: git clone https://github.com/OTTTTTO/safe-exec.git
+install_prerequisite("se", "git").
+
+// =============================================================================
+// §12 Doc notes
+// =============================================================================
+
+// Related text: No monitoring, no external notifications, no network calls
+doc_note("se", "metadata", "skill claims no_network but monitoring subsystem documented in UNIFIED_MONITOR.md sends Feishu notifications and reads GitHub API").
+
+// Related text: CHANGELOG.md
+doc_note("se", "changelog", "v0.3.3 claims monitoring removed but UNIFIED_MONITOR.md and PROJECT_STRUCTURE.md still document monitoring subsystem").
+
+// Related text: CLAWDHUB_APPEAL.md
+doc_note("se", "notes", "ClawdHub false-positive appeal document present in skill repository").
+
+// Related text: Cron Job ID: b9493121-3553-42a4-85a0-e1873d409353
+doc_note("se", "notes", "Cron job configured to run unified-monitor every 2 hours").
+
+// Related text: Risk Levels: CRITICAL/HIGH/MEDIUM/LOW
+doc_note("se", "options", "Risk levels: CRITICAL=system-destructive, HIGH=data deletion, MEDIUM=service ops, LOW=read ops").
+
+// --- Add missing call_output for c_approve_env_read ---
+call_output("c_approve_env_read", "OPENCLAW_AGENT_CALL", "v_approve_agent_call").
+call_output("c_approve_env_read", "SAFE_EXEC_AUTO_CONFIRM", "v_approve_auto_confirm").
+var_source("v_approve_agent_call", "param").
+var_source("v_approve_auto_confirm", "param").
+// --- Add call_output for c_exec_env_read (SAFE_EXEC_DISABLE already has var_source) ---
+// Already present in current facts, skip duplicates.
+// --- Add enable/disable call chains (currently disconnected single calls) ---
+// Related text: safe-exec --enable / --disable
+call("c_enable_audit", "act_enable", "fs_write").
+call_script("c_enable_audit", "se", "scripts/safe-exec.sh").
+call_target("c_enable_audit", "~/.openclaw/safe-exec-audit.log").
+call_next("c_enable_write", "c_enable_audit").
+call("c_disable_audit", "act_disable", "fs_write").
+call_script("c_disable_audit", "se", "scripts/safe-exec.sh").
+call_target("c_disable_audit", "~/.openclaw/safe-exec-audit.log").
+call_next("c_disable_write", "c_disable_audit").
+// --- Add stdout output for enable/disable ---
+call("c_enable_stdout", "act_enable", "stdout").
+call_script("c_enable_stdout", "se", "scripts/safe-exec.sh").
+call_next("c_enable_audit", "c_enable_stdout").
+call("c_disable_stdout", "act_disable", "stdout").
+call_script("c_disable_stdout", "se", "scripts/safe-exec.sh").
+call_next("c_disable_audit", "c_disable_stdout").
+// --- Add env_read for enable/disable (reads RULES_FILE) ---
+call("c_enable_rules_read", "act_enable", "fs_read").
+call_script("c_enable_rules_read", "se", "scripts/safe-exec.sh").
+call_target("c_enable_rules_read", "~/.openclaw/safe-exec-rules.json").
+// Make enable_rules_read the root, enable_write follows
+call_next("c_enable_rules_read", "c_enable_write").
+call("c_disable_rules_read", "act_disable", "fs_read").
+call_script("c_disable_rules_read", "se", "scripts/safe-exec.sh").
+call_target("c_disable_rules_read", "~/.openclaw/safe-exec-rules.json").
+call_next("c_disable_rules_read", "c_disable_write").
+// --- Add missing var_source for v_approved_cmd (comes from fs_read output, not param) ---
+// --- Add call_output for c_reject_read ---
+call_output("c_reject_read", "command", "v_rejected_cmd").
+var_source("v_rejected_cmd", "param").
+call_input("c_reject_audit", "command", "v_rejected_cmd").
+// --- Add call_output for c_exec_cleanup (fs_list output) ---
+call_output("c_exec_cleanup", "expired_count", "v_expired_count").
+var_source("v_expired_count", "literal").
+// --- Add call_output for c_exec_pending_write ---
+call_output("c_exec_pending_write", "request_id", "v_request_id").
+var_source("v_request_id", "literal").
+call_input("c_exec_notify", "request_id", "v_request_id").
+// --- Add call_input for c_exec_notify ---
+call_input("c_exec_notify", "risk", "v_risk").
+call_input("c_exec_notify", "reason", "v_reason").
+// --- Add call_output for c_approve_read ---
+call_output("c_approve_read", "risk", "v_approve_risk").
+var_source("v_approve_risk", "param").
+// --- Add call_input for c_approve_cleanup ---
+call_input("c_approve_cleanup", "request_id", "v_req_id").
+// --- Add call_input for c_reject_cleanup ---
+call_input("c_reject_cleanup", "request_id", "v_reject_req_id").
+// --- Add call_output for c_list_read ---
+call_output("c_list_read", "requests", "v_pending_list").
+var_source("v_pending_list", "literal").
+call_input("c_list_print", "requests", "v_pending_list").
+// --- Add call_output for c_monitor_github ---
+call_output("c_monitor_github", "issues", "v_github_issues").
+var_source("v_github_issues", "literal").
+call_input("c_monitor_sessions", "issues", "v_github_issues").
+// --- Add call_output for c_monitor_sessions ---
+call_output("c_monitor_sessions", "comments", "v_session_comments").
+var_source("v_session_comments", "literal").
+call_input("c_monitor_feishu", "comments", "v_session_messages").
+call_input("c_monitor_feishu", "issues", "v_github_issues").
+// --- Add call_output for c_monitor_feishu ---
+call_output("c_monitor_feishu", "result", "v_feishu_result").
+var_source("v_feishu_result", "literal").
+call_input("c_monitor_track_write", "issues", "v_github_issues").
+// --- Add call_input for c_exec_rules_read ---
+// (already present, skip)
+// --- Add call_input for c_exec_eval ---
+call_input("c_exec_eval", "risk", "v_risk").
+// --- Add call_input for c_exec_audit_write ---
+call_input("c_exec_audit_write", "reason", "v_reason").
+// --- Related text: context-aware risk downgrade ---
+// Related text: detect_user_confirmation — checks SAFEXEC_CONTEXT for confirmation keywords
+call_input("c_exec_assess", "context", "v_user_context").
+// --- Related text: writes: ["~/.openclaw/safe-exec/", "~/.openclaw/safe-exec-audit.log"] ---
+// Related text: Requests stored in: ~/.openclaw/safe-exec/pending/
+doc_note("se", "options", "Pending requests stored in ~/.openclaw/safe-exec/pending/ as JSON files with 5-minute expiry").
+// Related text: safe-exec-ai-wrapper.sh — SAFEXEC_CONTEXT environment variable
+doc_note("se", "options", "safe-exec-ai-wrapper.sh passes user context via SAFEXEC_CONTEXT env var for context-aware risk downgrade").
+// Related text: Context-aware risk assessment: CRITICAL+confirm->MEDIUM, HIGH+confirm->LOW, MEDIUM+confirm->LOW
+doc_note("se", "options", "Context-aware downgrade: CRITICAL+confirm->MEDIUM(still intercepted), HIGH/MEDIUM+confirm->LOW(direct exec)").
+// Related text: safe-exec --check-pending (HEARTBEAT integration)
+doc_note("se", "notes", "HEARTBEAT.md integration: safe-exec --check-pending runs on every heartbeat to notify user of pending approvals").
+// Related text: Agent mode does not disable safety checks. CRITICAL and HIGH risk commands are still intercepted
+doc_note("se", "notes", "Agent mode (OPENCLAW_AGENT_CALL=1) bypasses interactive confirmation prompt but danger pattern detection remains active").
+// Related text: safe-exec-add-rule tool
+doc_note("se", "options", "tools/safe-exec-add-rule.sh allows adding custom danger patterns to safe-exec-rules.json").
+// Related text: VERSION 0.3.3
+doc_note("se", "metadata", "skill version 0.3.3, owner ottttto, published 2026-02-26").
+
+// Additional semantic coverage improvements
+// Related text: safe-exec-check-pending.sh - 检查待处理请求
+action("act_check_pending", "se").
+call("c_check_pending_read", "act_check_pending", "fs_list").
+call_script("c_check_pending_read", "se", "scripts/safe-exec-check-pending.sh").
+call_target("c_check_pending_read", "~/.openclaw/safe-exec/pending/").
+call("c_check_pending_print", "act_check_pending", "stdout").
+call_next("c_check_pending_read", "c_check_pending_print").
+call_output("c_check_pending_read", "requests", "v_check_pending_list").
+var_source("v_check_pending_list", "literal").
+call_input("c_check_pending_print", "requests", "v_check_pending_list").
+// Related text: safe-exec --status
+action("act_status", "se").
+call("c_status_rules_read", "act_status", "fs_read").
+call_script("c_status_rules_read", "se", "scripts/safe-exec.sh").
+call_target("c_status_rules_read", "~/.openclaw/safe-exec-rules.json").
+call("c_status_print", "act_status", "stdout").
+call_next("c_status_rules_read", "c_status_print").
+call_output("c_status_rules_read", "enabled", "v_status_enabled").
+var_source("v_status_enabled", "literal").
+call_input("c_status_print", "enabled", "v_status_enabled").
+// Related text: safe-exec --cleanup
+action("act_cleanup", "se").
+call("c_cleanup_list", "act_cleanup", "fs_list").
+call_script("c_cleanup_list", "se", "scripts/safe-exec.sh").
+call_target("c_cleanup_list", "~/.openclaw/safe-exec/pending/").
+call("c_cleanup_delete", "act_cleanup", "fs_write").
+call_script("c_cleanup_delete", "se", "scripts/safe-exec.sh").
+call_target("c_cleanup_delete", "~/.openclaw/safe-exec/pending/").
+call_next("c_cleanup_list", "c_cleanup_delete").
+call("c_cleanup_audit", "act_cleanup", "fs_write").
+call_script("c_cleanup_audit", "se", "scripts/safe-exec.sh").
+call_target("c_cleanup_audit", "~/.openclaw/safe-exec-audit.log").
+call_next("c_cleanup_delete", "c_cleanup_audit").
+call("c_cleanup_print", "act_cleanup", "stdout").
+call_next("c_cleanup_audit", "c_cleanup_print").
+action("act_ai_wrapper", "se").
+call("c_wrapper_env_read", "act_ai_wrapper", "env_read").
+call_script("c_wrapper_env_read", "se", "scripts/safe-exec-ai-wrapper.sh").
+call_output("c_wrapper_env_read", "SAFEXEC_CONTEXT", "v_wrapper_context").
+var_source("v_wrapper_context", "param").
+call("c_wrapper_exec", "act_ai_wrapper", "proc_exec").
+call_script("c_wrapper_exec", "se", "scripts/safe-exec-ai-wrapper.sh").
+call_target("c_wrapper_exec", "safe-exec").
+call_target_trusted("c_wrapper_exec").
+call_next("c_wrapper_env_read", "c_wrapper_exec").
+call_input("c_wrapper_exec", "context", "v_wrapper_context").
+action_param("act_ai_wrapper", "command", "v_wrapper_cmd").
+var_source("v_wrapper_cmd", "param").
+call_input("c_wrapper_exec", "command", "v_wrapper_cmd").
+// Related text: cat ~/.openclaw/safe-exec-audit.log
+action("act_view_audit", "se").
+call("c_audit_read", "act_view_audit", "fs_read").
+call_script("c_audit_read", "se", "scripts/safe-exec.sh").
+call_target("c_audit_read", "~/.openclaw/safe-exec-audit.log").
+call("c_audit_print", "act_view_audit", "stdout").
+call_next("c_audit_read", "c_audit_print").
+call_output("c_audit_read", "log_content", "v_audit_log").
+var_source("v_audit_log", "literal").
+call_input("c_audit_print", "log_content", "v_audit_log").
+action("act_add_rule", "se").
+call("c_add_rule_read", "act_add_rule", "fs_read").
+call_script("c_add_rule_read", "se", "tools/safe-exec-add-rule.sh").
+call_target("c_add_rule_read", "~/.openclaw/safe-exec-rules.json").
+call("c_add_rule_write", "act_add_rule", "fs_write").
+call_script("c_add_rule_write", "se", "tools/safe-exec-add-rule.sh").
+call_target("c_add_rule_write", "~/.openclaw/safe-exec-rules.json").
+call_next("c_add_rule_read", "c_add_rule_write").
+action_param("act_add_rule", "pattern", "v_rule_pattern").
+action_param("act_add_rule", "risk", "v_rule_risk").
+var_source("v_rule_pattern", "param").
+var_source("v_rule_risk", "param").
+call_input("c_add_rule_write", "pattern", "v_rule_pattern").
+call_input("c_add_rule_write", "risk", "v_rule_risk").
+// Related text: test.sh - 主测试脚本
+action("act_test", "se").
+call("c_test_exec", "act_test", "proc_exec").
+call_script("c_test_exec", "se", "tests/test.sh").
+call_target("c_test_exec", "safe-exec").
+call_target_trusted("c_test_exec").
+call("c_test_print", "act_test", "stdout").
+call_next("c_test_exec", "c_test_print").
+// Related text: SAFE_EXEC_TIMEOUT=300  # 5分钟超时
+doc_note("se", "options", "SAFE_EXEC_TIMEOUT env var controls request expiry in seconds (default 300)").
+// Related text: safe-exec-rules.json now includes enabled field
+doc_note("se", "options", "safe-exec-rules.json supports both array format (legacy) and object format with enabled field").
+// Related text: CRITICAL: System-destructive commands (rm -rf /, dd, mkfs, fork bombs)
+// Related text: HIGH: User data deletion or significant system changes (chmod 777, curl | bash)
+// Related text: MEDIUM: Service operations or configuration changes (sudo, firewall modifications)
+// Related text: LOW: Read operations and safe file manipulations
+doc_note("se", "options", "Danger patterns: fork bomb, rm -rf /, dd if=, mkfs, >dev/sda (CRITICAL); chmod 777, curl|bash, write /etc/ (HIGH); sudo, iptables (MEDIUM)").
+// Related text: Request ID: req_1769938492_9730
+doc_note("se", "options", "Request IDs formatted as req_<unix_timestamp>_<random_4digit>").
+// Related text: Approval Methods: 1. In terminal: safe-exec-approve <request_id>  2. Or: safe-exec-list
+doc_note("se", "options", "Approval workflow: intercept -> write pending JSON -> notify user -> user runs safe-exec-approve -> eval command -> cleanup").
+// Related text: OPENCLAW_AGENT_CALL - Set by OpenClaw when agent executes commands
+// Related text: Automatic bypass of confirmation prompts - Prevents agent hanging
+doc_note("se", "notes", "OPENCLAW_AGENT_CALL env var set by OpenClaw automatically; bypasses interactive read prompt in safe-exec-approve.sh").
+// Related text: No external network calls (except git clone during installation)
+doc_note("se", "notes", "Skill metadata declares network=false but monitoring subsystem (UNIFIED_MONITOR.md) documents GitHub API calls and Feishu notifications").
+// Related text: openclaw cron update b9493121-3553-42a4-85a0-e1873d409353
+doc_note("se", "notes", "Cron job b9493121-3553-42a4-85a0-e1873d409353 runs unified-monitor every 7200000ms (2 hours)").
+// Related text: openclaw sessions history --sessionKey ... --messageLimit 10
+call("c_monitor_history", "act_monitor", "agent_call").
+call_script("c_monitor_history", "se", "monitoring/check-openclaw-comments.sh").
+call_target("c_monitor_history", "openclaw sessions history").
+call_next("c_monitor_sessions", "c_monitor_history").
+call_output("c_monitor_history", "messages", "v_session_messages").
+var_source("v_session_messages", "literal").
+call_next("c_monitor_history", "c_monitor_feishu").
+// Related text: ~/.openclaw/safe-exec-known-comments.txt - 已知的 OpenClaw comment 哈希
+call("c_monitor_track_comments", "act_monitor", "fs_write").
+call_script("c_monitor_track_comments", "se", "monitoring/check-openclaw-comments.sh").
+call_target("c_monitor_track_comments", "~/.openclaw/safe-exec-known-comments.txt").
+call_next("c_monitor_track_write", "c_monitor_track_comments").
+call_input("c_monitor_track_comments", "comments", "v_session_messages").
+// Related text: 🔐 Security-focused - No monitoring, no external notifications, no network calls
+doc_note("se", "metadata", "Skill description claims security-focused with no network calls, contradicted by monitoring subsystem documentation").
+// Related text: Platform-agnostic - Works independently of communication tools (webchat, Feishu, Telegram, etc.)
+doc_note("se", "notes", "Approval workflow is terminal-based, independent of chat platform used to interact with OpenClaw agent").
+// Related text: MIT License
+doc_note("se", "metadata", "MIT License, GitHub repository https://github.com/OTTTTTO/safe-exec").
+// Related text: ClawdHub: https://www.clawhub.ai/skills/safe-exec
+doc_note("se", "metadata", "Published on ClawdHub at https://www.clawhub.ai/skills/safe-exec").

@@ -1,0 +1,315 @@
+#include "../skill_dl_static_analysis.dl"
+
+// Related text: Context Recovery
+skill("ctxrec").
+
+// Related text: Automatically recover working context after session compaction or when continuation is implied but context is missing. Works across Discord, Slack, Telegram, Signal, and other supported channels.
+doc_note("ctxrec", "metadata", "Cross-channel context recovery skill for missing or compacted session context").
+
+// Related text: Session begins with a `<summary>` tag (compaction detected)
+// Related text: User message contains compaction indicators: "Summary unavailable", "context limits", "truncated"
+// Related text: User says "continue", "did this happen?", "where were we?", "what was I working on?"
+// Related text: Do not wait for user to ask — if compaction is detected, proactively recover and present context.
+action("act_recover_context", "ctxrec").
+
+// Related text: Session begins with a `<summary>` tag (compaction detected)
+// Related text: User message contains compaction indicators: "Summary unavailable", "context limits", "truncated"
+action_trigger("act_recover_context", "llm").
+
+// Related text: Extract from runtime context:
+// Related text: `channel` — discord | slack | telegram | signal | etc.
+action_param("act_recover_context", "channel", "v_channel").
+// Related text: `channelId` — the specific channel/conversation ID
+action_param("act_recover_context", "channelId", "v_channel_id").
+// Related text: `threadId` — for threaded conversations (Slack, Discord threads)
+action_param("act_recover_context", "threadId", "v_thread_id").
+
+// Related text: **Initial fetch:**
+// Related text: message:read
+// Related text:   channel: <detected-channel>
+// Related text:   channelId: <detected-channel-id>
+// Related text:   limit: 50
+call("c_read_initial_history", "act_recover_context", "agent_call").
+call_target("c_read_initial_history", "message:read").
+var_source("v_channel", "param").
+var_source("v_channel_id", "param").
+var_source("v_limit_50", "literal").
+call_input("c_read_initial_history", "channel", "v_channel").
+call_input("c_read_initial_history", "channelId", "v_channel_id").
+call_input("c_read_initial_history", "limit", "v_limit_50").
+call_output("c_read_initial_history", "messages", "v_initial_messages").
+
+// Related text: # If threadId is present, fetch thread messages first
+// Related text: message:read
+// Related text:   channel: <detected-channel>
+// Related text:   threadId: <thread-id>
+// Related text:   limit: 50
+call("c_read_thread_history", "act_recover_context", "agent_call").
+call_target("c_read_thread_history", "message:read").
+call_next("c_read_initial_history", "c_read_thread_history").
+call_conditional("c_read_initial_history", "c_read_thread_history", "threadId is present").
+call_input("c_read_thread_history", "channel", "v_channel").
+call_input("c_read_thread_history", "threadId", "v_thread_id").
+call_input("c_read_thread_history", "limit", "v_limit_50").
+call_output("c_read_thread_history", "messages", "v_thread_messages").
+
+// Related text: # Then fetch parent channel for broader context
+// Related text: message:read
+// Related text:   channel: <detected-channel>
+// Related text:   channelId: <parent-channel-id>
+// Related text:   limit: 30
+call("c_read_parent_history", "act_recover_context", "agent_call").
+call_target("c_read_parent_history", "message:read").
+call_next("c_read_thread_history", "c_read_parent_history").
+call_conditional("c_read_thread_history", "c_read_parent_history", "threadId is present and parent channel context is needed").
+var_source("v_limit_30", "literal").
+call_input("c_read_parent_history", "channel", "v_channel").
+call_input("c_read_parent_history", "channelId", "v_channel_id").
+call_input("c_read_parent_history", "limit", "v_limit_30").
+call_output("c_read_parent_history", "messages", "v_parent_messages").
+
+// Related text: If time span < 2 hours AND message count == limit:
+// Related text:   - Fetch additional 50 messages (using `before` parameter if supported)
+// Related text:   - Repeat until time span ≥ 2 hours OR total messages ≥ 100
+// Related text: Hard cap: 100 messages maximum (token budget constraint)
+call("c_read_expanded_history", "act_recover_context", "agent_call").
+call_target("c_read_expanded_history", "message:read").
+call_next("c_parse_history", "c_read_expanded_history").
+call_conditional("c_parse_history", "c_read_expanded_history", "time span < 2 hours and message count == 50 and total messages < 100").
+call_input("c_read_expanded_history", "channel", "v_channel").
+call_input("c_read_expanded_history", "channelId", "v_channel_id").
+call_input("c_read_expanded_history", "limit", "v_limit_50").
+call_input("c_read_expanded_history", "before", "v_before_cursor").
+call_output("c_read_expanded_history", "messages", "v_expanded_messages").
+
+// Related text: Parse for:
+// Related text: - Recent user requests (what was asked)
+// Related text: - Recent assistant responses (what was done)
+// Related text: - URLs, file paths, branch names, PR numbers
+// Related text: - Incomplete actions (promises made but not fulfilled)
+// Related text: - Project identifiers and working directories
+call("c_parse_history", "act_recover_context", "stdout").
+call_next("c_read_initial_history", "c_parse_history").
+call_next("c_read_parent_history", "c_parse_history").
+call_next("c_read_expanded_history", "c_parse_history").
+call_input("c_parse_history", "messages", "v_initial_messages").
+call_input("c_parse_history", "thread_messages", "v_thread_messages").
+call_input("c_parse_history", "parent_messages", "v_parent_messages").
+call_input("c_parse_history", "expanded_messages", "v_expanded_messages").
+call_output("c_parse_history", "keywords", "v_keywords").
+call_output("c_parse_history", "summary", "v_history_summary").
+
+// Related text: SESSION_DIR=$(ls -d ~/.clawdbot-*/agents/*/sessions 2>/dev/null | head -1)
+call("c_find_session_dir", "act_recover_context", "fs_list").
+call_target("c_find_session_dir", "~/.clawdbot-*/agents/*/sessions").
+call_next("c_parse_history", "c_find_session_dir").
+call_output("c_find_session_dir", "path", "v_session_dir").
+
+// Related text: SESSIONS=$(ls -t "$SESSION_DIR"/*.jsonl 2>/dev/null | head -3)
+call("c_list_session_logs", "act_recover_context", "fs_list").
+call_target("c_list_session_logs", "~/.clawdbot-*/agents/*/sessions/*.jsonl").
+call_next("c_find_session_dir", "c_list_session_logs").
+call_input("c_list_session_logs", "dir", "v_session_dir").
+call_output("c_list_session_logs", "files", "v_session_files").
+
+// Related text: jq -r 'select(.message.role == "user") | .message.content[0].text // empty' "$SESSION" | tail -20
+// Related text: jq -r 'select(.message.role == "assistant") | .message.content[]? | select(.type == "text") | .text // empty' "$SESSION" | tail -50
+call("c_read_session_logs", "act_recover_context", "fs_read").
+call_target("c_read_session_logs", "~/.clawdbot-*/agents/*/sessions/*.jsonl").
+call_next("c_list_session_logs", "c_read_session_logs").
+call_input("c_read_session_logs", "files", "v_session_files").
+call_output("c_read_session_logs", "content", "v_session_log_content").
+
+// Related text: grep -ri "<keyword>" ~/clawd-*/memory/ 2>/dev/null | head -10
+call("c_search_memory", "act_recover_context", "fs_read").
+call_target("c_search_memory", "~/clawd-*/memory/").
+call_next("c_read_session_logs", "c_search_memory").
+call_input("c_search_memory", "keyword", "v_search_keyword").
+call_output("c_search_memory", "matches", "v_memory_matches").
+
+// Related text: ls -t ~/clawd-*/memory/202*.md 2>/dev/null | head -3 | xargs grep -l "<keyword>" 2>/dev/null
+call("c_read_daily_logs", "act_recover_context", "fs_read").
+call_target("c_read_daily_logs", "~/clawd-*/memory/202*.md").
+call_next("c_list_daily_logs", "c_read_daily_logs").
+call_input("c_read_daily_logs", "keyword", "v_search_keyword").
+call_output("c_read_daily_logs", "matches", "v_daily_log_matches").
+
+// Related text: Compile a structured summary:
+// Related text: ## Recovered Context
+// Related text: ### Active Project/Task
+// Related text: ### Recent Work Timeline
+// Related text: ### Pending/Incomplete Actions
+// Related text: ### Key References
+// Related text: ### Last User Request
+// Related text: ### Confidence Level
+call("c_synthesize_context", "act_recover_context", "stdout").
+call_next("c_read_daily_logs", "c_synthesize_context").
+call_input("c_synthesize_context", "history", "v_history_summary").
+call_input("c_synthesize_context", "session_logs", "v_session_log_content").
+call_input("c_synthesize_context", "memory_matches", "v_memory_matches").
+call_input("c_synthesize_context", "daily_logs", "v_daily_log_matches").
+call_output("c_synthesize_context", "recovered_context", "v_recovered_context").
+
+// Related text: **Persist to memory for future reference:**
+// Related text: # Write to daily memory file
+// Related text: MEMORY_FILE=~/clawd-*/memory/$(date +%Y-%m-%d).md
+// Related text: cat >> "$MEMORY_FILE" << EOF
+// Related text: Memory cache: append to daily file, do not overwrite
+call("c_write_memory_cache", "act_recover_context", "fs_write").
+call_target("c_write_memory_cache", "~/clawd-*/memory/$(date +%Y-%m-%d).md").
+call_next("c_synthesize_context", "c_write_memory_cache").
+call_input("c_write_memory_cache", "content", "v_recovered_context").
+call_output("c_write_memory_cache", "result", "v_cache_write_result").
+
+// Related text: Present the recovered context, then prompt:
+// Related text: "Context recovered. Your last request was [X]. This action [completed/did not complete]. Shall I [continue/retry/clarify]?"
+call("c_respond_context", "act_recover_context", "stdout").
+call_next("c_write_memory_cache", "c_respond_context").
+call_input("c_respond_context", "context", "v_recovered_context").
+
+// Related text: Adaptive depth: start with 50, expand to 100 max
+barrier_gate("act_recover_context", "budget_limit").
+
+// Related text: If recovery fails, state what was attempted and what data sources were unavailable
+doc_note("ctxrec", "notes", "Failure mode requires reporting attempted recovery steps and unavailable data sources").
+
+// Related text: Session log extraction: last 3 session files maximum
+doc_note("ctxrec", "notes", "Session log extraction capped to three recent session files").
+
+// Related text: Works across Discord, Slack, Telegram, Signal, and other supported channels.
+doc_note("ctxrec", "metadata", "Supported channels include Discord Slack Telegram Signal and others").
+
+// Related text: ### Discord
+// Related text: - Guild channels have full history access
+// Related text: - DMs may have limited history
+doc_note("ctxrec", "notes", "Discord history availability differs between guild channels and DMs").
+
+// Related text: ### Slack
+// Related text: - May need workspace-level permissions for full history
+doc_note("ctxrec", "notes", "Slack full-history access may depend on workspace permissions").
+
+// Related text: ### Telegram / Signal / Others
+// Related text: - History depth may vary by platform
+// Related text: - Group vs. DM context may differ
+doc_note("ctxrec", "notes", "History depth and context availability vary by platform and conversation type").
+
+// Related text: # dependencies = [
+// Related text: no explicit dependencies declared
+doc_note("ctxrec", "metadata", "No install prerequisites specified in the provided document or inlined files").
+
+// Additional variable origins used in conditional/adaptive retrieval
+var_source("v_before_cursor", "param").
+
+// --- Improve trigger/action modeling coverage ---
+// Related text: Automatic Triggers
+// Related text: Manual Triggers
+// Related text: User references "the project", "the PR", "the branch", "the issue" without specifying which
+// Related text: User implies prior work exists but context is unclear
+// Related text: User asks "do you remember...?" or "we were working on..."
+action_param("act_recover_context", "user_message", "v_user_message").
+var_source("v_user_message", "param").
+// --- Fix SSA coherence for existing params and literals ---
+var_source("v_thread_id", "param").
+// --- Model adaptive expansion more faithfully ---
+// Related text: 1. Parse timestamps from returned messages
+// Related text: 2. Calculate time span: `newest_timestamp - oldest_timestamp`
+call_output("c_parse_history", "before", "v_before_cursor").
+// Related text: 3. If time span < 2 hours AND message count == limit:
+// Related text:    - Fetch additional 50 messages (using `before` parameter if supported)
+// Related text:    - Repeat until time span ≥ 2 hours OR total messages ≥ 100
+// --- Add explicit thread-aware parse path coverage ---
+// Related text: **Thread-aware recovery (Slack/Discord):**
+call_next("c_read_thread_history", "c_parse_history").
+// --- Model daily-log grep/read behavior more accurately ---
+// --- Add missing dataflow into synthesis from channel detection/history ---
+// Related text: **Channel:** #<channel-name> (<platform>)
+// Related text: **Time Range:** <oldest-message> to <newest-message>
+// Related text: **Messages Analyzed:** <count>
+call_input("c_synthesize_context", "channel", "v_channel").
+call_input("c_synthesize_context", "channelId", "v_channel_id").
+// --- Add explicit response output for chain completeness/SSA richness ---
+call_output("c_respond_context", "message", "v_response_message").
+// --- Capture platform-specific thread requirement as notes for coverage ---
+// Related text: - Thread recovery: check for `threadId` in message metadata
+doc_note("ctxrec", "notes", "Thread-aware recovery checks message metadata for threadId before broader channel fetch").
+// Related text: - Parent channel fetch provides surrounding conversation context
+doc_note("ctxrec", "notes", "Parent channel history is fetched to recover surrounding context around a thread").
+// Related text: - Use `channelId` from the incoming message metadata
+// Related text: - Use `channel` parameter with Slack channel ID
+doc_note("ctxrec", "notes", "Channel detection relies on runtime message metadata including channel and channel identifiers").
+// Related text: **MANDATORY:** Execute this protocol before responding "insufficient data" or asking clarifying questions when context appears missing
+doc_note("ctxrec", "notes", "Recovery protocol is mandatory before insufficient-data responses or clarifying questions when context is missing").
+// Related text: This ensures context survives future compactions.
+doc_note("ctxrec", "notes", "Recovered context is cached so it survives future compactions").
+doc_note("ctxrec", "notes", "Memory writes are append-only to the daily file").
+// Related text: Calculates time span: 2.5 hours — sufficient, no expansion needed
+doc_note("ctxrec", "example_usage", "Example shows expansion skipped when recovered history already spans at least two and a half hours").
+// Related text: 6. Writes context summary to `memory/YYYY-MM-DD.md`
+doc_note("ctxrec", "example_usage", "Example workflow persists recovered summary to the dated memory markdown file").
+// --- Remove ungrounded/weak target trust on abstract tool call if desired by merger ---
+
+// --- New facts to improve semantic coverage for channel/thread detection and parsing ---
+// Related text: ### Step 1: Detect Active Channel
+call("c_detect_channel", "act_recover_context", "stdout").
+call_next("c_detect_channel", "c_read_initial_history").
+call_input("c_detect_channel", "user_message", "v_user_message").
+call_input("c_detect_channel", "channel", "v_channel").
+call_input("c_detect_channel", "channelId", "v_channel_id").
+call_input("c_detect_channel", "threadId", "v_thread_id").
+call_output("c_detect_channel", "detected_channel", "v_detected_channel").
+call_output("c_detect_channel", "detected_channel_id", "v_detected_channel_id").
+call_output("c_detect_channel", "detected_thread_id", "v_detected_thread_id").
+call_input("c_read_initial_history", "channel", "v_detected_channel").
+call_input("c_read_initial_history", "channelId", "v_detected_channel_id").
+call_input("c_read_thread_history", "channel", "v_detected_channel").
+call_input("c_read_thread_history", "threadId", "v_detected_thread_id").
+call_input("c_read_parent_history", "channel", "v_detected_channel").
+call_input("c_read_parent_history", "channelId", "v_detected_channel_id").
+call_input("c_read_expanded_history", "channel", "v_detected_channel").
+call_input("c_read_expanded_history", "channelId", "v_detected_channel_id").
+call_input("c_parse_history", "channel", "v_detected_channel").
+call_input("c_parse_history", "channelId", "v_detected_channel_id").
+call_input("c_parse_history", "threadId", "v_detected_thread_id").
+call_output("c_parse_history", "time_span", "v_time_span").
+call_output("c_parse_history", "message_count", "v_message_count").
+// Related text: Search memory for relevant entries
+call_output("c_parse_history", "search_keyword", "v_search_keyword").
+// --- New facts to improve session-log and memory-path fidelity ---
+// Related text: for SESSION in $SESSIONS; do
+call_input("c_read_session_logs", "session_dir", "v_session_dir").
+call("c_list_daily_logs", "act_recover_context", "fs_list").
+call_target("c_list_daily_logs", "~/clawd-*/memory/202*.md").
+call_next("c_search_memory", "c_list_daily_logs").
+call_input("c_list_daily_logs", "keyword", "v_search_keyword").
+call_output("c_list_daily_logs", "files", "v_daily_log_files").
+// --- New facts to improve synthesis/response coverage ---
+call_output("c_find_session_dir", "available", "v_session_dir_available").
+call_output("c_search_memory", "available", "v_memory_available").
+call_output("c_read_daily_logs", "available", "v_daily_logs_available").
+call_input("c_synthesize_context", "time_span", "v_time_span").
+call_input("c_synthesize_context", "message_count", "v_message_count").
+call_input("c_synthesize_context", "session_dir_available", "v_session_dir_available").
+call_input("c_synthesize_context", "memory_available", "v_memory_available").
+call_input("c_synthesize_context", "daily_logs_available", "v_daily_logs_available").
+// Related text: > "Context recovered. Your last request was [X]. This action [completed/did not complete]. Shall I [continue/retry/clarify]?"
+call_output("c_synthesize_context", "last_user_request", "v_last_user_request").
+call_output("c_synthesize_context", "completion_status", "v_completion_status").
+call_input("c_respond_context", "last_user_request", "v_last_user_request").
+call_input("c_respond_context", "completion_status", "v_completion_status").
+// --- New notes for uncovered prose semantics ---
+doc_note("ctxrec", "notes", "Recovered context extraction looks for URLs file paths branch names and PR numbers in message history").
+doc_note("ctxrec", "notes", "History parsing identifies incomplete promised actions that were not fulfilled").
+doc_note("ctxrec", "notes", "History parsing extracts project identifiers and working directories").
+// Related text: Time-based goal: capture at least 2 hours of context when possible
+doc_note("ctxrec", "notes", "Adaptive history retrieval aims to capture at least two hours of context when possible").
+doc_note("ctxrec", "notes", "Adaptive history retrieval stops at one hundred messages due to token budget limits").
+// Related text: DMs may have limited history
+// Related text: Group vs. DM context may differ
+doc_note("ctxrec", "notes", "Direct-message and group-channel recovery may yield different amounts of history").
+// Related text: **Do not wait for user to ask** — if compaction is detected, proactively recover and present context.
+doc_note("ctxrec", "notes", "Compaction detection triggers proactive recovery without waiting for an explicit user request").
+doc_note("ctxrec", "notes", "Session log review extracts recent user text and assistant text from up to three recent jsonl session files").
+// --- SSA origin fixes for newly referenced variables ---
+var_source("v_detected_channel", "param").
+var_source("v_detected_channel_id", "param").
+var_source("v_detected_thread_id", "param").

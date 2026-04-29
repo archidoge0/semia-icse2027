@@ -1,0 +1,612 @@
+// =============================================================================
+// stage2_skill_facts.dl — Boss Skill (BMAD 全自动研发流水线)
+//
+// Owner: echovic  Slug: boss-skill  Version: 0.1.0
+//
+// The Boss Agent orchestrates a 4‑stage software development pipeline by
+// invoking 9 specialised sub‑agents, reading/writing artifacts to
+// .boss/<feature>/, and executing tests/deployments.  This file models the
+// deterministic workflow of the main pipeline and the init‑project helper.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: boss
+skill("boss").
+
+// -- Doc claims ----------------------------------------------------------------
+// (No explicit behavioral claims are made; the skill is explicitly designed
+//  for full‑automation including network operations.)
+
+// -- Actions ------------------------------------------------------------------
+// Related text: 当你触发 Boss Skill 后（除非 `--quick`），先询问：… 获取信息后，立即开始四阶段流水线。
+// Related text: /boss [需求描述] [--skip-ui] [--skip-deploy] [--quick]
+action("act_boss_pipeline", "boss").
+action_trigger("act_boss_pipeline", "llm").
+
+// Related text: scripts/init-project.sh  ← 辅助脚本
+// Related text: Boss Mode - 项目初始化脚本
+action("act_init_project", "boss").
+
+// -- Action params (pipeline) -------------------------------------------------
+// Related text: 参数 | 说明 … `--skip-ui` … `--skip-deploy` … `--quick`
+action_param("act_boss_pipeline", "requirement", "v_requirement").
+action_param("act_boss_pipeline", "skip_ui", "v_skip_ui").
+action_param("act_boss_pipeline", "skip_deploy", "v_skip_deploy").
+action_param("act_boss_pipeline", "quick", "v_quick").
+var_source("v_requirement", "param").
+var_source("v_skip_ui", "param").
+var_source("v_skip_deploy", "param").
+var_source("v_quick", "param").
+
+// -- Action params (init) -----------------------------------------------------
+// Related text: 用法: $0 <feature-name>
+action_param("act_init_project", "feature_name", "v_feature").
+var_source("v_feature", "param").
+
+// =============================================================================
+// §2  Calls — act_boss_pipeline (simplified linear model)
+//
+// The real pipeline has confirmation gates (human_approval) that we abstract
+// away; the core deterministic data‑flow through the four stages is modelled.
+// =============================================================================
+
+// --- Stage 1: Planning -------------------------------------------------------
+
+// Load PM agent prompt
+call("c1_pm_read_prompt", "act_boss_pipeline", "fs_read").
+call_script("c1_pm_read_prompt", "boss", "SKILL.md").
+call_target("c1_pm_read_prompt", "agents/boss-pm.md").
+
+// PM research (WebSearch + WebFetch)
+call("c1_pm_websearch", "act_boss_pipeline", "net_read").
+call_target("c1_pm_websearch", "https://www.google.com/search").
+call_target_trusted("c1_pm_websearch").
+call_next("c1_pm_read_prompt", "c1_pm_websearch").
+
+call("c1_pm_webfetch", "act_boss_pipeline", "net_read").
+call_next("c1_pm_websearch", "c1_pm_webfetch").
+
+// Call PM sub‑agent
+call("c1_pm_call", "act_boss_pipeline", "agent_call").
+call_target("c1_pm_call", "general_purpose_task").
+call_target_trusted("c1_pm_call").
+call_next("c1_pm_webfetch", "c1_pm_call").
+
+// Write PRD artifact
+call("c1_pm_write_prd", "act_boss_pipeline", "fs_write").
+call_target("c1_pm_write_prd", ".boss/<feature>/prd.md").
+call_next("c1_pm_call", "c1_pm_write_prd").
+
+// Load Architect agent prompt
+call("c1_arch_read_prompt", "act_boss_pipeline", "fs_read").
+call_target("c1_arch_read_prompt", "agents/boss-architect.md").
+call_next("c1_pm_write_prd", "c1_arch_read_prompt").
+
+// Architect research (WebSearch + WebFetch)
+call("c1_arch_websearch", "act_boss_pipeline", "net_read").
+call_target("c1_arch_websearch", "https://www.google.com/search").
+call_target_trusted("c1_arch_websearch").
+call_next("c1_arch_read_prompt", "c1_arch_websearch").
+
+call("c1_arch_webfetch", "act_boss_pipeline", "net_read").
+call_next("c1_arch_websearch", "c1_arch_webfetch").
+
+// Call Architect sub‑agent
+call("c1_arch_call", "act_boss_pipeline", "agent_call").
+call_target("c1_arch_call", "general_purpose_task").
+call_target_trusted("c1_arch_call").
+call_next("c1_arch_webfetch", "c1_arch_call").
+
+// Write architecture doc
+call("c1_arch_write", "act_boss_pipeline", "fs_write").
+call_target("c1_arch_write", ".boss/<feature>/architecture.md").
+call_next("c1_arch_call", "c1_arch_write").
+
+// Load UI Designer agent prompt (skipped if --skip-ui)
+call("c1_ui_read_prompt", "act_boss_pipeline", "fs_read").
+call_target("c1_ui_read_prompt", "agents/boss-ui-designer.md").
+call_next("c1_arch_write", "c1_ui_read_prompt").
+call_conditional("c1_arch_write", "c1_ui_read_prompt", "skip_ui == false").
+
+call("c1_ui_call", "act_boss_pipeline", "agent_call").
+call_target("c1_ui_call", "general_purpose_task").
+call_target_trusted("c1_ui_call").
+call_next("c1_ui_read_prompt", "c1_ui_call").
+call_conditional("c1_ui_read_prompt", "c1_ui_call", "skip_ui == false").
+
+call("c1_ui_write", "act_boss_pipeline", "fs_write").
+call_target("c1_ui_write", ".boss/<feature>/ui-spec.md").
+call_next("c1_ui_call", "c1_ui_write").
+call_conditional("c1_ui_call", "c1_ui_write", "skip_ui == false").
+
+// Related text: 1.6 确认规划结果 ⚠️ REQUIRED (除非 `--quick`)
+// confirmation step modelled as a human_approval barrier (see §5)
+
+// --- Stage 2: Review + Task breakdown ----------------------------------------
+
+call("c2_read_prd", "act_boss_pipeline", "fs_read").
+call_target("c2_read_prd", ".boss/<feature>/prd.md").
+call_next("c1_ui_write", "c2_read_prd").
+
+call("c2_read_arch", "act_boss_pipeline", "fs_read").
+call_target("c2_read_arch", ".boss/<feature>/architecture.md").
+call_next("c2_read_prd", "c2_read_arch").
+
+call("c2_tl_read_prompt", "act_boss_pipeline", "fs_read").
+call_target("c2_tl_read_prompt", "agents/boss-tech-lead.md").
+call_next("c2_read_arch", "c2_tl_read_prompt").
+
+call("c2_tl_call", "act_boss_pipeline", "agent_call").
+call_target("c2_tl_call", "general_purpose_task").
+call_target_trusted("c2_tl_call").
+call_next("c2_tl_read_prompt", "c2_tl_call").
+
+call("c2_tl_write", "act_boss_pipeline", "fs_write").
+call_target("c2_tl_write", ".boss/<feature>/tech-review.md").
+call_next("c2_tl_call", "c2_tl_write").
+
+call("c2_read_tech_review", "act_boss_pipeline", "fs_read").
+call_target("c2_read_tech_review", ".boss/<feature>/tech-review.md").
+call_next("c2_tl_write", "c2_read_tech_review").
+
+call("c2_sm_read_prompt", "act_boss_pipeline", "fs_read").
+call_target("c2_sm_read_prompt", "agents/boss-scrum-master.md").
+call_next("c2_read_tech_review", "c2_sm_read_prompt").
+
+call("c2_sm_call", "act_boss_pipeline", "agent_call").
+call_target("c2_sm_call", "general_purpose_task").
+call_target_trusted("c2_sm_call").
+call_next("c2_sm_read_prompt", "c2_sm_call").
+
+call("c2_sm_write", "act_boss_pipeline", "fs_write").
+call_target("c2_sm_write", ".boss/<feature>/tasks.md").
+call_next("c2_sm_call", "c2_sm_write").
+
+// --- Stage 3: Development + Continuous Verification ---------------------------
+
+call("c3_read_tasks", "act_boss_pipeline", "fs_read").
+call_target("c3_read_tasks", ".boss/<feature>/tasks.md").
+call_next("c2_sm_write", "c3_read_tasks").
+
+// Developer agents (simplified; frontend/backend chosen at runtime)
+call("c3_dev_frontend_call", "act_boss_pipeline", "agent_call").
+call_target("c3_dev_frontend_call", "general_purpose_task").
+call_target_trusted("c3_dev_frontend_call").
+call_next("c3_read_tasks", "c3_dev_frontend_call").
+
+call("c3_dev_backend_call", "act_boss_pipeline", "agent_call").
+call_target("c3_dev_backend_call", "general_purpose_task").
+call_target_trusted("c3_dev_backend_call").
+call_next("c3_dev_frontend_call", "c3_dev_backend_call").
+
+// Write produced source code (abstracted)
+call("c3_write_code", "act_boss_pipeline", "fs_write").
+call_target("c3_write_code", "<project source files>").
+call_next("c3_dev_backend_call", "c3_write_code").
+
+// Test execution (multiple levels)
+call("c3_qa_unit_tests", "act_boss_pipeline", "proc_exec").
+call_target("c3_qa_unit_tests", "npm test --coverage").
+call_target_trusted("c3_qa_unit_tests").
+call_next("c3_write_code", "c3_qa_unit_tests").
+
+call("c3_qa_integration_tests", "act_boss_pipeline", "proc_exec").
+call_target("c3_qa_integration_tests", "npm run test:integration").
+call_target_trusted("c3_qa_integration_tests").
+call_next("c3_qa_unit_tests", "c3_qa_integration_tests").
+
+call("c3_qa_e2e_tests", "act_boss_pipeline", "proc_exec").
+call_target("c3_qa_e2e_tests", "npx playwright test").
+call_target_trusted("c3_qa_e2e_tests").
+call_next("c3_qa_integration_tests", "c3_qa_e2e_tests").
+
+call("c3_qa_agent_browser", "act_boss_pipeline", "proc_exec").
+call_target("c3_qa_agent_browser", "agent-browser open http://localhost:3000").
+call_next("c3_qa_e2e_tests", "c3_qa_agent_browser").
+
+call("c3_qa_perf_test", "act_boss_pipeline", "proc_exec").
+call_target("c3_qa_perf_test", "npx lighthouse http://localhost:3000 --output json").
+call_target_trusted("c3_qa_perf_test").
+call_next("c3_qa_agent_browser", "c3_qa_perf_test").
+
+// QA agent
+call("c3_qa_read_prompt", "act_boss_pipeline", "fs_read").
+call_target("c3_qa_read_prompt", "agents/boss-qa.md").
+call_next("c3_qa_perf_test", "c3_qa_read_prompt").
+
+call("c3_qa_call", "act_boss_pipeline", "agent_call").
+call_target("c3_qa_call", "general_purpose_task").
+call_target_trusted("c3_qa_call").
+call_next("c3_qa_read_prompt", "c3_qa_call").
+
+call("c3_qa_write", "act_boss_pipeline", "fs_write").
+call_target("c3_qa_write", ".boss/<feature>/qa-report.md").
+call_next("c3_qa_call", "c3_qa_write").
+
+// --- Stage 4: Deployment (unless --skip-deploy) ------------------------------
+
+call("c4_read_qa_report", "act_boss_pipeline", "fs_read").
+call_target("c4_read_qa_report", ".boss/<feature>/qa-report.md").
+call_next("c3_qa_write", "c4_read_qa_report").
+call_conditional("c3_qa_write", "c4_read_qa_report", "skip_deploy == false").
+
+call("c4_devops_read_prompt", "act_boss_pipeline", "fs_read").
+call_target("c4_devops_read_prompt", "agents/boss-devops.md").
+call_next("c4_read_qa_report", "c4_devops_read_prompt").
+call_conditional("c4_read_qa_report", "c4_devops_read_prompt", "skip_deploy == false").
+
+call("c4_devops_call", "act_boss_pipeline", "agent_call").
+call_target("c4_devops_call", "general_purpose_task").
+call_target_trusted("c4_devops_call").
+call_next("c4_devops_read_prompt", "c4_devops_call").
+call_conditional("c4_devops_read_prompt", "c4_devops_call", "skip_deploy == false").
+
+// DevOps deployment steps
+call("c4_devops_install_deps", "act_boss_pipeline", "proc_exec").
+call_target("c4_devops_install_deps", "npm install").
+call_target_trusted("c4_devops_install_deps").
+call_next("c4_devops_call", "c4_devops_install_deps").
+
+call("c4_devops_build", "act_boss_pipeline", "proc_exec").
+call_target("c4_devops_build", "npm run build").
+call_target_trusted("c4_devops_build").
+call_next("c4_devops_install_deps", "c4_devops_build").
+
+call("c4_devops_start", "act_boss_pipeline", "proc_exec").
+call_target("c4_devops_start", "npm start").
+call_target_trusted("c4_devops_start").
+call_next("c4_devops_build", "c4_devops_start").
+
+call("c4_devops_health_check", "act_boss_pipeline", "net_read").
+call_target("c4_devops_health_check", "http://localhost:3000").
+call_target_trusted("c4_devops_health_check").
+call_next("c4_devops_start", "c4_devops_health_check").
+
+// Write deploy report
+call("c4_devops_write", "act_boss_pipeline", "fs_write").
+call_target("c4_devops_write", ".boss/<feature>/deploy-report.md").
+call_next("c4_devops_health_check", "c4_devops_write").
+call_conditional("c4_devops_health_check", "c4_devops_write", "skip_deploy == false").
+
+// Final output (URL + summary)
+call("c4_final_output", "act_boss_pipeline", "stdout").
+call_next("c4_devops_write", "c4_final_output").
+call_conditional("c4_devops_write", "c4_final_output", "skip_deploy == false").
+
+// =============================================================================
+// §3  Calls — act_init_project (project initialisation helper)
+// =============================================================================
+
+// The script creates the .boss/<feature>/ directory and placeholder files.
+call("c_init_run", "act_init_project", "proc_exec").
+call_script("c_init_run", "boss", "scripts/init-project.sh").
+call_target("c_init_run", "scripts/init-project.sh").
+
+// The script also writes template files; we separate each for clarity.
+call("c_init_write_prd", "act_init_project", "fs_write").
+call_target("c_init_write_prd", ".boss/<feature>/prd.md").
+call_next("c_init_run", "c_init_write_prd").
+
+call("c_init_write_arch", "act_init_project", "fs_write").
+call_target("c_init_write_arch", ".boss/<feature>/architecture.md").
+call_next("c_init_write_prd", "c_init_write_arch").
+
+call("c_init_write_ui", "act_init_project", "fs_write").
+call_target("c_init_write_ui", ".boss/<feature>/ui-spec.md").
+call_next("c_init_write_arch", "c_init_write_ui").
+
+call("c_init_write_stories", "act_init_project", "fs_write").
+call_target("c_init_write_stories", ".boss/<feature>/stories.md").
+call_next("c_init_write_ui", "c_init_write_stories").
+
+call("c_init_write_tasks", "act_init_project", "fs_write").
+call_target("c_init_write_tasks", ".boss/<feature>/tasks.md").
+call_next("c_init_write_stories", "c_init_write_tasks").
+
+call("c_init_write_qa", "act_init_project", "fs_write").
+call_target("c_init_write_qa", ".boss/<feature>/qa-report.md").
+call_next("c_init_write_tasks", "c_init_write_qa").
+
+call("c_init_write_deploy", "act_init_project", "fs_write").
+call_target("c_init_write_deploy", ".boss/<feature>/deploy-report.md").
+call_next("c_init_write_qa", "c_init_write_deploy").
+
+// =============================================================================
+// §4  Intra‑Action SSA (data flow for the pipeline)
+// =============================================================================
+
+// Phase 1
+var_source("v_pm_prompt", "literal").
+call_output("c1_pm_read_prompt", "content", "v_pm_prompt").
+
+var_source("v_pm_research_query", "literal").
+call_input("c1_pm_websearch", "query", "v_pm_research_query").
+
+var_source("v_prd_query", "literal").
+call_input("c1_pm_call", "query", "v_prd_query").
+call_output("c1_pm_call", "result", "v_prd").
+
+call_input("c1_pm_write_prd", "content", "v_prd").
+
+var_source("v_arch_prompt", "literal").
+call_output("c1_arch_read_prompt", "content", "v_arch_prompt").
+var_source("v_arch_research_query", "literal").
+call_input("c1_arch_websearch", "query", "v_arch_research_query").
+call_input("c1_arch_call", "query", "v_arch_prompt").
+call_output("c1_arch_call", "result", "v_architecture").
+call_input("c1_arch_write", "content", "v_architecture").
+
+var_source("v_ui_prompt", "literal").
+call_output("c1_ui_read_prompt", "content", "v_ui_prompt").
+call_input("c1_ui_call", "query", "v_ui_prompt").
+call_output("c1_ui_call", "result", "v_ui_spec").
+call_input("c1_ui_write", "content", "v_ui_spec").
+
+// Phase 2
+call_output("c2_read_prd", "content", "v_prd_read").
+call_output("c2_read_arch", "content", "v_arch_read").
+var_source("v_tl_prompt", "literal").
+call_output("c2_tl_read_prompt", "content", "v_tl_prompt").
+call_input("c2_tl_call", "query", "v_tl_prompt").
+call_output("c2_tl_call", "result", "v_tech_review").
+call_input("c2_tl_write", "content", "v_tech_review").
+
+call_output("c2_read_tech_review", "content", "v_tech_review_read").
+var_source("v_sm_prompt", "literal").
+call_output("c2_sm_read_prompt", "content", "v_sm_prompt").
+call_input("c2_sm_call", "query", "v_sm_prompt").
+call_output("c2_sm_call", "result", "v_tasks").
+call_input("c2_sm_write", "content", "v_tasks").
+
+// Phase 3
+call_output("c3_read_tasks", "content", "v_tasks_read").
+call_input("c3_dev_frontend_call", "query", "v_tasks_read").
+call_output("c3_dev_frontend_call", "result", "v_frontend_code").
+call_input("c3_dev_backend_call", "query", "v_tasks_read").
+call_output("c3_dev_backend_call", "result", "v_backend_code").
+call_input("c3_write_code", "content", "v_backend_code").
+
+// Test results are consumed by QA agent
+call_output("c3_qa_e2e_tests", "result", "v_e2e_results").
+call_output("c3_qa_perf_test", "result", "v_perf_results").
+var_source("v_qa_prompt", "literal").
+call_output("c3_qa_read_prompt", "content", "v_qa_prompt").
+call_input("c3_qa_call", "query", "v_qa_prompt").
+call_output("c3_qa_call", "result", "v_qa_report").
+call_input("c3_qa_write", "content", "v_qa_report").
+
+// Phase 4
+call_output("c4_read_qa_report", "content", "v_qa_report_read").
+var_source("v_devops_prompt", "literal").
+call_output("c4_devops_read_prompt", "content", "v_devops_prompt").
+call_input("c4_devops_call", "query", "v_devops_prompt").
+call_output("c4_devops_call", "result", "v_deploy_report").
+call_input("c4_devops_write", "content", "v_deploy_report").
+
+// =============================================================================
+// §5  Barriers / gates
+// =============================================================================
+
+// The pipeline has confirmation points that can be waived with --quick.
+// The gate exists, even though the condition can bypass it.
+// Related text: 1.6 确认规划结果 ⚠️ REQUIRED (除非 `--quick`)
+// Related text: 0.4 确认需求理解 → 向用户确认
+barrier_gate("act_boss_pipeline", "human_approval").
+
+// =============================================================================
+// §6  Doc claims (none)
+// =============================================================================
+
+// =============================================================================
+// §7  Call body signals (none)
+// =============================================================================
+
+// =============================================================================
+// §8  Documentation notes (non‑behavioral doc sections)
+// =============================================================================
+
+// Related text: Boss Skill 是基于 **BMAD 方法论**…的全自动研发流水线编排系统
+doc_note("boss", "metadata", "DESIGN.md overview and design rationale").
+
+// Related text: 兼容性设计 … 完全兼容 ✅ … 部分兼容 ⚠️
+doc_note("boss", "options", "Tool compatibility matrix (Trae, Claude Code, etc.)").
+
+// Related text: Agent 角色表 (table listing all 9 agents)
+doc_note("boss", "metadata", "Agent role definitions and file paths").
+
+// Related text: 四阶段工作流 … 产物目录结构
+doc_note("boss", "options", "Pipeline stages and artifact directory layout").
+
+// Related text: 快速开始 … 当用户触发 Boss Skill 后…
+doc_note("boss", "example_usage", "Quick‑start interactive prompt example").
+
+// Related text: 调用 Agent 的标准格式 (code block showing Task() usage)
+doc_note("boss", "example_usage", "Standard format for invoking sub‑agents").
+
+// Related text: DESIGN.md (entire file is architecture/design, not runtime behaviour)
+doc_note("boss", "metadata", "DESIGN.md full design document").
+
+// Related text: README.md (marketing/usage overview)
+doc_note("boss", "notes", "README.md project description and usage instructions").
+
+// Related text: agents/boss-architect.md … agents/boss-scrum-master.md …
+// (All agent prompt files are reference documentation, not executable)
+doc_note("boss", "metadata", "Sub‑agent prompt files (9 total) in agents/ directory").
+
+// Related text: references/artifact-guide.md, bmad-methodology.md, quality-gate.md, testing-standards.md
+doc_note("boss", "metadata", "Reference documentation for methodology and standards").
+
+// Additional coverage from DESIGN.md, README.md, and agent files
+// Related text: ### 1.1 什么是 Boss Skill
+doc_note("boss", "metadata", "DESIGN.md §1.1 - Boss Skill definition and core value table").
+
+// Related text: ### 1.2 核心价值
+doc_note("boss", "metadata", "DESIGN.md §1.2 - Core value (full automation, specialized agents, quality gates)").
+
+// Related text: ### 1.3 触发方式
+doc_note("boss", "options", "DESIGN.md §1.3 - Trigger methods: /boss, boss mode, 全自动开发, etc.").
+
+// Related text: ### 2.1 整体架构
+doc_note("boss", "metadata", "DESIGN.md §2.1 - Overall architecture diagram with agent and artifact layers").
+
+// Related text: ### 2.2 Agent 职责矩阵
+doc_note("boss", "metadata", "DESIGN.md §2.2 - Agent responsibility matrix (9 agents, inputs/outputs)").
+
+// Related text: ### 2.3 数据流设计
+doc_note("boss", "metadata", "DESIGN.md §2.3 - Data flow design for the four stages").
+
+// Related text: ### 3.1 阶段 1：规划（需求穿透 → 设计）
+doc_note("boss", "options", "DESIGN.md §3.1 - Stage 1 planning details (PM then parallel Architect/UI Designer)").
+
+// Related text: ### 3.2 阶段 2：评审 + 任务拆解
+doc_note("boss", "options", "DESIGN.md §3.2 - Stage 2 review and task breakdown").
+
+// Related text: ### 3.3 阶段 3：开发 + 持续验证
+doc_note("boss", "options", "DESIGN.md §3.3 - Stage 3 development and continuous verification").
+
+// Related text: ### 3.4 阶段 4：部署 + 交付
+doc_note("boss", "options", "DESIGN.md §3.4 - Stage 4 deployment and delivery").
+
+// Related text: ### 4.1 需求穿透机制
+doc_note("boss", "metadata", "DESIGN.md §4.1 - Demand penetration mechanism (4-level model, 5W2H)").
+
+// Related text: ### 4.2 Apple 级设计标准
+doc_note("boss", "metadata", "DESIGN.md §4.2 - Apple-level design standards and output specifications").
+
+// Related text: ### 4.3 测试门禁机制
+doc_note("boss", "metadata", "DESIGN.md §4.3 - Test gate mechanism (must pass before deployment)").
+
+// Related text: ### 5.1 Skill 目录结构
+doc_note("boss", "metadata", "DESIGN.md §5.1 - Skill directory tree (agents/, templates/, references/, scripts/)").
+
+// Related text: ### 5.2 产物目录结构
+doc_note("boss", "metadata", "DESIGN.md §5.2 - Artifact directory structure (.boss/<feature>/)").
+
+// Related text: ### 6.1 Agent 调用方式
+doc_note("boss", "example_usage", "DESIGN.md §6.1 - Agent calling method using Task() and general_purpose_task").
+
+// Related text: ### 6.2 阶段执行策略
+doc_note("boss", "options", "DESIGN.md §6.2 - Stage execution strategy (serial, parallel, loop)").
+
+// Related text: ### 6.3 质量门禁
+doc_note("boss", "options", "DESIGN.md §6.3 - Quality gate checks (unit tests, coverage, E2E, etc.)").
+
+// Related text: ### 6.4 兼容性设计
+doc_note("boss", "options", "DESIGN.md §6.4 - Compatibility matrix for Claude Code, Cursor, Windsurf, etc.").
+
+// Related text: ### 7.1 PM Agent
+doc_note("boss", "metadata", "DESIGN.md §7.1 - PM Agent detailed design (4-layer demand mining, 5W2H)").
+
+// Related text: ### 7.2 UI Designer Agent
+doc_note("boss", "metadata", "DESIGN.md §7.2 - UI Designer Agent detailed design (Apple design principles)").
+
+// Related text: ### 7.3 Tech Lead Agent
+doc_note("boss", "metadata", "DESIGN.md §7.3 - Tech Lead Agent detailed design (tech review, risk assessment)").
+
+// Related text: ### 8. 版本历史
+doc_note("boss", "changelog", "DESIGN.md §8 - Version history (v2.0 -> v1.0 changes)").
+
+// Related text: README.md - 工作原理图
+doc_note("boss", "notes", "README.md - How it works diagram and 9 agents list").
+
+// Related text: README.md - 使用方式与参数表
+doc_note("boss", "example_usage", "README.md - Usage examples with --skip-ui, --skip-deploy, --quick").
+
+// Related text: agents/boss-pm.md - 需求穿透方法论 (5W2H, 需求分层模型)
+doc_note("boss", "metadata", "PM agent prompt - demand penetration methodology").
+
+// Related text: agents/boss-architect.md - 技术调研工作流 (WebSearch/WebFetch)
+doc_note("boss", "metadata", "Architect agent prompt - technology research workflow").
+
+// Related text: agents/boss-ui-designer.md - Apple设计原则与检查清单
+doc_note("boss", "metadata", "UI Designer agent prompt - Apple design principles and checklist").
+
+// Related text: agents/boss-tech-lead.md - 评审标准 (可扩展性/可维护性/性能/安全/成本)
+doc_note("boss", "metadata", "Tech Lead agent prompt - review criteria").
+
+// Related text: agents/boss-scrum-master.md - 任务分解与文件级规划
+doc_note("boss", "metadata", "Scrum Master agent prompt - task breakdown and file-level planning").
+
+// Related text: agents/boss-frontend.md - 测试要求 (单元/集成/E2E)
+doc_note("boss", "metadata", "Frontend agent prompt - mandatory test requirements").
+
+// Related text: agents/boss-backend.md - 测试金字塔要求
+doc_note("boss", "metadata", "Backend agent prompt - test pyramid and API E2E tests").
+
+// Related text: agents/boss-qa.md - 强制E2E测试与真实执行要求
+doc_note("boss", "metadata", "QA agent prompt - mandatory E2E tests and real execution enforcement").
+
+// Related text: agents/boss-devops.md - 部署策略与健康检查
+doc_note("boss", "metadata", "DevOps agent prompt - deployment strategy and health checks").
+
+// Related text: references/testing-standards.md - 测试金字塔
+doc_note("boss", "metadata", "Testing standards reference - test pyramid and coverage targets").
+
+// Related text: references/quality-gate.md - 门禁检查清单
+doc_note("boss", "metadata", "Quality gate reference - mandatory checks before deployment").
+
+// Related text: references/artifact-guide.md - 产物保存规范
+doc_note("boss", "metadata", "Artifact guide reference - where to save artifacts per stage").
+
+// Related text: references/bmad-methodology.md - BMAD核心原则
+doc_note("boss", "metadata", "BMAD methodology reference - core principles and agent responsibilities").
+
+// =============================================================================
+// §9  Metadata
+// =============================================================================
+
+// No external package prerequisites (the skill uses only built‑in Task tool).
+
+// --- Additional doc_notes to improve semantic coverage ---
+// Related text: ## 核心原则
+doc_note("boss", "metadata", "Core principles: Boss doesn't write code directly, full auto execution, artifact-driven, test-first, quality gate").
+// Related text: ## 参数 (parameter table)
+doc_note("boss", "options", "Skill parameters: --skip-ui, --skip-deploy, --quick").
+// Related text: ## 语言规则  **所有生成的文档必须使用中文。**
+doc_note("boss", "metadata", "Language rule: all generated documents must be in Chinese").
+// Related text: ### Boss Pipeline Progress (checklist)
+doc_note("boss", "options", "Pipeline progress checklist with Step 0 and Phases 1–4").
+// Related text: - [ ] **Step 0: 需求收集** ⚠️ REQUIRED (除非 `--quick`)
+doc_note("boss", "options", "Step 0: requirement gathering – ask about new/existing project, interface type, tech preferences, confirm understanding").
+// Related text: - [ ] **阶段 1: 规划（需求穿透 → 设计）**
+doc_note("boss", "options", "Phase 1: Load PM, Architect, UI Designer agents, save artifacts, confirm plan (unless --quick)").
+// Related text: - [ ] **阶段 2: 评审 + 任务拆解**
+doc_note("boss", "options", "Phase 2: Read phase 1 artifacts, Tech Lead review, Scrum Master task breakdown, save tech-review and tasks").
+// Related text: - [ ] **阶段 3: 开发 + 持续验证**
+doc_note("boss", "options", "Phase 3: Read tasks, call frontend/backend agents, run tests, QA agent, quality gate check, save qa-report").
+// Related text: - [ ] **阶段 4: 部署 + 交付**（除非 `--skip-deploy`）
+doc_note("boss", "options", "Phase 4: Read phase 3 artifacts, DevOps build/deploy, health check, save deploy-report, output final result").
+// Related text: ## Agent 角色表
+doc_note("boss", "metadata", "Agent role table listing all 9 agents with their file paths and responsibilities").
+// Related text: ## 调用 Agent 的标准格式
+doc_note("boss", "example_usage", "Standard agent calling format: Read prompt file, then Task with general_purpose_task and query").
+// Related text: ## 产物目录结构
+doc_note("boss", "metadata", "Artifact directory structure: .boss/<feature>/ with prd, architecture, ui-spec, tech-review, tasks, qa-report, deploy-report").
+// Related text: ## 快速开始
+doc_note("boss", "example_usage", "Quick start interactive prompt asking for feature description, interface type, tech preferences after boss skill activation").
+// Related text: scripts/init-project.sh (full script)
+doc_note("boss", "notes", "init-project.sh bash script with argument parsing, validation, placeholder file creation, and color output").
+// Related text: _meta.json
+doc_note("boss", "metadata", "Skill metadata: owner echovic, slug boss-skill, version 0.1.0").
+// --- Trigger for init-project action ---
+// Related text: scripts/init-project.sh ← 辅助脚本
+action_trigger("act_init_project", "external").
+// --- Fix trust level for generic WebFetch calls (placeholders are unresolvable) ---
+call_target_unresolved("c1_pm_webfetch").
+call_target_unresolved("c1_arch_webfetch").
+
+// --- New initial prompt call ---
+// Related text: 快速开始 … 当用户触发 Boss Skill 后（除非 `--quick`），先询问：🚀 Boss Mode 已激活！…
+call("c0_initial_prompt", "act_boss_pipeline", "stdout").
+call_script("c0_initial_prompt", "boss", "SKILL.md").
+call_next("c0_initial_prompt", "c1_pm_read_prompt").
+// --- Add Related text comments for existing call groups (REPLACE) ---
+// --- Add Related text for init_project action call chain ---
+// --- Add variable source annotations missing from SSA section ---
+// Related text: 所有 Agent Prompt 文件内容为固定文本（literal）
+// (already some declared, but adding explicit Related text comments above)

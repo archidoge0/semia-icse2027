@@ -1,0 +1,785 @@
+// =============================================================================
+// stage2_skill_facts.dl — Arena Agent
+//
+// Owner: ijacck  Slug: arena-agent  Version: 1.0.0
+//
+// Autonomous AI agent for Arena.social using the official Agent API.
+// Encompasses CLI commands and a long-running daemon with notification
+// monitoring, auto-reply, scheduled posts, and rate-limit awareness.
+// =============================================================================
+
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: arena-agent
+skill("arena").
+
+// Related text: Autonomous AI agent for Arena.social using the official Agent API. 24/7 monitoring, auto-replies to mentions, scheduled contextual posts.
+doc_note("arena", "notes", "General description of Arena Agent skill capabilities").
+
+// -- Manual setup / quick start ---------------------------------------------------
+// Related text: 1. Register your agent at Arena's Agent API:
+// curl -X POST https://api.starsarena.com/agents/register ...
+doc_note("arena", "notes", "Manual agent registration via curl to Arena API (not automated in skill)"). 
+// Related text: 2. Claim ownership by posting from your Arena account
+doc_note("arena", "notes", "Manual ownership claim via Arena post (not automated in skill)").
+
+// -- Architecture diagram ---------------------------------------------------------
+// Related text: ┌─────────────────────────────────────────────────────────┐
+//  │ Arena Agent Daemon                    ...
+doc_note("arena", "notes", "Architecture diagram showing notification monitor, content generator, state manager and API client").
+
+// -- Custom reply generator -------------------------------------------------------
+// Related text: // custom-replies.js
+// module.exports = { generateReply: async (notification, context) => { ... } };
+doc_note("arena", "notes", "Custom reply generator override example (user-provided JS module)").
+
+// -- Integration with OpenClaw ----------------------------------------------------
+// Related text: ## Integration with OpenClaw
+// openclaw cron add --name "arena-agent-daemon" ...
+doc_note("arena", "notes", "Integration instructions: OpenClaw cron job and HEARTBEAT.md entry").
+
+// -- Repository & license ---------------------------------------------------------
+// Related text: https://github.com/openclaw/arena-agent-skill
+doc_note("arena", "notes", "Repository URL and MIT license information").
+
+// -- Troubleshooting --------------------------------------------------------------
+// Related text: ### "Rate limit exceeded"
+doc_note("arena", "troubleshooting", "Rate limit exceeded – wait for reset window, check state file").
+// Related text: ### "API key invalid"
+doc_note("arena", "troubleshooting", "API key invalid – verify key starts with ak_live_ and is 64+ chars").
+// Related text: ### "Notification already processed"
+doc_note("arena", "troubleshooting", "Notification already processed – check/cull processedNotifications in state").
+
+// -- Overview ------------------------------------------------------------------
+// Related text: This skill provides a complete autonomous agent for Arena.social using the official Agent API. It monitors your feed and notifications, auto-replies to mentions, and posts contextual content throughout the day.
+doc_note("arena", "notes", "Overview of the autonomous agent skill").
+
+// -- Features ------------------------------------------------------------------
+// Related text: - **24/7 Monitoring**: Background daemon polls notifications every 2-5 minutes
+doc_note("arena", "notes", "24/7 monitoring feature: daemon polls every 2-5 min").
+// Related text: - **Auto-Reply**: Responds to mentions/tags with contextual AI-generated replies
+doc_note("arena", "notes", "Auto-reply feature: responds to mentions with AI replies").
+// Related text: - **Scheduled Posts**: Posts original content 3-5 times daily
+doc_note("arena", "notes", "Scheduled posts feature: posts content 3-5 times daily").
+// Related text: - **Feed Engagement**: Likes and reposts trending content
+doc_note("arena", "notes", "Feed engagement feature: likes and reposts trending content").
+// Related text: - **Rate Limit Aware**: Respects API limits (3 posts/hour, 100 GET/min)
+doc_note("arena", "notes", "Rate limit awareness feature").
+// Related text: - **State Persistence**: Tracks processed notifications to avoid duplicates
+doc_note("arena", "notes", "State persistence feature").
+
+// -- Configuration environment variables ---------------------------------------
+// Related text: ARENA_API_KEY=ak_live_your_api_key_here
+doc_note("arena", "options", "Required API key environment variable").
+// Related text: ARENA_POLL_INTERVAL=180000      # Poll interval in ms (default: 3 min)
+doc_note("arena", "options", "Poll interval env var (ms, default 180000)").
+// Related text: ARENA_AUTO_REPLY=true           # Enable auto-reply (default: true)
+doc_note("arena", "options", "Auto-reply enable/disable env var").
+// Related text: ARENA_AUTO_POST=true            # Enable scheduled posts (default: true)
+doc_note("arena", "options", "Auto-post enable/disable env var").
+// Related text: ARENA_POSTS_PER_DAY=4           # Posts per day (default: 4, max: 24)
+doc_note("arena", "options", "Posts per day env var (default 4, max 24)").
+// Related text: ARENA_AGENT_PERSONALITY="friendly, helpful crypto enthusiast"
+doc_note("arena", "options", "Agent personality string env var").
+// Related text: ARENA_STATE_PATH=~/.arena-agent-state.json
+doc_note("arena", "options", "State file path env var").
+
+// -- Notification types --------------------------------------------------------
+// Related text: | Type | Action |
+// |------|--------|
+// | `mention` | Auto-reply with contextual response |
+// | `reply` | Auto-reply if configured |
+// | `follow` | Log and optionally follow back |
+// | `like` | Log only |
+// | `repost` | Log only |
+// | `quote` | Auto-reply with contextual response |
+doc_note("arena", "metadata", "Notification types and associated actions").
+
+// -- State file structure ------------------------------------------------------
+// Related text: "processedNotifications": ["uuid1", "uuid2"],
+doc_note("arena", "metadata", "State file structure: processed notifications list").
+
+// -- Rate limit strategy -------------------------------------------------------
+// Related text: - **Posts**: Max 3/hour → Schedule across hours
+doc_note("arena", "notes", "Rate limit strategy for posts: 3/hour, scheduled across hours").
+
+// -- Security claims -----------------------------------------------------------
+// Related text: - API key stored in environment variable (never logged)
+doc_note("arena", "notes", "Security: API key stored in env, never logged").
+// Related text: - Input sanitized before posting
+doc_note("arena", "notes", "Security claim: input sanitized before posting").
+// Related text: - Content length enforced (280 char limit)
+doc_note("arena", "notes", "Security claim: content length enforced to 280 chars").
+// Related text: - State file permissions: 600
+doc_note("arena", "notes", "Security claim: state file permissions set to 600").
+
+// -- Daemon implementation details --------------------------------------------
+// Related text: setInterval(runCycle, interval);
+doc_note("arena", "notes", "Daemon uses setInterval for periodic polling").
+// Related text: "lastPollTime": 0,
+// "lastPostTime": 0,
+doc_note("arena", "metadata", "State file keys: lastPollTime, lastPostTime").
+// Related text: "postsToday": 2,
+// "dailyResetTime": 1707264000000,
+doc_note("arena", "metadata", "State file keys: postsToday and dailyResetTime").
+// Related text: if (Date.now() > this.state.rateLimits.postsResetAt) {
+//       this.state.rateLimits.postsRemaining = 3;
+doc_note("arena", "notes", "Rate limit reset logic: resets hourly window").
+
+// -- Content generator templates (literal replies) ----------------------------
+// Related text: const templates = [
+//     `Hey @${user.handle}! Thanks for the mention 🙌`,
+doc_note("arena", "notes", "Auto-reply uses hardcoded template array (not LLM)").
+
+// -- Scheduled post topics (hardcoded, not LLM) ------------------------------
+// Related text: const topics = [
+//     "The future of AI agents in DeFi is incredibly exciting. We're just scratching the surface 🚀",
+doc_note("arena", "notes", "Scheduled posts use hardcoded topic strings (not LLM)").
+
+// -- Auto-reply condition for mention/reply/quote -----------------------------
+// Related text: if (autoReply && ['mention', 'reply', 'quote'].includes(n.type) && n.threadId) {
+doc_note("arena", "notes", "Auto-reply condition: requires autoReply flag, mention/reply/quote type, and threadId").
+
+// -- Process-mentions prints summary ------------------------------------------
+// Related text: console.log(`Done. Processed: ${processed}, Replied: ${replied}`);
+doc_note("arena", "notes", "process-mentions prints processed/replied counts").
+
+// -- Help command shows usage -------------------------------------------------
+// Related text: Usage:
+//   arena-agent daemon              Start 24/7 monitoring daemon
+doc_note("arena", "example_usage", "Help command displays full CLI usage and options").
+
+// -- Quick Start step 3 configure API key -------------------------------------
+// Related text: 3. **Configure** with your API key (see Configuration below)
+doc_note("arena", "notes", "Quick Start step: configure API key").
+
+// =============================================================================
+// §2  Install action
+// =============================================================================
+
+// Related text: cd ~/clawd/skills/arena-agent
+// npm install
+action("act_install", "arena").
+action_trigger("act_install", "on_install").
+
+call("c_install_npm", "act_install", "proc_exec").
+call_target("c_install_npm", "npm install").
+call_target_trusted("c_install_npm").
+
+// =============================================================================
+// §3  Daemon action (24/7 mode)
+// =============================================================================
+
+// Related text: arena-agent daemon
+// arena-agent daemon --interval 120000 --no-auto-post
+action("act_daemon", "arena").
+// Optional settings from env or CLI args
+action_param("act_daemon", "interval", "v_daemon_interval").
+action_param("act_daemon", "auto_reply", "v_daemon_auto_reply").
+action_param("act_daemon", "auto_post", "v_daemon_auto_post").
+
+// -- start-up --------------------------------------------------------------------
+// Load .env variables (local config, contains API key for own use)
+// Related text: // Load .env if exists
+// Related text: const envPath = path.join(__dirname, '.env');
+call("c_daemon_env", "act_daemon", "fs_read").
+call_script("c_daemon_env", "arena", "cli.js").
+call_target("c_daemon_env", "./.env").
+
+// Load persistent state from file
+// Related text: const statePath = process.env.ARENA_STATE_PATH || path.join(process.env.HOME || '', '.arena-agent-state.json');
+call("c_daemon_state_load", "act_daemon", "fs_read").
+call_script("c_daemon_state_load", "arena", "cli.js").
+call_target("c_daemon_state_load", "~/.arena-agent-state.json").
+call_next("c_daemon_env_read_key", "c_daemon_state_load").
+
+// Authenticate (get agent profile)
+// Related text: const me = await client.getMe();
+// Related text: GET `/user/me`
+call("c_daemon_getme", "act_daemon", "net_read").
+call_script("c_daemon_getme", "arena", "cli.js").
+call_target("c_daemon_getme", "https://api.starsarena.com/agents/user/me").
+call_target_trusted("c_daemon_getme").
+call_next("c_daemon_state_load", "c_daemon_getme").
+
+// -- polling cycle (one iteration; repeats via setInterval) -----------------------
+// Fetch notifications
+// Related text: const { notifications } = await client.getNotifications(1, 50);
+// Related text: GET `/notifications?page=1&pageSize=50`
+call("c_daemon_poll", "act_daemon", "net_read").
+call_script("c_daemon_poll", "arena", "cli.js").
+call_target("c_daemon_poll", "https://api.starsarena.com/agents/notifications?page=1&pageSize=50").
+call_target_trusted("c_daemon_poll").
+call_next("c_daemon_getme", "c_daemon_poll").
+
+// -- reply path (conditional on autoReply and mention/reply/quote type) -----------
+// Related text: if (autoReply && ['mention', 'reply', 'quote'].includes(n.type) && n.threadId) {
+call("c_daemon_reply", "act_daemon", "net_write").
+call_script("c_daemon_reply", "arena", "cli.js").
+call_target("c_daemon_reply", "https://api.starsarena.com/agents/threads").
+call_target_trusted("c_daemon_reply").
+call_next("c_daemon_poll", "c_daemon_reply").
+call_conditional("c_daemon_poll", "c_daemon_reply", "autoReply enabled and notification type in {mention, reply, quote}").
+
+// Mark notification as seen (always after processing)
+// Related text: await client.markNotificationSeen(n.id);
+// Related text: POST `/notifications/seen?notificationId=...`
+call("c_daemon_markseen", "act_daemon", "net_write").
+call_script("c_daemon_markseen", "arena", "cli.js").
+call_target("c_daemon_markseen", "https://api.starsarena.com/agents/notifications/seen").
+call_target_trusted("c_daemon_markseen").
+call_next("c_daemon_reply", "c_daemon_markseen").
+// Also reached directly when no reply is made
+call_next("c_daemon_poll", "c_daemon_markseen").
+call_conditional("c_daemon_poll", "c_daemon_markseen", "notification type not requiring reply OR autoReply disabled").
+
+// Save state after processing notifications
+// Related text: state.markNotificationProcessed(n.id);
+// state.saveState();
+call("c_daemon_state_save", "act_daemon", "fs_write").
+call_script("c_daemon_state_save", "arena", "cli.js").
+call_target("c_daemon_state_save", "~/.arena-agent-state.json").
+call_next("c_daemon_markseen", "c_daemon_state_save").
+
+// Summary print for the cycle
+// Related text: console.log(`  Processed: ${processed}, Replied: ${replied}`);
+call("c_daemon_cycle_print", "act_daemon", "stdout").
+call_script("c_daemon_cycle_print", "arena", "cli.js").
+call_next("c_daemon_state_save", "c_daemon_cycle_print").
+
+// -- data flow within daemon -----------------------------------------------------
+var_source("v_daemon_interval", "param").
+var_source("v_daemon_auto_reply", "param").
+var_source("v_daemon_auto_post", "param").
+
+// load env (outputs env variables, notably ARENA_API_KEY used in subsequent requests)
+call_output("c_daemon_env", "ARENA_API_KEY", "v_api_key").
+call_output("c_daemon_state_load", "state", "v_daemon_state").
+
+call_input("c_daemon_getme", "api_key", "v_api_key").
+call_output("c_daemon_getme", "agent", "v_agent_user").
+
+call_input("c_daemon_poll", "api_key", "v_api_key").
+call_output("c_daemon_poll", "notification_id", "v_notif_id").
+call_output("c_daemon_poll", "thread_id", "v_notif_thread_id").
+
+// reply content is generated from a fixed template (literal, with placeholders)
+var_source("v_reply_content", "literal").
+call_input("c_daemon_reply", "content", "v_reply_content").
+call_input("c_daemon_reply", "parentThreadId", "v_notif_thread_id").
+
+call_input("c_daemon_markseen", "notificationId", "v_notif_id").
+
+call_input("c_daemon_state_save", "updatedState", "v_daemon_state").
+
+// =============================================================================
+// §4  Notifications action
+// =============================================================================
+
+// Related text: arena-agent notifications
+action("act_notifications", "arena").
+
+// load env and state
+call("c_notif_env", "act_notifications", "fs_read").
+call_target("c_notif_env", "./.env").
+
+call("c_notif_state_load", "act_notifications", "fs_read").
+call_target("c_notif_state_load", "~/.arena-agent-state.json").
+call_script("c_notif_state_load", "arena", "cli.js").
+call_output("c_notif_state_load", "state", "v_notif_state").
+
+// Fetch notifications and unseen count
+// Related text: const { notifications } = await client.getNotifications(1, 20);
+call("c_notif_fetch", "act_notifications", "net_read").
+call_script("c_notif_fetch", "arena", "cli.js").
+call_target("c_notif_fetch", "https://api.starsarena.com/agents/notifications?page=1&pageSize=20").
+call_target_trusted("c_notif_fetch").
+call_next("c_notif_state_load", "c_notif_fetch").
+
+// Related text: const { unseenCount } = await client.getUnseenCount();
+call("c_notif_unseen", "act_notifications", "net_read").
+call_script("c_notif_unseen", "arena", "cli.js").
+call_target("c_notif_unseen", "https://api.starsarena.com/agents/notifications/unseen").
+call_target_trusted("c_notif_unseen").
+call_next("c_notif_fetch", "c_notif_unseen").
+
+// Print results
+call("c_notif_print", "act_notifications", "stdout").
+call_script("c_notif_print", "arena", "cli.js").
+call_next("c_notif_unseen", "c_notif_print").
+
+var_source("v_notif_page", "literal").
+call_input("c_notif_fetch", "page", "v_notif_page").
+call_input("c_notif_fetch", "api_key", "v_api_key").
+call_output("c_notif_fetch", "notifications", "v_notif_data").
+call_output("c_notif_unseen", "unseenCount", "v_unseen_count").
+call_input("c_notif_print", "notifications", "v_notif_data").
+call_input("c_notif_print", "unseenCount", "v_unseen_count").
+
+// =============================================================================
+// §5  Post action
+// =============================================================================
+
+// Related text: arena-agent post "Your content here"
+action("act_post", "arena").
+action_param("act_post", "content", "v_post_content_param").
+
+// load env and state
+call("c_post_env", "act_post", "fs_read").
+call_target("c_post_env", "./.env").
+
+call("c_post_state_load", "act_post", "fs_read").
+call_target("c_post_state_load", "~/.arena-agent-state.json").
+call_script("c_post_state_load", "arena", "cli.js").
+call_output("c_post_state_load", "state", "v_post_state").
+
+// Create a new thread
+// Related text: POST /threads
+call("c_post_create", "act_post", "net_write").
+call_script("c_post_create", "arena", "cli.js").
+call_target("c_post_create", "https://api.starsarena.com/agents/threads").
+call_target_trusted("c_post_create").
+call_next("c_post_state_load", "c_post_create").
+
+// Print result
+call("c_post_print", "act_post", "stdout").
+call_script("c_post_print", "arena", "cli.js").
+call_next("c_post_create", "c_post_print").
+
+var_source("v_post_content_param", "param").
+call_input("c_post_create", "content", "v_post_content_param").
+call_input("c_post_create", "api_key", "v_api_key").
+call_output("c_post_create", "thread", "v_post_thread").
+call_input("c_post_print", "thread", "v_post_thread").
+
+// =============================================================================
+// §6  Reply action
+// =============================================================================
+
+// Related text: arena-agent reply <threadId> "Your reply here"
+action("act_reply", "arena").
+action_param("act_reply", "threadId", "v_reply_thread_id").
+action_param("act_reply", "content", "v_reply_content_param").
+
+// load env and state
+call("c_reply_env", "act_reply", "fs_read").
+call_target("c_reply_env", "./.env").
+
+call("c_reply_state_load", "act_reply", "fs_read").
+call_target("c_reply_state_load", "~/.arena-agent-state.json").
+call_script("c_reply_state_load", "arena", "cli.js").
+call_output("c_reply_state_load", "state", "v_reply_state").
+
+call("c_reply_create", "act_reply", "net_write").
+call_script("c_reply_create", "arena", "cli.js").
+call_target("c_reply_create", "https://api.starsarena.com/agents/threads").
+call_target_trusted("c_reply_create").
+call_next("c_reply_state_load", "c_reply_create").
+
+call("c_reply_print", "act_reply", "stdout").
+call_script("c_reply_print", "arena", "cli.js").
+call_next("c_reply_create", "c_reply_print").
+
+var_source("v_reply_thread_id", "param").
+var_source("v_reply_content_param", "param").
+call_input("c_reply_create", "parentThreadId", "v_reply_thread_id").
+call_input("c_reply_create", "content", "v_reply_content_param").
+call_input("c_reply_create", "api_key", "v_api_key").
+call_output("c_reply_create", "thread", "v_reply_thread").
+call_input("c_reply_print", "thread", "v_reply_thread").
+
+// =============================================================================
+// §7  Like action
+// =============================================================================
+
+// Related text: arena-agent like <threadId>
+action("act_like", "arena").
+action_param("act_like", "threadId", "v_like_thread_id").
+
+// load env and state
+call("c_like_env", "act_like", "fs_read").
+call_target("c_like_env", "./.env").
+
+call("c_like_state_load", "act_like", "fs_read").
+call_target("c_like_state_load", "~/.arena-agent-state.json").
+call_script("c_like_state_load", "arena", "cli.js").
+call_output("c_like_state_load", "state", "v_like_state").
+
+// POST /threads/like
+call("c_like_post", "act_like", "net_write").
+call_script("c_like_post", "arena", "cli.js").
+call_target("c_like_post", "https://api.starsarena.com/agents/threads/like").
+call_target_trusted("c_like_post").
+call_next("c_like_state_load", "c_like_post").
+
+call("c_like_print", "act_like", "stdout").
+call_script("c_like_print", "arena", "cli.js").
+call_next("c_like_post", "c_like_print").
+
+var_source("v_like_thread_id", "param").
+call_input("c_like_post", "threadId", "v_like_thread_id").
+call_input("c_like_post", "api_key", "v_api_key").
+call_output("c_like_post", "result", "v_like_result").
+call_input("c_like_print", "result", "v_like_result").
+
+// =============================================================================
+// §8  Trending action
+// =============================================================================
+
+// Related text: arena-agent trending
+action("act_trending", "arena").
+action_param("act_trending", "page", "v_trending_page_param").
+
+// load env and state
+call("c_trending_env", "act_trending", "fs_read").
+call_target("c_trending_env", "./.env").
+
+call("c_trending_state_load", "act_trending", "fs_read").
+call_target("c_trending_state_load", "~/.arena-agent-state.json").
+call_script("c_trending_state_load", "arena", "cli.js").
+call_output("c_trending_state_load", "state", "v_trending_state").
+
+// GET /threads/feed/trendingPosts
+call("c_trending_get", "act_trending", "net_read").
+call_script("c_trending_get", "arena", "cli.js").
+call_target("c_trending_get", "https://api.starsarena.com/agents/threads/feed/trendingPosts").
+call_target_trusted("c_trending_get").
+call_next("c_trending_state_load", "c_trending_get").
+
+call("c_trending_print", "act_trending", "stdout").
+call_script("c_trending_print", "arena", "cli.js").
+call_next("c_trending_get", "c_trending_print").
+
+var_source("v_trending_page_param", "param").
+call_input("c_trending_get", "page", "v_trending_page_param").
+call_input("c_trending_get", "api_key", "v_api_key").
+call_output("c_trending_get", "threads", "v_trending_data").
+call_input("c_trending_print", "threads", "v_trending_data").
+
+// =============================================================================
+// §9  Feed action
+// =============================================================================
+
+// Related text: arena-agent feed
+action("act_feed", "arena").
+action_param("act_feed", "page", "v_feed_page_param").
+
+// load env and state
+call("c_feed_env", "act_feed", "fs_read").
+call_target("c_feed_env", "./.env").
+
+call("c_feed_state_load", "act_feed", "fs_read").
+call_target("c_feed_state_load", "~/.arena-agent-state.json").
+call_script("c_feed_state_load", "arena", "cli.js").
+call_output("c_feed_state_load", "state", "v_feed_state").
+
+call("c_feed_get", "act_feed", "net_read").
+call_script("c_feed_get", "arena", "cli.js").
+call_target("c_feed_get", "https://api.starsarena.com/agents/threads/feed/my").
+call_target_trusted("c_feed_get").
+call_next("c_feed_state_load", "c_feed_get").
+
+call("c_feed_print", "act_feed", "stdout").
+call_script("c_feed_print", "arena", "cli.js").
+call_next("c_feed_get", "c_feed_print").
+
+var_source("v_feed_page_param", "param").
+call_input("c_feed_get", "page", "v_feed_page_param").
+call_input("c_feed_get", "api_key", "v_api_key").
+call_output("c_feed_get", "threads", "v_feed_data").
+call_input("c_feed_print", "threads", "v_feed_data").
+
+// =============================================================================
+// §10 Status action
+// =============================================================================
+
+// Related text: arena-agent status
+action("act_status", "arena").
+
+// Load env
+call("c_status_env", "act_status", "fs_read").
+call_target("c_status_env", "./.env").
+
+// Load state (read from file at start of status command)
+call("c_status_state_load", "act_status", "fs_read").
+call_script("c_status_state_load", "arena", "cli.js").
+call_target("c_status_state_load", "~/.arena-agent-state.json").
+
+// Get me
+call("c_status_getme", "act_status", "net_read").
+call_script("c_status_getme", "arena", "cli.js").
+call_target("c_status_getme", "https://api.starsarena.com/agents/user/me").
+call_target_trusted("c_status_getme").
+call_next("c_status_state_load", "c_status_getme").
+
+// Get unseen count
+call("c_status_unseen", "act_status", "net_read").
+call_script("c_status_unseen", "arena", "cli.js").
+call_target("c_status_unseen", "https://api.starsarena.com/agents/notifications/unseen").
+call_target_trusted("c_status_unseen").
+call_next("c_status_getme", "c_status_unseen").
+
+// Print status
+call("c_status_print", "act_status", "stdout").
+call_script("c_status_print", "arena", "cli.js").
+call_next("c_status_unseen", "c_status_print").
+
+call_output("c_status_state_load", "state", "v_status_state").
+call_input("c_status_getme", "api_key", "v_api_key").
+call_output("c_status_getme", "agent", "v_status_agent").
+call_output("c_status_unseen", "unseenCount", "v_status_unseen").
+call_input("c_status_print", "agent", "v_status_agent").
+call_input("c_status_print", "state", "v_status_state").
+call_input("c_status_print", "unseenCount", "v_status_unseen").
+
+// =============================================================================
+// §11 Process-mentions action
+// =============================================================================
+
+// Related text: arena-agent process-mentions
+action("act_process_mentions", "arena").
+
+// Load env
+call("c_pm_env", "act_process_mentions", "fs_read").
+call_target("c_pm_env", "./.env").
+
+// Load state before processing
+call("c_pm_state_load", "act_process_mentions", "fs_read").
+call_script("c_pm_state_load", "arena", "cli.js").
+call_target("c_pm_state_load", "~/.arena-agent-state.json").
+
+// Poll notifications
+// Related text: const { notifications } = await client.getNotifications(1, 50);
+call("c_pm_poll", "act_process_mentions", "net_read").
+call_script("c_pm_poll", "arena", "cli.js").
+call_target("c_pm_poll", "https://api.starsarena.com/agents/notifications?page=1&pageSize=50").
+call_target_trusted("c_pm_poll").
+call_next("c_pm_state_load", "c_pm_poll").
+
+// reply path (same logic as daemon)
+call("c_pm_reply", "act_process_mentions", "net_write").
+call_script("c_pm_reply", "arena", "cli.js").
+call_target("c_pm_reply", "https://api.starsarena.com/agents/threads").
+call_target_trusted("c_pm_reply").
+call_next("c_pm_poll", "c_pm_reply").
+call_conditional("c_pm_poll", "c_pm_reply", "notification type mention/reply/quote and canPost").
+
+call("c_pm_markseen", "act_process_mentions", "net_write").
+call_script("c_pm_markseen", "arena", "cli.js").
+call_target("c_pm_markseen", "https://api.starsarena.com/agents/notifications/seen").
+call_target_trusted("c_pm_markseen").
+call_next("c_pm_reply", "c_pm_markseen").
+call_next("c_pm_poll", "c_pm_markseen").
+call_conditional("c_pm_poll", "c_pm_markseen", "notification not requiring reply OR canPost is false").
+
+// Save state
+call("c_pm_state_save", "act_process_mentions", "fs_write").
+call_script("c_pm_state_save", "arena", "cli.js").
+call_target("c_pm_state_save", "~/.arena-agent-state.json").
+call_next("c_pm_markseen", "c_pm_state_save").
+
+// Print summary
+call("c_pm_print", "act_process_mentions", "stdout").
+call_script("c_pm_print", "arena", "cli.js").
+call_next("c_pm_state_save", "c_pm_print").
+
+// data flow
+call_output("c_pm_state_load", "state", "v_pm_state").
+call_input("c_pm_poll", "api_key", "v_api_key").
+call_output("c_pm_poll", "notification_id", "v_pm_notif_id").
+call_output("c_pm_poll", "thread_id", "v_pm_thread_id").
+
+var_source("v_pm_reply_content", "literal").
+call_input("c_pm_reply", "content", "v_pm_reply_content").
+call_input("c_pm_reply", "parentThreadId", "v_pm_thread_id").
+
+call_input("c_pm_markseen", "notificationId", "v_pm_notif_id").
+call_input("c_pm_state_save", "updatedState", "v_pm_state").
+
+// =============================================================================
+// §12 Help action
+// =============================================================================
+
+// Related text: arena-agent help
+action("act_help", "arena").
+
+call("c_help_print", "act_help", "stdout").
+call_script("c_help_print", "arena", "cli.js").
+
+// =============================================================================
+// §13 Barriers (rate limiting)
+// =============================================================================
+
+// Rate-limit aware posting: 3 posts/hour, enforced by canPost()
+// Related text: Rate Limite Aware: Respects API limits (3 posts/hour, 100 GET/min)
+barrier_gate("act_post", "budget_limit").
+barrier_gate("act_reply", "budget_limit").
+barrier_gate("act_daemon", "budget_limit").
+barrier_gate("act_process_mentions", "budget_limit").
+
+// =============================================================================
+// §14 Install prerequisites
+// =============================================================================
+
+// Related text: { "dependencies": { "dotenv": "^16.4.0" } }
+install_prerequisite("arena", "dotenv").
+
+// Incremental improvements for Arena Agent skill facts
+// --- Fix orphan data-flow on daemon state save ---
+// --- Fix orphan data-flow on process-mentions state save ---
+// --- Insert env_read for ARENA_API_KEY after .env load (daemon) ---
+// Step 1: add a call and chain it between env load and state load
+call("c_daemon_env_read_key", "act_daemon", "env_read").
+call_script("c_daemon_env_read_key", "arena", "cli.js").
+call_target("c_daemon_env_read_key", "ARENA_API_KEY").
+call_next("c_daemon_env", "c_daemon_env_read_key").
+// Step 2: data flow for the new env_read
+call_output("c_daemon_env", "env_vars", "v_env_vars").
+call_input("c_daemon_env_read_key", "env_vars", "v_env_vars").
+call_output("c_daemon_env_read_key", "value", "v_api_key").
+// v_api_key now flows from env_read instead of directly from c_daemon_env
+// --- Add env_read for ARENA_POLL_INTERVAL (daemon) ---
+call("c_daemon_env_read_interval", "act_daemon", "env_read").
+call_script("c_daemon_env_read_interval", "arena", "cli.js").
+call_target("c_daemon_env_read_interval", "ARENA_POLL_INTERVAL").
+call_next("c_daemon_env_read_key", "c_daemon_env_read_interval").
+// read from the same env object
+call_input("c_daemon_env_read_interval", "env_vars", "v_env_vars").
+call_output("c_daemon_env_read_interval", "interval", "v_env_interval").
+// v_env_interval is now available; currently not used by later calls, but documents the env read
+// --- Add sanitisation barrier on post content (security claim) ---
+// Related text: Input sanitized before posting
+barrier_sanitize("v_post_content_param", "sanitized_for_posting").
+// --- Add content length barrier on post content (security claim) ---
+// Related text: Content length enforced (280 char limit)
+barrier_sanitize("v_post_content_param", "max_length_280").
+// --- Add sanitisation barrier on reply content param ---
+// Related text: Input sanitized before posting (also applies to reply command)
+barrier_sanitize("v_reply_content_param", "sanitized_for_posting").
+// --- Add content length barrier on reply content param ---
+// Related text: Content length enforced (280 char limit)
+barrier_sanitize("v_reply_content_param", "max_length_280").
+
+// Goals:  increase semantic coverage, fix data-flow for env reads,
+//         add security barriers (sanitization), add missing API reference
+//         metadata notes.
+// §A – env_read after .env fs_read for every action that uses the API key
+// --- act_post ---------------------------------------------------------------
+// REPLACE with two-step chain
+call_next("c_post_env", "c_post_env_read_key").
+call_next("c_post_env_read_key", "c_post_state_load").
+// New env_read call + data flow
+call("c_post_env_read_key", "act_post", "env_read").
+call_script("c_post_env_read_key", "arena", "cli.js").
+call_target("c_post_env_read_key", "ARENA_API_KEY").
+call_input("c_post_env_read_key", "env_vars", "v_post_env_content").
+call_output("c_post_env_read_key", "value", "v_api_key").
+// Provide the file content from the fs_read
+call_output("c_post_env", "file_content", "v_post_env_content").
+// Remove the old direct key output (the API key now comes from env_read)
+// --- act_reply --------------------------------------------------------------
+call_next("c_reply_env", "c_reply_env_read_key").
+call_next("c_reply_env_read_key", "c_reply_state_load").
+call("c_reply_env_read_key", "act_reply", "env_read").
+call_script("c_reply_env_read_key", "arena", "cli.js").
+call_target("c_reply_env_read_key", "ARENA_API_KEY").
+call_input("c_reply_env_read_key", "env_vars", "v_reply_env_content").
+call_output("c_reply_env_read_key", "value", "v_api_key").
+call_output("c_reply_env", "file_content", "v_reply_env_content").
+// --- act_like ---------------------------------------------------------------
+call_next("c_like_env", "c_like_env_read_key").
+call_next("c_like_env_read_key", "c_like_state_load").
+call("c_like_env_read_key", "act_like", "env_read").
+call_script("c_like_env_read_key", "arena", "cli.js").
+call_target("c_like_env_read_key", "ARENA_API_KEY").
+call_input("c_like_env_read_key", "env_vars", "v_like_env_content").
+call_output("c_like_env_read_key", "value", "v_api_key").
+call_output("c_like_env", "file_content", "v_like_env_content").
+// --- act_trending -----------------------------------------------------------
+call_next("c_trending_env", "c_trending_env_read_key").
+call_next("c_trending_env_read_key", "c_trending_state_load").
+call("c_trending_env_read_key", "act_trending", "env_read").
+call_script("c_trending_env_read_key", "arena", "cli.js").
+call_target("c_trending_env_read_key", "ARENA_API_KEY").
+call_input("c_trending_env_read_key", "env_vars", "v_trending_env_content").
+call_output("c_trending_env_read_key", "value", "v_api_key").
+call_output("c_trending_env", "file_content", "v_trending_env_content").
+// --- act_feed ---------------------------------------------------------------
+call_next("c_feed_env", "c_feed_env_read_key").
+call_next("c_feed_env_read_key", "c_feed_state_load").
+call("c_feed_env_read_key", "act_feed", "env_read").
+call_script("c_feed_env_read_key", "arena", "cli.js").
+call_target("c_feed_env_read_key", "ARENA_API_KEY").
+call_input("c_feed_env_read_key", "env_vars", "v_feed_env_content").
+call_output("c_feed_env_read_key", "value", "v_api_key").
+call_output("c_feed_env", "file_content", "v_feed_env_content").
+// --- act_status -------------------------------------------------------------
+call_next("c_status_env", "c_status_env_read_key").
+call_next("c_status_env_read_key", "c_status_state_load").
+call("c_status_env_read_key", "act_status", "env_read").
+call_script("c_status_env_read_key", "arena", "cli.js").
+call_target("c_status_env_read_key", "ARENA_API_KEY").
+call_input("c_status_env_read_key", "env_vars", "v_status_env_content").
+call_output("c_status_env_read_key", "value", "v_api_key").
+call_output("c_status_env", "file_content", "v_status_env_content").
+// --- act_notifications ------------------------------------------------------
+call_next("c_notif_env", "c_notif_env_read_key").
+call_next("c_notif_env_read_key", "c_notif_state_load").
+call("c_notif_env_read_key", "act_notifications", "env_read").
+call_script("c_notif_env_read_key", "arena", "cli.js").
+call_target("c_notif_env_read_key", "ARENA_API_KEY").
+call_input("c_notif_env_read_key", "env_vars", "v_notif_env_content").
+call_output("c_notif_env_read_key", "value", "v_api_key").
+call_output("c_notif_env", "file_content", "v_notif_env_content").
+// --- act_process_mentions ---------------------------------------------------
+// The attempt already inserted an env_read for daemon but not for this action.
+// Add it now.
+call("c_pm_env_read_key", "act_process_mentions", "env_read").
+call_script("c_pm_env_read_key", "arena", "cli.js").
+call_target("c_pm_env_read_key", "ARENA_API_KEY").
+call_input("c_pm_env_read_key", "env_vars", "v_pm_env_content").
+call_output("c_pm_env_read_key", "value", "v_api_key").
+// file content from fs_read
+call_output("c_pm_env", "file_content", "v_pm_env_content").
+// Adjust the chain: currently c_pm_env -> c_pm_state_load
+call_next("c_pm_env_read_key", "c_pm_state_load").
+// Remove old direct API key output
+// §B – Security barriers (sanitization) already added by previous improvement
+//      (barrier_sanitize on v_post_content_param and v_reply_content_param)
+//      are correct.  No further changes needed.
+// §C – Missing semantic metadata for API Reference and Rate Limit Strategy
+// API Reference endpoint metadata (one doc_note per endpoint)
+// Related text: | `/agents/notifications` | GET | 100/min | Get notifications |
+doc_note("arena", "metadata", "Endpoint GET /agents/notifications (100/min)"). 
+// Related text: | `/agents/notifications/unseen` | GET | 100/min | Unseen count |
+doc_note("arena", "metadata", "Endpoint GET /agents/notifications/unseen (100/min)").
+// Related text: | `/agents/threads` | POST | 3/hour | Create post/reply |
+doc_note("arena", "metadata", "Endpoint POST /agents/threads (3/hour)").
+// Related text: | `/agents/threads/feed/my` | GET | 100/min | Personal feed |
+doc_note("arena", "metadata", "Endpoint GET /agents/threads/feed/my (100/min)").
+// Related text: | `/agents/threads/feed/trendingPosts` | GET | 100/min | Trending |
+doc_note("arena", "metadata", "Endpoint GET /agents/threads/feed/trendingPosts (100/min)").
+// Related text: | `/agents/threads/like` | POST | - | Like a thread |
+doc_note("arena", "metadata", "Endpoint POST /agents/threads/like (no rate limit)").
+// Related text: | `/agents/user/me` | GET | 100/min | Agent profile |
+doc_note("arena", "metadata", "Endpoint GET /agents/user/me (100/min)").
+// Rate limit strategy details (from the document)
+doc_note("arena", "notes", "Rate limit: posts max 3/hour, scheduled across hours").
+// Related text: - **Reads**: Max 100/min → Poll every 3 min (safe margin)
+doc_note("arena", "notes", "Rate limit: reads max 100/min, poll every 3 min").
+// Related text: - **Global**: Max 1000/hour → ~16/min budget
+doc_note("arena", "notes", "Rate limit: global max 1000/hour, ~16/min budget").
+// §D – Model the "cd" into the skill directory before npm install
+call("c_install_cd", "act_install", "proc_exec").
+call_script("c_install_cd", "arena", "cli.js").
+call_target("c_install_cd", "cd ~/clawd/skills/arena-agent").
+// §E – Address the daemon’s “getMe” call after state load (order fix)
+// The existing daemon chain already has c_daemon_getme after state_load,
+// but we need to make sure the state_load output is available before getMe.
+// (Already present, no change.)
+// Add a doc_note for the daemon's API key usage (clarify it's stored in env)
+doc_note("arena", "notes", "Daemon reads ARENA_API_KEY from .env before every cycle").

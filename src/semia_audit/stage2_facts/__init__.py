@@ -27,6 +27,13 @@ def _write_stage2_metadata(
     completed: bool,
     stop_reason: str | None,
 ) -> None:
+    iter0 = next((r for r in iterations if r.get("iteration") == 0), None)
+    first_attempt_valid: bool | None
+    if iter0 is None:
+        first_attempt_valid = None
+    else:
+        first_attempt_valid = bool(iter0.get("valid")) and iter0.get("attempts", 1) == 1
+
     metadata = {
         "skill_id": skill_id,
         "mode": "reviewer",
@@ -35,6 +42,7 @@ def _write_stage2_metadata(
         "plateau_min_improvement": plateau_min_improvement,
         "plateau_patience": plateau_patience,
         "selected_iteration": selected_iteration,
+        "first_attempt_valid": first_attempt_valid,
         "chain": chain,
         "iterations": iterations,
         "completed": completed,
@@ -64,8 +72,8 @@ def run_stage2(
     skill_document = inlined_path.read_text(encoding="utf-8")
     semantic_units = _load_semantic_units(skill_dir)
 
-    n_iterations = int(os.environ.get("SEMIA_AUDIT_STAGE2_N_ITERATIONS", "10"))
-    max_retries = int(os.environ.get("SEMIA_AUDIT_STAGE2_MAX_RETRIES", "5"))
+    n_iterations = int(os.environ.get("SEMIA_AUDIT_STAGE2_N_ITERATIONS", "5"))
+    max_retries = int(os.environ.get("SEMIA_AUDIT_STAGE2_MAX_RETRIES", "3"))
     plateau_min = float(os.environ.get("SEMIA_AUDIT_STAGE2_PLATEAU_MIN_IMPROVEMENT", "0.01"))
     plateau_pat = int(os.environ.get("SEMIA_AUDIT_STAGE2_PLATEAU_PATIENCE", "3"))
     resume_from_str = os.environ.get("SEMIA_AUDIT_STAGE2_RESUME_FROM")
@@ -103,9 +111,16 @@ def run_stage2(
         if resume_state is not None:
             if resume_state["skip"]:
                 if verbose:
-                    if resume_state["reason"] == "plateau":
+                    reason = resume_state["reason"]
+                    if reason == "plateau":
                         print(
                             f"    Stage 2: skipping (previous run plateau-stopped "
+                            f"at iter {resume_state['selected']}, "
+                            f"score={resume_state['score']:.4f})"
+                        )
+                    elif reason == "ceiling":
+                        print(
+                            f"    Stage 2: skipping (previous run ceiling-stopped "
                             f"at iter {resume_state['selected']}, "
                             f"score={resume_state['score']:.4f})"
                         )
@@ -263,6 +278,14 @@ def _auto_resume(
         return {
             "skip": True,
             "reason": "plateau",
+            "selected": selected,
+            "score": final_score,
+        }
+
+    if stop_reason == "ceiling" and completed:
+        return {
+            "skip": True,
+            "reason": "ceiling",
             "selected": selected,
             "score": final_score,
         }

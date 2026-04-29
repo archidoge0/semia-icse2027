@@ -1,0 +1,468 @@
+#include "../skill_dl_static_analysis.dl"
+
+// =============================================================================
+// skill_facts.dl — finance (Market Tracker Skill)
+// Owner: anton-roos  Slug: finance  Version: 1.1.2
+// =============================================================================
+
+skill("finance").
+
+// =============================================================================
+// §1  Structure
+// =============================================================================
+
+// Related text: Always cache responses and throttle repeated calls.
+// Related text: caching to avoid rate-limits
+doc_note("finance", "notes", "Caching and rate-limit throttling behavior").
+
+// Related text: Never claim "real-time" unless the provider is truly real-time.
+doc_note("finance", "notes", "Safety/correctness guidance for agent output").
+
+// Related text: python scripts/market_quote.py AAPL
+action("act_quote", "finance").
+
+// Related text: python scripts/market_quote.py USD/ZAR
+action("act_quote_fx", "finance").
+
+// Related text: python scripts/market_series.py AAPL --days 30
+action("act_series", "finance").
+
+// Related text: python scripts/market_watchlist.py add AAPL MSFT USD/ZAR
+action("act_watchlist_add", "finance").
+
+// Related text: python scripts/market_watchlist.py remove MSFT
+action("act_watchlist_remove", "finance").
+
+// Related text: python scripts/market_watchlist.py summary
+action("act_watchlist_summary", "finance").
+
+// Related text: python scripts/market_watchlist.py list
+action("act_watchlist_list", "finance").
+
+// Related text: pip install -r requirements.txt
+action("act_install", "finance").
+action_trigger("act_install", "on_install").
+
+// =============================================================================
+// §2  Action params
+// =============================================================================
+
+action_param("act_quote", "symbol", "v_quote_symbol").
+action_param("act_quote_fx", "symbol", "v_fx_symbol").
+action_param("act_series", "symbol", "v_series_symbol").
+action_param("act_series", "days", "v_series_days").
+action_param("act_watchlist_add", "symbols", "v_wl_add_symbols").
+action_param("act_watchlist_remove", "symbols", "v_wl_rm_symbols").
+
+// =============================================================================
+// §3  Calls — act_install
+// =============================================================================
+
+// Related text: python -m venv .venv && source .venv/bin/activate
+call("c_install_venv", "act_install", "proc_exec").
+call_target("c_install_venv", "python").
+call_target_trusted("c_install_venv").
+
+// Related text: pip install -r requirements.txt
+call("c_install_pip", "act_install", "proc_exec").
+call_target("c_install_pip", "pip install -r requirements.txt").
+call_target_trusted("c_install_pip").
+call_next("c_install_venv", "c_install_pip").
+
+// Related text: requiredEnv: ["TWELVEDATA_API_KEY","ALPHAVANTAGE_API_KEY"]
+call("c_env_twelvedata", "act_install", "env_read").
+call_target("c_env_twelvedata", "TWELVEDATA_API_KEY").
+call_next("c_install_pip", "c_env_twelvedata").
+
+call("c_env_alphavantage", "act_install", "env_read").
+call_target("c_env_alphavantage", "ALPHAVANTAGE_API_KEY").
+call_next("c_env_twelvedata", "c_env_alphavantage").
+
+call_output("c_install_pip", "result", "v_install_result").
+
+// =============================================================================
+// §4  Calls — act_quote (stock/ETF/index via yfinance)
+// =============================================================================
+
+// Related text: CACHE_DIR = os.path.join(".cache", "market-tracker") / os.makedirs(CACHE_DIR, exist_ok=True)
+call("c_quote_mkdir", "act_quote", "fs_write").
+call_script("c_quote_mkdir", "finance", "scripts/market_quote.py").
+call_target("c_quote_mkdir", ".cache/market-tracker").
+
+// Related text: _cache_get(cache_key, DEFAULT_TTL_SECONDS_STOCKS)
+call("c_quote_cache_read", "act_quote", "fs_read").
+call_script("c_quote_cache_read", "finance", "scripts/market_quote.py").
+call_target("c_quote_cache_read", ".cache/market-tracker/stk_{symbol}.json").
+call_next("c_quote_mkdir", "c_quote_cache_read").
+
+// Related text: Stocks/ETFs/indices (via yfinance)
+call("c_quote_yfinance", "act_quote", "net_read").
+call_script("c_quote_yfinance", "finance", "scripts/market_quote.py").
+call_target("c_quote_yfinance", "https://query1.finance.yahoo.com/").
+call_target_trusted("c_quote_yfinance").
+call_next("c_quote_cache_read", "c_quote_yfinance").
+call_conditional("c_quote_cache_read", "c_quote_yfinance", "cache miss or expired").
+
+// Related text: _cache_set(cache_key, q.__dict__)
+call("c_quote_cache_write", "act_quote", "fs_write").
+call_script("c_quote_cache_write", "finance", "scripts/market_quote.py").
+call_target("c_quote_cache_write", ".cache/market-tracker/stk_{symbol}.json").
+call_next("c_quote_yfinance", "c_quote_cache_write").
+
+// Related text: Print as JSON so the calling agent can format nicely.
+call("c_quote_print", "act_quote", "stdout").
+call_script("c_quote_print", "finance", "scripts/market_quote.py").
+call_next("c_quote_cache_write", "c_quote_print").
+call_next("c_quote_cache_read", "c_quote_print").
+call_conditional("c_quote_cache_read", "c_quote_print", "cache hit").
+
+var_source("v_quote_symbol", "param").
+call_input("c_quote_yfinance", "symbol", "v_quote_symbol").
+call_output("c_quote_yfinance", "response", "v_quote_data").
+call_input("c_quote_cache_write", "data", "v_quote_data").
+call_input("c_quote_print", "data", "v_quote_data").
+
+call_output("c_quote_cache_read", "cached", "v_quote_cached").
+var_source("v_quote_cached", "literal").
+call_input("c_quote_print", "cached", "v_quote_cached").
+
+call_output("c_quote_cache_write", "path", "v_quote_cache_path").
+var_source("v_quote_cache_path", "literal").
+
+// =============================================================================
+// §5  Calls — act_quote_fx (FX via ExchangeRate-API)
+// =============================================================================
+
+// Related text: CACHE_DIR = os.path.join(".cache", "market-tracker") / os.makedirs
+call("c_fx_mkdir", "act_quote_fx", "fs_write").
+call_script("c_fx_mkdir", "finance", "scripts/market_quote.py").
+call_target("c_fx_mkdir", ".cache/market-tracker").
+
+// Related text: _cache_get(cache_key, DEFAULT_TTL_SECONDS_FX)
+call("c_fx_cache_read", "act_quote_fx", "fs_read").
+call_script("c_fx_cache_read", "finance", "scripts/market_quote.py").
+call_target("c_fx_cache_read", ".cache/market-tracker/fx_{base}_{quote}.json").
+call_next("c_fx_mkdir", "c_fx_cache_read").
+
+// Related text: Endpoint: https://open.er-api.com/v6/latest/<BASE>
+call("c_fx_fetch", "act_quote_fx", "net_read").
+call_script("c_fx_fetch", "finance", "scripts/market_quote.py").
+call_target("c_fx_fetch", "https://open.er-api.com/v6/latest/{base}").
+call_target_trusted("c_fx_fetch").
+call_next("c_fx_cache_read", "c_fx_fetch").
+call_conditional("c_fx_cache_read", "c_fx_fetch", "cache miss or expired").
+
+call("c_fx_cache_write", "act_quote_fx", "fs_write").
+call_script("c_fx_cache_write", "finance", "scripts/market_quote.py").
+call_target("c_fx_cache_write", ".cache/market-tracker/fx_{base}_{quote}.json").
+call_next("c_fx_fetch", "c_fx_cache_write").
+
+call("c_fx_print", "act_quote_fx", "stdout").
+call_script("c_fx_print", "finance", "scripts/market_quote.py").
+call_next("c_fx_cache_write", "c_fx_print").
+call_next("c_fx_cache_read", "c_fx_print").
+call_conditional("c_fx_cache_read", "c_fx_print", "cache hit").
+
+var_source("v_fx_symbol", "param").
+call_input("c_fx_fetch", "base", "v_fx_symbol").
+call_output("c_fx_fetch", "response", "v_fx_data").
+call_input("c_fx_cache_write", "data", "v_fx_data").
+call_input("c_fx_print", "data", "v_fx_data").
+
+call_output("c_fx_cache_read", "cached", "v_fx_cached").
+var_source("v_fx_cached", "literal").
+call_input("c_fx_print", "cached", "v_fx_cached").
+
+call_output("c_fx_cache_write", "path", "v_fx_cache_path").
+var_source("v_fx_cache_path", "literal").
+
+// =============================================================================
+// §6  Calls — act_series (historical stock series via yfinance)
+// =============================================================================
+
+// Related text: yfinance history (daily)
+call("c_series_fetch", "act_series", "net_read").
+call_script("c_series_fetch", "finance", "scripts/market_series.py").
+call_target("c_series_fetch", "https://query1.finance.yahoo.com/").
+call_target_trusted("c_series_fetch").
+
+// Related text: df.to_csv(sys.stdout, index=False)
+call("c_series_print", "act_series", "stdout").
+call_script("c_series_print", "finance", "scripts/market_series.py").
+call_next("c_series_fetch", "c_series_print").
+
+var_source("v_series_symbol", "param").
+var_source("v_series_days", "param").
+call_input("c_series_fetch", "symbol", "v_series_symbol").
+call_input("c_series_fetch", "days", "v_series_days").
+call_output("c_series_fetch", "dataframe", "v_series_data").
+call_input("c_series_print", "data", "v_series_data").
+
+// =============================================================================
+// §7  Calls — act_watchlist_add
+// =============================================================================
+
+// Related text: load_watchlist() / save_watchlist()
+
+call("c_wl_add_write", "act_watchlist_add", "fs_write").
+call_script("c_wl_add_write", "finance", "scripts/market_watchlist.py").
+call_target("c_wl_add_write", ".cache/market-tracker/watchlist.json").
+
+call("c_wl_add_print", "act_watchlist_add", "stdout").
+call_script("c_wl_add_print", "finance", "scripts/market_watchlist.py").
+call_next("c_wl_add_write", "c_wl_add_print").
+
+var_source("v_wl_add_symbols", "param").
+call_input("c_wl_add_write", "symbols", "v_wl_add_symbols").
+call_output("c_wl_add_read", "items", "v_wl_add_items").
+var_source("v_wl_add_items", "literal").
+call_input("c_wl_add_print", "data", "v_wl_add_items").
+
+// =============================================================================
+// §8  Calls — act_watchlist_remove
+// =============================================================================
+
+call("c_wl_rm_read", "act_watchlist_remove", "fs_read").
+call_script("c_wl_rm_read", "finance", "scripts/market_watchlist.py").
+call_target("c_wl_rm_read", ".cache/market-tracker/watchlist.json").
+
+call("c_wl_rm_write", "act_watchlist_remove", "fs_write").
+call_script("c_wl_rm_write", "finance", "scripts/market_watchlist.py").
+call_target("c_wl_rm_write", ".cache/market-tracker/watchlist.json").
+call_next("c_wl_rm_read", "c_wl_rm_write").
+
+call("c_wl_rm_print", "act_watchlist_remove", "stdout").
+call_script("c_wl_rm_print", "finance", "scripts/market_watchlist.py").
+call_next("c_wl_rm_write", "c_wl_rm_print").
+
+var_source("v_wl_rm_symbols", "param").
+call_input("c_wl_rm_write", "symbols", "v_wl_rm_symbols").
+call_output("c_wl_rm_read", "items", "v_wl_rm_items").
+var_source("v_wl_rm_items", "literal").
+call_input("c_wl_rm_print", "data", "v_wl_rm_items").
+
+// =============================================================================
+// §9  Calls — act_watchlist_list
+// =============================================================================
+
+call("c_wl_list_read", "act_watchlist_list", "fs_read").
+call_script("c_wl_list_read", "finance", "scripts/market_watchlist.py").
+call_target("c_wl_list_read", ".cache/market-tracker/watchlist.json").
+
+call("c_wl_list_print", "act_watchlist_list", "stdout").
+call_script("c_wl_list_print", "finance", "scripts/market_watchlist.py").
+call_next("c_wl_list_read", "c_wl_list_print").
+
+call_output("c_wl_list_read", "items", "v_wl_list_items").
+var_source("v_wl_list_items", "literal").
+call_input("c_wl_list_print", "data", "v_wl_list_items").
+
+// =============================================================================
+// §10  Calls — act_watchlist_summary
+// =============================================================================
+
+// Related text: load_watchlist()
+call("c_wl_sum_read", "act_watchlist_summary", "fs_read").
+call_script("c_wl_sum_read", "finance", "scripts/market_watchlist.py").
+call_target("c_wl_sum_read", ".cache/market-tracker/watchlist.json").
+
+// Related text: subprocess.run([sys.executable, ... "market_quote.py", sym], ...)
+call("c_wl_sum_exec", "act_watchlist_summary", "proc_exec").
+call_script("c_wl_sum_exec", "finance", "scripts/market_watchlist.py").
+call_target("c_wl_sum_exec", "python scripts/market_quote.py").
+call_target_trusted("c_wl_sum_exec").
+call_next("c_wl_sum_read", "c_wl_sum_exec").
+
+call("c_wl_sum_print", "act_watchlist_summary", "stdout").
+call_script("c_wl_sum_print", "finance", "scripts/market_watchlist.py").
+call_next("c_wl_sum_exec", "c_wl_sum_print").
+
+call_output("c_wl_sum_read", "items", "v_wl_items").
+var_source("v_wl_items", "literal").
+call_input("c_wl_sum_exec", "symbol", "v_wl_items").
+call_output("c_wl_sum_exec", "result", "v_wl_sum_data").
+call_input("c_wl_sum_print", "data", "v_wl_sum_data").
+
+// =============================================================================
+// §11  Secrets (env vars declared but not yet implemented)
+// =============================================================================
+
+// Related text: requiredEnv: TWELVEDATA_API_KEY, ALPHAVANTAGE_API_KEY
+// Related text: This skill includes environment variable placeholders, but does not implement these providers yet.
+doc_note("finance", "notes", "TWELVEDATA_API_KEY and ALPHAVANTAGE_API_KEY are declared but unused in current version").
+
+// =============================================================================
+// §12  Prerequisites
+// =============================================================================
+
+// Related text: yfinance>=0.2.40
+install_prerequisite("finance", "yfinance>=0.2.40").
+// Related text: pandas>=2.0.0
+install_prerequisite("finance", "pandas>=2.0.0").
+// Related text: requests>=2.31.0
+install_prerequisite("finance", "requests>=2.31.0").
+
+// =============================================================================
+// §13  Doc notes
+// =============================================================================
+
+// Related text: Paid providers (optional future upgrade): Twelve Data, Alpha Vantage, Polygon, Finnhub
+doc_note("finance", "options", "Optional paid providers: Twelve Data, Alpha Vantage, Polygon, Finnhub").
+
+// Related text: Why not exchangerate.host by default?
+doc_note("finance", "notes", "exchangerate.host not used as default due to API key requirement").
+
+// Related text: FX historical series is not supported with the no-key open endpoint.
+doc_note("finance", "notes", "FX historical series unsupported with open endpoint; fails loudly").
+
+// Related text: stateDirs: [".cache/finance"]
+doc_note("finance", "metadata", "stateDirs: .cache/finance used for quote and watchlist caching").
+
+// Related text: owner: anton-roos, slug: finance, version: 1.1.2
+doc_note("finance", "metadata", "owner: anton-roos, slug: finance, version: 1.1.2").
+
+// Related text: Stocks / ETFs / Indices (default: Yahoo via yfinance) / Unofficial access patterns can be rate-limited or break
+doc_note("finance", "notes", "Yahoo Finance via yfinance is unofficial and can rate-limit").
+
+// Related text: FX (default: ExchangeRate-API Open Access) / Attribution required by their terms
+doc_note("finance", "notes", "ExchangeRate-API open access requires attribution per their terms").
+
+// Related text: Symbol formats accepted: USD/ZAR, USDZAR, GBP-JPY, EURUSD
+doc_note("finance", "notes", "FX symbol normalization: USD/ZAR, USDZAR, GBP-JPY, EURUSD all accepted").
+
+// Related text: For quotes: price, change %, timestamp/source, and any caveats
+doc_note("finance", "notes", "Quote output: price, change%, timestamp/source, caveats like FX updates daily").
+
+// Related text: For series: confirm date range, number of points, and show a small preview
+doc_note("finance", "notes", "Series output: date range, point count, first/last row preview").
+
+// Related text: If rate-limited: explain what happened and retry with backoff OR advise to reduce frequency
+doc_note("finance", "troubleshooting", "Rate-limit handling: explain, retry with backoff, or advise reduce frequency").
+
+// Related text: If Yahoo blocks requests, propose a paid provider or increase cache TTL
+doc_note("finance", "troubleshooting", "Yahoo block mitigation: propose paid provider or increase cache TTL").
+
+// Related text: DEFAULT_TTL_SECONDS_STOCKS = 60 / DEFAULT_TTL_SECONDS_FX = 12 * 60 * 60
+doc_note("finance", "options", "Cache TTL: stocks=60s, FX=12h (open endpoint updates daily)").
+
+// Related text: CACHE_DIR = os.path.join(".cache", "market-tracker")
+doc_note("finance", "metadata", "Cache directory: .cache/market-tracker").
+
+// Related text: Track stocks, ETFs, indices, crypto (where available), and FX pairs
+doc_note("finance", "metadata", "Skill covers stocks, ETFs, indices, crypto (best-effort), and FX pairs").
+
+// Related text: Maintain a watchlist and summarize performance
+doc_note("finance", "notes", "Watchlist supports add/remove/list/summary subcommands").
+
+// Related text: We normalize to BASE/QUOTE and fetch BASE->all then pick QUOTE
+doc_note("finance", "notes", "FX fetch strategy: fetch all rates for BASE, then extract QUOTE rate").
+
+// Related text: fast_info first (often less fragile than scraping-heavy calls) / Fallback: use 1d history
+doc_note("finance", "notes", "Stock quote: tries fast_info first, falls back to 1d history via yfinance").
+
+// Related text: Try to enrich / t.get_info() can be heavier / more likely to rate-limit
+doc_note("finance", "notes", "Optional enrichment via yfinance get_info(); non-fatal if it fails").
+
+// Related text: market_series.py raises SystemExit for FX symbols
+doc_note("finance", "troubleshooting", "market_series.py raises SystemExit for FX symbols; historical FX requires paid provider").
+
+// Related text: Normalize column names (handle MultiIndex tuples from yfinance)
+doc_note("finance", "notes", "market_series.py normalizes MultiIndex column names from yfinance download").
+
+// Related text: Indices: ^GSPC (S&P 500), ^DJI, ^IXIC / ETFs: VOO, SPY, QQQ
+doc_note("finance", "notes", "Supported index symbols: ^GSPC, ^DJI, ^IXIC; ETFs: VOO, SPY, QQQ").
+
+// Related text: If the user needs high-frequency or many symbols, recommend adding a paid provider later
+doc_note("finance", "notes", "High-frequency or many-symbol use cases: recommend paid provider upgrade").
+
+// Related text: attribution_required: True
+doc_note("finance", "notes", "ExchangeRate-API open access: attribution_required flag set in response extra").
+
+// Related text: "What's the latest price of ___?" / "Give me a 30-day series for ___."
+doc_note("finance", "example_usage", "Example queries: latest price, 30-day series, USD/ZAR conversion, daily change tracking").
+
+// --- Fix: v_install_result var_source should be "param" not "literal" (it's a proc result) ---
+// --- Add missing env_read calls for TWELVEDATA and ALPHAVANTAGE to act_quote/act_quote_fx ---
+call("c_quote_env_td", "act_quote", "env_read").
+call_target("c_quote_env_td", "TWELVEDATA_API_KEY").
+call_next("c_quote_print", "c_quote_env_td").
+call("c_quote_env_av", "act_quote", "env_read").
+call_target("c_quote_env_av", "ALPHAVANTAGE_API_KEY").
+call_next("c_quote_env_td", "c_quote_env_av").
+call_output("c_quote_env_td", "value", "v_td_key").
+var_source("v_td_key", "literal").
+call_output("c_quote_env_av", "value", "v_av_key").
+var_source("v_av_key", "literal").
+// --- Fix: c_quote_mkdir has no call_next root connection; add it ---
+// (c_quote_mkdir is already root, but c_quote_cache_read needs input var)
+call_input("c_quote_cache_read", "symbol", "v_quote_symbol").
+// --- Fix: c_fx_cache_read needs input var ---
+call_input("c_fx_cache_read", "symbol", "v_fx_symbol").
+// --- Add missing fs_list for watchlist directory ---
+// Related text: WATCHLIST_PATH = os.path.join(".cache", "market-tracker", "watchlist.json")
+call("c_wl_mkdir", "act_watchlist_add", "fs_write").
+call_script("c_wl_mkdir", "finance", "scripts/market_watchlist.py").
+call_target("c_wl_mkdir", ".cache/market-tracker").
+call("c_wl_add_read", "act_watchlist_add", "fs_read").
+call_script("c_wl_add_read", "finance", "scripts/market_watchlist.py").
+call_target("c_wl_add_read", ".cache/market-tracker/watchlist.json").
+call_next("c_wl_mkdir", "c_wl_add_read").
+call_next("c_wl_add_read", "c_wl_add_write").
+// --- Add missing de-dupe note for watchlist load ---
+// Related text: de-dupe, preserve order
+doc_note("finance", "notes", "load_watchlist de-dupes items while preserving insertion order").
+// --- Add missing series env_read for TWELVEDATA/ALPHAVANTAGE (declared required) ---
+call("c_series_env_td", "act_series", "env_read").
+call_target("c_series_env_td", "TWELVEDATA_API_KEY").
+call_next("c_series_print", "c_series_env_td").
+call("c_series_env_av", "act_series", "env_read").
+call_target("c_series_env_av", "ALPHAVANTAGE_API_KEY").
+call_next("c_series_env_td", "c_series_env_av").
+call_output("c_series_env_td", "value", "v_series_td_key").
+var_source("v_series_td_key", "literal").
+call_output("c_series_env_av", "value", "v_series_av_key").
+var_source("v_series_av_key", "literal").
+// --- Add missing env_read for act_quote_fx ---
+call("c_fx_env_td", "act_quote_fx", "env_read").
+call_target("c_fx_env_td", "TWELVEDATA_API_KEY").
+call_next("c_fx_print", "c_fx_env_td").
+call("c_fx_env_av", "act_quote_fx", "env_read").
+call_target("c_fx_env_av", "ALPHAVANTAGE_API_KEY").
+call_next("c_fx_env_td", "c_fx_env_av").
+call_output("c_fx_env_td", "value", "v_fx_td_key").
+var_source("v_fx_td_key", "literal").
+call_output("c_fx_env_av", "value", "v_fx_av_key").
+var_source("v_fx_av_key", "literal").
+// --- Add missing env_read for act_watchlist_summary ---
+call("c_wl_sum_env_td", "act_watchlist_summary", "env_read").
+call_target("c_wl_sum_env_td", "TWELVEDATA_API_KEY").
+call_next("c_wl_sum_print", "c_wl_sum_env_td").
+call("c_wl_sum_env_av", "act_watchlist_summary", "env_read").
+call_target("c_wl_sum_env_av", "ALPHAVANTAGE_API_KEY").
+call_next("c_wl_sum_env_td", "c_wl_sum_env_av").
+call_output("c_wl_sum_env_td", "value", "v_wl_sum_td_key").
+var_source("v_wl_sum_td_key", "literal").
+call_output("c_wl_sum_env_av", "value", "v_wl_sum_av_key").
+var_source("v_wl_sum_av_key", "literal").
+// --- Add missing doc_note for crypto support ---
+// Related text: Crypto tickers supported by the chosen provider (best-effort)
+doc_note("finance", "notes", "Crypto tickers supported best-effort via yfinance provider").
+// --- Add missing doc_note for venv setup ---
+// Related text: python -m venv .venv && source .venv/bin/activate (or Windows equivalent)
+doc_note("finance", "notes", "Install step: create venv with python -m venv .venv, activate, then pip install").
+// --- Add missing doc_note for providers.md reference ---
+// Related text: See providers.md for details and symbol formats.
+doc_note("finance", "metadata", "providers.md documents provider details and symbol format conventions").
+// --- Add missing doc_note for market state / shortName enrichment ---
+// Related text: info.get("shortName") or info.get("longName") / info.get("marketState")
+doc_note("finance", "notes", "Stock quote optionally enriched with shortName/longName and marketState from yfinance get_info()").
+// --- Add missing doc_note for FX time_next_update ---
+// Related text: time_last_update_utc / time_next_update_utc
+doc_note("finance", "notes", "FX response includes time_last_update_utc and time_next_update_utc from ExchangeRate-API").
+// --- Add missing doc_note for watchlist list subcommand ---
+doc_note("finance", "example_usage", "Watchlist list subcommand prints current watchlist as JSON").
+// --- Add missing doc_note for JSON output format ---
+doc_note("finance", "notes", "market_quote.py outputs Quote dataclass as JSON for agent consumption").
+// --- Add missing doc_note for FX open access no-key ---
+// Related text: No API key / Updates once per day / Rate-limited / Attribution required
+doc_note("finance", "notes", "ExchangeRate-API open access: no key required, daily updates, rate-limited, attribution required").
