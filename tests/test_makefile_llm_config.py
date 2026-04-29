@@ -34,6 +34,20 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("SEMIA_AUDIT_LLM_PROVIDER=openai-responses", output)
         self.assertIn("SEMIA_AUDIT_OPENAI_MODEL=gpt-5.3-codex", output)
 
+    def test_audit_all_skills_uses_all_skills_scope_and_gpt53(self) -> None:
+        output = _make_dry_run("audit-all-skills")
+        self.assertIn("SEMIA_AUDIT_LLM_PROVIDER=openai-responses", output)
+        self.assertIn("SEMIA_AUDIT_OPENAI_MODEL=gpt-5.3-codex", output)
+        self.assertIn("--stage all", output)
+        self.assertIn("--scope scope/all_skills.scope", output)
+        self.assertIn("--workers 4", output)
+        self.assertIn("--retry-rounds 1", output)
+
+    def test_audit_all_skills_allows_worker_and_retry_override(self) -> None:
+        output = _make_dry_run("audit-all-skills", "WORKERS=2", "RETRY_ROUNDS=3")
+        self.assertIn("--workers 2", output)
+        self.assertIn("--retry-rounds 3", output)
+
     def test_ablation_pipeline_run_passes_provider_and_model(self) -> None:
         output = _make_dry_run("ablation-pipeline-run", "SKILL=alice/demo")
         self.assertIn("--provider anthropic", output)

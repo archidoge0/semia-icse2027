@@ -2,7 +2,7 @@
        ensure-submodule fetch-clawhub-htmls parse-clawhub-virustotal fetch-clawhub-scan-results fetch-github-issues-content \
        build-all-skills-scope build-github-issues-scope build-dev-dataset-scope build-dev-mini-dataset-scope build-vt-dataset-scope build-vt-stratified-scope \
        label-virustotal label-github-issues \
-       audit-stage1 audit-stage2 audit-stage3 audit-all \
+       audit-stage1 audit-stage2 audit-stage3 audit-all audit-all-skills \
        mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
        agg-benchmark-root \
@@ -104,6 +104,12 @@ AUDIT_LLM_PROVIDER ?= anthropic
 AUDIT_LLM_MODEL ?= claude-opus-4-6
 AUDIT_LLM_ENV = $(call LLM_ENV,$(AUDIT_LLM_PROVIDER),$(AUDIT_LLM_MODEL))
 AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE)) $(if $(SKILL),--skill $(SKILL)) $(VERBOSE_FLAG)
+AUDIT_ALL_SKILLS_SCOPE ?= scope/all_skills.scope
+AUDIT_ALL_SKILLS_PROVIDER ?= openai-responses
+AUDIT_ALL_SKILLS_MODEL ?= gpt-5.3-codex
+AUDIT_ALL_SKILLS_WORKERS ?= 4
+AUDIT_ALL_SKILLS_RETRY_ROUNDS ?= 1
+AUDIT_ALL_SKILLS_ENV = $(call LLM_ENV,$(AUDIT_ALL_SKILLS_PROVIDER),$(AUDIT_ALL_SKILLS_MODEL))
 
 # Resolve SCOPE/SKILL to the output/stages subdirectory name
 STAGES_DIR = output/stages/$(if $(SCOPE),$(basename $(notdir $(SCOPE))),$(subst /,__,$(SKILL)))
@@ -119,6 +125,9 @@ audit-stage3: ## Run Stage 3 (Souffle static analysis + label CSV)
 
 audit-all: ## Run all stages (1-3)
 	$(AUDIT_LLM_ENV) uv run semia-audit run --stage all $(AUDIT_RUN_ARGS)
+
+audit-all-skills: ## Run all skills with the cheap GPT-5.3 Codex path
+	$(AUDIT_ALL_SKILLS_ENV) uv run semia-audit run --stage all --scope $(AUDIT_ALL_SKILLS_SCOPE) --workers $(or $(WORKERS),$(AUDIT_ALL_SKILLS_WORKERS)) --retry-rounds $(or $(RETRY_ROUNDS),$(AUDIT_ALL_SKILLS_RETRY_ROUNDS)) $(VERBOSE_FLAG)
 
 mcp-serve: ## Start the stdio MCP wrapper around the existing semia-audit CLI
 	$(AUDIT_LLM_ENV) PYTHONPATH=src .venv/bin/python -m semia_audit.mcp_server
@@ -428,13 +437,13 @@ ablation-iteration-clean: ## Remove iteration ablation outputs for selected scop
 		$(ABLATION_CLEAN_ARGS) \
 		--output-root $(ABLATION_ITERATION_ROOT)
 
-ablation-full-comparison: ## 7-way label-level comparison on vt_stratified_sample using final_labels GT
+ablation-full-comparison: ## 7-way skill-level comparison on vt_stratified_sample using final_labels GT
 	uv run python -m ablation_study.evaluate \
 		--scope $(ABLATION_FULL_SCOPE) \
 		--ground-truth-csv $(ABLATION_FULL_GROUND_TRUTH_CSV) \
 		--ground-truth-column $(ABLATION_FULL_GROUND_TRUTH_COLUMN) \
 		--resolved \
-		--metric-level label \
+		--metric-level skill \
 		--pipeline-dir $(ABLATION_PIPELINE_OUTPUT)/$(ABLATION_FULL_DATASET) \
 		--iteration-dir $(ABLATION_ITERATION_ROOT)/$(ABLATION_FULL_DATASET) \
 		--semia-dir output/stages/$(ABLATION_FULL_DATASET) \

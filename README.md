@@ -144,6 +144,23 @@ Makefile wrapper:
 make audit-all SCOPE=scope/dev_mini_dataset.scope VERBOSE=1
 ```
 
+For the full corpus, use the cheaper GPT-5.3 Codex shortcut:
+
+```bash
+make audit-all-skills VERBOSE=1
+```
+
+This is equivalent to running `scope/all_skills.scope` with
+`AUDIT_LLM_PROVIDER=openai-responses` and `AUDIT_LLM_MODEL=gpt-5.3-codex`.
+By default it also uses `--workers 4 --retry-rounds 1` to keep memory bounded
+and retry transient failures later. When running `--stage all`, the pipeline
+now advances batch-by-batch rather than finishing Stage 1 for the entire scope
+first. Override with, for example:
+
+```bash
+make audit-all-skills WORKERS=2 RETRY_ROUNDS=2 VERBOSE=1
+```
+
 ## CLI usage
 
 The package exposes two subcommands:

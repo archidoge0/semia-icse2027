@@ -128,6 +128,18 @@ def main() -> None:
     )
     run_p.add_argument("-v", "--verbose", action="store_true")
     run_p.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="Max concurrent workers for multi-skill Stage 2/3 runs",
+    )
+    run_p.add_argument(
+        "--retry-rounds",
+        type=int,
+        default=None,
+        help="Retry failed multi-skill Stage 2/3 items in later rounds",
+    )
+    run_p.add_argument(
         "--output-root",
         default=None,
         help="Override output root directory (default: output/stages)",
@@ -169,6 +181,8 @@ def main() -> None:
             skill=args.skill,
             scope_path=scope,
             verbose=args.verbose,
+            max_concurrency=args.workers,
+            retry_rounds=args.retry_rounds,
             output_root=args.output_root,
         )
     elif args.command == "clean":

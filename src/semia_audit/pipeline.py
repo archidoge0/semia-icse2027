@@ -2,16 +2,42 @@
 
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
 import json
 import os
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 
 SKILLS_ROOT = Path("resources/skills/skills")
 OUTPUT_ROOT = Path("output/stages")
+
+
+@dataclass
+class StageDispatchResult:
+    succeeded_skills: list[str] = field(default_factory=list)
+    failed_errors: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def succeeded(self) -> int:
+        return len(self.succeeded_skills)
+
+    @property
+    def failed(self) -> int:
+        return len(self.failed_errors)
+
+    @property
+    def processed(self) -> int:
+        return self.succeeded + self.failed
+
+
+@dataclass
+class _SkillWorkItem:
+    skill_id: str
+    next_stage_index: int = 0
 
 
 def _derive_run_id(skill: str | None, scope_path: str | None) -> str:
@@ -34,6 +60,8 @@ def run_stages(
     skill: str | None,
     scope_path: str | None,
     verbose: bool,
+    max_concurrency: int | None = None,
+    retry_rounds: int | None = None,
     output_root: str | None = None,
 ) -> None:
     stages = _parse_stage_spec(stage_spec)
@@ -46,8 +74,27 @@ def run_stages(
     if verbose:
         print(f"Run id: {run_id}  output: {output_dir}")
 
+    if len(stages) > 1 and len(skill_ids) > 1:
+        _run_stages_batched(
+            stages,
+            skill_ids,
+            output_dir,
+            verbose,
+            max_concurrency=max_concurrency,
+            retry_rounds=retry_rounds,
+        )
+        return
+
     for stage in stages:
-        _dispatch_stage(stage, skill_ids, output_dir, verbose)
+        result = _execute_stage(
+            stage,
+            skill_ids,
+            output_dir,
+            verbose,
+            max_concurrency=max_concurrency,
+            retry_rounds=retry_rounds,
+        )
+        _report_stage_result(stage, output_dir, result, verbose)
 
 
 def _parse_stage_spec(spec: str) -> list[int]:
@@ -67,71 +114,272 @@ def _resolve_skills(skill: str | None, scope_path: str | None) -> list[str]:
     raise ValueError("Either --skill or --scope is required")
 
 
-def _dispatch_stage(
+def _run_stages_batched(
+    stages: list[int],
+    skill_ids: list[str],
+    output_dir: Path,
+    verbose: bool,
+    *,
+    max_concurrency: int | None,
+    retry_rounds: int | None,
+) -> None:
+    batch_size = _resolve_batch_size(stages, len(skill_ids), override=max_concurrency)
+    max_retry_rounds = _resolve_global_retry_rounds(stages, override=retry_rounds)
+
+    stage_results = {stage: StageDispatchResult() for stage in stages}
+    pending = deque(_SkillWorkItem(skill_id=sid) for sid in skill_ids)
+    round_index = 0
+
+    while pending:
+        round_index += 1
+        retry_queue: deque[_SkillWorkItem] = deque()
+        batch_total = (len(pending) + batch_size - 1) // batch_size
+
+        if verbose:
+            round_desc = f"round {round_index}"
+            if max_retry_rounds:
+                round_desc += f"/{max_retry_rounds + 1}"
+            print(
+                f"Batch pipeline: {round_desc}, {len(pending)} queued, "
+                f"batch_size={batch_size}"
+            )
+
+        for batch_index in range(batch_total):
+            batch: list[_SkillWorkItem] = []
+            while pending and len(batch) < batch_size:
+                batch.append(pending.popleft())
+
+            if verbose:
+                names = ", ".join(item.skill_id for item in batch[:3])
+                suffix = "" if len(batch) <= 3 else ", ..."
+                print(
+                    f"  Batch {batch_index + 1}/{batch_total}: "
+                    f"{len(batch)} skill(s) [{names}{suffix}]"
+                )
+
+            active = batch
+            for stage_index, stage in enumerate(stages):
+                stage_items = [
+                    item for item in active if item.next_stage_index <= stage_index
+                ]
+                if not stage_items:
+                    continue
+
+                stage_skill_ids = [item.skill_id for item in stage_items]
+                result = _execute_stage(
+                    stage,
+                    stage_skill_ids,
+                    output_dir,
+                    verbose,
+                    max_concurrency=max_concurrency,
+                    retry_rounds=0,
+                )
+                _merge_stage_result(stage_results[stage], result)
+
+                succeeded = set(result.succeeded_skills)
+                failed = {skill_id for skill_id, _ in result.failed_errors}
+
+                next_active: list[_SkillWorkItem] = []
+                for item in active:
+                    if item.skill_id not in stage_skill_ids:
+                        next_active.append(item)
+                        continue
+                    if item.skill_id in succeeded:
+                        item.next_stage_index = stage_index + 1
+                        next_active.append(item)
+                        continue
+                    if item.skill_id not in failed:
+                        raise RuntimeError(
+                            f"Internal pipeline error: missing stage result for {item.skill_id}"
+                        )
+                    if round_index <= max_retry_rounds:
+                        retry_queue.append(item)
+
+                active = [
+                    item for item in next_active if item.next_stage_index > stage_index
+                ]
+
+        pending = retry_queue
+
+    for stage in stages:
+        _report_stage_result(stage, output_dir, stage_results[stage], verbose)
+
+
+def _execute_stage(
     stage: int,
     skill_ids: list[str],
     output_dir: Path,
     verbose: bool,
-) -> None:
-    succeeded = 0
-    failed = 0
-    errors: list[tuple[str, str]] = []
+    *,
+    max_concurrency: int | None,
+    retry_rounds: int | None,
+) -> StageDispatchResult:
+    result = StageDispatchResult()
+    if not skill_ids:
+        return result
 
-    if stage in (2, 3) and len(skill_ids) > 1:
-        env_key = f"SEMIA_AUDIT_STAGE{stage}_MAX_CONCURRENCY"
-        max_conc = max(
-            1,
-            min(len(skill_ids), int(os.environ.get(env_key, "10"))),
+    if len(skill_ids) > 1:
+        max_conc = _resolve_stage_max_concurrency(
+            stage,
+            len(skill_ids),
+            override=max_concurrency,
         )
-        with ThreadPoolExecutor(max_workers=max_conc) as executor:
-            future_to_skill = {
-                executor.submit(
-                    _run_single, stage, skill_id, output_dir, verbose
-                ): skill_id
-                for skill_id in skill_ids
-            }
-            for future in as_completed(future_to_skill):
-                skill_id = future_to_skill[future]
-                try:
-                    future.result()
-                    succeeded += 1
-                    if verbose:
-                        print(f"  [{skill_id}] OK")
-                except Exception as exc:
-                    failed += 1
-                    errors.append((skill_id, str(exc)))
-                    if verbose:
-                        print(f"  [{skill_id}] FAIL: {exc}")
-                        traceback.print_exc()
-    else:
-        for skill_id in skill_ids:
-            if verbose:
-                print(f"  [{skill_id}] Stage {stage} starting...")
-            try:
-                _run_single(stage, skill_id, output_dir, verbose)
-                succeeded += 1
-                if verbose:
-                    print(f"  [{skill_id}] OK")
-            except Exception as exc:
-                failed += 1
-                errors.append((skill_id, str(exc)))
-                if verbose:
-                    print(f"  [{skill_id}] FAIL: {exc}")
-                    traceback.print_exc()
+        max_retry_rounds = _resolve_stage_retry_rounds(
+            stage,
+            override=retry_rounds,
+        )
 
-    _write_manifest(output_dir, stage, succeeded, failed)
+        pending = deque(skill_ids)
+        round_index = 0
+        while pending:
+            round_index += 1
+            retry_queue: deque[str] = deque()
+
+            if verbose:
+                round_desc = f"round {round_index}"
+                if max_retry_rounds:
+                    round_desc += f"/{max_retry_rounds + 1}"
+                print(
+                    f"  Stage {stage}: {round_desc}, "
+                    f"{len(pending)} queued, workers={max_conc}"
+                )
+
+            with ThreadPoolExecutor(max_workers=max_conc) as executor:
+                future_to_skill: dict[object, str] = {}
+
+                def _fill_window() -> None:
+                    while pending and len(future_to_skill) < max_conc:
+                        skill_id = pending.popleft()
+                        future = executor.submit(
+                            _run_single, stage, skill_id, output_dir, verbose
+                        )
+                        future_to_skill[future] = skill_id
+
+                _fill_window()
+
+                while future_to_skill:
+                    done, _ = wait(
+                        set(future_to_skill),
+                        return_when=FIRST_COMPLETED,
+                    )
+                    for future in done:
+                        skill_id = future_to_skill.pop(future)
+                        try:
+                            future.result()
+                            result.succeeded_skills.append(skill_id)
+                            if verbose:
+                                print(f"  [{skill_id}] OK")
+                        except Exception as exc:
+                            err = str(exc)
+                            if round_index <= max_retry_rounds:
+                                retry_queue.append(skill_id)
+                                if verbose:
+                                    print(
+                                        f"  [{skill_id}] FAIL: {err} "
+                                        f"(defer to later round)"
+                                    )
+                                    traceback.print_exc()
+                            else:
+                                result.failed_errors.append((skill_id, err))
+                                if verbose:
+                                    print(f"  [{skill_id}] FAIL: {err}")
+                                    traceback.print_exc()
+                        _fill_window()
+
+            pending = retry_queue
+        return result
+
+    skill_id = skill_ids[0]
+    if verbose:
+        print(f"  [{skill_id}] Stage {stage} starting...")
+    try:
+        _run_single(stage, skill_id, output_dir, verbose)
+        result.succeeded_skills.append(skill_id)
+        if verbose:
+            print(f"  [{skill_id}] OK")
+    except Exception as exc:
+        result.failed_errors.append((skill_id, str(exc)))
+        if verbose:
+            print(f"  [{skill_id}] FAIL: {exc}")
+            traceback.print_exc()
+    return result
+
+
+def _report_stage_result(
+    stage: int,
+    output_dir: Path,
+    result: StageDispatchResult,
+    verbose: bool,
+) -> None:
+    _write_manifest(output_dir, stage, result.succeeded, result.failed)
     stage_label = str(stage)
-    total = succeeded + failed
     print(
-        f"Stage {stage_label}: {succeeded}/{total} succeeded"
-        + (f", {failed} failed" if failed else "")
+        f"Stage {stage_label}: {result.succeeded}/{result.processed} succeeded"
+        + (f", {result.failed} failed" if result.failed else "")
     )
 
-    if errors and not verbose:
-        for sid, err in errors[:5]:
+    if result.failed_errors and not verbose:
+        for sid, err in result.failed_errors[:5]:
             print(f"  FAIL {sid}: {err}")
-        if len(errors) > 5:
-            print(f"  ... and {len(errors) - 5} more")
+        if len(result.failed_errors) > 5:
+            print(f"  ... and {len(result.failed_errors) - 5} more")
+
+
+def _merge_stage_result(target: StageDispatchResult, source: StageDispatchResult) -> None:
+    target.succeeded_skills.extend(source.succeeded_skills)
+    target.failed_errors.extend(source.failed_errors)
+
+
+def _resolve_batch_size(
+    stages: list[int],
+    skill_count: int,
+    *,
+    override: int | None,
+) -> int:
+    if override is not None:
+        return max(1, min(skill_count, override))
+    stage_hint = 2 if 2 in stages else stages[0]
+    env_key = "SEMIA_AUDIT_BATCH_SIZE"
+    if env_key in os.environ:
+        return max(1, min(skill_count, int(os.environ[env_key])))
+    return _resolve_stage_max_concurrency(stage_hint, skill_count, override=None)
+
+
+def _resolve_global_retry_rounds(
+    stages: list[int],
+    *,
+    override: int | None,
+) -> int:
+    if override is not None:
+        return max(0, override)
+    env_key = "SEMIA_AUDIT_RETRY_ROUNDS"
+    if env_key in os.environ:
+        return max(0, int(os.environ[env_key]))
+    stage_hint = 2 if 2 in stages else stages[0]
+    return _resolve_stage_retry_rounds(stage_hint, override=None)
+
+
+def _resolve_stage_max_concurrency(
+    stage: int,
+    skill_count: int,
+    *,
+    override: int | None,
+) -> int:
+    if override is not None:
+        return max(1, min(skill_count, override))
+    env_key = f"SEMIA_AUDIT_STAGE{stage}_MAX_CONCURRENCY"
+    return max(1, min(skill_count, int(os.environ.get(env_key, "10"))))
+
+
+def _resolve_stage_retry_rounds(
+    stage: int,
+    *,
+    override: int | None,
+) -> int:
+    if override is not None:
+        return max(0, override)
+    env_key = f"SEMIA_AUDIT_STAGE{stage}_RETRY_ROUNDS"
+    return max(0, int(os.environ.get(env_key, "0")))
 
 
 def _run_single(
