@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emit the embargoed zero-day skill list.
+"""Emit the semantic-vulnerable skill list (zero-day candidate pool).
 
 Filter (all must hold on a row of vt_stratified_sample_resolved.csv):
 - vt        == 0   (VirusTotal did not flag)
@@ -7,8 +7,12 @@ Filter (all must hold on a row of vt_stratified_sample_resolved.csv):
 - semia     == 1   (Semia flagged it)
 - final_labels non-empty AND != "N.A." (human reviewers confirmed at least one label)
 
-Output is written to output/zeroday/zeroday_skills.csv (gitignored) and
-a plain skill_id list to output/zeroday/zeroday_skills.txt.
+These are skills with semantic vulnerabilities that signature-based
+scanners missed; the actual zero-days (skills with concrete real-world
+harm) are filtered from this pool by manual review.
+
+Output is written to output/zeroday/semantic_vulnerable_skills.csv (gitignored)
+and a plain skill_id list to output/zeroday/semantic_vulnerable_skills.txt.
 
 Usage:
     uv run python scripts/aggregate/list_zeroday_skills.py
@@ -58,8 +62,8 @@ def main() -> None:
         rows = [r for r in csv.DictReader(f) if is_zeroday(r)]
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    csv_path = args.output_dir / "zeroday_skills.csv"
-    txt_path = args.output_dir / "zeroday_skills.txt"
+    csv_path = args.output_dir / "semantic_vulnerable_skills.csv"
+    txt_path = args.output_dir / "semantic_vulnerable_skills.txt"
 
     with csv_path.open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=OUT_FIELDNAMES, extrasaction="ignore")

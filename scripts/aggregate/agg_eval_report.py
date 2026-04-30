@@ -7,7 +7,7 @@ Inputs (must already exist; this script reads, does not regenerate them):
 - output/iaa_stats.json                          (make agg-iaa)
 - output/vt_stratified_sample_comparison_summary.csv      (make agg-vt-stratified-comparison)
 - output/per_category_recall.csv                 (make agg-per-category-recall)
-- output/zeroday/zeroday_skills.txt              (make list-zeroday-skills)
+- output/zeroday/semantic_vulnerable_skills.txt  (make list-zeroday-skills)
 - output/vt_stratified_sample_ablation_full_comparison_summary.csv (make ablation-full-comparison)
 
 Output: output/eval_report.md
@@ -140,7 +140,7 @@ def fmt_metrics_row(label, actual, claimed):
 
 
 def load_zeroday_count():
-    p = OUT_DIR / "zeroday" / "zeroday_skills.txt"
+    p = OUT_DIR / "zeroday" / "semantic_vulnerable_skills.txt"
     if not p.exists():
         return None
     return sum(1 for line in p.read_text().splitlines() if line.strip())

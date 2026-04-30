@@ -6,7 +6,7 @@
        mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
        agg-benchmark-root list-zeroday-skills \
-       agg-corpus-stats agg-iaa agg-per-category-recall agg-stage3-runtime agg-eval-report \
+       agg-corpus-stats agg-iaa agg-per-category-recall agg-stage2-convergence agg-stage3-runtime agg-eval-report \
        init-vt-stratified-comparison agg-dev-mini-comparison agg-dev-comparison \
        ablation-pipeline-run ablation-pipeline-comparison ablation-pipeline-dev-comparison ablation-pipeline-clean \
        ablation-gpt53-init ablation-gpt53-stage2 ablation-gpt53-stage3 ablation-gpt53-run ablation-gpt53-comparison ablation-gpt53-clean \
@@ -108,7 +108,7 @@ AUDIT_RUN_ARGS = $(if $(SCOPE),--scope $(SCOPE)) $(if $(SKILL),--skill $(SKILL))
 AUDIT_ALL_SKILLS_SCOPE ?= scope/all_skills.scope
 AUDIT_ALL_SKILLS_PROVIDER ?= openai-responses
 AUDIT_ALL_SKILLS_MODEL ?= gpt-5.3-codex
-AUDIT_ALL_SKILLS_WORKERS ?= 4
+AUDIT_ALL_SKILLS_WORKERS ?= 10
 AUDIT_ALL_SKILLS_RETRY_ROUNDS ?= 1
 AUDIT_ALL_SKILLS_ENV = $(call LLM_ENV,$(AUDIT_ALL_SKILLS_PROVIDER),$(AUDIT_ALL_SKILLS_MODEL))
 
@@ -155,7 +155,7 @@ clean-all: ## Remove all stage outputs
 agg-benchmark-root: ## Aggregate root benchmark results
 	uv run python scripts/aggregate/agg_benchmark_root.py
 
-list-zeroday-skills: ## Emit embargoed zero-day skill list (vt=0,github=0,semia=1,final_labels confirmed) to output/zeroday/ (gitignored)
+list-zeroday-skills: ## Emit semantic-vulnerable skill list (zero-day candidate pool: vt=0,github=0,semia=1,final_labels confirmed) to output/zeroday/ (gitignored)
 	uv run python scripts/aggregate/list_zeroday_skills.py
 
 agg-corpus-stats: ## Compute corpus-level dataset stats (14k/10k/541/...) -> output/corpus_stats.json
@@ -167,6 +167,9 @@ agg-iaa: ## Compute inter-annotator agreement (raw, kappa, Jaccard) -> output/ia
 agg-per-category-recall: ## Per-category detection recall (11 risk categories) -> output/per_category_recall.csv
 	uv run python scripts/aggregate/agg_per_category_recall.py
 
+agg-stage2-convergence: ## Aggregate Stage 2 CGRS convergence stats -> output/stage2_convergence.{json,csv}
+	uv run python scripts/aggregate/agg_stage2_convergence.py $(if $(SCOPE),--scope $(SCOPE))
+
 agg-stage3-runtime: ## Aggregate Stage 3 per-skill runtime metadata -> output/stage3_runtime.json
 	uv run python scripts/aggregate/agg_stage3_runtime.py $(if $(SCOPE),--scope $(SCOPE))
 
@@ -174,6 +177,7 @@ agg-eval-report: ## Reconcile every eval.tex number against actual outputs -> ou
 	make agg-corpus-stats
 	make agg-iaa
 	make agg-per-category-recall
+	make agg-stage2-convergence
 	make agg-vt-stratified-comparison
 	make list-zeroday-skills
 	uv run python scripts/aggregate/agg_eval_report.py

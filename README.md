@@ -44,6 +44,109 @@ including labels such as `ungated_irreversible_operation`,
   - default provider: Anthropic
   - optional alternative: OpenAI-compatible endpoint
 
+## AEC reviewer: quick reproduction
+
+This section is the shortest path for an Artifact Evaluation Committee (AEC)
+reviewer to reproduce the numbers reported in the paper. The detailed
+[Quick start](#quick-start) below covers each step in more depth.
+
+### A. One-time setup (~5 min)
+
+```bash
+git clone https://github.com/anthropics/semia-audit.git
+cd semia-audit
+uv sync                              # Python deps
+make ensure-submodule                # fetch resources/skills corpus
+cp .env.example .env                 # then fill in API keys (see below)
+```
+
+You will also need:
+
+- `souffle` on `PATH` (Stage 3 detector). See the
+  [official install guide](https://souffle-lang.github.io/install).
+- LLM credentials in `.env`. The minimum to reproduce the main table is one
+  Anthropic-compatible key (`SEMIA_AUDIT_ANTHROPIC_API_KEY`) plus one
+  OpenAI-compatible key (`SEMIA_AUDIT_OPENAI_API_KEY`). The full
+  ablation table additionally needs `SEMIA_AUDIT_DEEPSEEKV4_*`. All variables
+  are documented in `.env.example`.
+
+### B. Smoke test on a single skill (~1 min, ~$0.05)
+
+Verifies the toolchain end-to-end before any expensive run:
+
+```bash
+make audit-all SKILL=4ormund/clawnads VERBOSE=1
+```
+
+Expected output: `output/stages/4ormund__clawnads/stage3_labels.csv` with one
+row per detected label. If this fails, fix the environment before continuing.
+
+### C. Main table — `vt_stratified_sample` (541 skills)
+
+This is the dataset behind the paper's headline numbers (precision/recall vs.
+VirusTotal and ClawHub, the 7-way ablation, per-category recall).
+
+```bash
+# 1. Run Semia (Stage 1+2+3) on the 541-skill stratified sample
+make audit-all SCOPE=scope/vt_stratified_sample.scope VERBOSE=1
+
+# 2. Run all ablations on the same scope
+make ablation-pipeline-run     SCOPE=scope/vt_stratified_sample.scope
+make ablation-iteration-run    SCOPE=scope/vt_stratified_sample.scope
+make ablation-gpt53-run        SCOPE=scope/vt_stratified_sample.scope
+make ablation-gpt54-run        SCOPE=scope/vt_stratified_sample.scope
+make ablation-sonnet-run       SCOPE=scope/vt_stratified_sample.scope
+make ablation-deepseekv4-run   SCOPE=scope/vt_stratified_sample.scope
+
+# 3. Reconcile every number in eval.tex against the regenerated outputs
+make agg-eval-report
+```
+
+Reviewer-facing artifacts after step 3:
+
+| Paper artifact                    | File                                                    |
+| --------------------------------- | ------------------------------------------------------- |
+| End-to-end reconciliation report  | `output/eval_report.md`                                 |
+| Corpus-level dataset stats        | `output/corpus_stats.json`                              |
+| Inter-annotator agreement (IAA)   | `output/iaa_stats.json`                                 |
+| Per-category recall table         | `output/per_category_recall.csv`                        |
+| Stage 2 convergence stats         | `output/stage2_convergence.{json,csv}`                  |
+| 7-way ablation comparison         | `output/vt_stratified_sample_ablation_full_comparison{,_summary}.csv` |
+| Semia vs. VirusTotal vs. ClawHub  | `output/vt_stratified_sample_comparison{,_summary}.csv` |
+| Zero-day candidate pool           | `output/zeroday/`                                       |
+
+### D. Smaller dev datasets (sanity / debugging)
+
+```bash
+make audit-all SCOPE=scope/dev_mini_dataset.scope     # 10 skills
+make audit-all SCOPE=scope/dev_dataset.scope          # 50 skills
+make agg-dev-mini-comparison
+make agg-dev-comparison
+```
+
+### Cost / time guidance
+
+LLM cost dominates wall time. Approximate budget for the main table (step C
+above), at provider list prices and `WORKERS=10`:
+
+- Semia main run on 541 skills: ~1-2h, low tens of USD on Claude Opus 4.6.
+- Each ablation on 541 skills: similar order of magnitude, varies by model.
+- Aggregation (`make agg-eval-report`) is local-only and finishes in seconds.
+
+Stage 2 is the only LLM-heavy stage; Stage 1 and Stage 3 are deterministic and
+free. If a run is interrupted, rerun the same `make` target — completed
+skills are cached under `output/stages/{run_id}/` and skipped.
+
+### Determinism note
+
+Stage 1 and Stage 3 are byte-deterministic given a fixed corpus snapshot.
+Stage 2 calls a non-deterministic LLM, so per-skill facts will not be
+bit-identical between runs, but the aggregate metrics in
+`output/eval_report.md` should match the paper within the tolerances reported
+there. The Stage 2 reviewer-chain converges via the plateau criteria
+controlled by `SEMIA_AUDIT_STAGE2_*` env vars (see
+[Configuration](#configuration)).
+
 ## Quick start
 
 ### 1. Install dependencies
