@@ -53,7 +53,6 @@ reviewer to reproduce the numbers reported in the paper. The detailed
 ### A. One-time setup (~5 min)
 
 ```bash
-git clone https://github.com/anthropics/semia-audit.git
 cd semia-audit
 uv sync                              # Python deps
 make ensure-submodule                # fetch resources/skills corpus
@@ -385,42 +384,6 @@ Provider/model defaults from `Makefile`:
 For exact defaults, use `.env.example`, `Makefile`, and the Stage 2 source in
 `src/semia_audit/stage2_facts/__init__.py`.
 
-## MCP server
-
-This repo ships a thin stdio MCP wrapper around the existing CLI:
-
-- server module: `semia_audit.mcp_server`
-- tool name: `run_skill_stages`
-- scope: one skill at a time
-- behavior: optionally clean existing outputs, run stages 1-3, return artifacts,
-  manifests, and execution logs
-
-Run it locally:
-
-```bash
-make mcp-serve
-```
-
-Or through the installed entry point:
-
-```bash
-uv run semia-audit-mcp
-```
-
-To register it in local Codex:
-
-```bash
-codex mcp add semia-audit \
-  --env PYTHONPATH=$PWD/src \
-  -- $PWD/.venv/bin/python -m semia_audit.mcp_server
-```
-
-Example usage from a client:
-
-```text
-Use the semia-audit MCP tool `run_skill_stages` for skill `4ormund/clawnads`.
-```
-
 ## Repository layout
 
 | Path                  | Purpose                                                       |
@@ -433,12 +396,6 @@ Use the semia-audit MCP tool `run_skill_stages` for skill `4ormund/clawnads`.
 | `resources/skills/`   | Local skills corpus submodule                                 |
 | `scope/`              | Scope files listing `owner/slug` ids                          |
 | `output/`             | Generated manifests, artifacts, labels, and benchmark outputs |
-
-## Related docs
-
-- [Architecture overview](docs/semia_audit/overall.md)
-- [Dataset snapshot](docs/resources/dataset.md)
-- [Worked example](EXAMPLE.md)
 
 ## Notes on drift
 
