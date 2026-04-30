@@ -151,7 +151,6 @@ controlled by `SEMIA_AUDIT_STAGE2_*` env vars (see
 ### 1. Install dependencies
 
 ```bash
-git clone https://github.com/anthropics/semia-audit.git
 cd semia-audit
 uv sync
 ```
