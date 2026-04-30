@@ -7,7 +7,6 @@ Inputs (must already exist; this script reads, does not regenerate them):
 - output/iaa_stats.json                          (make agg-iaa)
 - output/vt_stratified_sample_comparison_summary.csv      (make agg-vt-stratified-comparison)
 - output/per_category_recall.csv                 (make agg-per-category-recall)
-- output/zeroday/semantic_vulnerable_skills.txt  (make list-zeroday-skills)
 - output/vt_stratified_sample_ablation_full_comparison_summary.csv (make ablation-full-comparison)
 
 Output: output/eval_report.md
@@ -38,7 +37,6 @@ PAPER = {
     "raw_agreement": 0.915,
     "kappa": 0.83,
     "jaccard": 0.87,
-    "zeroday": 133,
     # RQ1/RQ2 effectiveness (P, R, F1, FPR, FNR, TP, FP, FN, TN)
     "rq1": {
         "vt":      (0.891, 0.136, 0.236, 0.021, 0.864, 41,  5,   260, 235),
@@ -139,13 +137,6 @@ def fmt_metrics_row(label, actual, claimed):
     return f"| {label} | " + " | ".join(cells) + " |"
 
 
-def load_zeroday_count():
-    p = OUT_DIR / "zeroday" / "semantic_vulnerable_skills.txt"
-    if not p.exists():
-        return None
-    return sum(1 for line in p.read_text().splitlines() if line.strip())
-
-
 def load_per_category():
     p = OUT_DIR / "per_category_recall.csv"
     if not p.exists():
@@ -233,16 +224,6 @@ def main() -> None:
         prec_str = f"{prec*100:.1f}%"
         rcl_ok = "✅" if abs(r - prec) <= 0.005 else "⚠️" if abs(r - prec) <= 0.02 else "❌"
         lines.append(f"| {code} | {gt} / {pgt} {gt_ok} | {det} / {pdet} {det_ok} | {rcl_str} / {prec_str} {rcl_ok} |")
-    lines.append("")
-
-    # --- RQ3 zero-day ---
-    zd = load_zeroday_count()
-    lines.append("## §3.3 RQ3 Zero-day discoveries\n")
-    if zd is None:
-        lines.append("| Zero-day count | — / 49 ❓ (run `make list-zeroday-skills` first) |")
-    else:
-        marker = diff(zd, PAPER["zeroday"], tol_abs=2)
-        lines.append(f"| Zero-day count (vt=0 ∧ github=0 ∧ semia=1 ∧ final confirmed) | {zd} / {PAPER['zeroday']} {marker} |")
     lines.append("")
 
     # --- RQ4 ablation ---

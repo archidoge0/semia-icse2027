@@ -5,7 +5,7 @@
        audit-stage1 audit-stage2 audit-stage3 audit-all audit-all-skills \
        mcp-serve \
        clean-stage1 clean-stage2 clean-stage3 clean-all \
-       agg-benchmark-root list-zeroday-skills \
+       agg-benchmark-root \
        agg-corpus-stats agg-iaa agg-per-category-recall agg-stage2-convergence agg-stage3-runtime agg-eval-report \
        init-vt-stratified-comparison agg-dev-mini-comparison agg-dev-comparison \
        ablation-pipeline-run ablation-pipeline-comparison ablation-pipeline-dev-comparison ablation-pipeline-clean \
@@ -155,9 +155,6 @@ clean-all: ## Remove all stage outputs
 agg-benchmark-root: ## Aggregate root benchmark results
 	uv run python scripts/aggregate/agg_benchmark_root.py
 
-list-zeroday-skills: ## Emit semantic-vulnerable skill list (zero-day candidate pool: vt=0,github=0,semia=1,final_labels confirmed) to output/zeroday/ (gitignored)
-	uv run python scripts/aggregate/list_zeroday_skills.py
-
 agg-corpus-stats: ## Compute corpus-level dataset stats (14k/10k/541/...) -> output/corpus_stats.json
 	uv run python scripts/aggregate/agg_corpus_stats.py
 
@@ -179,7 +176,6 @@ agg-eval-report: ## Reconcile every eval.tex number against actual outputs -> ou
 	make agg-per-category-recall
 	make agg-stage2-convergence
 	make agg-vt-stratified-comparison
-	make list-zeroday-skills
 	uv run python scripts/aggregate/agg_eval_report.py
 
 init-vt-stratified-comparison: ## Init vt_stratified_sample_comparison.csv from current scope

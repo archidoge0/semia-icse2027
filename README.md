@@ -112,7 +112,6 @@ Reviewer-facing artifacts after step 3:
 | Stage 2 convergence stats         | `output/stage2_convergence.{json,csv}`                  |
 | 7-way ablation comparison         | `output/vt_stratified_sample_ablation_full_comparison{,_summary}.csv` |
 | Semia vs. VirusTotal vs. ClawHub  | `output/vt_stratified_sample_comparison{,_summary}.csv` |
-| Zero-day candidate pool           | `output/zeroday/`                                       |
 
 ### D. Smaller dev datasets (sanity / debugging)
 
