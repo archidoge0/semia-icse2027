@@ -34,7 +34,9 @@ def _is_legal_dl_line(line: str) -> bool:
         return True
     if stripped.startswith("//"):
         return True
-    if stripped.startswith("#"):  # #include / other preprocessor directives
+    if stripped.startswith("#") and re.match(
+        r"^#\s*(include|define|undef|ifdef|ifndef|endif|else|elif)\b", stripped
+    ):
         return True
     return _looks_like_fact(stripped)
 

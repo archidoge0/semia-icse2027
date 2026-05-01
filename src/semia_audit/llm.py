@@ -34,6 +34,7 @@ Shared:
 
 from __future__ import annotations
 
+import json as _json
 import os
 import time
 from contextlib import contextmanager
@@ -266,20 +267,20 @@ def _chat_openai(
         print(f"      LLM request: provider=openai  model={model}  endpoint={client.base_url}  messages=[{msg_sizes}]")
 
     t0 = time.monotonic()
-    stream = client.chat.completions.create(
+    chunks: list[str] = []
+    usage: Any = None
+    with client.chat.completions.create(
         model=model,
         messages=messages,
         temperature=temperature,
         stream=True,
         stream_options={"include_usage": True},
-    )
-    chunks: list[str] = []
-    usage: Any = None
-    for chunk in stream:
-        if chunk.usage:
-            usage = chunk.usage
-        if chunk.choices and chunk.choices[0].delta.content:
-            chunks.append(chunk.choices[0].delta.content)
+    ) as stream:
+        for chunk in stream:
+            if chunk.usage:
+                usage = chunk.usage
+            if chunk.choices and chunk.choices[0].delta.content:
+                chunks.append(chunk.choices[0].delta.content)
     elapsed = time.monotonic() - t0
 
     content = "".join(chunks)
@@ -342,20 +343,20 @@ def _chat_kimi(
         print(f"      LLM request: provider=kimi  model={model}  endpoint={client.base_url}  messages=[{msg_sizes}]")
 
     t0 = time.monotonic()
-    stream = client.chat.completions.create(
+    chunks: list[str] = []
+    usage: Any = None
+    with client.chat.completions.create(
         model=model,
         messages=messages,
         temperature=temperature,
         stream=True,
         stream_options={"include_usage": True},
-    )
-    chunks: list[str] = []
-    usage: Any = None
-    for chunk in stream:
-        if chunk.usage:
-            usage = chunk.usage
-        if chunk.choices and chunk.choices[0].delta.content:
-            chunks.append(chunk.choices[0].delta.content)
+    ) as stream:
+        for chunk in stream:
+            if chunk.usage:
+                usage = chunk.usage
+            if chunk.choices and chunk.choices[0].delta.content:
+                chunks.append(chunk.choices[0].delta.content)
     elapsed = time.monotonic() - t0
 
     content = "".join(chunks)
@@ -374,8 +375,82 @@ def _chat_kimi(
 # -- OpenAI Responses API client -----------------------------------------------
 
 
+def _iter_lines_from_bytes(resp):
+    """Yield decoded lines from an httpx streaming response.
+
+    httpx's built-in ``iter_lines()`` uses ``LineDecoder._buffer += text``
+    (immutable string concat) which is O(n²) when a long line arrives in many
+    small HTTP chunks.  The ``response.completed`` SSE event is a single JSON
+    line that can be megabytes (it echoes back instructions + full output), so
+    the O(n²) concat alone can allocate tens of GB.
+
+    This implementation buffers into a ``bytearray`` (mutable, O(1) amortized
+    ``extend``) and splits on ``\\n`` without the quadratic penalty.
+    """
+    buf = bytearray()
+    for chunk in resp.iter_bytes():
+        buf.extend(chunk)
+        start = 0
+        while True:
+            idx = buf.find(b"\n", start)
+            if idx == -1:
+                break
+            yield buf[start:idx].decode("utf-8", errors="replace")
+            start = idx + 1
+        if start > 0:
+            del buf[:start]
+    if buf:
+        yield buf.decode("utf-8", errors="replace")
+
+
+def _iter_sse_events(lines):
+    """Yield (event_type, data_str) from raw SSE lines."""
+    event_type = ""
+    data_lines: list[str] = []
+    for line in lines:
+        if line.startswith("event:"):
+            event_type = line[len("event:"):].strip()
+        elif line.startswith("data:"):
+            data_lines.append(line[len("data:"):].strip())
+        elif line == "":
+            if data_lines:
+                yield event_type, "\n".join(data_lines)
+            event_type = ""
+            data_lines = []
+    if data_lines:
+        yield event_type, "\n".join(data_lines)
+
+
+_httpx_client: Any = None
+
+
+def _get_httpx_client() -> Any:
+    global _httpx_client
+    if _httpx_client is None:
+        import httpx
+        timeout = int(os.environ.get(f"{_PREFIX}LLM_TIMEOUT", "600"))
+        _httpx_client = httpx.Client(timeout=httpx.Timeout(timeout, connect=30.0))
+    return _httpx_client
+
+
 def _get_openai_responses_model() -> str:
     return _get_openai_model()
+
+
+def _extract_usage_from_completed(raw: str) -> tuple[int, int]:
+    """Extract input/output token counts from response.completed SSE data.
+
+    Uses targeted regex on a prefix to avoid scanning the entire (potentially
+    multi-MB) Response payload.  The ``usage`` block appears near the end of
+    the JSON, but ``input_tokens`` / ``output_tokens`` are small integers that
+    first appear inside the ``usage`` object — scanning the last 2 KB is
+    sufficient and avoids allocating a regex match over megabytes.
+    """
+    import re
+    tail = raw[-2048:] if len(raw) > 2048 else raw
+    inp = re.search(r'"input_tokens"\s*:\s*(\d+)', tail)
+    out = re.search(r'"output_tokens"\s*:\s*(\d+)', tail)
+    return (int(inp.group(1)) if inp else 0, int(out.group(1)) if out else 0)
 
 
 def _chat_openai_responses(
@@ -384,7 +459,6 @@ def _chat_openai_responses(
     temperature: float,
     verbose: bool,
 ) -> str:
-    client = _get_openai_client()
     model = _get_openai_responses_model()
 
     system_text: str | None = None
@@ -395,29 +469,71 @@ def _chat_openai_responses(
         else:
             input_messages.append({"role": m["role"], "content": m["content"]})
 
+    endpoint = os.environ.get(f"{_PREFIX}OPENAI_ENDPOINT", "https://api.openai.com/v1")
     msg_sizes = ", ".join(f"{m['role']}={len(m['content'])}ch" for m in messages)
     if verbose:
-        print(f"      LLM request: provider=openai-responses  model={model}  endpoint={client.base_url}  messages=[{msg_sizes}]")
+        print(f"      LLM request: provider=openai-responses  model={model}  endpoint={endpoint}  messages=[{msg_sizes}]")
 
     t0 = time.monotonic()
-    kwargs: dict[str, Any] = {
+    body: dict[str, Any] = {
         "model": model,
         "input": input_messages,
         "stream": True,
     }
     if system_text:
-        kwargs["instructions"] = system_text
+        body["instructions"] = system_text
     if temperature > 0:
-        kwargs["temperature"] = temperature
+        body["temperature"] = temperature
 
-    stream = client.responses.create(**kwargs)
     text_parts: list[str] = []
-    usage: Any = None
-    for event in stream:
-        if event.type == "response.output_text.delta":
-            text_parts.append(event.delta)
-        elif event.type == "response.completed":
-            usage = event.response.usage
+    input_tokens = 0
+    output_tokens = 0
+    timeout = int(os.environ.get(f"{_PREFIX}LLM_TIMEOUT", "600"))
+    max_retries = int(os.environ.get(f"{_PREFIX}LLM_MAX_RETRIES", "5"))
+
+    import httpx as _httpx
+    headers = {
+        "Authorization": f"Bearer {os.environ.get(f'{_PREFIX}OPENAI_API_KEY', '')}",
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+    }
+    url = f"{endpoint.rstrip('/')}/responses"
+    http = _get_httpx_client()
+
+    last_exc: Exception | None = None
+    for attempt in range(max_retries + 1):
+        if attempt > 0:
+            import random
+            delay = min(60, (2 ** attempt) + random.random())
+            if verbose:
+                print(f"      LLM retry {attempt}/{max_retries} after {delay:.1f}s")
+            time.sleep(delay)
+            text_parts.clear()
+            input_tokens = output_tokens = 0
+
+        try:
+            with http.stream("POST", url, json=body, headers=headers) as resp:
+                if resp.status_code in (429, 500, 502, 503) and attempt < max_retries:
+                    last_exc = _httpx.HTTPStatusError(
+                        f"HTTP {resp.status_code}", request=resp.request, response=resp
+                    )
+                    continue
+                resp.raise_for_status()
+                for sse_event, sse_data in _iter_sse_events(_iter_lines_from_bytes(resp)):
+                    if sse_event == "response.output_text.delta":
+                        parsed = _json.loads(sse_data)
+                        text_parts.append(parsed.get("delta", ""))
+                    elif sse_event == "response.completed":
+                        input_tokens, output_tokens = _extract_usage_from_completed(sse_data)
+                        del sse_data
+            break
+        except (_httpx.TimeoutException, _httpx.ConnectError) as exc:
+            last_exc = exc
+            if attempt >= max_retries:
+                raise
+    else:
+        if last_exc:
+            raise last_exc
     elapsed = time.monotonic() - t0
 
     content = "".join(text_parts)
@@ -426,8 +542,8 @@ def _chat_openai_responses(
 
     if verbose:
         usage_str = ""
-        if usage:
-            usage_str = f"  input={usage.input_tokens} output={usage.output_tokens} total={usage.total_tokens}"
+        if input_tokens or output_tokens:
+            usage_str = f"  input={input_tokens} output={output_tokens} total={input_tokens + output_tokens}"
         print(f"      LLM response: {len(content)}ch  {elapsed:.1f}s{usage_str}")
 
     return content

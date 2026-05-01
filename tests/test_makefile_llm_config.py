@@ -40,7 +40,7 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("SEMIA_AUDIT_OPENAI_MODEL=gpt-5.3-codex", output)
         self.assertIn("--stage all", output)
         self.assertIn("--scope scope/all_skills.scope", output)
-        self.assertIn("--workers 4", output)
+        self.assertIn("--workers 10", output)
         self.assertIn("--retry-rounds 1", output)
 
     def test_audit_all_skills_allows_worker_and_retry_override(self) -> None:
@@ -130,7 +130,7 @@ class MakefileLlmConfigTests(unittest.TestCase):
         self.assertIn("--ground-truth-csv resources/sample_data/vt_stratified_sample_resolved.csv", output)
         self.assertIn("--ground-truth-column final_labels", output)
         self.assertIn("--resolved", output)
-        self.assertIn("--metric-level label", output)
+        self.assertIn("--metric-level skill", output)
         self.assertIn("--pipeline-dir output/ablation_pipeline/vt_stratified_sample", output)
         self.assertIn("--iteration-dir output/ablation_iteration/vt_stratified_sample", output)
         self.assertIn("--semia-dir output/stages/vt_stratified_sample", output)

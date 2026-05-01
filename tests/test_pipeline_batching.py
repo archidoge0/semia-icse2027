@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -58,16 +59,21 @@ class PipelineBatchingTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             with mock.patch.object(pipeline, "_run_single", side_effect=fake_run):
-                buf = io.StringIO()
-                with redirect_stdout(buf):
-                    result = pipeline._execute_stage(
-                        2,
-                        ["alice/demo", "bob/sample", "carol/test"],
-                        Path(tmpdir),
-                        False,
-                        max_concurrency=2,
-                        retry_rounds=1,
-                    )
+                with mock.patch.object(
+                    pipeline,
+                    "_make_executor",
+                    side_effect=lambda stage, w: ThreadPoolExecutor(max_workers=w),
+                ):
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        result = pipeline._execute_stage(
+                            2,
+                            ["alice/demo", "bob/sample", "carol/test"],
+                            Path(tmpdir),
+                            False,
+                            max_concurrency=2,
+                            retry_rounds=1,
+                        )
 
         self.assertEqual(attempts["alice/demo"], 1)
         self.assertEqual(attempts["carol/test"], 1)

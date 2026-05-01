@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 from collections import deque
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    BrokenExecutor,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    wait,
+)
 from dataclasses import dataclass, field
+import gc
 import json
 import os
+import sys
 import time
 import traceback
 from pathlib import Path
@@ -205,6 +213,29 @@ def _run_stages_batched(
         _report_stage_result(stage, output_dir, stage_results[stage], verbose)
 
 
+def _resolve_max_tasks_per_child(stage: int) -> int | None:
+    env_key = f"SEMIA_AUDIT_STAGE{stage}_MAX_TASKS_PER_CHILD"
+    val = os.environ.get(env_key)
+    if val is not None:
+        return max(1, int(val))
+    if stage == 2:
+        return 1
+    return None
+
+
+def _make_executor(
+    stage: int,
+    max_workers: int,
+) -> ThreadPoolExecutor | ProcessPoolExecutor:
+    max_tasks = _resolve_max_tasks_per_child(stage)
+    if max_tasks is not None:
+        return ProcessPoolExecutor(
+            max_workers=max_workers,
+            max_tasks_per_child=max_tasks,
+        )
+    return ThreadPoolExecutor(max_workers=max_workers)
+
+
 def _execute_stage(
     stage: int,
     skill_ids: list[str],
@@ -244,47 +275,65 @@ def _execute_stage(
                     f"{len(pending)} queued, workers={max_conc}"
                 )
 
-            with ThreadPoolExecutor(max_workers=max_conc) as executor:
-                future_to_skill: dict[object, str] = {}
+            try:
+                with _make_executor(stage, max_conc) as executor:
+                    future_to_skill: dict[object, str] = {}
 
-                def _fill_window() -> None:
-                    while pending and len(future_to_skill) < max_conc:
-                        skill_id = pending.popleft()
-                        future = executor.submit(
-                            _run_single, stage, skill_id, output_dir, verbose
+                    def _fill_window() -> None:
+                        while pending and len(future_to_skill) < max_conc:
+                            skill_id = pending.popleft()
+                            future = executor.submit(
+                                _run_single, stage, skill_id, output_dir, verbose
+                            )
+                            future_to_skill[future] = skill_id
+
+                    _fill_window()
+
+                    while future_to_skill:
+                        done, _ = wait(
+                            set(future_to_skill),
+                            return_when=FIRST_COMPLETED,
                         )
-                        future_to_skill[future] = skill_id
-
-                _fill_window()
-
-                while future_to_skill:
-                    done, _ = wait(
-                        set(future_to_skill),
-                        return_when=FIRST_COMPLETED,
+                        for future in done:
+                            skill_id = future_to_skill.pop(future)
+                            try:
+                                future.result()
+                                result.succeeded_skills.append(skill_id)
+                                if verbose:
+                                    print(f"  [{skill_id}] OK")
+                            except Exception as exc:
+                                err = str(exc)
+                                if round_index <= max_retry_rounds:
+                                    retry_queue.append(skill_id)
+                                    if verbose:
+                                        print(
+                                            f"  [{skill_id}] FAIL: {err} "
+                                            f"(defer to later round)"
+                                        )
+                                        traceback.print_exc()
+                                else:
+                                    result.failed_errors.append((skill_id, err))
+                                    if verbose:
+                                        print(f"  [{skill_id}] FAIL: {err}")
+                                        traceback.print_exc()
+                            _fill_window()
+            except BrokenExecutor as exc:
+                orphaned = list(future_to_skill.values())
+                if verbose:
+                    print(
+                        f"  Stage {stage}: executor crashed "
+                        f"({len(orphaned)} in-flight skill(s) lost): {exc}"
                     )
-                    for future in done:
-                        skill_id = future_to_skill.pop(future)
-                        try:
-                            future.result()
-                            result.succeeded_skills.append(skill_id)
-                            if verbose:
-                                print(f"  [{skill_id}] OK")
-                        except Exception as exc:
-                            err = str(exc)
-                            if round_index <= max_retry_rounds:
-                                retry_queue.append(skill_id)
-                                if verbose:
-                                    print(
-                                        f"  [{skill_id}] FAIL: {err} "
-                                        f"(defer to later round)"
-                                    )
-                                    traceback.print_exc()
-                            else:
-                                result.failed_errors.append((skill_id, err))
-                                if verbose:
-                                    print(f"  [{skill_id}] FAIL: {err}")
-                                    traceback.print_exc()
-                        _fill_window()
+                for sid in orphaned:
+                    if round_index <= max_retry_rounds:
+                        retry_queue.append(sid)
+                    else:
+                        result.failed_errors.append(
+                            (sid, f"executor crash: {exc}")
+                        )
+                while pending:
+                    sid = pending.popleft()
+                    retry_queue.append(sid)
 
             pending = retry_queue
         return result
@@ -368,7 +417,8 @@ def _resolve_stage_max_concurrency(
     if override is not None:
         return max(1, min(skill_count, override))
     env_key = f"SEMIA_AUDIT_STAGE{stage}_MAX_CONCURRENCY"
-    return max(1, min(skill_count, int(os.environ.get(env_key, "10"))))
+    default = "4" if stage == 2 else "10"
+    return max(1, min(skill_count, int(os.environ.get(env_key, default))))
 
 
 def _resolve_stage_retry_rounds(
@@ -402,6 +452,34 @@ def _run_single(
         run_stage3(skill_id, output_dir, verbose=verbose)
     else:
         raise ValueError(f"Unknown stage {stage}")
+
+    from . import llm as _llm_mod
+    _llm_mod._anthropic_client = None
+    _llm_mod._openai_client = None
+    _llm_mod._kimi_client = None
+    if _llm_mod._httpx_client is not None:
+        try:
+            _llm_mod._httpx_client.close()
+        except Exception:
+            pass
+        _llm_mod._httpx_client = None
+    gc.collect()
+
+    import resource
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if sys.platform == "darwin":
+        rss_mb = rss / 1024 / 1024
+    else:
+        rss_mb = rss / 1024
+    if os.environ.get("SEMIA_AUDIT_MEM_TRACE"):
+        print(f"  [mem] pid={os.getpid()} stage={stage} skill={skill_id} rss={rss_mb:.0f}MB")
+    rss_limit = int(os.environ.get("SEMIA_AUDIT_WORKER_RSS_LIMIT_MB", "1024"))
+    if rss_mb > rss_limit:
+        print(
+            f"  [mem] pid={os.getpid()} RSS {rss_mb:.0f}MB exceeds "
+            f"{rss_limit}MB limit after {skill_id}, forcing exit"
+        )
+        sys.exit(0)
 
 
 def _write_manifest(

@@ -70,6 +70,16 @@ def run_stage2(
         )
 
     skill_document = inlined_path.read_text(encoding="utf-8")
+
+    max_doc_bytes = int(os.environ.get("SEMIA_AUDIT_STAGE2_MAX_DOC_BYTES", str(2 * 1024 * 1024)))
+    if len(skill_document.encode("utf-8")) > max_doc_bytes:
+        raise ValueError(
+            f"Stage 2: skill document too large "
+            f"({len(skill_document.encode('utf-8')) / 1024 / 1024:.1f} MB > "
+            f"{max_doc_bytes / 1024 / 1024:.1f} MB limit). "
+            f"Set SEMIA_AUDIT_STAGE2_MAX_DOC_BYTES to override."
+        )
+
     semantic_units = _load_semantic_units(skill_dir)
 
     n_iterations = int(os.environ.get("SEMIA_AUDIT_STAGE2_N_ITERATIONS", "5"))
