@@ -1,0 +1,15 @@
+{
+  "issue_number": "34",
+  "url": "https://github.com/openclaw/clawhub/issues/34",
+  "title": "CLI delete returns 'Unauthorized' for all errors (including 'Skill not found')",
+  "state": "closed",
+  "user": "sergical",
+  "created_at": "2026-01-25T21:04:04Z",
+  "category": "bug_report_or_fix",
+  "malicious_entities": "",
+  "body": "## Problem\n\nThe `clawdhub delete <slug>` command returns `Unauthorized` even when logged in as the skill owner.\n\n## Reproduction\n\n```bash\nclawdhub whoami\n# ✔ sergical\n\nclawdhub delete reflect-notes --yes\n# ✖ Unauthorized\n```\n\n## Root Cause\n\nIn `convex/httpApiV1.ts` line 471-489, the delete handler catches **all** errors and returns 401:\n\n```ts\nasync function skillsDeleteRouterV1Handler(ctx: ActionCtx, request: Request) {\n  // ...\n  try {\n    const { userId } = await requireApiTokenUser(ctx, request)\n    await ctx.runMutation(internal.skills.setSkillSoftDeletedInternal, {\n      userId,\n      slug,\n      deleted: true,\n    })\n    return json({ ok: true }, 200, rate.headers)\n  } catch {\n    return text('Unauthorized', 401, rate.headers)  // <-- catches everything\n  }\n}\n```\n\nThe mutation `setSkillSoftDeletedInternal` can throw several errors:\n- `User not found`\n- `Slug required`\n- `Skill not found`\n- Role assertion failure (for non-owners)\n\nAll of these currently surface as `Unauthorized`, which is misleading.\n\n## Suggested Fix\n\nDifferentiate between auth errors and other errors:\n\n```ts\nasync function skillsDeleteRouterV1Handler(ctx: ActionCtx, request: Request) {\n  const rate = await applyRateLimit(ctx, request, 'write')\n  if (!rate.ok) return rate.response\n\n  const segments = getPathSegments(request, '/api/v1/skills/')\n  if (segments.length !== 1) return text('Not found', 404, rate.headers)\n  const slug = segments[0]?.trim().toLowerCase() ?? ''\n  \n  let userId: Id<'users'>\n  try {\n    const auth = await requireApiTokenUser(ctx, request)\n    userId = auth.userId\n  } catch {\n    return text('Unauthorized', 401, rate.headers)\n  }\n  \n  try {\n    await ctx.runMutation(internal.skills.setSkillSoftDeletedInternal, {\n      userId,\n      slug,\n      deleted: true,\n    })\n    return json({ ok: true }, 200, rate.headers)\n  } catch (err) {\n    const message = err instanceof Error ? err.message : 'Unknown error'\n    if (message.includes('not found')) {\n      return text('Not found', 404, rate.headers)\n    }\n    if (message.includes('Only the owner') || message.includes('assertRole')) {\n      return text('Forbidden', 403, rate.headers)\n    }\n    return text(message, 400, rate.headers)\n  }\n}\n```\n\nThis pattern should probably be applied to other handlers that have the same issue (undelete, publish, etc.).",
+  "updated_at": "2026-02-14T21:11:06Z",
+  "closed_at": "2026-02-14T21:11:06Z",
+  "labels": [],
+  "html_url": "https://github.com/openclaw/clawhub/issues/34"
+}

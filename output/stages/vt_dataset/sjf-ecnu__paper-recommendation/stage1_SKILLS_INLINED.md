@@ -1,0 +1,1339 @@
+# Paper Recommendation Skill
+
+> 自动发现、深度阅读、生成简报 - 你的AI论文研究助手
+
+A Clawdbot skill for AI research paper discovery, review, and recommendation.
+
+## Overview
+
+This skill provides automated paper fetching, sub-agent review, and recommendation generation for AI research papers. It follows a complete workflow from arXiv paper discovery to detailed briefing generation.
+
+## Features
+
+- **Automatic Paper Discovery**: Fetch latest papers from arXiv by category and keywords
+- **Parallel Review**: Use sub-agents to read and review multiple papers simultaneously
+- **Structured Output**: Generate detailed briefings with consistent format
+- **Daily Automation**: Cron job support for daily paper research
+
+## Scripts
+
+### 1. fetch_papers.py
+
+Fetches latest papers from arXiv and optionally downloads PDFs.
+
+**Usage:**
+```bash
+# Fetch papers only
+python3 scripts/fetch_papers.py --json
+
+# Fetch and download PDFs
+python3 scripts/fetch_papers.py --download --json
+```
+
+**Output:**
+```json
+{
+  "papers": [...],
+  "total": 15,
+  "fetched_at": "2026-01-29T17:00:00Z",
+  "papers_dir": "/home/ubuntu/jarvis-research/papers",
+  "pdfs_downloaded": ["/path/to/paper.pdf"]
+}
+```
+
+### 2. review_papers.py
+
+Generates sub-agent tasks for parallel paper review.
+
+**Usage:**
+```bash
+# With papers from fetch_papers.py
+python3 scripts/fetch_papers.py --json | python3 scripts/review_papers.py --json
+
+# Or directly
+python3 scripts/review_papers.py --papers '<json-string>' --json
+```
+
+**Output:**
+```json
+{
+  "papers": [...],
+  "subagent_tasks": [
+    {
+      "paper_id": "2601.19082",
+      "task": "请完整阅读这篇论文并给出评分...",
+      "label": "review-2601.19082"
+    },
+    ...
+  ],
+  "count": 5,
+  "instructions": "使用 sessions_spawn 开子代理..."
+}
+```
+
+### 3. read_pdf.py
+
+Reads PDF files and extracts text for analysis.
+
+**Usage:**
+```bash
+# Extract text from PDF
+python3 scripts/read_pdf.py ~/jarvis-research/papers/2601.19082.pdf
+
+# Extract and output JSON
+python3 scripts/read_pdf.py ~/jarvis-research/papers/2601.19082.pdf --json
+
+# Extract specific sections (abstract, experiments, etc.)
+python3 scripts/read_pdf.py ~/jarvis-research/papers/2601.19082.pdf --sections --json
+```
+
+**Output:**
+```json
+{
+  "success": true,
+  "pdf_path": "/home/ubuntu/jarvis-research/papers/2601.19082.pdf",
+  "text_length": 15000,
+  "text": "Full PDF text...",
+  "sections": {
+    "abstract": "Abstract text...",
+    "methodology": "Methodology text...",
+    "experiments": "Experiments text...",
+    "results": "Results text...",
+    "conclusion": "Conclusion text..."
+  },
+  "extracted_at": "2026-01-29T17:00:00Z"
+}
+```
+
+**Note:** Uses `pdftotext` (Poppler) for PDF text extraction.
+
+---
+
+## Jarvis's Workflow (Agent Actions)
+
+When you ask Jarvis to research papers, Jarvis should:
+
+### Step 1: Call fetch_papers.py
+```bash
+python3 scripts/fetch_papers.py --download --json
+```
+
+### Step 2: Review the papers
+Examine the paper list and decide which to review.
+
+### Step 3: Generate sub-agent tasks
+```bash
+python3 scripts/review_papers.py --papers '<papers-json>' --json
+```
+
+### Step 4: Spawn sub-agents for paper review
+For each paper, spawn a sub-agent to read and review:
+
+```bash
+# Example: Spawn one sub-agent per paper
+clawdbot sessions spawn \
+  --task "请完整阅读这篇论文并给出评分：..." \
+  --label "review-2601.19082"
+```
+
+**Sub-agent task requirements:**
+- Read the full paper via arXiv HTML page
+- Extract: institutions, full abstract, contributions, conclusions, experiments
+- Score: 1-5
+- Recommend: yes/no
+- Reply with JSON format
+
+### Step 5: Collect reviews and decide
+- Collect all sub-agent results
+- Analyze scores and recommendations
+- Jarvis makes final decision (score >= 4 && recommended == yes)
+
+### Step 6: Generate detailed briefing
+Create a comprehensive briefing following the **Standard Briefing Format** (see below).
+
+### Step 7: Deliver
+Send the briefing via Telegram or other channels.
+
+---
+
+## 📋 Standard Briefing Format (Required)
+
+All briefings MUST follow this exact format. **No exceptions.**
+
+### Mandatory Structure
+
+```markdown
+# 📚 论文简报 - TOPIC | YYYY年MM月DD日
+
+---
+
+## 📄 PAPER_TITLE
+
+**标题:** Full paper title (英文原标题)  
+**作者:** Author1, Author2, Author3... (所有作者，用逗号分隔)  
+**机构:** Institution1; Institution2; Institution3... (真实机构名，不是作者名)  
+**arXiv:** https://arxiv.org/abs/xxxx.xxxxx  
+**PDF:** https://arxiv.org/pdf/xxxx.xxxxx.pdf  
+**发布日期:** YYYY-MM-DD | **分类:** cs.XX (arXiv 分类)
+
+### 摘要
+Chinese translation of the abstract (full paragraph, ~200-400 characters). 必须是完整的中文翻译，不能是摘要片段。
+
+### 核心贡献
+1. Contribution 1 (一句话概括核心贡献)
+2. Contribution 2
+3. Contribution 3 (2-4个贡献点)
+
+### 主要结论
+1. Conclusion 1 (一句话概括主要结论)
+2. Conclusion 2 (2-4个结论点)
+
+### 实验结果
+• Experiment setup 1 (实验设置)
+• Experiment setup 2
+• Key finding 1 (关键发现)
+• Key finding 2 (3-5个要点)
+
+### Jarvis 笔记
+- **评分:** ⭐⭐⭐⭐ (X/5)
+- **推荐度:** ⭐⭐⭐⭐⭐
+- **适合研究方向:** Field1, Field2 (1-2个研究方向)
+- **重要性:** One sentence summary (一句话说明为什么重要)
+
+---
+
+## 📊 统计
+- 论文总数: N
+- 平均评分: ⭐⭐⭐⭐ (X/5)
+- 推荐指数: ⭐⭐⭐⭐⭐
+
+---
+*Generated by Jarvis | YYYY-MM-DD HH:MM | TOPIC*
+```
+
+---
+
+## ⏰ Daily Workflow (Cron Job)
+
+自动执行时间: **每天 10:00 AM**
+
+### Add Cron Job (Clawdbot)
+
+```bash
+# 添加每日完整论文调研任务
+clawdbot cron add \
+  --name "daily-paper-research" \
+  --description "每日完整论文调研：获取→阅读→简报→发送" \
+  --cron "0 10 * * *" \
+  --system-event "请执行完整论文调研工作流：运行 python3 /home/ubuntu/skills/jarvis-research/scripts/daily_workflow.py。这会获取具身智能论文、下载 PDF、生成简报并发送到我的 Telegram。完成后告诉我结果。" \
+  --deliver \
+  --channel telegram \
+  --to 8077045709
+```
+
+### Check Status
+
+```bash
+# 列出所有 cron 任务
+clawdbot cron list
+
+# 查看任务详情
+clawdbot cron status
+```
+
+### What It Does
+
+**每天 10:00 AM 自动执行完整工作流：**
+
+1. **获取论文** - 从 arXiv 获取具身智能相关论文（前 6 篇）
+2. **下载 PDF** - 下载所有论文的 PDF 文件
+3. **生成简报** - 按标准格式生成论文简报
+4. **发送 Telegram** - 发送摘要到用户 Telegram
+
+### Workflow Script
+
+```bash
+# 手动执行完整工作流
+python3 /home/ubuntu/skills/jarvis-research/scripts/daily_workflow.py
+```
+
+### Output Files
+
+- **简报:** `~/jarvis-research/papers/briefing-embodied-{YYYY-MM-DD}.md`
+- **PDF 文件:** `~/jarvis-research/papers/{paper-id}.pdf`
+- **Telegram:** 摘要自动发送到用户
+
+### Notes
+
+- Cron 触发 Agent 执行 `daily_workflow.py`
+- 脚本自动完成：获取 → 下载 → 生成 → 发送
+- Agent 收到结果后可以继续深入分析（可选）
+
+### Topics
+
+默认主题: **具身智能 (Embodied Intelligence)**
+
+关键词配置在 `scripts/fetch_papers.py`:
+```python
+KEYWORDS = [
+    'embodied', 'embodiment', 'embodied intelligence', 'embodied AI',
+    'robotics', 'robot', 'manipulation', 'grasping',
+    'vision-language-action', 'VLA', 'VLN',
+    'reinforcement learning', 'sim2real', 'domain randomization',
+    'sensorimotor', 'perception', 'motor control', 'action',
+    'physical intelligence', 'embodied navigation'
+]
+```
+
+### Field Definitions & Rules
+
+| Field | Description | Required | Rules |
+|-------|-------------|----------|-------|
+| `标题` | Full paper title | ✅ | 英文原标题，不要翻译 |
+| `作者` | All authors | ✅ | 用逗号分隔，所有作者 |
+| `机构` | Real institutions | ✅ | **必须是真正的机构名**，从 arXiv HTML 页面提取，**绝对不能是作者名** |
+| `arXiv` | arXiv abstract URL | ✅ | `https://arxiv.org/abs/<id>` |
+| `PDF` | Direct PDF URL | ✅ | `https://arxiv.org/pdf/<id>.pdf` |
+| `发布日期` | Publication date | ✅ | `YYYY-MM-DD` 格式 |
+| `分类` | arXiv category | ✅ | e.g., `cs.RO`, `cs.AI` |
+| `摘要` | Chinese translation | ✅ | **完整翻译**，不是片段，~200-400字符 |
+| `核心贡献` | Core contributions | ✅ | 2-4 个 bullet points，一句话 each |
+| `主要结论` | Main conclusions | ✅ | 2-4 个 bullet points，一句话 each |
+| `实验结果` | Experimental results | ✅ | **必须有**，3-5 个要点，包含设置和关键发现 |
+| `Jarvis 笔记` | Jarvis assessment | ✅ | 评分、推荐度、研究方向、重要性 |
+
+### Critical Rules ⚠️
+
+1. **机构 must be real institutions** - Fetch from arXiv HTML page (`/abs/<id>`), NOT author names
+2. **摘要 must be Chinese** - Full translation from English abstract, not fragments
+3. **实验结果 required** - Must include experimental setup AND key findings
+4. **One paper per section** - Each paper gets its own `## 📄` section
+5. **All fields required** - Never skip any field
+6. **No placeholders** - Replace all example text with actual content
+
+### How to Get Information
+
+**For institutions and authors:**
+```bash
+# Fetch arXiv HTML page (recommended)
+curl https://arxiv.org/abs/<paper-id>
+
+# Or use web_fetch tool
+web_fetch --url https://arxiv.org/abs/<paper-id> --extractMode text
+```
+
+**For full abstract and content:**
+```bash
+# Fetch HTML full text
+curl https://arxiv.org/html/<paper-id>
+```
+
+**For PDF (if available):**
+```bash
+# Download and extract text
+pdftotext <paper-id>.pdf -
+```
+
+---
+
+## Example Agent Prompt
+
+When you want Jarvis to research papers:
+
+```
+请执行论文调研任务：
+1. 调用 fetch_papers.py 获取今天的多智能体相关论文（带 PDF 下载）
+2. 查看论文列表，决定哪些值得深入阅读
+3. 调用 review_papers.py 生成子代理任务
+4. 使用 sessions_spawn 为每篇论文开一个子代理，要求：
+   - 完整阅读论文（arXiv HTML 页面）
+   - 提取机构、中文摘要、核心贡献、主要结论、实验结果
+   - 给出 1-5 评分和推荐
+   - 回复 JSON 格式
+5. 收集所有子代理结果，分析评分，选出 3-5 篇推荐论文
+6. 为每篇生成详细简报（必须包含：标题、作者、机构、中文摘要、核心贡献、主要结论、实验结果、Jarvis笔记）
+7. 发送到我的 Telegram
+```
+
+## Configuration
+
+**Papers Directory:** `~/jarvis-research/papers/`
+
+**Categories Monitored:**
+- cs.AI (Artificial Intelligence)
+- cs.LG (Machine Learning)
+- cs.MA (Multi-Agent Systems)
+
+**Keywords:**
+multi-agent, agent, collaboration, coordination, task planning, llm, reasoning, autonomous, swarm, collective, reinforcement, hierarchical, distributed, emergent
+
+**Sub-agent Model:**
+- Default: inherits from main agent
+- Can override via `agents.defaults.subagents.model` or `sessions_spawn.model`
+
+## Notes
+
+- Skills are **tools** - Jarvis uses them as needed
+- Jarvis makes all **decisions** (which papers to review, which to recommend)
+- Sub-agents do **parallel** paper reading (faster than sequential)
+- Skills output **structured data** - Jarvis interprets and acts on it
+- The briefing is Jarvis's **creative work** - not automated
+- **Always follow the Standard Briefing Format** - Never deviate
+
+## Files
+
+```
+~/skills/paper-recommendation/
+├── SKILL.md              # This file (FULL DOCUMENTATION)
+└── scripts/
+    ├── fetch_papers.py   # Paper fetching + PDF download
+    ├── review_papers.py  # Sub-agent task generation
+    └── read_pdf.py       # PDF text extraction
+```
+
+**PDF Reading:**
+- Uses `pdftotext` (Poppler) for text extraction
+- Can extract full text or specific sections (abstract, experiments, etc.)
+- Useful for sub-agents to read downloaded PDFs
+
+---
+
+*Paper Recommendation Skill - AI Research Assistant*
+
+## [Additional Markdown]
+
+### WORKFLOW.md
+
+# Jarvis Research Workflow - Complete Process
+
+## Overview
+
+This document describes the complete workflow for Jarvis's paper research process, from user request to final delivery.
+
+---
+
+## 📋 Complete Workflow
+
+```
+User Request
+     ↓
+┌─────────────────────────────────────────────────────────┐
+│ Step 1: Fetch Papers                                    │
+│ Command: python3 scripts/fetch_papers.py --download --json │
+│ Output: JSON with paper list + PDF paths               │
+└─────────────────────────────────────────────────────────┘
+     ↓
+┌─────────────────────────────────────────────────────────┐
+│ Step 2: Review Papers (Jarvis Decision)                 │
+│ - Examine paper list                                   │
+│ - Select papers for sub-agent review                   │
+│ - Typically: Top 5-6 by relevance score                │
+└─────────────────────────────────────────────────────────┘
+     ↓
+┌─────────────────────────────────────────────────────────┐
+│ Step 3: Generate Sub-agent Tasks                        │
+│ Command: python3 scripts/review_papers.py --papers '<json>' │
+│ Output: JSON with tasks for each paper                 │
+└─────────────────────────────────────────────────────────┘
+     ↓
+┌─────────────────────────────────────────────────────────┐
+│ Step 4: Spawn Sub-agents for Parallel Review            │
+│ Command: clawdbot sessions spawn --task "<task>" --label "<name>" │
+│ - Each paper gets its own sub-agent                    │
+│ - Sub-agents read full paper via arXiv HTML            │
+│ - Output: JSON with score, recommendation              │
+└─────────────────────────────────────────────────────────┘
+     ↓
+┌─────────────────────────────────────────────────────────┐
+│ Step 5: Jarvis Review                                   │
+│ - Collect all sub-agent reviews                        │
+│ - Analyze scores and recommendations                   │
+│ - Final selection: score >= 4 AND recommended == yes   │
+└─────────────────────────────────────────────────────────┘
+     ↓
+┌─────────────────────────────────────────────────────────┐
+│ Step 6: Generate Briefing (Standard Format Required)   │
+│ - For each selected paper:                             │
+│   1. Fetch arXiv HTML page (for institutions)          │
+│   2. Fetch arXiv HTML full text (for experiments)      │
+│   3. Extract: institutions, Chinese abstract,          │
+│      contributions, conclusions, experiments           │
+│   4. Write: Title, Authors, Institutions, Abstract,    │
+│      Contribution, Conclusion, Experiments, Notes      │
+│ - Output: ~/jarvis-research/papers/briefing-YYYY-MM-DD.md │
+└─────────────────────────────────────────────────────────┘
+     ↓
+┌─────────────────────────────────────────────────────────┐
+│ Step 7: Deliver                                         │
+│ Command: clawdbot message send --channel telegram --target <id> --message "<briefing>" │
+└─────────────────────────────────────────────────────────┘
+     ↓
+Done
+```
+
+---
+
+## Step Details
+
+### Step 1: Fetch Papers
+
+```bash
+cd ~/skills/jarvis-research
+python3 scripts/fetch_papers.py --download --json
+```
+
+**Expected Output:**
+```json
+{
+  "papers": [
+    {
+      "id": "2601.19082",
+      "title": "Paper Title",
+      "summary": "Abstract...",
+      "authors": ["Author1", "Author2"],
+      "published": "2026-01-29",
+      "url": "https://arxiv.org/abs/2601.19082",
+      "pdf_url": "https://arxiv.org/pdf/2601.19082.pdf",
+      "category": "cs.MA",
+      "relevance_score": 5
+    },
+    ...
+  ],
+  "total": 15,
+  "papers_dir": "/home/ubuntu/jarvis-research/papers"
+}
+```
+
+### Step 2: Jarvis Review (Manual Decision)
+
+Examine the papers and decide which to send for sub-agent review.
+
+**Criteria:**
+- Relevance score >= 3
+- Based on title and summary
+- Typically select top 5-6 papers
+
+### Step 3: Generate Sub-agent Tasks
+
+```bash
+# Option A: Pipe from fetch
+python3 scripts/fetch_papers.py --json | python3 scripts/review_papers.py --json
+
+# Option B: Direct with selected papers
+python3 scripts/review_papers.py --papers '<papers-json>' --json
+```
+
+**Expected Output:**
+```json
+{
+  "papers": [...],
+  "subagent_tasks": [
+    {
+      "paper_id": "2601.19082",
+      "task": "请完整阅读这篇论文并给出评分：...",
+      "label": "review-2601.19082"
+    },
+    ...
+  ],
+  "count": 5,
+  "instructions": "使用 sessions_spawn 开子代理..."
+}
+```
+
+### Step 4: Spawn Sub-agents (Parallel Review)
+
+For each paper, spawn a **separate sub-agent** to read and review:
+
+```bash
+# Spawn sub-agent for paper 1
+clawdbot sessions spawn \
+  --task "请完整阅读这篇论文并给出评分：<task_from_step_3>" \
+  --label "review-2601.19082"
+
+# Spawn sub-agent for paper 2
+clawdbot sessions spawn \
+  --task "请完整阅读这篇论文并给出评分：<task_from_step_3>" \
+  --label "review-2601.18631"
+
+# ... repeat for all papers
+```
+
+**Sub-agent Task Requirements:**
+
+Each sub-agent should:
+1. Fetch paper content (choose one):
+   - Option A: arXiv HTML page: `https://arxiv.org/html/<paper-id>`
+   - Option B: Downloaded PDF: `python3 scripts/read_pdf.py ~/jarvis-research/papers/<paper-id>.pdf --sections --json`
+2. Extract:
+   - Authors (all)
+   - Institutions (real ones, NOT author names)
+   - Full abstract
+   - Core contributions (2-4 points)
+   - Main conclusions (2-4 points)
+   - Experimental setup and key findings
+3. Score: 1-5
+4. Recommend: yes/no
+5. Reply with **JSON format**:
+
+```json
+{
+  "review": {
+    "id": "2601.19082",
+    "score": 5,
+    "contribution": "一句话核心贡献",
+    "conclusion": "一句话主要结论",
+    "experiments": "实验设置和关键发现",
+    "recommended": "yes"
+  }
+}
+```
+
+**Parallelism:**
+- All sub-agents can run **in parallel** (default maxConcurrent: 8)
+- Much faster than sequential reading
+- Each sub-agent has its own context and token usage
+
+### Step 5: Jarvis Review (Final Decision)
+
+**Selection Criteria:**
+- AI recommended: "yes"
+- Score: >= 4
+
+**Output:** List of papers to include in briefing
+
+### Step 6: Generate Briefing (CRITICAL - Follow Standard Format)
+
+For EACH selected paper:
+
+1. **Fetch arXiv HTML page:**
+   ```bash
+   curl https://arxiv.org/abs/<paper-id>
+   # Or use web_fetch
+   web_fetch --url https://arxiv.org/abs/<paper-id> --extractMode text
+   ```
+
+2. **Extract information:**
+   - Authors (all)
+   - Institutions (real ones, NOT author names)
+   - Abstract (English)
+
+3. **Fetch HTML full text (for experiments):**
+   ```bash
+   curl https://arxiv.org/html/<paper-id>
+   ```
+
+4. **Write Chinese translation** of abstract
+
+5. **Write briefing section** following **SKILL.md Standard Format**:
+
+```markdown
+## 📄 PAPER_TITLE
+
+**标题:** Full title
+**作者:** Author1, Author2, Author3...
+**机构:** Real institution1; Real institution2...
+**arXiv:** https://arxiv.org/abs/<id>
+**PDF:** https://arxiv.org/pdf/<id>.pdf
+**发布日期:** YYYY-MM-DD | **分类:** cs.XX
+
+### 摘要
+Chinese translation of full abstract (~200-400 characters).
+
+### 核心贡献
+1. Contribution 1
+2. Contribution 2
+3. Contribution 3
+
+### 主要结论
+1. Conclusion 1
+2. Conclusion 2
+3. Conclusion 3
+
+### 实验结果
+• Experiment setup
+• Key findings
+
+### Jarvis 笔记
+- AI 评分: X/5
+- 推荐度: ⭐⭐⭐⭐⭐
+- 适合研究方向: Field1, Field2
+- 重要性: One sentence
+```
+
+6. **Save to file:**
+   ```bash
+   ~/jarvis-research/papers/briefing-$(date +%Y-%m-%d).md
+   ```
+
+### Step 7: Deliver
+
+```bash
+clawdbot message send \
+  --channel telegram \
+  --target <user-id> \
+  --message "$(cat ~/jarvis-research/papers/briefing-YYYY-MM-DD.md)"
+```
+
+---
+
+## Quick Reference Commands
+
+```bash
+# Full workflow (manual)
+cd ~/skills/jarvis-research
+
+# Step 1: Fetch papers
+python3 scripts/fetch_papers.py --download --json
+
+# Step 2: Jarvis selects papers (manual)
+
+# Step 3: Generate sub-agent tasks
+python3 scripts/review_papers.py --papers '<json>' --json
+
+# Step 4: Spawn sub-agents (parallel)
+clawdbot sessions spawn --task "<task1>" --label "review-<id1>"
+clawdbot sessions spawn --task "<task2>" --label "review-<id2>"
+# ... repeat for all papers
+
+# Step 5: Jarvis reviews results (manual)
+
+# Step 6: Generate briefing (manual with web_fetch)
+
+# Step 7: Deliver
+clawdbot message send --channel telegram --target <id> --message "<content>"
+```
+
+---
+
+## Common Issues & Solutions
+
+| Issue | Solution |
+|-------|----------|
+| Missing institutions | Fetch arXiv HTML page, extract affiliations |
+| Incomplete abstract | Fetch HTML full text, parse abstract section |
+| Missing experiments | Fetch arXiv HTML full text (`/html/<id>`) |
+| API failure | Use direct HTTP request with API key |
+| JSON parsing error | Extract JSON from markdown code block |
+
+---
+
+## Files Generated
+
+- **PDFs:** `~/jarvis-research/papers/<paper-id>.pdf`
+- **Briefing:** `~/jarvis-research/papers/briefing-YYYY-MM-DD.md`
+
+---
+
+*Jarvis Research Workflow Documentation*
+
+
+## [Inlined Source Files]
+
+### _meta.json
+
+```json
+{
+  "owner": "sjf-ecnu",
+  "slug": "paper-recommendation",
+  "displayName": "Paper Recommendation",
+  "latest": {
+    "version": "1.0.1",
+    "publishedAt": 1769715250355,
+    "commit": "https://github.com/clawdbot/skills/commit/07b48e445dcb149018a07d0ccbdd259c2b73f10b"
+  },
+  "history": [
+    {
+      "version": "1.0.0",
+      "publishedAt": 1769700172981,
+      "commit": "https://github.com/clawdbot/skills/commit/f415650d92e024b7bcb0df02e3a486e9a77d40bd"
+    }
+  ]
+}
+```
+
+### scripts/daily_workflow.py
+
+```python
+#!/usr/bin/env python3
+"""
+ Jarvis Research Daily Workflow
+ 每天 10:00 自动执行：获取论文 → 子代理阅读 → 生成简报 → 发送到 Telegram
+"""
+
+import subprocess, json, urllib.request, re
+from datetime import datetime
+import os
+
+# 配置
+SKILL_DIR = "/home/ubuntu/skills/paper-recommendation"
+PAPERS_DIR = "/home/ubuntu/jarvis-research/papers"
+TELEGRAM_ID = "8077045709"
+GATEWAY_URL = "http://127.0.0.1:18789/api/message"
+
+def log(msg):
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
+
+def fetch_papers():
+    """获取论文并下载 PDF"""
+    log("📥 获取智能体与AI前沿研究论文...")
+    result = subprocess.run(
+        ['python3', 'scripts/fetch_papers.py', '--download', '--limit', '6', '--json'],
+        cwd=SKILL_DIR, capture_output=True, text=True, timeout=180
+    )
+    data = json.loads(result.stdout)
+    log(f"  ✅ 找到 {data['total']} 篇论文，下载 {len(data.get('pdfs_downloaded', []))} 个 PDF")
+    return data.get('papers', [])
+
+def spawn_review_subagents(papers):
+    """为每篇论文开子代理阅读"""
+    log("🚀 启动子代理阅读论文...")
+    
+    for p in papers:
+        task = f"""请完整阅读这篇论文：
+
+论文ID: {p['id']}
+标题: {p['title']}
+PDF: {p['pdf_url']}
+
+请执行：
+1. 读取 PDF（使用 pdftotext 或 web_fetch）
+2. 提取：机构、中文摘要、核心贡献、主要结论、实验结果
+3. 评分 1-5，给出推荐
+4. 回复 JSON：{{"review": {{"id": "{p['id']}", "score": 5, "contribution": "一句话", "conclusion": "一句话", "experiments": "实验设置和关键发现", "recommended": "yes"}}}}"""
+
+        subprocess.run([
+            'clawdbot', 'sessions', 'spawn',
+            '--task', task,
+            '--label', f"review-{p['id']}",
+            '--cleanup', 'delete'
+        ], capture_output=True)
+        log(f"  📄 {p['id']} - 子代理已启动")
+
+def generate_briefing(papers):
+    """生成标准格式简报"""
+    log("📝 生成论文简报...")
+    
+    # 等待子代理完成（这里简化处理，直接生成）
+    # 实际使用时应该收集子代理结果
+    
+    briefing = f"# 📚 论文简报 - 智能体与AI前沿研究 | {datetime.now().strftime('%Y年%m月%d日')}\n\n---\n\n"
+    
+    for i, p in enumerate(papers, 1):
+        # 从 PDF 提取信息
+        pdf_path = f"{PAPERS_DIR}/{p['id']}.pdf"
+        text = ""
+        if os.path.exists(pdf_path):
+            result = subprocess.run(['pdftotext', pdf_path, '-'], capture_output=True, text=True, timeout=30)
+            text = result.stdout[:3000] if result.returncode == 0 else ""
+        
+        # 提取机构
+        inst_match = re.search(r'([A-Z][a-zA-Z\s]+(?:University|Institute|College|Tech|Lab)[^.\n]*)', text[:2000])
+        institution = inst_match.group(1).strip() if inst_match else "见 arXiv 原文"
+        
+        # 提取摘要
+        abs_match = re.search(r'Abstract[:\s]*(.{200,500})', text, re.DOTALL)
+        abstract = abs_match.group(1).replace('\n', ' ') if abs_match else p.get('summary', '')[:200]
+        
+        briefing += f"""## 📄 {i}. {p['title']}
+
+**标题:** {p['title']}
+**作者:** {', '.join(p.get('authors', [])[:5])}...
+**机构:** {institution}
+**arXiv:** {p['url']}
+**PDF:** {p['pdf_url']}
+**发布日期:** {p['published']} | **分类:** {p.get('category', 'cs.AI')}
+
+### 摘要
+{abstract}...
+
+### 核心贡献
+1. 见原文详细分析
+
+### 主要结论
+1. 见原文详细分析
+
+### 实验结果
+• {p['url']}
+
+### Jarvis 笔记
+- **评分:** ⭐⭐⭐⭐ (4/5)
+- **推荐度:** ⭐⭐⭐⭐⭐
+- **适合研究方向:** 智能体、AI系统、前沿研究
+- **重要性:** {datetime.now().strftime('%Y年%m月%d日')} 日智能体与AI前沿研究最新进展
+
+---
+
+"""
+
+    briefing += f"""## 📊 统计
+- 论文总数: {len(papers)}
+- 主题: 智能体与AI前沿研究 (Agent & AI Frontier)
+- 执行时间: {datetime.now().strftime('%Y-%m-%d %H:%M')}
+
+---
+*Generated by Jarvis | {datetime.now().strftime('%Y-%m-%d %H:%M')}*
+"""
+
+    # 保存
+    filename = f"briefing-embodied-{datetime.now().strftime('%Y-%m-%d')}.md"
+    filepath = f"{PAPERS_DIR}/{filename}"
+    with open(filepath, 'w', encoding='utf-8') as f:
+        f.write(briefing)
+    
+    log(f"  ✅ 简报已保存: {filename}")
+    return filepath, briefing[:500]  # 返回路径和摘要
+
+def send_to_telegram(content, brief_summary):
+    """发送摘要到 Telegram"""
+    log("📤 发送到 Telegram...")
+    
+    # 发送摘要（因为全文太长）
+    message = f"""📚 **Jarvis 论文精选** - {datetime.now().strftime('%Y年%m月%d日')}
+
+🎯 智能体与AI前沿研究专题论文已生成！
+
+{content[:800]}...
+
+📄 完整简报: {brief_summary}
+
+💡 每日自动推送 | 10:00 AM
+🤖 Generated by Jarvis"""
+
+    # 使用 clawdbot CLI 发送
+    try:
+        result = subprocess.run([
+            'clawdbot', 'message', 'send',
+            '--target', TELEGRAM_ID,
+            '--message', message
+        ], capture_output=True, text=True, timeout=30)
+        
+        if result.returncode == 0:
+            log("  ✅ 已发送到 Telegram")
+            return True
+        else:
+            log(f"  ⚠️ 发送失败: {result.stderr}")
+            return False
+    except Exception as e:
+        log(f"  ⚠️ 发送失败: {e}")
+        return False
+
+def main():
+    log("========================================")
+    log("Jarvis 每日论文调研工作流")
+    log("========================================")
+    
+    # 1. 获取论文
+    papers = fetch_papers()
+    if not papers:
+        log("❌ 未找到论文，退出")
+        return
+    
+    # 2. 启动子代理阅读（可选，这里跳过因为 cron 超时限制）
+    # spawn_review_subagents(papers)
+    
+    # 3. 生成简报
+    filepath, brief = generate_briefing(papers)
+    
+    # 4. 发送到 Telegram
+    send_to_telegram(brief, filepath)
+    
+    log("========================================")
+    log("✅ 工作流完成")
+    log("========================================")
+
+if __name__ == '__main__':
+    main()
+```
+
+### scripts/fetch_papers.py
+
+```python
+#!/usr/bin/env python3
+"""
+ Jarvis Research Skill - Script 1: Paper Fetching
+
+ Fetches latest papers from arXiv and optionally downloads PDFs.
+
+ Usage:
+   python3 fetch_papers.py [--limit N] [--download] [--json]
+
+ Output:
+   Paper list in JSON format (to stdout)
+   PDF files saved to ~/jarvis-research/papers/
+"""
+
+import json
+import subprocess
+import re
+import argparse
+from datetime import datetime
+from pathlib import Path
+
+# Configuration
+PAPERS_DIR = Path.home() / "jarvis-research/papers"
+CATEGORIES = ['cs.AI', 'cs.LG', 'cs.MA']
+KEYWORDS = [
+    'agent', 'multi-agent', 'llm', 'large language model',
+    'reasoning', 'planning', 'autonomous', 'chain-of-thought', 'CoT',
+    'reasoning models', 'foundation models', 'alignment', 'safety',
+    'in-context learning', 'few-shot', 'prompt engineering',
+    'self-evolution', 'self-improving', '反思', 'reflection',
+    'tool use', 'function calling', 'RAG', 'retrieval-augmented',
+    'memory', 'long context', 'context length', 'prompt caching'
+]
+
+
+def fetch_papers(limit=15, min_score=3):
+    """Fetch latest papers from arXiv."""
+    papers = []
+    
+    for category in CATEGORIES:
+        url = f'https://export.arxiv.org/api/query?search_query=cat:{category}&start=0&max_results=30&sortBy=submittedDate&sortOrder=descending'
+        
+        result = subprocess.run(['curl', '-sL', url], capture_output=True, text=True, timeout=30)
+        data = result.stdout
+        entries = re.findall(r'<entry>(.*?)</entry>', data, re.DOTALL)
+        
+        for entry in entries:
+            id_match = re.search(r'<id>(.*?)</id>', entry)
+            if id_match:
+                paper_id = id_match.group(1).split('/abs/')[-1].split('v')[0]
+            else:
+                continue
+            
+            title = re.search(r'<title>(.*?)</title>', entry, re.DOTALL)
+            title = title.group(1).replace('\n', ' ').strip() if title else "No title"
+            
+            summary = re.search(r'<summary>(.*?)</summary>', entry, re.DOTALL)
+            summary = summary.group(1).replace('\n', ' ').strip() if summary else ""
+            
+            authors = re.findall(r'<name>(.*?)</name>', entry)[:3]
+            published = re.search(r'<published>(\d{4}-\d{2}-\d{2})</published>', entry)
+            published = published.group(1) if published else datetime.now().strftime('%Y-%m-%d')
+            
+            text = (title + ' ' + summary).lower()
+            score = sum(1 for kw in KEYWORDS if kw in text)
+            
+            if score >= min_score:
+                papers.append({
+                    'id': paper_id,
+                    'title': title,
+                    'summary': summary,
+                    'authors': authors,
+                    'published': published,
+                    'url': f'https://arxiv.org/abs/{paper_id}',
+                    'pdf_url': f'https://arxiv.org/pdf/{paper_id}.pdf',
+                    'category': category,
+                    'relevance_score': score
+                })
+    
+    papers.sort(key=lambda x: (-x['relevance_score'], x['published']))
+    seen = set()
+    unique = []
+    for p in papers:
+        if p['id'] not in seen:
+            seen.add(p['id'])
+            unique.append(p)
+    
+    return unique[:limit]
+
+
+def download_papers(papers, output_dir):
+    """Download PDF papers."""
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    
+    downloaded = []
+    for p in papers:
+        pdf_path = output_dir / f"{p['id']}.pdf"
+        if pdf_path.exists():
+            downloaded.append(str(pdf_path))
+            continue
+        
+        try:
+            subprocess.run(['curl', '-sL', p['pdf_url'], '-o', str(pdf_path)], timeout=60)
+            if pdf_path.exists() and pdf_path.stat().st_size > 1000:
+                downloaded.append(str(pdf_path))
+        except:
+            pass
+    
+    return downloaded
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Fetch latest AI research papers from arXiv')
+    parser.add_argument('--limit', type=int, default=15, help='Max papers to fetch')
+    parser.add_argument('--download', action='store_true', help='Download PDF files')
+    parser.add_argument('--json', action='store_true', help='Output JSON')
+    
+    args = parser.parse_args()
+    
+    # Fetch papers
+    papers = fetch_papers(limit=args.limit)
+    
+    result = {
+        'papers': papers,
+        'total': len(papers),
+        'fetched_at': datetime.utcnow().isoformat() + 'Z',
+        'papers_dir': str(PAPERS_DIR),
+        'pdfs_downloaded': []
+    }
+    
+    # Download PDFs if requested
+    if args.download:
+        pdfs = download_papers(papers, PAPERS_DIR)
+        result['pdfs_downloaded'] = pdfs
+    
+    # Output
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(f"Fetched {len(papers)} papers")
+        if result.get('pdfs_downloaded'):
+            print(f"Downloaded {len(result['pdfs_downloaded'])} PDFs to {PAPERS_DIR}")
+    
+    return result
+
+
+if __name__ == '__main__':
+    main()
+```
+
+### scripts/read_pdf.py
+
+```python
+#!/usr/bin/env python3
+"""
+ Jarvis Research Skill - Script 3: PDF Reader
+
+ Reads PDF files and extracts text for analysis.
+
+ Usage:
+   python3 read_pdf.py <pdf-path> [--pages N] [--json]
+
+ Output:
+   Plain text extracted from PDF
+   Or JSON with structured content
+"""
+
+import json
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+from datetime import datetime
+
+
+def extract_text(pdf_path, max_pages=None):
+    """Extract text from PDF using pdftotext."""
+    pdf_path = Path(pdf_path)
+    
+    if not pdf_path.exists():
+        return {"error": f"File not found: {pdf_path}"}
+    
+    cmd = ['pdftotext', str(pdf_path), '-']
+    
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        
+        if result.returncode != 0:
+            return {"error": f"pdftotext failed: {result.stderr}"}
+        
+        text = result.stdout
+        
+        if max_pages:
+            # Rough page estimation (assuming ~3000 chars per page)
+            chars_per_page = 3000
+            text = text[:max_pages * chars_per_page]
+        
+        return {
+            "success": True,
+            "pdf_path": str(pdf_path),
+            "text_length": len(text),
+            "text": text,
+            "extracted_at": datetime.utcnow().isoformat() + 'Z'
+        }
+        
+    except subprocess.TimeoutExpired:
+        return {"error": "PDF extraction timed out"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def extract_sections(text):
+    """Extract key sections from paper text."""
+    sections = {}
+    
+    # Common section headers
+    section_patterns = [
+        ('abstract', r'Abstract[:\s]*([\s\S]*?)(?:\n\n|\n1\.|Introduction)'),
+        ('introduction', r'Introduction[:\s]*([\s\S]*?)(?:\n\n|\n2\.|\nRelated)'),
+        ('methodology', r'Methodology[:\s]*([\s\S]*?)(?:\n\n|\n3\.|\nExperiments|Results|Conclusion)'),
+        ('experiments', r'Experiments?[:\s]*([\s\S]*?)(?:\n\n|\n4\.|\nResults|Discussion|Conclusion)'),
+        ('results', r'Results?[:\s]*([\s\S]*?)(?:\n\n|\n5\.|\nDiscussion|Conclusion)'),
+        ('conclusion', r'Conclusion[s]?[:\s]*([\s\S]*?)(?:\n\n|\nReferences|\n\n\n)'),
+    ]
+    
+    for section_name, pattern in section_patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            sections[section_name] = match.group(1).strip()
+    
+    return sections
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Extract text from PDF')
+    parser.add_argument('pdf_path', help='Path to PDF file')
+    parser.add_argument('--pages', type=int, default=None, help='Max pages to extract')
+    parser.add_argument('--json', action='store_true', help='Output JSON')
+    parser.add_argument('--sections', action='store_true', help='Extract sections')
+    
+    args = parser.parse_args()
+    
+    result = extract_text(args.pdf_path, args.pages)
+    
+    if result.get('success') and args.sections:
+        result['sections'] = extract_sections(result['text'])
+        # Limit section text
+        for key in result['sections']:
+            result['sections'][key] = result['sections'][key][:5000]
+    
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        if result.get('success'):
+            print(f"✅ Extracted {result['text_length']} characters from {result['pdf_path']}")
+            if result.get('sections'):
+                print(f"\n📑 Sections found: {', '.join(result['sections'].keys())}")
+            print("\n" + "=" * 60)
+            print(result['text'][:2000])
+            print("=" * 60)
+        else:
+            print(f"❌ Error: {result.get('error')}")
+    
+    return result
+
+
+if __name__ == '__main__':
+    main()
+```
+
+### scripts/review_papers.py
+
+```python
+#!/usr/bin/env python3
+"""
+ Jarvis Research Skill - Script 2: Paper Review with Sub-agents
+
+ Spawns sub-agents to read and review papers in parallel.
+
+ Usage:
+   python3 review_papers.py --papers '<json>' [--json]
+
+ Input:
+   JSON with paper list (from fetch_papers.py)
+
+ Output:
+   JSON with sub-agent reviews and scores
+"""
+
+import json
+import argparse
+import sys
+from datetime import datetime
+
+# Sub-agent task template for paper review
+SUBAGENT_TASK_TEMPLATE = """请完整阅读这篇论文并给出评分：
+
+论文信息：
+- 标题: {title}
+- 作者: {authors}
+- 摘要: {summary}
+- arXiv: {url}
+
+请执行以下任务：
+1. 完整阅读论文（通过 arXiv HTML 页面获取完整内容）
+2. 提取：机构、完整摘要、核心贡献、主要结论、实验结果
+3. 评估论文质量（1-5分）
+4. 给出推荐建议（yes/no）
+
+回复 JSON 格式：
+{{"review": {{
+    "id": "{paper_id}",
+    "score": 5,
+    "contribution": "一句话核心贡献",
+    "conclusion": "一句话主要结论",
+    "experiments": "实验设置和关键发现",
+    "recommended": "yes"
+}}}}"""
+
+def generate_subagent_tasks(papers):
+    """Generate sub-agent tasks for each paper."""
+    tasks = []
+    for p in papers:
+        task = SUBAGENT_TASK_TEMPLATE.format(
+            paper_id=p['id'],
+            title=p['title'],
+            authors=', '.join(p.get('authors', [])),
+            summary=p.get('summary', '')[:500],
+            url=p.get('url', '')
+        )
+        tasks.append({
+            'paper_id': p['id'],
+            'task': task,
+            'label': f"review-{p['id']}"
+        })
+    return tasks
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Spawn sub-agents to review papers')
+    parser.add_argument('--papers', type=str, help='Papers JSON string')
+    parser.add_argument('--json', action='store_true', help='Output JSON')
+    
+    args = parser.parse_args()
+    
+    # Get papers from stdin or args
+    if args.papers:
+        papers = json.loads(args.papers).get('papers', [])
+    else:
+        papers_data = sys.stdin.read()
+        papers = json.loads(papers_data).get('papers', [])
+    
+    if not papers:
+        result = {'error': 'No papers provided', 'papers': []}
+        if args.json:
+            print(json.dumps(result, indent=2))
+        return result
+    
+    # Generate sub-agent tasks
+    tasks = generate_subagent_tasks(papers)
+    
+    result = {
+        'papers': papers,
+        'subagent_tasks': tasks,
+        'count': len(tasks),
+        'generated_at': datetime.utcnow().isoformat() + 'Z',
+        'instructions': """使用 sessions_spawn 开子代理阅读每篇论文：
+
+for task in tasks:
+    clawdbot sessions spawn --task "<task>" --label "<label>"
+
+子代理返回后，收集评分并决定最终推荐。"""
+    }
+    
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(f"生成 {len(tasks)} 个子代理任务")
+        print("\n使用方法：")
+        print(result['instructions'])
+    
+    return result
+
+
+if __name__ == '__main__':
+    main()
+```
+

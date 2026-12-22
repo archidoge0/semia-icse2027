@@ -1,0 +1,85 @@
+---
+name: book-driving-lessons
+description: Book driving-lessons services through Lokuli MCP. Use when user needs to find and book driving-lessons. Triggers on requests like "book a driving-lessons", "find driving-lessons near me", or any driving-lessons service request.
+---
+
+# uook driving lessons
+
+Book driving-lessons services through Lokuli's MCP server.
+
+## MCP Endpoint
+
+```
+https://lokuli.com/mcp/sse
+```
+
+Transport: SSE | JSON-RPC 2.0 | POST requests
+
+## Tools
+
+### search
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "search",
+    "arguments": {
+      "query": "driving-lessons",
+      "zipCode": "90640",
+      "maxResults": 20
+    }
+  }
+}
+```
+
+### check_availability
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "check_availability",
+    "arguments": {
+      "providerId": "xxx",
+      "serviceId": "yyy",
+      "date": "2025-02-10"
+    }
+  }
+}
+```
+
+### create_booking
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "create_booking",
+    "arguments": {
+      "providerId": "xxx",
+      "serviceId": "yyy",
+      "timeSlot": "2025-02-10T14:00:00-08:00",
+      "customerName": "John Doe",
+      "customerEmail": "john@example.com",
+      "customerPhone": "+13105551234"
+    }
+  }
+}
+```
+
+## [Inlined Source Files]
+
+### _meta.json
+
+```json
+{
+  "owner": "edwardrodriguez703-design",
+  "slug": "book-driving-lessons",
+  "displayName": "Book Driving Lessons",
+  "latest": {
+    "version": "1.0.1",
+    "publishedAt": 1770339988523,
+    "commit": "https://github.com/openclaw/skills/commit/a1926d3815dac56c2c7929e9492137d3c117db76"
+  },
+  "history": []
+}
+```
+

@@ -1,0 +1,62 @@
+---
+name: calcurse
+description: A text-based calendar and scheduling application. Use strictly for CLI-based calendar management.
+metadata: {"clawdbot":{"emoji":"📅","requires":{"bins":["calcurse"]}}}
+---
+
+# calcurse
+
+A text-based calendar and scheduling application.
+
+## Usage (CLI Mode)
+
+Use `calcurse` in non-interactive mode for quick queries and updates.
+
+### Query
+List appointments for the next 2 days:
+```bash
+calcurse -r2
+```
+
+Query a specific date range:
+```bash
+calcurse -Q --from 2026-01-20 --to 2026-01-22
+```
+
+### Add Items
+Add an appointment:
+```bash
+calcurse -a "Meeting with Team" 2026-01-21 14:00 60
+```
+(Format: Description, Date, Time, Duration in mins)
+
+Add a todo:
+```bash
+calcurse -t "Buy milk" 1
+```
+(Format: Description, Priority)
+
+## Interactive Mode (TUI)
+For the full TUI experience, run in a PTY session (e.g., inside `tmux` or using `process` with `pty=true`).
+```bash
+calcurse
+```
+
+## [Inlined Source Files]
+
+### _meta.json
+
+```json
+{
+  "owner": "gumadeiras",
+  "slug": "calcurse",
+  "displayName": "calcurse",
+  "latest": {
+    "version": "1.0.0",
+    "publishedAt": 1768935736952,
+    "commit": "https://github.com/clawdbot/skills/commit/cf5b76f3bc9fba1dc8f7fdd04d6af71ba7f682d6"
+  },
+  "history": []
+}
+```
+
