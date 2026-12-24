@@ -92,3 +92,8 @@ Provider and model defaults can be overridden per invocation (e.g., `AUDIT_LLM_P
 | `resources/` | Taxonomy label lists, adjudicated benchmark annotations (`sample_data/`), and skills submodule |
 | `scripts/` | Offline paper verification (`scripts/paper/`), dataset sampling, and aggregation scripts |
 | `output/` | Frozen camera-ready evaluation archives (`taxonomy/`, `backend_eval/`, `fact_fidelity/`, `witness_eval/`, `ext_markets/`) |
+
+## Safety Notice & License
+
+- **Safety notice:** The benchmark datasets and inlined skill snapshots include real-world skills containing vulnerable or risky behavior collected for research evaluation. SEMIA performs static analysis over source text without executing skill code; **do not execute** untrusted benchmark scripts directly on an unisolated host.
+- **License:** Released under the [Apache License 2.0](LICENSE).
